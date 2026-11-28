@@ -476,3 +476,60 @@ async fn chep_schema_cong_ty_cu_sang_bang_chung() {
     assert_eq!(scalar::<i64>(&mut c1, "SELECT count(*) FROM contacts").await, 1);
     assert!(migrate::import_legacy_schemas(&mut o).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL)"]
+async fn ma_ngoai_cua_kenh_va_cau_hinh_pos_theo_to_chuc() {
+    let e = two("orgchan").await;
+    // Hai tổ chức nối cùng một tài khoản mạng xã hội, cùng PSID của một Page, cùng người dùng Zalo, cùng mid: mỗi bên một
+    // dòng, upsert (ON CONFLICT theo khoá có org_id) không đụng dòng vô hình của bên kia.
+    let upserts = [
+        "INSERT INTO social_accounts (network, external_id, name, access_token_enc, connected_by)
+           SELECT 'facebook', 'fb-1', 'Kênh', 'enc', min(id) FROM users
+         ON CONFLICT (org_id, network, external_id) DO UPDATE SET name = EXCLUDED.name",
+        "INSERT INTO facebook_conversations (page_id, psid) VALUES ('p-9', 'psid-1')
+         ON CONFLICT (org_id, page_id, psid) DO UPDATE SET page_id = facebook_conversations.page_id",
+        "INSERT INTO facebook_messages (conversation_id, mid, direction)
+           SELECT id, 'mid-1', 'in' FROM facebook_conversations WHERE psid = 'psid-1'
+         ON CONFLICT (org_id, mid) DO NOTHING",
+        "INSERT INTO zalo_oa_threads (oa_id, zalo_user_id, updated_at) VALUES ('oa-1', 'zu-1', now())
+         ON CONFLICT (org_id, oa_id, zalo_user_id) DO UPDATE SET oa_id = zalo_oa_threads.oa_id",
+    ];
+    for org in [e.a, e.b] {
+        let mut c = e.db.tenant(org).await.unwrap().acquire().await.unwrap();
+        for _ in 0..2 {
+            for sql in upserts {
+                try_sql(&mut c, sql).await.unwrap_or_else(|err| panic!("{sql}: {err}"));
+            }
+        }
+        for t in [
+            "social_accounts",
+            "facebook_conversations",
+            "facebook_messages",
+            "zalo_oa_threads",
+        ] {
+            assert_eq!(
+                scalar::<i64>(&mut c, &format!("SELECT count(*) FROM {t}")).await,
+                1,
+                "{t}"
+            );
+        }
+    }
+    // Cấu hình quán POS: một dòng mỗi tổ chức (không còn dòng id = 1 dùng chung).
+    for (org, name) in [(e.a, "Quán A"), (e.b, "Quán B")] {
+        let mut c = e.db.tenant(org).await.unwrap().acquire().await.unwrap();
+        exec(
+            &mut c,
+            "INSERT INTO pos_settings (id) VALUES (1) ON CONFLICT (org_id) DO NOTHING",
+        )
+        .await;
+        exec(&mut c, &format!("UPDATE pos_settings SET store_name = '{name}'")).await;
+    }
+    for (org, name) in [(e.a, "Quán A"), (e.b, "Quán B")] {
+        let mut c = e.db.tenant(org).await.unwrap().acquire().await.unwrap();
+        assert_eq!(
+            scalar::<String>(&mut c, "SELECT store_name FROM pos_settings").await,
+            name
+        );
+    }
+}

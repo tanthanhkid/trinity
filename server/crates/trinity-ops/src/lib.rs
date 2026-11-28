@@ -1,7 +1,8 @@
 //! Bộ kiểm bất biến dữ liệu (X11, docs/rust/PLAN.md mục 6.5 và 6.6).
 //!
-//! Trong giai đoạn lai Node và Rust cùng ghi một DB; bộ này chạy chỉ-đọc (kết nối chủ, thấy mọi tổ chức trên bảng chung, và
-//! schema `c_<id>` cũ nếu còn) để bắt dữ liệu sai sớm. Năm kiểu kiểm:
+//! Trong giai đoạn lai Node và Rust cùng ghi một DB; bộ này chạy chỉ-đọc để bắt dữ liệu sai sớm: bảng chung `public` kiểm
+//! TỪNG tổ chức trên kết nối ứng dụng gắn tổ chức đó (RLS, không cần BYPASSRLS; nhãn [`org_label`]), schema `c_<id>` cũ
+//! (nếu còn) kiểm bằng kết nối chủ. Năm kiểu kiểm:
 //! 1. **Đếm theo bảng**: số dòng không giảm bất thường so với lần chạy sạch trước (cần tệp trạng thái);
 //! 2. **`updated_at` không lùi**: `max(updated_at)` mỗi bảng không nhỏ hơn lần trước, và không dòng nào có
 //!    `updated_at < created_at` (Prisma đặt `@updatedAt` ở client nên Rust phải tự gán);
@@ -50,6 +51,8 @@ pub enum OpsError {
     UnknownSchema(String),
     #[error("tệp trạng thái {path}: {msg}")]
     State { path: String, msg: String },
+    #[error(transparent)]
+    Org(#[from] trinity_db::DbError),
 }
 
 /// Ngưỡng cho kiểm đếm số dòng: sụt khi mất ít nhất `min_rows` dòng **và** ít nhất `pct` phần trăm.
@@ -166,13 +169,44 @@ impl Snapshot {
     }
 }
 
-/// Kết nối chủ (đọc mọi tổ chức, không qua RLS của role ứng dụng), phiên đặt chỉ đọc: mọi ghi đều bị Postgres từ chối.
+/// Kết nối chủ (schema `c_<id>` cũ, không có RLS; danh mục hệ thống), phiên đặt chỉ đọc: mọi ghi đều bị Postgres từ chối.
 pub async fn read_only_conn(db: &Db) -> Result<sqlx::pool::PoolConnection<sqlx::Postgres>, OpsError> {
     let mut conn = db.owner_pool().acquire().await?;
     sqlx::raw_sql("SET default_transaction_read_only = on")
         .execute(&mut *conn)
         .await?;
     Ok(conn)
+}
+
+/// Kết nối ứng dụng gắn một tổ chức (RLS: chỉ thấy dòng của tổ chức đó), chỉ đọc. Không cần BYPASSRLS ở đâu cả.
+async fn read_only_org_conn(db: &Db, org: i64) -> Result<sqlx::pool::PoolConnection<sqlx::Postgres>, OpsError> {
+    let mut conn = db.raw_pool().acquire().await?;
+    sqlx::query("SELECT set_config('app.org_id', $1, false)")
+        .bind(org.to_string())
+        .execute(&mut *conn)
+        .await?;
+    sqlx::raw_sql("SET default_transaction_read_only = on")
+        .execute(&mut *conn)
+        .await?;
+    Ok(conn)
+}
+
+/// Nhãn của một tổ chức trong báo cáo/mốc: tổ chức 1 giữ nhãn `public` cũ (mốc trước bảng chung vẫn so được), tổ chức
+/// khác `public#org<id>`.
+pub fn org_label(org: i64) -> String {
+    if org == 1 {
+        "public".to_owned()
+    } else {
+        format!("public#org{org}")
+    }
+}
+
+/// Tổ chức có trong `orgs` (mọi trạng thái), theo id.
+async fn list_orgs(db: &Db) -> Result<Vec<i64>, OpsError> {
+    let mut p = db.platform().acquire().await?;
+    Ok(sqlx::query_scalar("SELECT id FROM orgs ORDER BY id")
+        .fetch_all(&mut *p)
+        .await?)
 }
 
 fn q(ident: &str) -> String {
@@ -204,7 +238,8 @@ pub async fn run(db: &Db, prev: &Snapshot, opts: &Options) -> Result<(Report, Sn
     // Schema có trong mốc mà biến mất (chỉ khi chạy đủ; chạy giới hạn đã bắt schema không tồn tại ở trên).
     if !scoped {
         for (schema, tables) in &prev.schemas {
-            if !wanted.contains(schema) {
+            // Nhãn tổ chức (`public#org<id>`) so ở dưới, theo danh sách tổ chức.
+            if !schema.starts_with("public#org") && !wanted.contains(schema) {
                 let rows = tables.values().map(|t| t.rows).sum();
                 report.violations.push(Violation {
                     kind: Kind::RowCountDrop,
@@ -217,52 +252,105 @@ pub async fn run(db: &Db, prev: &Snapshot, opts: &Options) -> Result<(Report, Sn
             }
         }
     }
+    // `public` = bảng chung của mọi tổ chức: kiểm từng tổ chức trên kết nối ứng dụng gắn tổ chức đó (RLS), nhãn
+    // [`org_label`]. Schema `c_<id>` cũ (nếu còn) kiểm bằng kết nối chủ như trước.
+    let mut units: Vec<(String, String, Option<i64>)> = Vec::new();
     for schema in wanted {
-        let tables = load_columns(&mut conn, &schema).await?;
-        let mut stats = BTreeMap::new();
-        for (table, cols) in &tables {
-            report.tables_checked += 1;
-            let stat = table_stats(&mut conn, &schema, table, cols).await?;
-            compare_stats(&mut report, prev, opts, &schema, table, &stat);
-            stats.insert(table.clone(), stat);
-            if cols.contains_key("updated_at") && cols.contains_key("created_at") {
-                updated_before_created(&mut conn, &mut report, &schema, table).await?;
+        if schema == "public" {
+            for org in list_orgs(db).await? {
+                units.push((schema.clone(), org_label(org), Some(org)));
             }
-            for (name, col) in cols {
-                if matches!(col.data_type.as_str(), "json" | "jsonb") {
-                    report.json_columns_checked += 1;
-                    json_readable(&mut conn, &mut report, &schema, table, name, col).await?;
-                }
-            }
+        } else {
+            units.push((schema.clone(), schema.clone(), None));
         }
-        if let Some(old) = prev.schemas.get(&schema) {
-            for (table, stat) in old.iter().filter(|(t, _)| !tables.contains_key(*t)) {
+    }
+    if !scoped {
+        for (label, tables) in &prev.schemas {
+            if label.starts_with("public#org") && !units.iter().any(|(_, l, _)| l == label) {
+                let rows = tables.values().map(|t| t.rows).sum();
                 report.violations.push(Violation {
                     kind: Kind::RowCountDrop,
-                    schema: schema.clone(),
-                    table: table.clone(),
+                    schema: label.clone(),
+                    table: "*".to_owned(),
                     column: None,
-                    count: stat.rows,
-                    detail: "mất bảng".to_owned(),
+                    count: rows,
+                    detail: "mất tổ chức".to_owned(),
                 });
             }
         }
-        for table in CODE_TABLES {
-            if tables.get(*table).is_some_and(|c| c.contains_key("code")) {
-                duplicate_codes(&mut conn, &mut report, &schema, table).await?;
-            }
+    }
+    for (schema, label, org) in units {
+        let mut org_conn = match org {
+            Some(id) => Some(read_only_org_conn(db, id).await?),
+            None => None,
+        };
+        let conn: &mut PgConnection = match org_conn.as_mut() {
+            Some(c) => c,
+            None => &mut conn,
+        };
+        let first = report.violations.len();
+        let stats = check_schema(conn, &mut report, prev, opts, &schema, &label).await?;
+        // Các kiểm ghi tên schema SQL; báo cáo dùng nhãn tổ chức.
+        for v in &mut report.violations[first..] {
+            v.schema.clone_from(&label);
         }
-        for (child, col, parent) in SOFT_FKS {
-            let has = |t: &str, c: &str| tables.get(t).is_some_and(|m| m.contains_key(c));
-            if has(child, col) && has(child, "id") && has(parent, "id") {
-                report.orphan_rules_checked += 1;
-                orphans(&mut conn, &mut report, &schema, child, col, parent).await?;
-            }
-        }
-        report.schemas_checked.push(schema.clone());
-        now.schemas.insert(schema, stats);
+        report.schemas_checked.push(label.clone());
+        now.schemas.insert(label, stats);
     }
     Ok((report, now))
+}
+
+/// Mọi kiểm trên một schema (`schema` cho SQL, `label` cho mốc và báo cáo). Trả số liệu từng bảng.
+async fn check_schema(
+    conn: &mut PgConnection,
+    report: &mut Report,
+    prev: &Snapshot,
+    opts: &Options,
+    schema: &str,
+    label: &str,
+) -> Result<BTreeMap<String, TableStat>, OpsError> {
+    let tables = load_columns(conn, schema).await?;
+    let mut stats = BTreeMap::new();
+    for (table, cols) in &tables {
+        report.tables_checked += 1;
+        let stat = table_stats(conn, schema, table, cols).await?;
+        compare_stats(report, prev, opts, label, table, &stat);
+        stats.insert(table.clone(), stat);
+        if cols.contains_key("updated_at") && cols.contains_key("created_at") {
+            updated_before_created(conn, report, schema, table).await?;
+        }
+        for (name, col) in cols {
+            if matches!(col.data_type.as_str(), "json" | "jsonb") {
+                report.json_columns_checked += 1;
+                json_readable(conn, report, schema, table, name, col).await?;
+            }
+        }
+    }
+    if let Some(old) = prev.schemas.get(label) {
+        for (table, stat) in old.iter().filter(|(t, _)| !tables.contains_key(*t)) {
+            report.violations.push(Violation {
+                kind: Kind::RowCountDrop,
+                schema: schema.to_owned(),
+                table: table.clone(),
+                column: None,
+                count: stat.rows,
+                detail: "mất bảng".to_owned(),
+            });
+        }
+    }
+    for table in CODE_TABLES {
+        if tables.get(*table).is_some_and(|c| c.contains_key("code")) {
+            duplicate_codes(conn, report, schema, table).await?;
+        }
+    }
+    for (child, col, parent) in SOFT_FKS {
+        let has = |t: &str, c: &str| tables.get(t).is_some_and(|m| m.contains_key(c));
+        if has(child, col) && has(child, "id") && has(parent, "id") {
+            report.orphan_rules_checked += 1;
+            orphans(conn, report, schema, child, col, parent).await?;
+        }
+    }
+    Ok(stats)
 }
 
 async fn list_schemas(conn: &mut PgConnection) -> Result<Vec<String>, OpsError> {

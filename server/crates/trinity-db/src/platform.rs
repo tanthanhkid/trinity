@@ -660,7 +660,7 @@ pub async fn ensure_platform_tables(db: &Db, ddl: &[&str]) -> Result<(), DbError
             .execute(&mut *tx)
             .await?;
     }
-    if let Some(role) = db.app_role() {
+    if let Some(role) = db.app_grantee() {
         let q = format!("\"{}\"", crate::valid_role(role)?);
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "GRANT USAGE ON SCHEMA platform TO {q};

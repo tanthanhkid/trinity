@@ -61,8 +61,15 @@ UPDATE orgs o SET
     name = coalesce((SELECT nullif(btrim(value), '') FROM settings WHERE key = 'company_name'), o.name),
     logo_url = (SELECT nullif(btrim(value), '') FROM settings WHERE key = 'logo_url'),
     plan = (SELECT nullif(btrim(value), '') FROM settings WHERE key = 'org_plan'),
-    features = (SELECT CASE WHEN value ~ '^\s*[\[{]' THEN value::jsonb END FROM settings WHERE key = 'org_features')
+    features = NULL
 WHERE o.id = 1;
+-- `org_features` hỏng (không phải JSON) thì để trống (= mặc định của gói), không làm hỏng migration.
+DO $$
+BEGIN
+    UPDATE orgs SET features = (SELECT value::jsonb FROM settings WHERE key = 'org_features') WHERE id = 1;
+EXCEPTION WHEN others THEN
+    RAISE NOTICE 'org_features không phải JSON hợp lệ, bỏ qua: %', SQLERRM;
+END $$;
 
 SELECT setval(pg_get_serial_sequence('orgs', 'id'), GREATEST((SELECT max(id) FROM orgs), 1));
 
@@ -271,6 +278,28 @@ DROP INDEX IF EXISTS "store_orders_code_key";
 CREATE UNIQUE INDEX "store_orders_code_key" ON "store_orders" ("org_id", "code");
 DROP INDEX IF EXISTS "teams_name_key";
 CREATE UNIQUE INDEX "teams_name_key" ON "teams" ("org_id", "name");
+-- Cấu hình quán POS: một dòng mỗi tổ chức (trước là một dòng id = 1 cho cả bản cài).
+ALTER TABLE "pos_settings" DROP CONSTRAINT IF EXISTS "pos_settings_pkey";
+ALTER TABLE "pos_settings" ADD CONSTRAINT "pos_settings_pkey" PRIMARY KEY ("org_id");
+-- Mã ngoài của kênh (Page, OA, PSID, mid, bình luận, lead, tài khoản mạng xã hội): duy nhất trong một tổ chức. Một Page/OA
+-- thuộc một tổ chức tại một thời điểm do org_routes giữ; dòng cũ của tổ chức đã ngắt kết nối không chặn tổ chức mới
+-- (khoá toàn cục + RLS làm ON CONFLICT đụng dòng vô hình ⇒ lỗi hoặc bỏ qua lặng lẽ).
+DROP INDEX IF EXISTS "facebook_pages_page_id_key";
+CREATE UNIQUE INDEX "facebook_pages_page_id_key" ON "facebook_pages" ("org_id", "page_id");
+DROP INDEX IF EXISTS "facebook_conversations_page_psid_uniq";
+CREATE UNIQUE INDEX "facebook_conversations_page_psid_uniq" ON "facebook_conversations" ("org_id", "page_id", "psid");
+DROP INDEX IF EXISTS "facebook_messages_mid_key";
+CREATE UNIQUE INDEX "facebook_messages_mid_key" ON "facebook_messages" ("org_id", "mid");
+DROP INDEX IF EXISTS "facebook_comments_comment_id_key";
+CREATE UNIQUE INDEX "facebook_comments_comment_id_key" ON "facebook_comments" ("org_id", "comment_id");
+DROP INDEX IF EXISTS "facebook_lead_receipts_leadgen_id_key";
+CREATE UNIQUE INDEX "facebook_lead_receipts_leadgen_id_key" ON "facebook_lead_receipts" ("org_id", "leadgen_id");
+DROP INDEX IF EXISTS "zalo_oa_connections_oa_id_key";
+CREATE UNIQUE INDEX "zalo_oa_connections_oa_id_key" ON "zalo_oa_connections" ("org_id", "oa_id");
+DROP INDEX IF EXISTS "zalo_oa_threads_oa_id_zalo_user_id_key";
+CREATE UNIQUE INDEX "zalo_oa_threads_oa_id_zalo_user_id_key" ON "zalo_oa_threads" ("org_id", "oa_id", "zalo_user_id");
+DROP INDEX IF EXISTS "social_accounts_network_external_uniq";
+CREATE UNIQUE INDEX "social_accounts_network_external_uniq" ON "social_accounts" ("org_id", "network", "external_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "org_invitations_one_open_idx" ON "org_invitations" ("org_id", lower("email"))
     WHERE "accepted_at" IS NULL AND "revoked_at" IS NULL;
 

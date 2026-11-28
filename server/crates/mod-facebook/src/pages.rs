@@ -509,7 +509,7 @@ async fn upsert_page(
         "INSERT INTO facebook_pages (page_id, name, token_enc, subscribed, token_status, token_checked_at, token_expires_at, \
          data_access_expires_at, is_active, default_assignee_id, contact_source_id, connected_by, updated_at) \
          VALUES ($1, $2, $3, $4, $5, now(), $6, $7, true, $8, $9, $8, now()) \
-         ON CONFLICT (page_id) DO UPDATE SET name = EXCLUDED.name, token_enc = EXCLUDED.token_enc, subscribed = EXCLUDED.subscribed, \
+         ON CONFLICT (org_id, page_id) DO UPDATE SET name = EXCLUDED.name, token_enc = EXCLUDED.token_enc, subscribed = EXCLUDED.subscribed, \
          token_status = EXCLUDED.token_status, token_checked_at = EXCLUDED.token_checked_at, \
          token_expires_at = EXCLUDED.token_expires_at, data_access_expires_at = EXCLUDED.data_access_expires_at, \
          is_active = facebook_pages.is_active OR facebook_pages.token_enc = '', updated_at = now()",

@@ -1632,7 +1632,7 @@ impl FacebookIngest {
         let mut tx = self.flow_begin(company).await?;
         let inserted: Option<i64> = sqlx::query_scalar(
             "INSERT INTO facebook_messages (conversation_id, mid, direction, text, sent_at) \
-             VALUES ($1, $2, 'out', $3, $4) ON CONFLICT (mid) DO NOTHING RETURNING id",
+             VALUES ($1, $2, 'out', $3, $4) ON CONFLICT (org_id, mid) DO NOTHING RETURNING id",
         )
         .bind(conv.id)
         .bind(mid)

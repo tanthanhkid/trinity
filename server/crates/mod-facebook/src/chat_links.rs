@@ -441,7 +441,7 @@ impl FacebookIngest {
             .map_err(platform_db)?;
         let conv: (i32, Option<i32>, Option<String>) = sqlx::query_as(
             "INSERT INTO facebook_conversations (page_id, psid, customer_name, last_message_at) VALUES ($1, $2, $3, $4) \
-             ON CONFLICT (page_id, psid) DO UPDATE SET page_id = facebook_conversations.page_id \
+             ON CONFLICT (org_id, page_id, psid) DO UPDATE SET page_id = facebook_conversations.page_id \
              RETURNING id, contact_id, customer_name",
         )
         .bind(page_id)

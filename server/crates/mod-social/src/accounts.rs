@@ -247,7 +247,7 @@ async fn upsert_account(
     sqlx::query(
         "INSERT INTO social_accounts (network, external_id, name, avatar_url, access_token_enc, refresh_token_enc, token_expires_at, \
          scopes, connected_by, status, last_error, updated_at) VALUES ($1, $2, $3, $4, $5, NULL, NULL, $6, $7, 'active', NULL, now()) \
-         ON CONFLICT (network, external_id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, \
+         ON CONFLICT (org_id, network, external_id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, \
          access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.refresh_token_enc, \
          token_expires_at = EXCLUDED.token_expires_at, scopes = EXCLUDED.scopes, connected_by = EXCLUDED.connected_by, \
          status = CASE WHEN social_accounts.status = 'disabled' THEN social_accounts.status ELSE 'active' END, \

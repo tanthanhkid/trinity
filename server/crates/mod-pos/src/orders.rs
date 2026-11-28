@@ -593,13 +593,14 @@ async fn build_items(conn: &mut PgConnection, items: &[OrderItemInput]) -> Resul
             .fetch_all(&mut *conn)
             .await
             .map_err(db)?;
-    let cats: Vec<i32> =
-        sqlx::query_scalar::<_, Option<Vec<i32>>>("SELECT menu_category_ids FROM pos_settings WHERE id = 1")
-            .fetch_optional(conn)
-            .await
-            .map_err(db)?
-            .flatten()
-            .unwrap_or_default();
+    let cats: Vec<i32> = sqlx::query_scalar::<_, Option<Vec<i32>>>(
+        "SELECT menu_category_ids FROM pos_settings WHERE org_id = current_setting('app.org_id')::bigint",
+    )
+    .fetch_optional(conn)
+    .await
+    .map_err(db)?
+    .flatten()
+    .unwrap_or_default();
     items
         .iter()
         .map(|it| {
@@ -1010,7 +1011,7 @@ pub async fn qr(conn: &mut PgConnection, id: i32, requested: Option<i64>) -> Res
     }
     let s = sqlx::query_as::<_, PosSettings>(
         "SELECT id, store_name, address, phone, receipt_footer, bank_bin, bank_account_no, bank_account_name, \
-         menu_category_ids, updated_at FROM pos_settings WHERE id = 1",
+         menu_category_ids, updated_at FROM pos_settings WHERE org_id = current_setting('app.org_id')::bigint",
     )
     .fetch_optional(conn)
     .await

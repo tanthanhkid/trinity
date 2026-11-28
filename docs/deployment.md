@@ -147,7 +147,8 @@ again. Copy `.env` first and dump the database when the release contains a migra
 
 ## Backups
 
-Back up the `pgdata` volume (or run `pg_dump` against the `trinity` database) and the `storage` / `uploads` volumes.
+Back up the `pgdata` volume (or run `pg_dump` against the `trinity` database as a superuser or a `BYPASSRLS` role: tables use
+forced Row Level Security, see [multi-tenant.md](multi-tenant.md#database-roles-operations)) and the `storage` / `uploads` volumes.
 Keep `INTEGRATIONS_SECRET_KEY` somewhere safe: losing it makes stored webhook secrets and OAuth tokens unreadable.
 
 ## Without Docker

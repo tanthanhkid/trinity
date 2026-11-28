@@ -212,6 +212,7 @@ pub const ENV_VARS: &[EnvVar] = &[
     // Nhiều tổ chức (bảng chung + RLS)
     server("SIGNUP_ENABLED"),
     server("DB_APP_ROLE"),
+    server("DATABASE_URL_APP"),
     retired("MULTI_TENANT", R_MULTI),
     retired("DEFAULT_COMPANY_NAME", R_MULTI),
     retired("TENANT_DATABASE_URL", R_MULTI),

@@ -118,14 +118,14 @@ impl UpdateSettings {
     }
 }
 
-/// `GET /pos/settings`: dòng `id = 1` (migration đã seed; tạo nếu thiếu, như `upsert` của bản TS).
+/// `GET /pos/settings`: dòng của tổ chức (khoá chính `org_id`; tạo nếu thiếu, như `upsert` của bản TS).
 pub async fn get_settings(conn: &mut PgConnection) -> Result<PosSettings, AppError> {
-    sqlx::query("INSERT INTO pos_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+    sqlx::query("INSERT INTO pos_settings (id) VALUES (1) ON CONFLICT (org_id) DO NOTHING")
         .execute(&mut *conn)
         .await
         .map_err(db)?;
     sqlx::query_as::<_, PosSettings>(sqlx::AssertSqlSafe(format!(
-        "SELECT {SETTINGS_COLS} FROM pos_settings WHERE id = 1"
+        "SELECT {SETTINGS_COLS} FROM pos_settings WHERE org_id = current_setting('app.org_id')::bigint"
     )))
     .fetch_one(conn)
     .await
@@ -134,7 +134,7 @@ pub async fn get_settings(conn: &mut PgConnection) -> Result<PosSettings, AppErr
 
 /// `PATCH /pos/settings`: chuỗi rỗng ⇒ `NULL`.
 pub async fn update_settings(conn: &mut PgConnection, input: &UpdateSettings) -> Result<PosSettings, AppError> {
-    sqlx::query("INSERT INTO pos_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+    sqlx::query("INSERT INTO pos_settings (id) VALUES (1) ON CONFLICT (org_id) DO NOTHING")
         .execute(&mut *conn)
         .await
         .map_err(db)?;
@@ -158,7 +158,8 @@ pub async fn update_settings(conn: &mut PgConnection, input: &UpdateSettings) ->
     if let Some(ids) = &input.menu_category_ids {
         qb.push(", menu_category_ids = ").push_bind(ids.clone());
     }
-    qb.push(" WHERE id = 1 RETURNING ").push(SETTINGS_COLS);
+    qb.push(" WHERE org_id = current_setting('app.org_id')::bigint RETURNING ")
+        .push(SETTINGS_COLS);
     qb.build_query_as::<PosSettings>().fetch_one(conn).await.map_err(db)
 }
 

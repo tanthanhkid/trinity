@@ -154,7 +154,7 @@ impl World {
         let mut c = self.conn().await;
         sqlx::query(
             "INSERT INTO zalo_oa_connections (oa_id, access_token_enc, refresh_token_enc, access_expires_at, refresh_expires_at, status, connected_by, updated_at) \
-             VALUES ('m52oa', $1, $2, $3, $4, 'active', $5, now()) ON CONFLICT (oa_id) DO UPDATE SET access_token_enc = EXCLUDED.access_token_enc, \
+             VALUES ('m52oa', $1, $2, $3, $4, 'active', $5, now()) ON CONFLICT (org_id, oa_id) DO UPDATE SET access_token_enc = EXCLUDED.access_token_enc, \
              refresh_token_enc = EXCLUDED.refresh_token_enc, access_expires_at = EXCLUDED.access_expires_at, status = 'active', last_error = NULL",
         )
         .bind(trinity_integrations::webhooks::secret::encrypt_secret("AT1", &key))

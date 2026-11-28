@@ -254,7 +254,7 @@ impl FacebookIngest {
         let mut c = self.acquire(company).await?;
         sqlx::query(
             "INSERT INTO facebook_lead_receipts (leadgen_id, page_id, form_id, contact_id, result) VALUES ($1, $2, $3, NULL, $4) \
-             ON CONFLICT (leadgen_id) DO NOTHING",
+             ON CONFLICT (org_id, leadgen_id) DO NOTHING",
         )
         .bind(leadgen_id)
         .bind(page_id)
@@ -287,7 +287,7 @@ impl FacebookIngest {
             .map_err(platform_db)?;
         let claimed: Option<i64> = sqlx::query_scalar(
             "INSERT INTO facebook_lead_receipts (leadgen_id, page_id, form_id, result) VALUES ($1, $2, $3, 'pending') \
-             ON CONFLICT (leadgen_id) DO NOTHING RETURNING id",
+             ON CONFLICT (org_id, leadgen_id) DO NOTHING RETURNING id",
         )
         .bind(leadgen_id)
         .bind(&page.page_id)

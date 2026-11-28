@@ -123,6 +123,9 @@ pub struct DbConfig {
     /// Role mà phiên ứng dụng chuyển sang (`DB_APP_ROLE`, mặc định [`DEFAULT_APP_ROLE`]; rỗng = dùng chính người dùng
     /// trong URL, khi URL đã là role ứng dụng).
     pub app_role: Option<String>,
+    /// URL riêng của pool ứng dụng (`DATABASE_URL_APP`): một role LOGIN không phải chủ bảng, để SQL lọt vào cũng không
+    /// `RESET ROLE` về chủ được. Không đặt = pool ứng dụng dùng [`Self::url`] cộng `role` = [`Self::app_role`].
+    pub app_url: Option<String>,
     /// Bản migration tối thiểu DB phải có để được phục vụ (mặc định [`LATEST_MIGRATION`]).
     pub required_migration: String,
 }
@@ -135,13 +138,14 @@ impl DbConfig {
             acquire_timeout: Duration::from_secs(10),
             statement_timeout: Duration::from_secs(30),
             app_role: Some(DEFAULT_APP_ROLE.to_owned()),
+            app_url: None,
             required_migration: LATEST_MIGRATION.to_owned(),
         }
     }
 
     /// Đọc env. URL: `DATABASE_URL` rồi `DIRECT_DATABASE_URL`, lấy URL đầu tiên không phải pooler (tất cả là pooler thì
     /// lỗi). `DB_POOL_SIZE`, không có mới đọc `PRISMA_CONNECTION_LIMIT`; `DB_ACQUIRE_TIMEOUT_MS` (phải > 0),
-    /// `DB_STATEMENT_TIMEOUT_MS` (0 = không giới hạn); `DB_APP_ROLE`.
+    /// `DB_STATEMENT_TIMEOUT_MS` (0 = không giới hạn); `DB_APP_ROLE`; `DATABASE_URL_APP`.
     pub fn from_env() -> Result<Self, DbError> {
         Self::from_lookup(|k| std::env::var(k).ok())
     }
@@ -158,6 +162,14 @@ impl DbConfig {
         }
         let url = urls.into_iter().find(|u| !is_pooler_url(u)).ok_or(DbError::PoolerUrl)?;
         let mut cfg = Self::new(url);
+        if let Some(app) = var("DATABASE_URL_APP") {
+            if is_pooler_url(&app) {
+                return Err(DbError::PoolerUrl);
+            }
+            cfg.app_url = Some(app);
+            // Role LOGIN riêng: mặc định không SET ROLE thêm (DB_APP_ROLE đặt rõ thì vẫn theo).
+            cfg.app_role = None;
+        }
         if let Some(raw) = get("DB_APP_ROLE") {
             let role = raw.trim();
             cfg.app_role = if role.is_empty() {
@@ -196,7 +208,11 @@ impl DbConfig {
     /// Tuỳ chọn kết nối của pool chủ (migrator, DDL): không đổi role. Từ chối pooler transaction-mode
     /// (`pgbouncer=true`, host `-pooler.`) vì biến phiên sẽ bị chia sẻ giữa các client; bỏ tham số riêng của Prisma.
     pub fn owner_connect_options(&self) -> Result<PgConnectOptions, DbError> {
-        let (base, query) = self.url.split_once('?').unwrap_or((&self.url, ""));
+        self.options_for(&self.url)
+    }
+
+    fn options_for(&self, raw: &str) -> Result<PgConnectOptions, DbError> {
+        let (base, query) = raw.split_once('?').unwrap_or((raw, ""));
         let mut kept = Vec::new();
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -231,14 +247,30 @@ impl DbConfig {
         ]))
     }
 
-    /// Tuỳ chọn kết nối của pool ứng dụng: như [`Self::owner_connect_options`] cộng `role` = [`Self::app_role`] trong gói
-    /// khởi động (`RESET ALL` không bỏ được).
+    /// Tuỳ chọn kết nối của pool ứng dụng: URL [`Self::app_url`] nếu có, không thì như [`Self::owner_connect_options`];
+    /// cộng `role` = [`Self::app_role`] trong gói khởi động (`RESET ALL` không bỏ được).
     pub fn connect_options(&self) -> Result<PgConnectOptions, DbError> {
-        let opts = self.owner_connect_options()?;
+        let opts = self.options_for(self.app_url.as_deref().unwrap_or(&self.url))?;
         Ok(match &self.app_role {
             Some(role) => opts.options([("role", valid_role(role)?)]),
             None => opts,
         })
+    }
+}
+
+impl DbConfig {
+    /// Role nhận quyền DML khi migrate: [`Self::app_role`], không có thì người dùng của [`Self::app_url`].
+    pub fn app_grantee(&self) -> Result<Option<String>, DbError> {
+        if let Some(r) = &self.app_role {
+            return Ok(Some(r.clone()));
+        }
+        match &self.app_url {
+            Some(u) => {
+                let o: PgConnectOptions = u.parse().map_err(|e: sqlx::Error| DbError::Config(e.to_string()))?;
+                Ok(Some(o.get_username().to_owned()).filter(|n| !n.is_empty()))
+            }
+            None => Ok(None),
+        }
     }
 }
 
@@ -258,6 +290,8 @@ pub fn valid_role(role: &str) -> Result<&str, DbError> {
 struct Inner {
     required_migration: String,
     app_role: Option<String>,
+    /// Role nhận quyền trên bảng (role ứng dụng hoặc người dùng LOGIN của `DATABASE_URL_APP`).
+    grantee: Option<String>,
     /// Tổ chức đã qua cổng và lúc qua (chỉ nhớ kết quả đạt, trong [`GATE_CACHE_TTL`]).
     passed: RwLock<HashMap<i32, Instant>>,
     /// DB đã migrate tới bản cần (kiểm một lần mỗi [`GATE_CACHE_TTL`]).
@@ -315,6 +349,7 @@ impl Db {
             inner: Arc::new(Inner {
                 required_migration: cfg.required_migration.clone(),
                 app_role: cfg.app_role.clone(),
+                grantee: cfg.app_grantee()?,
                 passed: RwLock::new(HashMap::new()),
                 migrated: RwLock::new(None),
             }),
@@ -368,6 +403,12 @@ impl Db {
     /// Role ứng dụng đang dùng (`None` = chính người dùng trong URL).
     pub fn app_role(&self) -> Option<&str> {
         self.inner.app_role.as_deref()
+    }
+
+    /// Role mà phiên ứng dụng chạy và cần quyền trên bảng: [`Self::app_role`], không có thì người dùng LOGIN của
+    /// `DATABASE_URL_APP`.
+    pub fn app_grantee(&self) -> Option<&str> {
+        self.inner.grantee.as_deref()
     }
 
     pub async fn close(&self) {
@@ -715,6 +756,15 @@ mod tests {
         assert_eq!(c.app_role.as_deref(), Some("app_x"));
         assert!(env(&[("DATABASE_URL", DIRECT), ("DB_APP_ROLE", "x; drop")]).is_err());
         assert!(env(&[("DATABASE_URL", DIRECT), ("DB_APP_ROLE", "App")]).is_err());
+        // Role LOGIN riêng cho pool ứng dụng: không SET ROLE thêm, quyền cấp cho người dùng của URL đó.
+        let c = env(&[
+            ("DATABASE_URL", DIRECT),
+            ("DATABASE_URL_APP", "postgresql://trinity_web:p@h/db"),
+        ])
+        .unwrap();
+        assert_eq!((c.app_role.as_deref(), c.app_url.is_some()), (None, true));
+        assert_eq!(c.app_grantee().unwrap().as_deref(), Some("trinity_web"));
+        assert!(env(&[("DATABASE_URL", DIRECT), ("DATABASE_URL_APP", POOLED)]).is_err());
     }
 
     #[test]

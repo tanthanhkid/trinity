@@ -10,6 +10,7 @@ more and no schema per company.
 | Variable | Default | Meaning |
 |---|---|---|
 | `SIGNUP_ENABLED` | `false` | `true` = show `/register` and accept `POST /api/v1/auth/register`: a sign-up creates a new org with the person as its owner. Off = only invited users (the previous default, since sign-up used to need `MULTI_TENANT=true`). |
+| `DATABASE_URL_APP` | — | Optional LOGIN role URL for the app pool (see Database roles). |
 | `DB_APP_ROLE` | `trinity_app` | Role the server switches to on every connection (`role` in the startup packet). Must not own the tables, must not be superuser or `BYPASSRLS`. Empty = use the user of `DATABASE_URL` as is (only when that user already is such a role). |
 | `DATABASE_URL` / `DIRECT_DATABASE_URL` | — | One URL as before. It must be a direct or session-mode connection (the org lives in a session setting), a transaction-mode pooler URL is refused. |
 
@@ -40,7 +41,10 @@ codes and tokens, sessions, …) is a per-org table:
   `WITH CHECK`. Without `app.org_id` the cast fails: a query that forgot to choose an org errors instead of reading or
   writing another org's rows.
 - Business keys are unique per org: `settings (org_id, key)`, codes of contacts/deals/cards/custom records, roles and team
-  names, setting options, POS areas/orders, product codes, store orders, etc. The `KH001`/`DL001`/`CV001` numbering is per
+  names, setting options, POS areas/orders, product codes, store orders, the POS shop settings (one row per org), and the
+  external ids of channels (Page id, PSID conversations, message `mid`, comment id, lead id, Zalo OA and thread, social
+  account), so an org that reconnects a Page another org used before does not collide with that org's invisible rows.
+  Keys made only of random secrets (token hashes, session ids) or of ids of a parent row already in the org stay global. The `KH001`/`DL001`/`CV001` numbering is per
   org (`org_counters`).
 - List indexes lead with `org_id` (`<table>_org_id_idx (org_id, id)` on every table, `(org_id, created_at)` on the main
   lists).
@@ -97,11 +101,40 @@ GRANT trinity_app TO <user of DATABASE_URL>;
 ```
 
 then run `trinity migrate` (it grants the privileges). A future data fix that must touch several orgs at once runs as the
-owner with `SET app.org_id` per org (or, for a superuser, without RLS).
+owner with `SET app.org_id` per org (or, for a superuser / `BYPASSRLS` owner, without RLS).
+
+**Recommended owner setup.** The server's startup check only tests the *app* session (it must not bypass RLS); the owner in
+`DATABASE_URL` is free to. Because every table uses `FORCE ROW LEVEL SECURITY`, a plain (non-superuser) owner sees no rows
+without `app.org_id`, so whole-database tools fail for it. Give the owner `BYPASSRLS` (the Docker default user is superuser,
+which already bypasses):
+
+```sql
+ALTER ROLE <owner of the tables> BYPASSRLS;   -- run as a superuser once
+```
+
+**Backups.** `pg_dump` turns row security off and stops with "query would be affected by row-level security policy" when the
+dumping role is subject to RLS. Dump as a superuser or as a role with `BYPASSRLS` (the owner above), never as `trinity_app`:
+`pg_dump "$DATABASE_URL" -Fc --no-owner > trinity.dump`. Restore as the owner, then run `trinity migrate` (re-grants the app
+role).
+
+**Separate login role for the app (optional, stronger).** By default the app pool uses the owner's login and switches role in
+the startup packet; SQL injected into the app could still run `RESET ROLE` and act as the owner. To close that, create a LOGIN
+role that is not the owner and has no `BYPASSRLS`, and give its URL in `DATABASE_URL_APP` (keep `DATABASE_URL` = owner for
+`migrate` and boot DDL):
+
+```sql
+CREATE ROLE trinity_web LOGIN PASSWORD '<secret>' NOSUPERUSER NOBYPASSRLS;
+```
+
+With `DATABASE_URL_APP` set, the app pool connects as that role and does not `SET ROLE` (unless `DB_APP_ROLE` is also set),
+and `trinity migrate` grants the table privileges to it. The startup check still refuses a role that would bypass RLS.
+
+**Data checks.** `trinity check-invariants` (trinity-ops) checks `public` once per org on an app connection bound to that org
+(RLS applies, no `BYPASSRLS` needed); org 1 keeps the label `public`, other orgs are reported as `public#org<id>`.
 
 ## Upgrading an existing install
 
-Back up the database first (`pg_dump`). Then deploy as usual (`trinity migrate` then `trinity serve`; the Docker compose file
+Back up the database first (`pg_dump` as superuser, see Backups above). Then deploy as usual (`trinity migrate` then `trinity serve`; the Docker compose file
 already does this). Migration `0035_org_bang_chung_rls` runs in one transaction:
 
 1. creates org 1 from the current company (`company_name`, `logo_url`, `org_plan`, `org_features` settings; companies of an

@@ -55,6 +55,8 @@ async fn run_async(args: MigrateArgs) -> Result<bool, String> {
     // Migration có thể chạy lâu: không giới hạn thời gian câu lệnh.
     cfg.statement_timeout = Duration::ZERO;
     cfg.pool_size = 1;
+    // Role nhận quyền: DB_APP_ROLE, hoặc người dùng LOGIN của DATABASE_URL_APP.
+    let grantee = cfg.app_grantee().map_err(|e| e.to_string())?;
     let db = Db::connect_lazy(&cfg).map_err(|e| e.to_string())?;
     let mut conn = db.owner_pool().acquire().await.map_err(|e| e.to_string())?;
     let ok = if args.status {
@@ -64,7 +66,7 @@ async fn run_async(args: MigrateArgs) -> Result<bool, String> {
         {
             Ok(done) => {
                 report_done("public", &done);
-                after_migrate(&mut conn, cfg.app_role.as_deref()).await
+                after_migrate(&mut conn, grantee.as_deref()).await
             }
             Err(e) => {
                 out(&format!("public: LỖI {e}"));

@@ -1,3 +1,4 @@
+/** @deprecated Từ vựng quyền phía giao diện còn giữ tạm (PR D bỏ); quyền thật nay theo vai trò tổ chức, xem `roles.ts`. */
 export const PERMISSION_GROUPS = [
   'Khách hàng', 'Deal', 'Báo cáo', 'Công việc',
   'Bảng tin', 'Sản phẩm', 'Bán hàng (POS)', 'Tính năng tuỳ biến', 'Người dùng & tổ chức', 'Hệ thống', 'Kết nối & AI',

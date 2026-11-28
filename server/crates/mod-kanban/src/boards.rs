@@ -94,6 +94,7 @@ pub struct CreateBoard {
     pub icon: Option<String>,
     #[serde(default)]
     pub color: Option<String>,
+    /// Nhận và bỏ qua (mọi thành viên thấy mọi board).
     #[serde(default)]
     pub visibility_role_ids: Option<Vec<i32>>,
     #[serde(default)]
@@ -113,6 +114,7 @@ pub struct UpdateBoard {
     pub icon: Option<Option<String>>,
     #[serde(default, deserialize_with = "some_nullable")]
     pub color: Option<Option<String>>,
+    /// Nhận và bỏ qua (mọi thành viên thấy mọi board).
     #[serde(default)]
     pub visibility_role_ids: Option<Vec<i32>>,
     #[serde(default, deserialize_with = "some_nullable")]
@@ -142,7 +144,6 @@ fn common_errors(
     description: Option<&str>,
     icon: Option<&str>,
     color: Option<&str>,
-    roles: Option<&[i32]>,
     card_prefix: Option<&str>,
     out: &mut Vec<String>,
 ) {
@@ -161,14 +162,6 @@ fn common_errors(
     if let Some(v) = color {
         max("color", v, 32, out);
     }
-    if let Some(r) = roles {
-        if r.len() > 200 {
-            out.push("visibility_role_ids có quá nhiều phần tử".to_owned());
-        }
-        if r.iter().any(|x| *x < 1) {
-            out.push("visibility_role_ids phải là id hợp lệ".to_owned());
-        }
-    }
     if let Some(v) = card_prefix {
         max("card_prefix", v, 16, out);
     }
@@ -183,7 +176,6 @@ impl CreateBoard {
             self.description.as_deref(),
             self.icon.as_deref(),
             self.color.as_deref(),
-            self.visibility_role_ids.as_deref(),
             self.card_prefix.as_deref(),
             &mut e,
         );
@@ -203,7 +195,6 @@ impl UpdateBoard {
             self.description.as_ref().and_then(|v| v.as_deref()),
             self.icon.as_ref().and_then(|v| v.as_deref()),
             self.color.as_ref().and_then(|v| v.as_deref()),
-            self.visibility_role_ids.as_deref(),
             self.card_prefix.as_ref().and_then(|v| v.as_deref()),
             &mut e,
         );
@@ -236,16 +227,8 @@ pub fn is_visible(access: &Access, board: &KanbanBoard) -> bool {
     if board.deleted_at.is_some() {
         return false;
     }
-    if access.can_manage_boards {
-        return true;
-    }
-    board.is_active
-        && (board.visibility_role_ids.0.is_empty()
-            || board
-                .visibility_role_ids
-                .0
-                .iter()
-                .any(|id| access.role_ids.contains(id)))
+    let _ = access;
+    true
 }
 
 /// Nạp board và kiểm hiển thị: 404 (không phải 403) nếu ngoài phạm vi hoặc không tồn tại/đã xoá.
@@ -283,19 +266,16 @@ pub(crate) async fn lock_board(tx: &mut PgConnection, id: i32) -> Result<(), App
 }
 
 /// `GET /boards`: board người gọi thấy, theo tên.
-pub async fn find_all_visible(conn: &mut PgConnection, access: &Access) -> Result<Vec<BoardListRow>, AppError> {
+pub async fn find_all_visible(conn: &mut PgConnection, _access: &Access) -> Result<Vec<BoardListRow>, AppError> {
     sqlx::query_as::<_, BoardListRow>(
-        "SELECT b.id, b.name, b.description, b.icon, b.color, b.is_active, b.visibility_role_ids, b.card_prefix,
+        "SELECT b.id, b.name, b.description, b.icon, b.color, b.is_active, '{}'::int4[] AS visibility_role_ids, b.card_prefix,
                 b.created_by, b.created_at, b.updated_at,
                 (SELECT count(*) FROM kanban_columns c WHERE c.board_id = b.id) AS column_count,
                 (SELECT count(*) FROM kanban_cards k WHERE k.board_id = b.id AND k.deleted_at IS NULL) AS card_count
          FROM kanban_boards b
          WHERE b.deleted_at IS NULL
-           AND ($1 OR (b.is_active AND (cardinality(b.visibility_role_ids) = 0 OR b.visibility_role_ids && $2)))
          ORDER BY b.name ASC",
     )
-    .bind(access.can_manage_boards)
-    .bind(&access.role_ids)
     .fetch_all(conn)
     .await
     .map_err(db)
@@ -326,7 +306,7 @@ pub async fn find_one_detail(conn: &mut PgConnection, access: &Access, id: i32) 
         icon: b.icon,
         color: b.color,
         is_active: b.is_active,
-        visibility_role_ids: b.visibility_role_ids,
+        visibility_role_ids: PgList::default(),
         card_prefix: b.card_prefix,
         settings: b.settings,
         created_by: b.created_by,
@@ -341,16 +321,15 @@ pub async fn find_one_detail(conn: &mut PgConnection, access: &Access, id: i32) 
 /// `POST /boards`. Gọi sau [`CreateBoard::validate`].
 pub async fn create(conn: &mut PgConnection, input: &CreateBoard, user_id: i32) -> Result<KanbanBoard, AppError> {
     let sql = format!(
-        "INSERT INTO kanban_boards (name, description, icon, color, visibility_role_ids, card_prefix, settings,
+        "INSERT INTO kanban_boards (name, description, icon, color, card_prefix, settings,
                                     created_by, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now()) RETURNING {BOARD_COLS}"
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING {BOARD_COLS}"
     );
     sqlx::query_as::<_, KanbanBoard>(AssertSqlSafe(sql))
         .bind(&input.name)
         .bind(&input.description)
         .bind(&input.icon)
         .bind(&input.color)
-        .bind(input.visibility_role_ids.clone().unwrap_or_default())
         .bind(&input.card_prefix)
         .bind(input.settings.clone().unwrap_or_else(|| serde_json::json!({})))
         .bind(user_id)
@@ -375,10 +354,9 @@ pub async fn update(conn: &mut PgConnection, id: i32, input: &UpdateBoard) -> Re
                 description = CASE WHEN $3 THEN $4 ELSE description END,
                 icon = CASE WHEN $5 THEN $6 ELSE icon END,
                 color = CASE WHEN $7 THEN $8 ELSE color END,
-                visibility_role_ids = COALESCE($9, visibility_role_ids),
-                card_prefix = CASE WHEN $10 THEN $11 ELSE card_prefix END,
-                settings = COALESCE($12, settings),
-                is_active = COALESCE($13, is_active),
+                card_prefix = CASE WHEN $9 THEN $10 ELSE card_prefix END,
+                settings = COALESCE($11, settings),
+                is_active = COALESCE($12, is_active),
                 updated_at = now()
          WHERE id = $1 AND deleted_at IS NULL RETURNING {BOARD_COLS}"
     );
@@ -391,7 +369,6 @@ pub async fn update(conn: &mut PgConnection, id: i32, input: &UpdateBoard) -> Re
         .bind(icon)
         .bind(set_color)
         .bind(color)
-        .bind(&input.visibility_role_ids)
         .bind(set_prefix)
         .bind(prefix)
         .bind(&input.settings)
@@ -480,7 +457,7 @@ pub async fn create_from_template(
         icon: b.icon,
         color: b.color,
         is_active: b.is_active,
-        visibility_role_ids: b.visibility_role_ids,
+        visibility_role_ids: PgList::default(),
         card_prefix: b.card_prefix,
         settings: b.settings,
         label_defs: b.label_defs,
@@ -513,16 +490,11 @@ mod tests {
         let bad = CreateBoard {
             name: String::new(),
             card_prefix: Some("x".repeat(17)),
-            visibility_role_ids: Some(vec![0]),
             ..Default::default()
         };
         assert_eq!(
             msgs(bad.validate()),
-            [
-                "name không được rỗng",
-                "visibility_role_ids phải là id hợp lệ",
-                "card_prefix tối đa 16 ký tự"
-            ]
+            ["name không được rỗng", "card_prefix tối đa 16 ký tự"]
         );
     }
 

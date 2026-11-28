@@ -1,16 +1,16 @@
 //! `list_ai_activity` (`ai-activity-tool.ts`, `AiActionsService.activity`): các thao tác ghi do AI làm (hoặc đề xuất, khi bật chế độ
-//! duyệt), cùng bảng `ai_action_drafts` với trang "Hoạt động AI". Mặc định của chính người dùng, hôm nay (giờ VN); `all_users` cần
-//! `integrations.ai_admin`. Lý do lỗi chi tiết KHÔNG trả cho AI (như `get_action_status`): thành oracle dò dữ liệu.
+//! duyệt), cùng bảng `ai_action_drafts` với trang "Hoạt động AI". Mặc định của chính người dùng, hôm nay (giờ VN); `all_users` chỉ dành cho
+//! quản trị viên. Lý do lỗi chi tiết KHÔNG trả cho AI (như `get_action_status`): thành oracle dò dữ liệu.
 
 use std::collections::HashMap;
 
+use crate::exec::can;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
 use trinity_db::CompanyRef;
 use trinity_db::types::Timestamp;
 use trinity_kernel::vn_time::{vn_date, vn_to_utc};
-use trinity_rbac::can;
 
 use super::social::vn_iso;
 use super::{forbidden, wrapped};
@@ -22,7 +22,7 @@ use crate::protocol::BoxFuture;
 const STATUSES: [&str; 6] = ["executed", "failed", "pending", "approved", "rejected", "expired"];
 const MAX_RANGE_DAYS: i64 = 92;
 const FAILED_NOTE: &str = "Không thực hiện được — lý do hiển thị cho người dùng trong Trinity (mục Hoạt động AI).";
-const NEED_ADMIN: &str = "Xem hoạt động AI của cả công ty cần quyền integrations.ai_admin (quản trị kết nối AI). Bạn vẫn xem được hoạt động AI của chính mình (bỏ all_users). / Company-wide AI activity requires integrations.ai_admin.";
+const NEED_ADMIN: &str = "Xem hoạt động AI của cả tổ chức chỉ dành cho quản trị viên. Bạn vẫn xem được hoạt động AI của chính mình (bỏ all_users). / Organisation-wide AI activity is for admins only.";
 
 fn internal(e: impl std::fmt::Display) -> ToolError {
     ToolError::Internal(e.to_string())
@@ -96,7 +96,7 @@ pub fn list_ai_activity<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<
     Box::pin(async move {
         let (p, deps) = (ctx.principal, ctx.deps);
         let all = args.get("all_users").and_then(Value::as_bool) == Some(true);
-        if all && !can(&p.grants, "integrations.ai_admin", None) {
+        if all && !can(p, "integrations.ai_admin") {
             return Err(forbidden(NEED_ADMIN));
         }
         let now = Utc::now();

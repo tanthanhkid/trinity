@@ -1,9 +1,8 @@
 //! Đơn và thanh toán tại quầy (7 endpoint `/pos/orders`). Bản TS: `pos-orders.service.ts`,
-//! `pos-order-items.builder.ts`, `pos-qr.service.ts`. Mọi route đòi `pos.sell`.
+//! `pos-order-items.builder.ts`, `pos-qr.service.ts`. Mọi thành viên của tổ chức dùng được.
 //!
 //! - Tổng tiền do BE tính từ giá trong DB; client chỉ gửi id món, số lượng, id tuỳ chọn.
-//! - Đơn `open` là "sàn chung" (mọi người có `pos.sell` thấy); đơn đã thu/huỷ chỉ khi người tạo hoặc người thu nằm trong
-//!   phạm vi `pos.sell` ([`OwnerIds`]); ngoài phạm vi ⇒ 404.
+//! - Mọi thành viên thấy mọi đơn của tổ chức; đơn không tồn tại ⇒ 404.
 //! - Thu tiền khoá dòng ca `FOR UPDATE` ([`crate::shifts::lock_open_shift`]), còn tạo đơn khoá `FOR SHARE`, và đóng ca
 //!   khoá `FOR UPDATE`: đóng ca không thể chen giữa lúc đọc tổng kết và lúc ghi (số tiền mặt dự kiến luôn khớp các khoản
 //!   đã thu), và không để sót đơn `open` trong ca đã đóng.
@@ -22,7 +21,6 @@ use trinity_db::pg_error::{app_error, db_error};
 use trinity_db::types::{JsBigInt, JsonValue, Timestamp};
 use trinity_kernel::error::{AppError, DbErrorKind, HttpError};
 use trinity_kernel::vn_time::js_iso_string;
-use trinity_rbac::OwnerIds;
 
 use crate::money::{ModifierSnapshot, PaymentInput, build_payment_rows, calc_line_total, calc_totals};
 use crate::reports::today_vn;
@@ -507,30 +505,19 @@ async fn assemble(conn: &mut PgConnection, orders: Vec<PosOrder>) -> Result<Vec<
         .collect())
 }
 
-fn visible(o: &PosOrder, owner: &OwnerIds) -> bool {
-    o.status == "open" || owner.contains_any(&[Some(o.created_by), o.paid_by])
-}
-
-/// `GET /pos/orders/:id`: đơn `open`, hoặc đơn của người trong phạm vi `pos.sell`; còn lại 404.
-pub async fn get_by_id(conn: &mut PgConnection, id: i32, owner: &OwnerIds) -> Result<OrderView, AppError> {
+/// `GET /pos/orders/:id`: không có ⇒ 404.
+pub async fn get_by_id(conn: &mut PgConnection, id: i32) -> Result<OrderView, AppError> {
     let o = fetch_order(&mut *conn, id, false)
         .await?
-        .filter(|o| visible(o, owner))
         .ok_or_else(|| HttpError::not_found(NOT_FOUND))?;
     Ok(assemble(conn, vec![o]).await?.remove(0))
 }
 
 /// `GET /pos/orders`.
-pub async fn list(conn: &mut PgConnection, q: &ListOrders, owner: &OwnerIds) -> Result<OrderPage, AppError> {
+pub async fn list(conn: &mut PgConnection, q: &ListOrders) -> Result<OrderPage, AppError> {
     let take = q.limit.unwrap_or(50);
     let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(format!("SELECT {ORDER_COLS} FROM pos_orders WHERE "));
-    if matches!(owner, OwnerIds::All) {
-        qb.push("TRUE");
-    } else {
-        qb.push("(status = 'open' OR ");
-        trinity_rbac::push_scope(&mut qb, owner, &["created_by", "paid_by"]);
-        qb.push(")");
-    }
+    qb.push("TRUE");
     if let Some(s) = &q.status {
         qb.push(" AND status = ").push_bind(s.clone());
     }
@@ -745,7 +732,6 @@ pub async fn create(
     user_id: i32,
     input: &CreateOrder,
     now: DateTime<Utc>,
-    owner: &OwnerIds,
 ) -> Result<OrderView, AppError> {
     let mut tx = conn.begin().await.map_err(db)?;
     // Khoá chia sẻ dòng ca: đóng ca (FOR UPDATE) phải chờ đơn đang tạo, nên không sót đơn `open` trong ca đã đóng.
@@ -784,16 +770,11 @@ pub async fn create(
     })?;
     insert_items(&mut tx, id, &built).await?;
     tx.commit().await.map_err(db)?;
-    get_by_id(conn, id, owner).await
+    get_by_id(conn, id).await
 }
 
 /// `PATCH /pos/orders/:id`: chỉ đơn `open` (409 nếu khác). Khoá dòng đơn nên không sửa đè đơn đang được thu.
-pub async fn update(
-    conn: &mut PgConnection,
-    id: i32,
-    input: &UpdateOrder,
-    owner: &OwnerIds,
-) -> Result<OrderView, AppError> {
+pub async fn update(conn: &mut PgConnection, id: i32, input: &UpdateOrder) -> Result<OrderView, AppError> {
     let mut tx = conn.begin().await.map_err(db)?;
     let cur = fetch_order(&mut tx, id, true)
         .await?
@@ -851,7 +832,7 @@ pub async fn update(
         insert_items(&mut tx, id, b).await?;
     }
     tx.commit().await.map_err(db)?;
-    get_by_id(conn, id, owner).await
+    get_by_id(conn, id).await
 }
 
 fn iso(t: Timestamp) -> String {
@@ -877,13 +858,7 @@ fn snapshot(o: &OrderView) -> Value {
 
 /// `POST /pos/orders/:id/pay`: chưa mở ca ⇒ 400; đơn không còn `open` ⇒ 409; tổng các dòng phải đúng bằng tổng đơn
 /// trong DB. Khoá dòng ca `FOR UPDATE` rồi khoá dòng đơn: thu tiền và đóng ca nối tiếp nhau, tiền ghi vào ca của người thu.
-pub async fn pay(
-    conn: &mut PgConnection,
-    id: i32,
-    user_id: i32,
-    input: &PayOrder,
-    owner: &OwnerIds,
-) -> Result<OrderView, AppError> {
+pub async fn pay(conn: &mut PgConnection, id: i32, user_id: i32, input: &PayOrder) -> Result<OrderView, AppError> {
     let mut tx = conn.begin().await.map_err(db)?;
     let shift = lock_open_shift(&mut tx, user_id, LockMode::Update).await?;
     let order = fetch_order(&mut tx, id, true)
@@ -942,7 +917,7 @@ pub async fn pay(
     .await
     .map_err(outbox)?;
     tx.commit().await.map_err(db)?;
-    get_by_id(conn, id, owner).await
+    get_by_id(conn, id).await
 }
 
 /// `POST /pos/orders/:id/void`: không thấy ⇒ 404; đã huỷ ⇒ 409; đã thu mà không có `pos.manage` (`can_manage`) ⇒ 403
@@ -953,11 +928,9 @@ pub async fn void_order(
     user_id: i32,
     input: &VoidOrder,
     can_manage: bool,
-    owner: &OwnerIds,
 ) -> Result<OrderView, AppError> {
     let cur = fetch_order(&mut *conn, id, false)
         .await?
-        .filter(|o| visible(o, owner))
         .ok_or_else(|| HttpError::not_found(NOT_FOUND))?;
     if cur.status == "void" {
         return Err(HttpError::conflict("Đơn đã huỷ").into());
@@ -998,7 +971,7 @@ pub async fn void_order(
     .await
     .map_err(db)?;
     tx.commit().await.map_err(db)?;
-    get_by_id(conn, id, owner).await
+    get_by_id(conn, id).await
 }
 
 /// `GET /pos/orders/:id/qr`: chỉ đơn `open`; số tiền mặc định = tổng đơn, tối đa = tổng đơn; nội dung `HD<mã đơn bỏ gạch>`.

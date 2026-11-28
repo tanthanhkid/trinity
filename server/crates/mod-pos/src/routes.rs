@@ -8,9 +8,9 @@ const ID: &[&str] = &["param.id:ParseInt4Pipe"];
 
 /// 25 route của `PosLayoutController`, `PosCatalogController`, `PosShiftsController` (M26) và `PosOrdersController` (M27).
 pub fn routes() -> Vec<RouteSpec> {
-    let sell = Access::Can(&["pos.sell"]);
-    let manage = Access::Can(&["pos.manage"]);
-    let report = Access::Can(&["pos.report"]);
+    let sell = Access::Member;
+    let manage = Access::Member;
+    let report = Access::Member;
     vec![
         RouteSpec::new(Method::GET, "/api/v1/pos/areas", sell).status_ok(200),
         RouteSpec::new(Method::POST, "/api/v1/pos/areas", manage).status_ok(201),

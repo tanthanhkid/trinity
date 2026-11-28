@@ -21,14 +21,14 @@ use crate::objects::{CreateObject, UpdateObject};
 use crate::{Actor, Ctx, export, fields, lookups, objects, present, records, refs, views};
 
 const BASE: &str = "/api/v1/custom-objects";
-const MANAGE: Access = Access::Can(&["custom_objects.manage"]);
-const VIEW: Access = Access::Can(&["custom_records.view"]);
-const VIEW_OR_MANAGE: Access = Access::CanAny(&["custom_records.view", "custom_objects.manage"]);
-const LOOKUP: Access = Access::CanAny(&["custom_records.view", "custom_records.manage"]);
-const REC_WRITE: Access = Access::Can(&["custom_records.view", "custom_records.manage"]);
-const REC_DELETE: Access = Access::Can(&["custom_records.view", "custom_records.delete"]);
-const REC_EXPORT: Access = Access::Can(&["custom_records.view", "custom_records.export"]);
-const REFS_READ: Access = Access::CanAny(&["custom_records.view", "contacts.view", "deals.view", "kanban.view"]);
+const MANAGE: Access = Access::Admin;
+const VIEW: Access = Access::Member;
+const VIEW_OR_MANAGE: Access = Access::Member;
+const LOOKUP: Access = Access::Member;
+const REC_WRITE: Access = Access::Member;
+const REC_DELETE: Access = Access::Member;
+const REC_EXPORT: Access = Access::Admin;
+const REFS_READ: Access = Access::Member;
 const ID: &[&str] = &["param.id:ParseIntPipe"];
 
 /// 27 dòng của bảng route, so với `routes.json` bởi `trinity check-routes`.
@@ -114,8 +114,8 @@ fn actor(u: &CurrentUser) -> Result<Actor, Response> {
         Ok(company) => Ok(Actor {
             user_id: u.user.user_id,
             company,
-            grants: u.grants.grants.clone(),
-            is_admin: u.grants.is_admin,
+            is_admin: u.is_admin(),
+            mask_phones: false,
         }),
         Err(_) => Err(fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn"))),
     }
@@ -405,9 +405,8 @@ async fn rec_export(
     };
     let actor = ac!(u);
     let run = async {
-        let scopes = export::ExportScopes::load(&c, &actor).await?;
         let mut conn = c.conn(actor.company).await?;
-        export::collect(&actor, &mut conn, &scopes, &key, &q).await
+        export::collect(&actor, &mut conn, &key, &q).await
     };
     match run.await {
         Ok((def, out)) => {
@@ -440,9 +439,8 @@ async fn rec_export(
 macro_rules! with_refs {
     ($c:expr, $actor:expr, |$conn:ident, $acc:ident| $body:expr) => {{
         let run = async {
-            let owners = refs::Owners::load(&$c, &$actor).await?;
             let mut $conn = $c.conn($actor.company).await?;
-            let $acc = refs::RefAccess::build(&mut $conn, &$actor, owners).await?;
+            let $acc = refs::RefAccess::build(&mut $conn, &$actor).await?;
             $body
         };
         ok(run.await)
@@ -533,9 +531,9 @@ async fn refs_preview(
     };
     let actor = ac!(u);
     let run = async {
-        let env = present::Env::load(&c, &actor).await?;
+        let env = present::Env::new(&actor);
         let mut conn = c.conn(actor.company).await?;
-        let acc = refs::RefAccess::build(&mut conn, &actor, env.owners.clone()).await?;
+        let acc = refs::RefAccess::build(&mut conn, &actor).await?;
         refs::preview(&actor, &mut conn, &acc, &env, target).await
     };
     ok(run.await)

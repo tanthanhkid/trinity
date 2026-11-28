@@ -192,7 +192,7 @@ export default function LoginPage() {
   function finish(res: LoginResult) {
     setAccessToken(res.tokens.accessToken)
     setRefreshToken(res.tokens.refreshToken)
-    setAuth({ user: res.user, roles: res.roles, permissions: res.permissions, isAdmin: res.isAdmin, company: res.company }, res.tokens)
+    setAuth(res, res.tokens)
     // đang dở luồng cấp quyền AI (middleware chuyển `/oauth/authorize?...` sang `/login?next=...`) ⇒ quay lại đúng trang
     // đồng ý. Chỉ nhận `/oauth/authorize` (safeNextPath) — không dùng `next` làm open redirect.
     router.push(readNext() ?? "/dashboard")

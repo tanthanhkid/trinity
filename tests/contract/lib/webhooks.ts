@@ -160,4 +160,3 @@ export async function tick(): Promise<Res> {
 
 export const forceDue = (): Promise<unknown> => q(`UPDATE webhook_deliveries SET next_attempt_at = now() - interval '1 second' WHERE status IN ('pending','failed')`)
 
-export const roleOf = async (userId: number): Promise<number> => (await q<{ role_id: number }>(`SELECT role_id FROM user_roles WHERE user_id = $1 LIMIT 1`, [userId]))[0].role_id

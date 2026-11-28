@@ -18,9 +18,9 @@ mod fanpage_ports;
 pub(crate) mod import;
 mod inbox;
 mod interactions;
-mod invitations;
 mod lead_intent;
 mod options;
+pub(crate) mod org;
 mod records;
 mod report_briefing;
 mod schema;
@@ -48,18 +48,15 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use trinity_kernel::json::js_json;
-use trinity_rbac::can;
 
 use crate::actions::{self, ActionTool};
 pub use channels::ChannelsDeps;
 pub use inbox::InboxDeps;
-pub use invitations::{AuthInvitations, InvitationsPort};
+pub use org::{AuthOrg, OrgPort};
 pub use settings::SettingsDeps;
 
 use crate::ai_output::wrap_data;
-use crate::auth::Principal;
-use crate::deps::app_err;
-use crate::exec::{ToolCtx, ToolError, ToolOutput, ToolRegistry, ToolRunner, ToolSpec};
+use crate::exec::{ToolCtx, ToolError, ToolOutput, ToolRegistry, ToolRunner, ToolSpec, admin_only};
 use crate::protocol::BoxFuture;
 
 pub use fanpage::{
@@ -95,11 +92,8 @@ pub(crate) fn forbidden(msg: &str) -> ToolError {
     ToolError::Forbidden(msg.to_owned())
 }
 
-/// Khách trong danh `ids` mà người gọi XEM ĐƯỢC (cùng bộ lọc phạm vi `contacts.view` với `list_contacts`/`search`/`get_contact`),
-/// một truy vấn cho cả trang. Deal/thẻ không lộ cái mà khách đã từ chối (id, tên, SĐT).
+/// Khách còn tồn tại (chưa xoá) trong danh `ids`: mọi thành viên thấy mọi khách của tổ chức. Một truy vấn cho cả trang.
 pub(crate) async fn visible_contacts(
-    scopes: &mod_contacts::Scopes,
-    p: &Principal,
     conn: &mut trinity_db::TenantConn,
     ids: &[Option<i32>],
 ) -> Result<HashSet<i32>, ToolError> {
@@ -110,17 +104,11 @@ pub(crate) async fn visible_contacts(
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    if !can(&p.grants, "contacts.view", None) || want.is_empty() {
+    if want.is_empty() {
         return Ok(HashSet::new());
     }
-    let wh = mod_contacts::filter::resolve(conn, scopes, &mod_contacts::filter::ContactFilters::default())
-        .await
-        .map_err(app_err)?;
-    let mut qb = sqlx::QueryBuilder::<sqlx::Postgres>::new("SELECT c.id FROM contacts c WHERE ");
-    wh.push_aliased(&mut qb);
-    qb.push(" AND c.id = ANY(").push_bind(want).push(")");
-    let rows: Vec<(i32,)> = qb
-        .build_query_as()
+    let rows: Vec<(i32,)> = sqlx::query_as("SELECT id FROM contacts WHERE deleted_at IS NULL AND id = ANY($1)")
+        .bind(want)
         .fetch_all(&mut **conn)
         .await
         .map_err(|e| ToolError::Internal(e.to_string()))?;
@@ -131,7 +119,7 @@ fn reg(r: &mut ToolRegistry, name: &'static str, permissions: &'static [&'static
     r.register(ToolSpec {
         name,
         scope: None,
-        permissions,
+        admin_only: admin_only(permissions),
         runner: Arc::new(Tool(run)),
     });
 }
@@ -143,7 +131,7 @@ pub fn register_group3(r: &mut ToolRegistry) {
         r.register(ToolSpec {
             name: def.name,
             scope: Some("crm.write"),
-            permissions: def.permissions,
+            admin_only: admin_only(def.permissions),
             runner: Arc::new(ActionTool(def)),
         });
     }
@@ -152,7 +140,7 @@ pub fn register_group3(r: &mut ToolRegistry) {
     r.register(ToolSpec {
         name: "complete_setup",
         scope: Some("crm.write"),
-        permissions: &["custom_objects.manage"],
+        admin_only: true,
         runner: Arc::new(Tool(setup::complete_setup)),
     });
 }
@@ -180,7 +168,7 @@ fn reg_state<S: Send + Sync + 'static>(
     r.register(ToolSpec {
         name,
         scope,
-        permissions,
+        admin_only: admin_only(permissions),
         runner: Arc::new(StateTool {
             state: state.clone(),
             run,
@@ -188,11 +176,12 @@ fn reg_state<S: Send + Sync + 'static>(
     });
 }
 
-/// Đăng ký 9 tool hộp thư, lời mời (M44c) và `auth_login_methods` (#675, chỉ đọc): `list_unanswered_messages`, `list_conversations`, `get_conversation_messages`,
-/// `reply_to_customer`, `save_phone_from_message` (hộp thư), `list_invitations`, `create_invitation`, `cancel_invitation` (lời mời). Không có tool xoá và không
-/// có tool mật khẩu. Hai tool gửi ra ngoài (`reply_to_customer` hai bước) và hai tool ghi lời mời cần scope `crm.write`.
-pub fn register_inbox_invitations(r: &mut ToolRegistry, inbox: Arc<InboxDeps>, invitations: Arc<dyn InvitationsPort>) {
-    let invitations = Arc::new(invitations);
+/// Đăng ký 5 tool hộp thư (`list_unanswered_messages`, `list_conversations`, `get_conversation_messages`, `reply_to_customer`,
+/// `save_phone_from_message`) và 10 tool tổ chức (xem `org.rs`: `list_my_orgs`, `get_org`, `create_org`, `update_org`,
+/// `list_org_members`, `update_org_member_role`, `list_org_invitations`, `invite_org_members`, `resend_org_invitation`,
+/// `auth_login_methods`). Không có tool xoá, thu hồi, rời, chuyển chủ hay mật khẩu. Tool ghi cần scope `crm.write`.
+pub fn register_inbox_invitations(r: &mut ToolRegistry, inbox: Arc<InboxDeps>, org: Arc<dyn OrgPort>) {
+    let org = Arc::new(org);
     reg_state(
         r,
         &inbox,
@@ -233,41 +222,41 @@ pub fn register_inbox_invitations(r: &mut ToolRegistry, inbox: Arc<InboxDeps>, i
         &["contacts.update"],
         inbox::save_phone_from_message,
     );
-    let users_manage: &'static [&'static str] = &["users.manage"];
-    reg_state(
-        r,
-        &invitations,
-        "list_invitations",
-        None,
-        users_manage,
-        invitations::list_invitations,
-    );
-    reg_state(
-        r,
-        &invitations,
-        "create_invitation",
-        Some("crm.write"),
-        users_manage,
-        invitations::create_invitation,
-    );
-    reg_state(
-        r,
-        &invitations,
-        "cancel_invitation",
-        Some("crm.write"),
-        users_manage,
-        invitations::cancel_invitation,
-    );
-    // #675: chỉ đọc, của chính người dùng ⇒ không đòi quyền, không cần crm.write.
-    reg_state(
-        r,
-        &invitations,
-        "auth_login_methods",
-        None,
-        &[],
-        invitations::auth_login_methods,
-    );
+    let admin: &'static [&'static str] = &["org.manage"];
+    for (name, scope, perms, run) in [
+        ("list_my_orgs", None, &[][..], org::list_my_orgs as OrgRun),
+        ("get_org", None, &[][..], org::get_org as OrgRun),
+        ("create_org", Some("crm.write"), &[][..], org::create_org as OrgRun),
+        ("update_org", Some("crm.write"), admin, org::update_org as OrgRun),
+        ("list_org_members", None, &[][..], org::list_org_members as OrgRun),
+        (
+            "update_org_member_role",
+            Some("crm.write"),
+            admin,
+            org::update_org_member_role as OrgRun,
+        ),
+        ("list_org_invitations", None, admin, org::list_org_invitations as OrgRun),
+        (
+            "invite_org_members",
+            Some("crm.write"),
+            admin,
+            org::invite_org_members as OrgRun,
+        ),
+        (
+            "resend_org_invitation",
+            Some("crm.write"),
+            admin,
+            org::resend_org_invitation as OrgRun,
+        ),
+        // #675: chỉ đọc, của chính người dùng ⇒ không đòi quyền, không cần crm.write.
+        ("auth_login_methods", None, &[][..], org::auth_login_methods as OrgRun),
+    ] {
+        reg_state(r, &org, name, scope, perms, run);
+    }
 }
+
+type OrgRun =
+    for<'a> fn(&'a Arc<dyn OrgPort>, &'a Value, &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>>;
 
 /// 14 tool GHI của nhóm 3 (M43; cấu trúc, màn xem, mẫu, nhập liệu) nay là `ActionDef` của khung đề xuất/duyệt M42 và được đăng ký
 /// cùng 8 tool ghi khác trong [`register_group3`] (qua `actions::all()`): chạy ngay theo quyền người dùng, hoặc thành đề xuất chờ
@@ -329,7 +318,7 @@ pub fn register_group1(r: &mut ToolRegistry) {
     r.register(ToolSpec {
         name: "set_lead_intent",
         scope: Some("crm.write"),
-        permissions: &["contacts.view"],
+        admin_only: false,
         runner: Arc::new(Tool(lead_intent::set_lead_intent)),
     });
     reg(r, "list_ai_activity", &[], ai_activity::list_ai_activity);
@@ -372,7 +361,7 @@ pub fn register_report_briefing(r: &mut ToolRegistry) {
     r.register(ToolSpec {
         name: "save_briefing",
         scope: Some("crm.write"),
-        permissions: &["reports.overview"],
+        admin_only: false,
         runner: Arc::new(Tool(report_briefing::save_briefing)),
     });
 }

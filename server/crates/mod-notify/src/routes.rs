@@ -44,26 +44,21 @@ pub struct NotifyState {
 /// Bảng route (11 dòng) so với `routes.json`.
 pub fn specs() -> Vec<RouteSpec> {
     vec![
-        RouteSpec::new(Method::GET, BASE, Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/notifications/unread-count", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::PATCH, "/api/v1/notifications/:id/read", Access::AuthOnly)
+        RouteSpec::new(Method::GET, BASE, Access::Member).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/notifications/unread-count", Access::Member).status_ok(200),
+        RouteSpec::new(Method::PATCH, "/api/v1/notifications/:id/read", Access::Member)
             .status_ok(200)
             .param_pipes(&["param.id:ParseIntPipe"]),
-        RouteSpec::new(
-            Method::POST,
-            "/api/v1/notifications/send",
-            Access::Can(&["settings.integrations"]),
-        )
-        .status_ok(201),
-        RouteSpec::new(Method::GET, TEMPLATES, Access::Can(&["settings.integrations"])).status_ok(200),
-        RouteSpec::new(Method::POST, TEMPLATES, Access::Can(&["settings.integrations"])).status_ok(201),
-        RouteSpec::new(Method::GET, TEMPLATE_ID, Access::Can(&["settings.integrations"]))
+        RouteSpec::new(Method::POST, "/api/v1/notifications/send", Access::Admin).status_ok(201),
+        RouteSpec::new(Method::GET, TEMPLATES, Access::Admin).status_ok(200),
+        RouteSpec::new(Method::POST, TEMPLATES, Access::Admin).status_ok(201),
+        RouteSpec::new(Method::GET, TEMPLATE_ID, Access::Admin)
             .status_ok(200)
             .param_pipes(&["param.id:ParseIntPipe"]),
-        RouteSpec::new(Method::PATCH, TEMPLATE_ID, Access::Can(&["settings.integrations"]))
+        RouteSpec::new(Method::PATCH, TEMPLATE_ID, Access::Admin)
             .status_ok(200)
             .param_pipes(&["param.id:ParseIntPipe"]),
-        RouteSpec::new(Method::DELETE, TEMPLATE_ID, Access::Can(&["settings.integrations"]))
+        RouteSpec::new(Method::DELETE, TEMPLATE_ID, Access::Admin)
             .status_ok(204)
             .param_pipes(&["param.id:ParseIntPipe"]),
         RouteSpec::new(Method::POST, "/api/v1/events/notify-ws-emit", Access::Internal).status_ok(200),

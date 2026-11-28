@@ -16,7 +16,6 @@ use trinity_db::types::{JsBigInt, Timestamp};
 use trinity_http::rate_limit::{FixedWindowLimiter, now_ms};
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::phone::{normalize_phone, phone_variants};
-use trinity_rbac::{OwnerIds, PhoneMasker, assert_in_scope};
 
 use crate::settings::{self, StoreSettings, bank_account_of, js_num, js_str, slice16};
 use crate::{db, vietqr};
@@ -517,6 +516,15 @@ pub async fn place_order(
     })
 }
 
+/// Che SĐT khi `mask` (đường AI), ngược lại giữ nguyên.
+fn phone_view(mask: bool, phone: &str) -> String {
+    if mask {
+        trinity_rbac::mask_phone(Some(phone)).unwrap_or_default()
+    } else {
+        phone.to_owned()
+    }
+}
+
 fn settings_trim(s: &str) -> &str {
     trinity_kernel::vi::trim_js(s)
 }
@@ -524,7 +532,7 @@ fn settings_trim(s: &str) -> &str {
 async fn owner_of(conn: &mut PgConnection, s: &StoreSettings) -> Result<Option<Owner>, AppError> {
     let Some(uid) = s.owner_user_id else { return Ok(None) };
     let row: Option<(i32, Option<i32>)> =
-        sqlx::query_as("SELECT id, team_id FROM users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL")
+        sqlx::query_as("SELECT id, team_id FROM org_users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL")
             .bind(uid)
             .fetch_optional(conn)
             .await
@@ -568,7 +576,7 @@ pub async fn order_status(
     }
 }
 
-/// Dòng đơn trả cho nhân viên: cột của model, `total` là số, SĐT che theo `contacts.phone_full`.
+/// Dòng đơn trả cho nhân viên: cột của model, `total` là số, SĐT che khi `mask_phones` (đường AI).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OrderOut {
     pub id: i32,
@@ -642,12 +650,10 @@ async fn contact_owners(
     Ok(rows.into_iter().collect())
 }
 
-/// `GET /store/orders?status=&limit=`: đơn trong phạm vi `deals.view` (`view`) theo người phụ trách khách đã ghép — đơn chưa ghép
-/// khách chỉ phạm vi "tất cả". SĐT che theo `contacts.phone_full` (`phone_full`).
+/// `GET /store/orders?status=&limit=`: mọi đơn của tổ chức. SĐT che khi `mask_phones` (đường AI).
 pub async fn list_orders(
     conn: &mut PgConnection,
-    view: Option<&OwnerIds>,
-    phone_full: Option<&OwnerIds>,
+    mask_phones: bool,
     status: Option<&str>,
     limit: Option<&str>,
 ) -> Result<Vec<OrderOut>, AppError> {
@@ -656,32 +662,22 @@ pub async fn list_orders(
         .filter(|n| *n != 0.0)
         .unwrap_or(50.0)
         .clamp(1.0, 200.0);
-    let owners: Option<Vec<i32>> = match view {
-        Some(OwnerIds::All) => None,
-        Some(OwnerIds::Ids(v)) => Some(v.clone()),
-        None => Some(Vec::new()),
-    };
     #[allow(clippy::cast_possible_truncation)]
     let limit = limit as i64;
     let rows: Vec<FullRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {FULL_COLS} FROM store_orders
          WHERE ($1::text IS NULL OR status = $1)
-           AND ($2::int4[] IS NULL OR contact_id IN (SELECT id FROM contacts WHERE assigned_to = ANY($2) AND deleted_at IS NULL))
-         ORDER BY id DESC LIMIT $3"
+         ORDER BY id DESC LIMIT $2"
     )))
     .bind(status.filter(|s| !s.is_empty()))
-    .bind(owners)
     .bind(limit)
     .fetch_all(&mut *conn)
     .await
     .map_err(db)?;
-    let owner_of = contact_owners(conn, &rows.iter().map(|r| r.11).collect::<Vec<_>>()).await?;
-    let mask = PhoneMasker::new(phone_full.cloned());
     Ok(rows
         .into_iter()
         .map(|r| {
-            let owner = r.11.and_then(|c| owner_of.get(&c).copied().flatten());
-            let phone = mask.mask(&[owner], Some(&r.4)).unwrap_or_default();
+            let phone = phone_view(mask_phones, &r.4);
             out_of(r, phone)
         })
         .collect())
@@ -691,12 +687,11 @@ fn js_num_str(s: &str) -> Option<f64> {
     js_num(&Value::String(s.to_owned()))
 }
 
-/// `PATCH /store/orders/:id`: đổi trạng thái; SĐT trả về che theo `contacts.phone_full` (`phone_full`). Ngoài phạm vi `deals.manage` (`manage`) ⇒ 404. Mọi lần đổi ghi
+/// `PATCH /store/orders/:id`: đổi trạng thái; SĐT trả về che khi `mask_phones`. Mọi lần đổi ghi
 /// `store_order.status_changed`, thêm `store_order.paid` khi sang `paid` (chuyển khoản do nhân viên xác nhận tay).
 pub async fn update_order_status(
     conn: &mut PgConnection,
-    manage: Option<&OwnerIds>,
-    phone_full: Option<&OwnerIds>,
+    mask_phones: bool,
     id: i32,
     status: &str,
 ) -> Result<OrderOut, AppError> {
@@ -711,13 +706,11 @@ pub async fn update_order_status(
     let Some((contact_id,)) = cur else {
         return Err(not_found("Không có đơn này.").into());
     };
-    // Ngoài phạm vi `deals.manage` ⇒ 404 (không lộ là có đơn).
     let assigned = contact_owners(conn, &[contact_id])
         .await?
         .get(&contact_id.unwrap_or(0))
         .copied()
         .flatten();
-    assert_in_scope(manage, &[assigned]).map_err(|e| AppError::from(*e))?;
     // Khoá dòng đơn rồi so trạng thái HIỆN TẠI: hai người đổi cùng lúc thì người sau thấy trạng thái đã đổi, không phát sự kiện
     // trùng và `previous_status` luôn đúng.
     let mut tx = conn.begin().await.map_err(db)?;
@@ -759,9 +752,7 @@ pub async fn update_order_status(
     .fetch_one(&mut *conn)
     .await
     .map_err(db)?;
-    // SĐT che theo `contacts.phone_full` như danh sách đơn.
-    let phone = PhoneMasker::new(phone_full.cloned())
-        .mask(&[assigned], Some(&full.4))
-        .unwrap_or_default();
+    // SĐT che như danh sách đơn.
+    let phone = phone_view(mask_phones, &full.4);
     Ok(out_of(full, phone))
 }

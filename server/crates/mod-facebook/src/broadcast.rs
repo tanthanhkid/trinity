@@ -308,7 +308,8 @@ const ID: &[&str] = &["param.id:ParseIntPipe"];
 
 /// 9 route `broadcasts` của `FacebookController`; nối vào bảng route của mô-đun ở tầng router (x-router-facebook-zalo).
 pub fn broadcast_routes() -> Vec<RouteSpec> {
-    let manage = Access::Can(&["integrations.webhooks"]);
+    // Gửi hàng loạt / kịch bản nhắn tin: việc của mọi thành viên (ChannelGuard giới hạn theo gói).
+    let manage = Access::Member;
     let r =
         |m: Method, p: &'static str, ok: u16| RouteSpec::new(m, p, manage).status_ok(ok).org_feature("facebook_page");
     vec![

@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 
+use crate::exec::can;
 use mod_custom::menu::MenuEntry;
 use mod_custom::views;
 use mod_settings::validate::validate_org_features;
@@ -14,7 +15,6 @@ use mod_setup::build::{BuildInput, SETUP_BUILT_KEY};
 use mod_setup::catalog::{TObject, catalog, find_template};
 use mod_setup::industry;
 use serde_json::{Map, Value, json};
-use trinity_rbac::can;
 use trinity_rbac::plan::{ORG_FEATURES, is_org_feature_key};
 
 use super::structure::{
@@ -83,7 +83,7 @@ pub(crate) static INSTALL_OBJECT_TEMPLATE: ActionDef = ActionDef {
 
 /// Dữ liệu mẫu cần thêm quyền ghi bản ghi (kiểm cả lúc đề xuất lẫn lúc chạy: người duyệt có thể khác người đề xuất).
 fn assert_sample_allowed(ctx: &ActionCx<'_>, sample: bool) -> Result<(), ToolError> {
-    if sample && !can(&ctx.principal.grants, "custom_records.manage", None) {
+    if sample && !can(ctx.principal, "custom_records.manage") {
         return Err(ToolError::Forbidden(
             "Tạo dữ liệu mẫu cần thêm quyền “Thêm/sửa dữ liệu của tính năng tuỳ biến”".to_owned(),
         ));

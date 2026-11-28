@@ -19,15 +19,14 @@ use trinity_db::platform::Platform;
 use trinity_db::{Db, DbConfig};
 use trinity_http::edge::client_ip::{ClientIpResolver, NetProbe};
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache, ScopeService};
 
 const JWT: &str = "m36-jwt-secret-0123456789abcdef0123456789abcdef";
 
-const OWNER: i32 = 9801; // contacts.create/view(own), deals.manage(own), kanban.manage/view(own); team 1
-const LIMITED: i32 = 9802; // chỉ contacts.create
-const ADMIN: i32 = 9803; // vai trò hệ thống
+const OWNER: i32 = 9801; // thành viên, nhóm 1
+const LIMITED: i32 = 9802; // thành viên thường
+const ADMIN: i32 = 9803; // thành viên (cũ: Quản trị, nay khoá dùng được như mọi thành viên)
 const LOCKED: i32 = 9804; // đủ quyền nhưng bị khoá sau khi cấp khoá
-const NOVIEW: i32 = 9805; // deals.manage + contacts.create nhưng KHÔNG có contacts.view
+const NOVIEW: i32 = 9805; // thành viên thường (khoá chỉ có scope deals:create)
 
 const K_OWNER: &str = "trinity_live_m36-owner-key-000000000000001";
 const K_LIMITED: &str = "trinity_live_m36-limited-key-0000000000002";
@@ -75,8 +74,6 @@ async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
     let mut env = BTreeMap::new();
     env.insert(
         "TRUSTED_PROXY".to_owned(),
@@ -95,15 +92,12 @@ async fn app() -> App {
     let ctx = Arc::new(PublicCtx {
         db: db.clone(),
         platform,
-        perms: perms.clone(),
-        scopes: ScopeService::new(db, cache),
         ip,
         limiter: PublicCtx::new_limiter(),
         contact_created: None,
     });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: None,
         guards: named_guards(&ctx),
     });
@@ -155,7 +149,7 @@ fn msg(r: &Res) -> String {
 async fn setup() {
     exec(
         "TRUNCATE api_keys, kanban_boards, setting_options, contacts, deals, integration_events, notification_logs, \
-          user_roles, role_permissions, roles, users RESTART IDENTITY CASCADE",
+          org_members, users RESTART IDENTITY CASCADE",
     )
     .await;
     exec("INSERT INTO teams (id, name) VALUES (1, 'm36') ON CONFLICT DO NOTHING").await;
@@ -167,18 +161,14 @@ async fn setup() {
         (NOVIEW, "active"),
     ] {
         exec(&format!(
-            "INSERT INTO users (id, email, password_hash, full_name, status, team_id, updated_at)
-             VALUES ({id}, 'u{id}@m36.test', 'x', 'Chủ khoá {id}', '{status}', 1, now())"
+            "INSERT INTO users (id, email, password_hash, full_name, status, updated_at)
+             VALUES ({id}, 'u{id}@m36.test', 'x', 'Chủ khoá {id}', '{status}', now());
+             INSERT INTO org_members (org_id, user_id, role, status, team_id)
+             VALUES (trinity_org_id(), {id}, 'member', '{status}', 1)
+             ON CONFLICT (org_id, user_id) DO UPDATE SET status = EXCLUDED.status, team_id = EXCLUDED.team_id"
         ))
         .await;
     }
-    exec("INSERT INTO roles (id, name, is_system, updated_at) VALUES (9801, 'm36-owner', false, now()), (9802, 'm36-limited', false, now()), (9803, 'm36-admin', true, now()), (9805, 'm36-noview', false, now());
-          INSERT INTO role_permissions (role_id, permission, scope) VALUES
-            (9801, 'contacts.create', NULL), (9801, 'contacts.view', 'own'), (9801, 'deals.manage', 'own'),
-            (9801, 'kanban.manage', NULL), (9801, 'kanban.view', 'own'),
-            (9802, 'contacts.create', NULL),
-            (9805, 'deals.manage', 'own'), (9805, 'contacts.create', NULL);
-          INSERT INTO user_roles (user_id, role_id) VALUES (9801, 9801), (9802, 9802), (9803, 9803), (9804, 9801), (9805, 9805)").await;
     exec("INSERT INTO setting_options (id, group_key, value, label, is_active, sort_order, updated_at) VALUES
             (101, 'contact_source', 'web', 'Website', true, 2, now()), (102, 'contact_source', 'zalo', 'Zalo', true, 1, now()),
             (103, 'contact_source', 'old', 'Cũ', false, 3, now()), (104, 'contact_stage', 'new', 'Mới', true, 1, now())").await;
@@ -444,15 +434,6 @@ async fn tao_thuong_vu_theo_quyen_chu_khoa() {
         let a = &a;
         async move { send(a, Method::POST, "/api/v1/public/deals", Some(k), Some(b)).await }
     };
-    // Thiếu quyền deals.manage ⇒ 403; Quản trị ⇒ 403 chặn khoá.
-    let r = post(K_LIMITED, json!({ "title": "x" })).await;
-    assert_eq!(
-        (r.status.as_u16(), msg(&r).as_str()),
-        (403, "Người giữ khoá không có quyền tạo thương vụ.")
-    );
-    let r = post(K_ADMIN, json!({ "title": "x" })).await;
-    assert_eq!(r.status, 403);
-    assert!(msg(&r).starts_with("Chủ khoá API hiện là Quản trị"));
     // Không gắn khách.
     let r = post(K_OWNER, json!({ "title": "Đơn #1", "value": 1500000, "note": "n" })).await;
     assert_eq!(r.status, 201, "{:?}", r.body);
@@ -480,7 +461,7 @@ async fn tao_thuong_vu_theo_quyen_chu_khoa() {
         (&r.body["contact_id"], &r.body["contact_created"]),
         (&Value::Null, &json!(false))
     );
-    // Gắn khách chưa có (có tên ⇒ tạo mới, cần contacts.create); SĐT che vì không có contacts.phone_full.
+    // Gắn khách chưa có (có tên ⇒ tạo mới, cần contacts.create); SĐT đầy đủ (khoá API không che SĐT).
     let r = post(K_OWNER, json!({ "title": "Đơn #2", "status": "won", "contact_phone": "0911111111", "contact_name": " Khách mới ", "contact_source_id": 101 })).await;
     assert_eq!(r.status, 201, "{:?}", r.body);
     assert_eq!(
@@ -488,7 +469,7 @@ async fn tao_thuong_vu_theo_quyen_chu_khoa() {
         (&json!(true), Some("won"))
     );
     assert_eq!(r.body["deal"]["contact"]["full_name"], "Khách mới");
-    assert_eq!(r.body["deal"]["contact"]["phone"], "***111");
+    assert_eq!(r.body["deal"]["contact"]["phone"], "0911111111");
     // Cùng SĐT lần nữa ⇒ gắn khách có sẵn (trong phạm vi contacts.view = own, khách do chủ khoá phụ trách).
     let r = post(K_OWNER, json!({ "title": "Đơn #3", "contact_phone": "+84911111111" })).await;
     assert_eq!((&r.body["contact_created"], r.status.as_u16()), (&json!(false), 201));
@@ -525,15 +506,6 @@ async fn tao_thuong_vu_theo_quyen_chu_khoa() {
         .await,
         3
     );
-    // Chủ khoá thiếu contacts.view: khách mới sẽ nằm ngoài phạm vi xem ⇒ bị từ chối TRƯỚC khi tạo khách (không khách mồ côi).
-    let before = scalar::<i64>("SELECT count(*) FROM contacts").await;
-    let r = post(
-        K_NOVIEW,
-        json!({ "title": "x", "contact_phone": "0944444444", "contact_name": "Mồ côi" }),
-    )
-    .await;
-    assert_eq!(r.status, 404, "{:?}", r.body);
-    assert_eq!(scalar::<i64>("SELECT count(*) FROM contacts").await, before);
     // Body sai kiểu / trường lạ.
     let r = post(K_OWNER, json!({ "title": "", "value": -1, "hack": true })).await;
     assert_eq!(r.status, 400);
@@ -555,19 +527,10 @@ async fn cot_kanban_va_tao_viec() {
     );
     assert_eq!(b["columns"], json!([{ "column_id": 11, "name": "Làm" }]));
     assert_eq!(b["fields"][0]["key"], "khu_vuc");
-    // Thiếu kanban.view.
-    let r = send(&a, Method::GET, "/api/v1/public/tasks/columns", Some(K_LIMITED), None).await;
-    assert_eq!(
-        (r.status.as_u16(), msg(&r).as_str()),
-        (403, "Người giữ khoá không có quyền xem bảng Kanban.")
-    );
-
     let post = |k: &'static str, b: Value| {
         let a = &a;
         async move { send(a, Method::POST, "/api/v1/public/tasks", Some(k), Some(b)).await }
     };
-    let r = post(K_LIMITED, json!({ "column_id": 11, "title": "x" })).await;
-    assert_eq!(msg(&r), "Người giữ khoá không có quyền tạo việc trên bảng Kanban.");
     // Cột không có / cột ẩn: lỗi TRƯỚC khi tạo khách ⇒ không để lại khách thừa.
     let r = post(
         K_OWNER,

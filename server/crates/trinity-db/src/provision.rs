@@ -1,6 +1,6 @@
 //! Tạo tổ chức mới khi đăng ký (`SIGNUP_ENABLED`): một giao dịch trên bảng chung tạo dòng `orgs`, người dùng chủ, tư cách
-//! thành viên `owner` và dữ liệu đầu (vai trò hệ thống "Quản trị", tuỳ chọn mặc định, bảng việc mặc định, `company_name`,
-//! `org_plan`). Không còn tạo schema: lỗi giữa chừng thì giao dịch huỷ hết, không có gì để dọn.
+//! thành viên `owner` và dữ liệu đầu (tuỳ chọn mặc định, bảng việc mặc định, `company_name`, `org_plan`). Người đã có tài
+//! khoản tạo thêm tổ chức qua [`create_org`] (`POST /orgs`). Không còn tạo schema: lỗi giữa chừng thì giao dịch huỷ hết, không có gì để dọn.
 //!
 //! Hai đăng ký cùng email đồng thời nối tiếp nhau trên khoá advisory ([`SIGNUP_LOCK`] + `hashtext(email)`): bên sau thấy
 //! người dùng của bên trước và nhận [`ProvisionError::EmailTaken`].
@@ -9,9 +9,6 @@ use sqlx::PgConnection;
 
 use crate::platform::{Platform, SIGNUP_LOCK};
 use crate::{Db, DbError, OrgRef};
-
-/// Tên vai trò hệ thống của quản trị viên đầu tiên.
-pub const ADMIN_ROLE_NAME: &str = "Quản trị";
 
 /// Gói mặc định của đăng ký mới (`DEFAULT_SIGNUP_PLAN` của `@trinity/rbac`).
 pub const DEFAULT_SIGNUP_PLAN: &str = "mac_dinh";
@@ -160,6 +157,11 @@ async fn provision_inner(
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("UPDATE orgs SET created_by = $2 WHERE id = $1")
+        .bind(org_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("SELECT set_config('app.org_id', $1, true)")
         .bind(org_id.to_string())
         .execute(&mut *tx)
@@ -173,14 +175,35 @@ async fn provision_inner(
     })
 }
 
+/// Người đã có tài khoản tạo thêm một tổ chức (mình là chủ sở hữu, gói đăng ký mặc định), cùng dữ liệu đầu như đăng ký.
+/// Tổ chức mới thành tổ chức dùng gần nhất của người đó.
+pub async fn create_org(db: &Db, platform: &Platform, user_id: i32, name: &str) -> Result<OrgRef, ProvisionError> {
+    let name = js_slice(js_trim(name), 200).to_owned();
+    let mut tx = db.platform().begin().await?;
+    let org_id: i64 = sqlx::query_scalar("INSERT INTO orgs (name, plan, created_by) VALUES ($1, $2, $3) RETURNING id")
+        .bind(&name)
+        .bind(DEFAULT_SIGNUP_PLAN)
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let org = OrgRef::new(org_id)?;
+    sqlx::query("INSERT INTO org_members (org_id, user_id, role, last_used_at) VALUES ($1, $2, 'owner', now())")
+        .bind(org_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT set_config('app.org_id', $1, true)")
+        .bind(org_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    seed(&mut tx, user_id, &name).await?;
+    tx.commit().await?;
+    platform.forget_company(Some(org.id()));
+    Ok(org)
+}
+
 /// Dữ liệu đầu của tổ chức mới, trên giao dịch đã đặt `app.org_id`.
 async fn seed(conn: &mut PgConnection, user_id: i32, company_name: &str) -> Result<(), sqlx::Error> {
-    let (role_id,): (i32,) =
-        sqlx::query_as("INSERT INTO roles (name, description, is_system) VALUES ($1, $2, true) RETURNING id")
-            .bind(ADMIN_ROLE_NAME)
-            .bind("Toàn quyền hệ thống — không sửa/xoá được")
-            .fetch_one(&mut *conn)
-            .await?;
     for (group, value, label, order, is_system) in SETTING_OPTIONS {
         sqlx::query(
             "INSERT INTO setting_options (group_key, value, label, sort_order, is_active, is_system, updated_at)
@@ -194,11 +217,6 @@ async fn seed(conn: &mut PgConnection, user_id: i32, company_name: &str) -> Resu
         .execute(&mut *conn)
         .await?;
     }
-    sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)")
-        .bind(user_id)
-        .bind(role_id)
-        .execute(&mut *conn)
-        .await?;
     // Bảng việc mặc định (`seedDefaultKanbanBoard`: tổ chức mới chưa có bảng nào).
     let (board_id,): (i32,) = sqlx::query_as(
         "INSERT INTO kanban_boards (name, description, created_by, updated_at) VALUES ($1, $2, $3, now()) RETURNING id",

@@ -482,7 +482,7 @@ pub(crate) fn register(r: &mut crate::exec::ToolRegistry, d: Arc<SettingsDeps>) 
         r.register(ToolSpec {
             name,
             scope,
-            permissions,
+            admin_only: crate::exec::admin_only(permissions),
             runner: Arc::new(super::Tool(run)),
         });
     };

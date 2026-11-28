@@ -21,8 +21,8 @@ const ALERTS: &str = "/api/v1/settings/channel-guard/alerts";
 /// Bảng route của module (2 dòng), so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
     vec![
-        RouteSpec::new(Method::GET, STATUS, Access::Can(&["settings.features"])).status_ok(200),
-        RouteSpec::new(Method::GET, ALERTS, Access::AuthOnly).status_ok(200),
+        RouteSpec::new(Method::GET, STATUS, Access::Admin).status_ok(200),
+        RouteSpec::new(Method::GET, ALERTS, Access::Member).status_ok(200),
     ]
 }
 

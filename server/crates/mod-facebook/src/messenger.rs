@@ -138,12 +138,13 @@ fn event_time(ev: &Value) -> DateTime<Utc> {
 /// Người nhận khách của Page; nghỉ việc thì người đã kết nối Page; cả hai không còn hoạt động ⇒ `None`.
 pub(crate) async fn owner_for(conn: &mut PgConnection, page: &FacebookPage) -> Result<Option<Owner>, AppError> {
     for id in [page.default_assignee_id, page.connected_by] {
-        let u: Option<(i32, Option<i32>)> =
-            sqlx::query_as("SELECT id, team_id FROM users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL")
-                .bind(id)
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(db)?;
+        let u: Option<(i32, Option<i32>)> = sqlx::query_as(
+            "SELECT id, team_id FROM org_users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?;
         if let Some((id, team_id)) = u {
             return Ok(Some(Owner { id, team_id }));
         }
@@ -490,19 +491,9 @@ pub(crate) async fn assigned_to(conn: &mut PgConnection, contact_id: Option<i32>
     Ok(r.flatten())
 }
 
-/// Người dùng đang hoạt động giữ một quyền không-scoped (vai trò hệ thống luôn tính), như `findUserIdsWithPermission`.
-pub(crate) async fn roster_with_permission(conn: &mut PgConnection, permission: &str) -> Result<Vec<i32>, AppError> {
-    sqlx::query_scalar(
-        "SELECT DISTINCT ur.user_id FROM user_roles ur \
-         JOIN users u ON u.id = ur.user_id AND u.status = 'active' AND u.deleted_at IS NULL \
-         WHERE ur.role_id IN (SELECT r.id FROM roles r WHERE r.is_system OR EXISTS \
-         (SELECT 1 FROM role_permissions g WHERE g.role_id = r.id AND g.permission = $1)) \
-         ORDER BY ur.user_id",
-    )
-    .bind(permission)
-    .fetch_all(conn)
-    .await
-    .map_err(db)
+/// Người nhận thông báo quản lý hộp thư: các Quản trị/Chủ sở hữu đang hoạt động (tham số quyền giữ cho tương thích, bỏ qua).
+pub(crate) async fn roster_with_permission(conn: &mut PgConnection, _permission: &str) -> Result<Vec<i32>, AppError> {
+    trinity_rbac::membership::admin_ids(conn).await.map_err(db)
 }
 
 /// Thông báo KHÔNG được làm hỏng giao dịch: chạy trong SAVEPOINT, lỗi thì rollback to savepoint và ghi log.

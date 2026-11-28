@@ -8,7 +8,7 @@ use sqlx::PgConnection;
 use trinity_db::types::{JsonValue, Timestamp};
 use trinity_kernel::error::{AppError, HttpError};
 
-use crate::{Scopes, assert_in_scope, db, http};
+use crate::{db, http};
 
 const MAX_LIMIT: i64 = 200;
 const DEFAULT_LIMIT: i64 = 20;
@@ -88,23 +88,20 @@ fn parse_limit(raw: Option<&str>) -> i64 {
 /// `cursor`/`limit` là chuỗi query nguyên văn (bản TS đọc `@Query('cursor') string`).
 pub async fn find_by_contact(
     conn: &mut PgConnection,
-    scopes: &Scopes,
     contact_id: i32,
     cursor: Option<&str>,
     limit: Option<&str>,
 ) -> Result<Timeline, AppError> {
-    let owners: Option<(Option<i32>, Option<i32>)> =
-        sqlx::query_as("SELECT assigned_to, created_by_id FROM contacts WHERE id = $1")
-            .bind(contact_id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-    let Some((assigned_to, created_by)) = owners else {
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM contacts WHERE id = $1)")
+        .bind(contact_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+    if !exists {
         return Err(http(HttpError::not_found(format!(
             "Không tìm thấy khách hàng ID {contact_id}"
         ))));
-    };
-    assert_in_scope(scopes.contacts_view.as_ref(), &[assigned_to, created_by])?;
+    }
 
     let take = parse_limit(limit);
     let rows: Vec<Row> = match parse_cursor(cursor) {

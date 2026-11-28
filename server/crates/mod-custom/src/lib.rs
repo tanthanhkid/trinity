@@ -3,11 +3,11 @@
 //! `services/crm/src/custom-objects/*` (mẫu bảng và dựng hệ thống: M19). 27 route (15 cấu trúc + 8 bản ghi + 4 `/refs`) được nối
 //! qua router K14 ([`routes`]).
 //!
-//! - [`access`]: quyền thấy bảng theo vai trò, nạp định nghĩa + trường.
+//! - [`access`]: quyền thấy bảng (Quản trị thấy cả bảng tắt), nạp định nghĩa + trường.
 //! - [`objects`], [`fields`], [`views`]: ba nhóm nghiệp vụ; [`versions`] và [`menu`]: dùng cho công cụ MCP/dựng hệ thống.
 //! - [`values`], [`filters`], [`codes`], [`types`]: chuẩn hoá lựa chọn và tuỳ chọn, bộ lọc của màn xem, tiền tố mã, hằng số.
 //! - [`record_values`], [`dates`]: chuẩn hoá MỘT giá trị bản ghi theo kiểu trường; [`record_query`]: lọc, sắp xếp, con trỏ, ô tìm.
-//! - [`records`]: kiểm dữ liệu, tạo, sửa, xoá, danh sách, chi tiết; [`present`]: dựng bản ghi trả ra (che SĐT, công thức, nhãn).
+//! - [`records`]: kiểm dữ liệu, tạo, sửa, xoá, danh sách, chi tiết; [`present`]: dựng bản ghi trả ra (che SĐT khi `mask_phones`, công thức, nhãn).
 //! - [`refs`]: tham chiếu `loại:id`, mã, gợi ý, liên kết ngược, xem nhanh; [`export`]: CSV và xlsx chống chèn công thức.
 
 #![allow(clippy::result_large_err)]
@@ -35,7 +35,6 @@ pub mod views;
 use trinity_db::pg_error::{app_error, db_error};
 use trinity_db::{CompanyRef, Db};
 use trinity_kernel::error::{AppError, DbErrorKind, HttpError};
-use trinity_rbac::{Grants, ScopeService};
 
 pub use routes::{api_router, specs};
 
@@ -44,7 +43,6 @@ pub type R<T> = Result<T, AppError>;
 /// Phụ thuộc của module.
 pub struct Ctx {
     pub db: Db,
-    pub scopes: ScopeService,
 }
 
 impl Ctx {
@@ -64,8 +62,9 @@ impl Ctx {
 pub struct Actor {
     pub user_id: i32,
     pub company: CompanyRef,
-    pub grants: Grants,
     pub is_admin: bool,
+    /// `true` ⇒ che mọi SĐT (đường AI/MCP); route HTTP đặt `false`.
+    pub mask_phones: bool,
 }
 
 pub(crate) fn db(e: sqlx::Error) -> AppError {

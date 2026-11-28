@@ -29,7 +29,6 @@ pub mod vietqr;
 
 use trinity_db::{CompanyRef, Db, TenantConn};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::ScopeService;
 
 /// Trần an toàn cho mọi số tiền (VND): 1.000 tỉ, xa dưới 2^53 nên số JSON không mất chính xác.
 pub const MAX_MONEY: i64 = 1_000_000_000_000;
@@ -91,8 +90,7 @@ where
     <Option<T> as serde::Deserialize>::deserialize(d).map(Some)
 }
 
-/// Người gọi, do guard xác thực (K11) điền vào; phạm vi dữ liệu của `pos.sell` (K13) truyền riêng bằng
-/// [`trinity_rbac::OwnerIds`] (`None` từ `ScopeService` = không có quyền ⇒ bên gọi truyền `Ids(vec![])`).
+/// Người gọi, do guard xác thực (K11) điền vào.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Actor {
     pub user_id: i32,
@@ -100,10 +98,9 @@ pub struct Actor {
 
 pub use api::api_router;
 
-/// Phụ thuộc của router: kho DB (kết nối gắn công ty) và dịch vụ phạm vi dữ liệu (K13).
+/// Phụ thuộc của router: kho DB (kết nối gắn công ty).
 pub struct Ctx {
     pub db: Db,
-    pub scopes: ScopeService,
 }
 
 impl Ctx {

@@ -22,8 +22,11 @@ trinity-kernel = { workspace = true }
 trinity-rbac = { workspace = true }
 
 [dev-dependencies]
+mod-auth = { workspace = true }
+mod-contacts = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
+trinity-storage = { workspace = true }
 
 [lints]
 workspace = true

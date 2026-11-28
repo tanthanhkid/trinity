@@ -78,33 +78,6 @@ fn email_errs(v: Option<&Value>, prop: &str, max: Option<usize>) -> Vec<String> 
     e
 }
 
-/// `@IsInt` + `@Min` + `@Max`; trả giá trị khi không có lỗi.
-fn int_errs(
-    v: Option<&Value>,
-    prop: &str,
-    min: Option<(f64, Custom<'_>)>,
-    max: Option<f64>,
-    int_msg: Custom<'_>,
-) -> (Vec<String>, Option<i64>) {
-    let f = v.and_then(Value::as_f64);
-    let mut e = Vec::new();
-    if let Some(n) = max
-        && f.is_none_or(|f| f > n)
-    {
-        e.push(format!("{prop} must not be greater than {n}"));
-    }
-    if let Some((n, msg)) = min
-        && f.is_none_or(|f| f < n)
-    {
-        e.push(msg.map_or_else(|| format!("{prop} must not be less than {n}"), str::to_owned));
-    }
-    if f.is_none_or(|f| !f.is_finite() || f.fract() != 0.0) {
-        e.push(int_msg.map_or_else(|| format!("{prop} must be an integer number"), str::to_owned));
-    }
-    let value = if e.is_empty() { f.map(|f| f as i64) } else { None };
-    (e, value)
-}
-
 fn finish(errors: Vec<String>) -> Result<(), HttpError> {
     if errors.is_empty() {
         Ok(())
@@ -265,19 +238,10 @@ pub fn register(body: &Value) -> Result<Register, HttpError> {
 }
 
 /// `CreateInvitationDto`: (email, role_id).
-pub fn create_invitation(body: &Value) -> Result<(String, i32), HttpError> {
-    let mut e = email_errs(body.get("email"), "email", Some(255));
-    let (errs, role) = int_errs(
-        body.get("role_id"),
-        "role_id",
-        Some((1.0, None)),
-        Some(2_147_483_647.0),
-        None,
-    );
-    e.extend(errs);
-    finish(e)?;
-    let role = role.and_then(|r| i32::try_from(r).ok()).unwrap_or_default();
-    Ok((text(body, "email"), role))
+/// `POST /auth/invitations` (API cũ): `email`; vai trò đọc riêng (`role` hoặc `role_id`).
+pub fn create_invitation(body: &Value) -> Result<String, HttpError> {
+    finish(email_errs(body.get("email"), "email", Some(255)))?;
+    Ok(text(body, "email"))
 }
 
 fn token_errs(body: &Value) -> Vec<String> {

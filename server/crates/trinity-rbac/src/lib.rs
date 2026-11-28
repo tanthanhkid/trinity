@@ -1,18 +1,39 @@
-//! RBAC (K12, docs/rust/PLAN.md mục 4.7): catalog quyền nhúng từ `server/contracts/rbac.json` (C04), gộp quyền và
-//! `can` như `packages/rbac/src/grants.ts`, quyền của người dùng (`PermissionService.grantsFor`), phạm vi
-//! own/team/subtree/all (`ScopeService.ownerIds`) và cache RAM 60 giây vô hiệu chéo tiến trình qua `NOTIFY trinity_sync`
-//! kind `rbac`.
+//! Vai trò trong tổ chức và gói/tính năng (K12/K25, mô hình Claude Team từ PR C, 29/11/2026).
+//!
+//! Không còn ma trận quyền: mỗi người có đúng một vai trò trong mỗi tổ chức (`org_members.role` ∈ owner/admin/member, xem
+//! [`OrgRole`]); route khai mức vai trò tối thiểu (`trinity_http::router::Access`). Mọi người trong tổ chức thấy toàn bộ dữ
+//! liệu của tổ chức; SĐT chỉ bị che khi trả cho AI ([`mask_phone`], tầng MCP). Crate này còn giữ catalog gói/tính năng từ
+//! `server/contracts/rbac.json` ([`catalog`], [`plan`]) và các truy vấn thành viên dùng chung ([`membership`]).
 
-pub mod cache;
 pub mod catalog;
-pub mod fixed_roles;
-pub mod grants;
+pub mod membership;
 pub mod plan;
-pub mod scope;
-pub mod service;
 
-pub use cache::RbacCache;
-pub use catalog::{Catalog, PermissionDef, PlanDef, catalog};
-pub use grants::{Grant, Grants, Scope, can, is_subset, merge_grants, normalize_grant, scope_of};
-pub use scope::{PhoneMasker, ScopeError, assert_in_scope, mask_phone, push_scope};
-pub use service::{GrantsResult, OwnerIds, PermissionService, ScopeService, admin_grants};
+pub use catalog::{Catalog, PlanDef, catalog};
+pub use trinity_auth::OrgRole;
+
+/// Giữ 3 số cuối, che toàn bộ đầu số: `0900000168` ⇒ `***168`. Chuỗi rỗng và `None` giữ nguyên. Dùng cho dữ liệu trả AI và
+/// nhật ký (người dùng luôn thấy SĐT đầy đủ).
+pub fn mask_phone(phone: Option<&str>) -> Option<String> {
+    let p = phone?;
+    if p.is_empty() {
+        return Some(String::new());
+    }
+    let digits: String = p.chars().filter(char::is_ascii_digit).collect();
+    Some(if digits.len() <= 3 {
+        "***".to_owned()
+    } else {
+        format!("***{}", &digits[digits.len() - 3..])
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn che_so() {
+        assert_eq!(super::mask_phone(Some("0900000168")).as_deref(), Some("***168"));
+        assert_eq!(super::mask_phone(Some("12")).as_deref(), Some("***"));
+        assert_eq!(super::mask_phone(Some("")).as_deref(), Some(""));
+        assert_eq!(super::mask_phone(None), None);
+    }
+}

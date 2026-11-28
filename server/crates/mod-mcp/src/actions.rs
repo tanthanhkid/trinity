@@ -21,7 +21,6 @@ use trinity_kernel::error::{AppError, HttpError, Message};
 use trinity_kernel::json::js_json;
 use trinity_kernel::vi::trim_js;
 use trinity_kernel::vn_time::js_iso_string;
-use trinity_rbac::OwnerIds;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::ai_output::{mask_phones_in_text, slice16};
@@ -68,7 +67,7 @@ pub struct ActionDef {
     pub name: &'static str,
     /// Nhãn tiếng Việt ở màn duyệt.
     pub label: &'static str,
-    /// Cần ĐỦ MỌI quyền này, kiểm lúc gọi tool VÀ lúc duyệt.
+    /// Khoá quyền cũ; chỉ khoá thuộc nhóm quản trị ([`crate::exec::ADMIN_KEYS`]) còn hiệu lực (cần Admin/Owner), kiểm lúc gọi tool VÀ lúc duyệt.
     pub permissions: &'static [&'static str],
     pub prepare: PrepareFn,
     pub execute: ExecuteFn,
@@ -373,33 +372,15 @@ pub fn int_or_null(v: Option<&Value>) -> Value {
     opt_int(v).map_or(Value::Null, |n| json!(n))
 }
 
+/// Khoá thuộc nhóm quản trị ⇒ cần Admin/Owner; khoá khác ai trong tổ chức cũng có.
 pub fn require_perm(p: &Principal, perm: &str) -> Result<(), ToolError> {
-    if trinity_rbac::can(&p.grants, perm, None) {
+    if p.is_admin() || !crate::exec::ADMIN_KEYS.contains(&perm) {
         Ok(())
     } else {
         Err(ToolError::Http {
             status: 403,
             message: format!("Bạn không có quyền thực hiện thao tác này (cần quyền {perm})."),
         })
-    }
-}
-
-/// Phạm vi chủ sở hữu của người gọi cho một quyền. Gọi TRƯỚC khi giữ kết nối.
-pub async fn owner(cx: &ActionCx<'_>, perm: &str) -> Result<Option<OwnerIds>, ToolError> {
-    let p = cx.principal;
-    cx.deps
-        .scopes
-        .owner_ids(p.company, p.user_id, &p.grants, perm)
-        .await
-        .map_err(internal)
-}
-
-/// `owner` có phủ người dùng `id` không.
-pub fn covers(owner: Option<&OwnerIds>, id: i32) -> bool {
-    match owner {
-        Some(OwnerIds::All) => true,
-        Some(OwnerIds::Ids(ids)) => ids.contains(&id),
-        None => false,
     }
 }
 
@@ -439,15 +420,9 @@ pub struct ContactRow {
     pub stage_label: Option<String>,
 }
 
-/// Khách trong phạm vi quyền `perm`; ngoài phạm vi/không tồn tại ⇒ không thấy. `also_view`: LÚC TẠO NHÁP khách còn phải nằm trong
-/// phạm vi ĐỌC (`contacts.view`): tên khách đi vào `summary` trả cho AI, AI không được biết hơn tool đọc cho phép.
-pub async fn load_contact(cx: &ActionCx<'_>, id: i32, perm: &str, also_view: bool) -> Result<ContactRow, ToolError> {
-    let allowed = owner(cx, perm).await?;
-    let view = if also_view {
-        Some(owner(cx, "contacts.view").await?)
-    } else {
-        None
-    };
+/// Khách còn tồn tại (mọi thành viên thấy và sửa mọi khách của tổ chức); không có ⇒ không thấy. `_perm`/`_also_view` giữ cho khớp
+/// chỗ gọi cũ, không còn tác dụng.
+pub async fn load_contact(cx: &ActionCx<'_>, id: i32, _perm: &str, _also_view: bool) -> Result<ContactRow, ToolError> {
     let mut conn = cx.deps.conn(cx.principal.company).await?;
     let row: Option<(
         i32,
@@ -465,18 +440,9 @@ pub async fn load_contact(cx: &ActionCx<'_>, id: i32, perm: &str, also_view: boo
     .fetch_optional(&mut *conn)
     .await
     .map_err(internal)?;
-    let Some((cid, full_name, assigned_to, created_by, stage_id, stage_label)) = row else {
+    let Some((cid, full_name, assigned_to, _created_by, stage_id, stage_label)) = row else {
         return Err(ToolError::NotFound);
     };
-    let owners = [assigned_to, created_by];
-    if trinity_rbac::assert_in_scope(allowed.as_ref(), &owners).is_err() {
-        return Err(ToolError::NotFound);
-    }
-    if let Some(v) = view
-        && trinity_rbac::assert_in_scope(v.as_ref(), &owners).is_err()
-    {
-        return Err(ToolError::NotFound);
-    }
     Ok(ContactRow {
         id: cid,
         full_name,
@@ -1016,14 +982,6 @@ mod tests {
         assert_eq!(renamed(Some("A"), Some("A")), "A");
         assert_eq!(renamed(None, Some("B")), "(trống) → B");
         assert_eq!(renamed(Some("A"), None), "A");
-    }
-
-    #[test]
-    fn pham_vi_phu_nguoi() {
-        assert!(covers(Some(&OwnerIds::All), 5));
-        assert!(covers(Some(&OwnerIds::Ids(vec![1, 5])), 5));
-        assert!(!covers(Some(&OwnerIds::Ids(vec![1])), 5));
-        assert!(!covers(None, 5));
     }
 
     #[test]

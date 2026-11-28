@@ -320,6 +320,8 @@ async fn tinh_nang_goi_va_muc_dung() {
     let mut c = setup().await;
     exec(&mut c, "INSERT INTO users (id, email, password_hash, full_name, status, updated_at, deleted_at) VALUES \
         (1, 'a@x.vn', 'x', 'A', 'active', now(), NULL), (2, 'b@x.vn', 'x', 'B', 'active', now(), now()), (3, 'c@x.vn', 'x', 'C', 'locked', now(), NULL), (4, 'd@x.vn', 'x', 'D', 'active', now(), NULL)").await;
+    // Khoá trong tổ chức nằm ở `org_members.status` (trigger đã thêm mọi người dùng mới làm thành viên).
+    exec(&mut c, "UPDATE org_members SET status = 'locked' WHERE user_id = 3").await;
     // Bản một công ty: gói mặc định `custom` (không giới hạn); chưa lưu gì ⇒ bật hết trừ `online_store`.
     assert_eq!(features::get_plan(&mut c, SINGLE).await, PlanKey::Custom);
     let f = features::get(&mut c, SINGLE).await.unwrap();

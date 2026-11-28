@@ -9,7 +9,6 @@ use sqlx::{Acquire, PgConnection, Postgres, QueryBuilder};
 use trinity_db::models::PosShift;
 use trinity_db::pg_error::{app_error, db_error};
 use trinity_kernel::error::{AppError, DbErrorKind, HttpError};
-use trinity_rbac::{OwnerIds, assert_in_scope, push_scope};
 
 use crate::{MAX_MONEY, finish, range, trim_opt};
 
@@ -185,11 +184,10 @@ pub async fn current(conn: &mut PgConnection, user_id: i32) -> Result<ShiftWithS
     }
 }
 
-/// `GET /pos/shifts`: ca trong phạm vi `pos.sell` (own = của mình; rộng hơn = thêm người trong phạm vi).
-pub async fn list(conn: &mut PgConnection, q: &ListShifts, owner: &OwnerIds) -> Result<ShiftPage, AppError> {
+/// `GET /pos/shifts`: mọi ca của tổ chức.
+pub async fn list(conn: &mut PgConnection, q: &ListShifts) -> Result<ShiftPage, AppError> {
     let take = q.limit.unwrap_or(30);
-    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(format!("SELECT {SHIFT_COLS} FROM pos_shifts WHERE "));
-    push_scope(&mut qb, owner, &["opened_by"]);
+    let mut qb: QueryBuilder<Postgres> = QueryBuilder::new(format!("SELECT {SHIFT_COLS} FROM pos_shifts WHERE TRUE"));
     if let Some(c) = q.cursor {
         qb.push(" AND id < ").push_bind(c);
     }
@@ -204,8 +202,8 @@ pub async fn list(conn: &mut PgConnection, q: &ListShifts, owner: &OwnerIds) -> 
     })
 }
 
-/// Ca theo id trong phạm vi: không có hoặc ngoài phạm vi ⇒ 404.
-async fn get_owned(conn: &mut PgConnection, id: i32, owner: &OwnerIds) -> Result<PosShift, AppError> {
+/// Ca theo id: không có ⇒ 404.
+async fn get_owned(conn: &mut PgConnection, id: i32) -> Result<PosShift, AppError> {
     let shift = sqlx::query_as::<_, PosShift>(sqlx::AssertSqlSafe(format!(
         "SELECT {SHIFT_COLS} FROM pos_shifts WHERE id = $1"
     )))
@@ -214,13 +212,12 @@ async fn get_owned(conn: &mut PgConnection, id: i32, owner: &OwnerIds) -> Result
     .await
     .map_err(db)?
     .ok_or_else(|| HttpError::not_found("Không tìm thấy ca"))?;
-    assert_in_scope(Some(owner), &[Some(shift.opened_by)]).map_err(|e| *e)?;
     Ok(shift)
 }
 
 /// `GET /pos/shifts/:id/summary`.
-pub async fn summary(conn: &mut PgConnection, id: i32, owner: &OwnerIds) -> Result<ShiftWithSummary, AppError> {
-    let shift = get_owned(&mut *conn, id, owner).await?;
+pub async fn summary(conn: &mut PgConnection, id: i32) -> Result<ShiftWithSummary, AppError> {
+    let shift = get_owned(&mut *conn, id).await?;
     let s = summarize(conn, &shift).await?;
     Ok(ShiftWithSummary {
         shift: Some(shift),
@@ -269,10 +266,9 @@ pub async fn close(
     id: i32,
     input: &CloseShift,
     user_id: i32,
-    owner: &OwnerIds,
 ) -> Result<ShiftWithSummary, AppError> {
-    // Kiểm phạm vi trước khi khoá: người ngoài phạm vi nhận 404 mà không chiếm khoá dòng ca của người khác.
-    get_owned(&mut *conn, id, owner).await?;
+    // Kiểm tồn tại trước khi khoá: ca không có nhận 404 mà không chiếm khoá.
+    get_owned(&mut *conn, id).await?;
     // Khoá dòng ca trước khi đọc tổng kết: thu tiền và tạo đơn (M27) khoá cùng dòng này, nên tổng kết và các đơn `open`
     // đọc ở đây không đổi cho tới khi đóng xong.
     let mut tx = conn.begin().await.map_err(db)?;
@@ -282,7 +278,7 @@ pub async fn close(
         .fetch_optional(&mut *conn)
         .await
         .map_err(db)?;
-    let shift = get_owned(&mut *conn, id, owner).await?;
+    let shift = get_owned(&mut *conn, id).await?;
     if shift.status != "open" {
         return Err(HttpError::conflict("Ca đã đóng").into());
     }
@@ -315,7 +311,7 @@ pub async fn close(
     if res.rows_affected() != 1 {
         return Err(HttpError::conflict("Ca đã đóng").into());
     }
-    let out = summary(&mut *conn, id, owner).await?;
+    let out = summary(&mut *conn, id).await?;
     tx.commit().await.map_err(db)?;
     Ok(out)
 }

@@ -208,7 +208,7 @@ fn reg(
     r.register(ToolSpec {
         name,
         scope: write.then_some("crm.write"),
-        permissions,
+        admin_only: crate::exec::admin_only(permissions),
         runner: Arc::new(Tool {
             ports: ports.clone(),
             feature: if name == "cancel_scheduled_post" {

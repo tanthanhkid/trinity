@@ -23,15 +23,14 @@ fn principal_of(user: &ActionUser) -> Principal {
         client_id: String::new(),
         scopes: Vec::new(),
         token_id: 0,
-        grants: user.grants.clone(),
+        role: user.role,
     }
 }
 
 impl ActionExecutor for McpExecutor {
     fn info(&self, tool: &str) -> Option<ToolInfo> {
-        mod_mcp::actions::info(tool).map(|(label, permissions)| ToolInfo {
+        mod_mcp::actions::info(tool).map(|(label, _)| ToolInfo {
             label: label.to_owned(),
-            permissions: permissions.iter().map(|p| (*p).to_owned()).collect(),
             structure: mod_mcp::actions::is_structure(tool),
         })
     }

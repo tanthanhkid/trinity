@@ -77,7 +77,7 @@ pub async fn find_or_create_flagged(
     let Some(z) = p.phone.and_then(to_zalo_phone) else {
         return Ok(None);
     };
-    let owner: Option<OwnerRow> = sqlx::query_as("SELECT id, status, team_id, deleted_at FROM users WHERE id = $1")
+    let owner: Option<OwnerRow> = sqlx::query_as("SELECT id, status, team_id, deleted_at FROM org_users WHERE id = $1")
         .bind(p.owner_user_id)
         .fetch_optional(&mut *conn)
         .await

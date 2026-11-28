@@ -131,10 +131,23 @@ pub async fn org_conn(url: &str, org: OrgRef) -> PgConnection {
 
 /// Kết nối thô (người dùng của URL, thường là superuser: bỏ qua RLS) đã đặt `app.org_id = 1` để câu `INSERT` thô của test
 /// nhận `org_id` mặc định của tổ chức 1. Chỉ dựng/dọn dữ liệu thử; đọc chéo tổ chức thì lọc `org_id` rõ ràng.
+///
+/// Kèm theo: đẩy sequence của vài bảng hay bị test chèn id cố định (sau `TRUNCATE … RESTART IDENTITY` của test khác) lên
+/// tới id lớn nhất, để `INSERT` dùng id mặc định của test chạy sau không đụng `…_pkey` khi cả bộ test pg chạy trên một DB.
 pub async fn connect_org1(url: &str) -> Result<PgConnection, sqlx::Error> {
     let mut c = PgConnection::connect(url).await?;
     sqlx::query("SELECT set_config('app.org_id', '1', false)")
         .execute(&mut c)
         .await?;
+    sqlx::raw_sql(
+        "SELECT setval(pg_get_serial_sequence(t, 'id'), m) FROM (VALUES
+            ('users', (SELECT max(id) FROM users)), ('teams', (SELECT max(id) FROM teams)),
+            ('kanban_boards', (SELECT max(id) FROM kanban_boards)), ('kanban_columns', (SELECT max(id) FROM kanban_columns)),
+            ('contacts', (SELECT max(id) FROM contacts)), ('setting_options', (SELECT max(id) FROM setting_options))
+          ) AS s(t, m) WHERE m IS NOT NULL AND m >= (SELECT coalesce(last_value, 0) FROM pg_sequences
+            WHERE schemaname = 'public' AND sequencename = split_part(pg_get_serial_sequence(t, 'id'), '.', 2))",
+    )
+    .execute(&mut c)
+    .await?;
     Ok(c)
 }

@@ -218,7 +218,7 @@ async fn sound_update(
 /// Cảnh báo "không xác định được IP thật" chỉ dành cho quản trị viên (`settings.integrations`) của công ty vận hành
 /// (công ty 1); người khác nhận `warning: null`.
 async fn client_ip_alerts(State(s): State<Arc<SettingsState>>, Extension(u): Extension<CurrentUser>) -> Response {
-    let operator = u.user.company_id == 1 && trinity_rbac::can(&u.grants.grants, "settings.integrations", None);
+    let operator = u.user.company_id == 1 && u.is_admin();
     let warning = if operator { s.client_ip.warning() } else { None };
     Json(serde_json::json!({ "warning": warning })).into_response()
 }

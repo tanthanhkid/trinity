@@ -29,17 +29,15 @@ pub fn list_deals<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Re
             limit: Some(clamp_limit(args.get("limit"))),
             search,
         };
-        let dscopes = deps.deal_scopes(p).await?;
-        let cscopes = deps.contact_scopes(p).await?;
         let mut conn = deps.conn(p.company).await?;
-        let res = find_all(&mut conn, &dscopes, &query).await.map_err(app_err)?;
+        let res = find_all(&mut conn, true, &query).await.map_err(app_err)?;
         let r = to_json(&res)?;
         let rows: Vec<Value> = r["data"].as_array().cloned().unwrap_or_default();
         let ids: Vec<Option<i32>> = rows
             .iter()
             .map(|d| d["contact_id"].as_i64().and_then(|n| i32::try_from(n).ok()))
             .collect();
-        let seen = visible_contacts(&cscopes, p, &mut conn, &ids).await?;
+        let seen = visible_contacts(&mut conn, &ids).await?;
         let deals: Vec<Value> = rows
             .iter()
             .zip(&ids)
@@ -71,7 +69,7 @@ pub fn dashboard_overview<'a>(_args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFutu
 pub fn my_tasks<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
     Box::pin(async move {
         let (p, deps) = (ctx.principal, ctx.deps);
-        let actor = deps.kanban_actor(p).await?;
+        let actor = deps.kanban_actor(p);
         let mut conn = deps.conn(p.company).await?;
         let q = ListCards {
             cursor: opt_int(args.get("cursor")),

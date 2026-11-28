@@ -8,7 +8,6 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use trinity_docgen::xlsx::{Cell, Column, NumFormat, SheetSpec, write_xlsx};
 use trinity_kernel::error::AppError;
-use trinity_rbac::OwnerIds;
 
 use crate::access::{ObjectDef, load_visible_object};
 use crate::dates::{vn_date, vn_date_time};
@@ -16,7 +15,7 @@ use crate::present::{Env, present};
 use crate::record_query::{RowQuery, query_rows};
 use crate::refs::plain;
 use crate::types::{FieldDef, Limits};
-use crate::{Actor, Ctx, R, forbidden};
+use crate::{Actor, R, forbidden};
 
 const BATCH: i64 = 1000;
 
@@ -153,43 +152,16 @@ pub fn filename(def: &ObjectDef, ext: &str) -> String {
     )
 }
 
-/// Phạm vi cần để xuất, lấy TRƯỚC khi giữ kết nối.
-pub struct ExportScopes {
-    pub env: Env,
-    pub export: Option<OwnerIds>,
-}
-
-impl ExportScopes {
-    pub async fn load(ctx: &Ctx, actor: &Actor) -> R<Self> {
-        let export = ctx
-            .scopes
-            .owner_ids(actor.company, actor.user_id, &actor.grants, "custom_records.export")
-            .await
-            .map_err(AppError::internal)?;
-        Ok(Self {
-            env: Env::load(ctx, actor).await?,
-            export,
-        })
-    }
-}
-
 /// Gom bản ghi để xuất (route `.../records/export`).
-pub async fn collect(
-    actor: &Actor,
-    conn: &mut PgConnection,
-    scopes: &ExportScopes,
-    key: &str,
-    q: &Value,
-) -> R<(ObjectDef, Export)> {
-    let (env, exp) = (&scopes.env, scopes.export.clone());
-    let def = load_visible_object(conn, actor, key, None).await?;
-    let (Some(view), Some(exp)) = (env.owners.record.clone(), exp) else {
+pub async fn collect(actor: &Actor, conn: &mut PgConnection, key: &str, q: &Value) -> R<(ObjectDef, Export)> {
+    if !actor.is_admin {
         return Err(forbidden("Bạn không có quyền xuất dữ liệu này"));
-    };
+    }
+    let env = &Env::new(actor);
+    let def = load_visible_object(conn, actor, key, None).await?;
     let mut header: Vec<String> = vec!["ID".into(), "Mã".into()];
     header.extend(def.fields.iter().map(|f| f.label.clone()));
     header.extend(["Người phụ trách".into(), "Ngày tạo".into(), "Cập nhật lần cuối".into()]);
-    let limits = [view, exp];
     let (mut cursor, mut total, mut exported) = (None::<String>, 0i64, 0i64);
     let mut rows: Vec<Vec<Value>> = Vec::new();
     loop {
@@ -198,7 +170,6 @@ pub async fn collect(
         let page = query_rows(
             conn,
             &def,
-            &limits,
             &RowQuery {
                 q: q.get("q").and_then(Value::as_str).map(str::to_owned),
                 limit: take,
@@ -270,7 +241,6 @@ mod tests {
                 description: None,
                 show_in_nav: true,
                 nav_order: 0,
-                visible_role_ids: PgList(Vec::new()),
                 is_active: true,
                 code_prefix: None,
                 code_prefix_aliases: PgList(Vec::new()),

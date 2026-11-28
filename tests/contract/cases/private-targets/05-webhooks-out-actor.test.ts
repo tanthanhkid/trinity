@@ -19,14 +19,14 @@ beforeEach(async () => {
   rx.status = 200
   await resetWebhooks()
 })
-const W = { 'integrations.webhooks': true, 'contacts.view': 'all' } as const
+const W = { 'integrations.webhooks': true } as const
 
 describe('chủ thể (người tạo) mất quyền / đổi người sửa', () => {
-  it('người tạo mất integrations.webhooks → endpoint tự tắt, delivery chết, KHÔNG gửi gì', async () => {
+  it('người tạo không còn là Admin → endpoint tự tắt, delivery chết, KHÔNG gửi gì', async () => {
     const u = await mk(W)
     const ep = await mkEndpoint(u.token, rx.url)
     await contactEvent(u.id)
-    await q(`DELETE FROM role_permissions WHERE role_id IN (SELECT role_id FROM user_roles WHERE user_id = $1)`, [u.id])
+    await q(`UPDATE org_members SET role = 'member' WHERE org_id = trinity_org_id() AND user_id = $1`, [u.id])
     await control.flushCache() // như môi trường thật: đổi quyền ⇒ rbac:invalidate
     await tick()
     expect(rx.seen).toHaveLength(0)
@@ -80,20 +80,5 @@ describe('chủ thể (người tạo) mất quyền / đổi người sửa', (
     await contactEvent(admin.id) // khách của admin: người thấp (own) không xem được
     await tick()
     expect(rx.seen).toHaveLength(0)
-  })
-
-  it('quyền SĐT bị rút SAU khi dựng delivery nhưng TRƯỚC khi gửi → vẫn che (che lại lúc gửi)', async () => {
-    const u = await mk({ ...W, 'contacts.phone_full': 'all' })
-    const ep = await mkEndpoint(u.token, rx.url)
-    // Delivery đã dựng khi chủ thể còn phone_full: payload lưu SĐT rõ (như `dispatchEvents()` đứng riêng ở e2e gốc).
-    const e = await contactEvent(u.id, { dispatched: true })
-    await pendingDelivery(ep.id, e, contactPayload(u.id))
-    expect(JSON.stringify((await q<{ payload: unknown }>(`SELECT payload FROM webhook_deliveries`))[0].payload)).toContain(PHONE)
-    await q(`DELETE FROM role_permissions WHERE permission = 'contacts.phone_full' AND role_id IN (SELECT role_id FROM user_roles WHERE user_id = $1)`, [u.id])
-    await control.flushCache()
-    await tick()
-    expect(rx.seen).toHaveLength(1)
-    expect(rx.seen[0].body).not.toContain(PHONE)
-    expect(JSON.parse(rx.seen[0].body).data.contact.phone).toBe('***356')
   })
 })

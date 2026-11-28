@@ -52,8 +52,6 @@ pub struct Spec {
     /// Điều kiện nền (bỏ dòng đã xoá, đúng bảng tuỳ biến).
     pub base: String,
     /// Quyền xem (có phạm vi) quyết định dòng nào được đếm: số trên báo cáo khớp danh sách người xem thấy.
-    pub scope_perm: &'static str,
-    pub owner_cols: Vec<&'static str>,
     pub fields: Vec<Field>,
 }
 
@@ -87,8 +85,6 @@ pub fn core_sources() -> Vec<Spec> {
         label: "Khách hàng".into(),
         table: "contacts",
         base: "deleted_at IS NULL".into(),
-        scope_perm: "contacts.view",
-        owner_cols: vec!["assigned_to", "created_by_id"],
         fields: vec![
             f("created_at", "Ngày tạo", Role::Date, vn_date("created_at"), None),
             f(
@@ -140,8 +136,6 @@ pub fn core_sources() -> Vec<Spec> {
         label: "Deal".into(),
         table: "deals",
         base: "TRUE".into(),
-        scope_perm: "deals.view",
-        owner_cols: vec!["assigned_to", "created_by"],
         fields: vec![
             f("created_at", "Ngày tạo", Role::Date, vn_date("created_at"), None),
             f("won_at", "Ngày chốt thắng", Role::Date, vn_date("won_at"), None),
@@ -249,8 +243,6 @@ pub fn custom_source(def: &ObjectDef) -> Spec {
         label: def.obj.label_plural.clone(),
         table: "custom_records",
         base: format!("object_id = {} AND deleted_at IS NULL", def.obj.id),
-        scope_perm: "custom_records.view",
-        owner_cols: vec!["owner_id", "created_by"],
         fields,
     }
 }

@@ -304,7 +304,7 @@ impl InboundService {
 async fn load_owner(db: &TenantDb, src: &Source) -> Result<Owner, InboundError> {
     let mut c = db.acquire().await.map_err(trinity_kernel::error::AppError::internal)?;
     let u: Option<(i32, String, Option<i32>, Option<chrono::NaiveDateTime>)> =
-        sqlx::query_as("SELECT id, status, team_id, deleted_at FROM users WHERE id = $1")
+        sqlx::query_as("SELECT id, status, team_id, deleted_at FROM org_users WHERE id = $1")
             .bind(src.default_assignee_id)
             .fetch_optional(&mut *c)
             .await?;

@@ -6,7 +6,6 @@ use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, Row};
 use trinity_http::validate::{Mode, validate_value};
 use trinity_kernel::error::AppError;
-use trinity_rbac::OwnerIds;
 
 use super::token::{INBOUND_PATH_PREFIX, generate_token, hash_token, token_prefix, with_company_hint};
 use crate::audit::{self, AuditEntry, AuditStatus, Channel};
@@ -46,11 +45,10 @@ impl SourceError {
     }
 }
 
-/// Người cấu hình. `transfer` = phạm vi `contacts.transfer` của họ (`None` = không có quyền đó).
+/// Người cấu hình.
 #[derive(Debug, Clone)]
 pub struct Actor {
     pub user_id: i32,
-    pub transfer: Option<OwnerIds>,
 }
 
 /// Công ty của lời gọi, để `path` có gợi ý `?cid=` ở bản nhiều công ty.
@@ -195,18 +193,10 @@ fn key(src: &KeySource) -> Result<crate::webhooks::secret::Key, SourceError> {
     src().map_err(|e| SourceError::Unavailable(e.0))
 }
 
-fn covers(owners: Option<&OwnerIds>, id: i32) -> bool {
-    match owners {
-        Some(OwnerIds::All) => true,
-        Some(OwnerIds::Ids(v)) => v.contains(&id),
-        None => false,
-    }
-}
-
-/// Người nhận phải đang hoạt động VÀ nằm trong phạm vi `contacts.transfer` của người cấu hình (không gán khách cho người ngoài tầm).
-async fn assert_assignable(conn: &mut PgConnection, actor: &Actor, assignee: i32) -> Result<(), SourceError> {
+/// Người nhận phải đang hoạt động trong tổ chức.
+async fn assert_assignable(conn: &mut PgConnection, assignee: i32) -> Result<(), SourceError> {
     let u: Option<(String, Option<chrono::NaiveDateTime>)> =
-        sqlx::query_as("SELECT status, deleted_at FROM users WHERE id = $1")
+        sqlx::query_as("SELECT status, deleted_at FROM org_users WHERE id = $1")
             .bind(assignee)
             .fetch_optional(&mut *conn)
             .await?;
@@ -218,12 +208,7 @@ async fn assert_assignable(conn: &mut PgConnection, actor: &Actor, assignee: i32
             ));
         }
     }
-    if assignee == actor.user_id || covers(actor.transfer.as_ref(), assignee) {
-        return Ok(());
-    }
-    Err(SourceError::Forbidden(
-        "Không có quyền gán khách cho người này (cần contacts.transfer phủ người nhận)".into(),
-    ))
+    Ok(())
 }
 
 async fn assert_contact_source(conn: &mut PgConnection, id: i32) -> Result<(), SourceError> {
@@ -296,7 +281,7 @@ pub async fn create(
             "Tối đa {MAX_INBOUND_SOURCES} nguồn webhook vào"
         )));
     }
-    assert_assignable(&mut tx, actor, dto.default_assignee_id).await?;
+    assert_assignable(&mut tx, dto.default_assignee_id).await?;
     assert_contact_source(&mut tx, dto.contact_source_id).await?;
     if let Some(p) = dto.project_id {
         assert_project(&mut tx, p).await?;
@@ -361,7 +346,7 @@ pub async fn update(
         && dto.project_id.is_none()
         && dto.signed.is_none();
     if !only_disabling {
-        assert_assignable(conn, actor, dto.default_assignee_id.unwrap_or(cur_assignee)).await?;
+        assert_assignable(conn, dto.default_assignee_id.unwrap_or(cur_assignee)).await?;
     }
     let mut fields: Vec<&str> = Vec::new();
     let mut name = None;
@@ -442,7 +427,7 @@ pub async fn rotate_token(
 ) -> Result<Value, SourceError> {
     let cur = find(conn, id).await?;
     // Cấp lại credential = dùng quyền của nguồn.
-    assert_assignable(conn, actor, cur.try_get("default_assignee_id")?).await?;
+    assert_assignable(conn, cur.try_get("default_assignee_id")?).await?;
     let token = generate_token();
     let saved = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE webhook_inbound_sources SET token_hash = $2, token_prefix = $3, updated_at = now() WHERE id = $1 RETURNING {COLS}"

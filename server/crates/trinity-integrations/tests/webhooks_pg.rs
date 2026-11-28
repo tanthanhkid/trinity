@@ -19,7 +19,7 @@ use trinity_integrations::webhooks::dispatcher::{
     Dispatcher, JOB_WEBHOOK_DISPATCH, housekeeping_once, webhook_tick_job,
 };
 use trinity_integrations::webhooks::endpoints::{self, CreateEndpoint, EndpointError, UpdateEndpoint};
-use trinity_integrations::webhooks::payload::{ActorScopes, Scope};
+use trinity_integrations::webhooks::payload::ActorScopes;
 use trinity_integrations::webhooks::secret::{KeySource, decrypt_secret};
 use trinity_integrations::webhooks::sender::Sender;
 use trinity_integrations::webhooks::signature::verify_signature_header;
@@ -162,12 +162,7 @@ impl ActorProvider for Actors {
 
 fn admin_scopes() -> ActorScopes {
     ActorScopes {
-        contacts_view: Scope::All,
-        deals_view: Scope::All,
-        pos_sell: Scope::All,
-        phone_full: Scope::None,
-        custom_view: Scope::All,
-        custom_phone_full: Scope::None,
+        mask_phones: true,
         ..ActorScopes::default()
     }
 }
@@ -775,33 +770,6 @@ async fn chu_the_mat_quyen_thi_tat_endpoint_va_khong_gui() {
         .unwrap();
     assert_eq!(n.get::<i32, _>("recipient_id"), 5);
     assert!(n.get::<String, _>("body").contains("không còn quyền"));
-}
-
-#[tokio::test]
-#[ignore = "cần Postgres (TEST_DATABASE_URL)"]
-async fn quyen_doi_giua_chung_viec_cho_chet_no_longer_visible() {
-    let t = TestDb::new("vis").await;
-    let mut c = t.conn().await;
-    let s = sender(true);
-    let m = mock(200).await;
-    let (id, _) = make_endpoint(&mut c, &s, &format!("{}/hook", m.uri()), &["contact.created"], 1).await;
-    // Delivery đã dựng, nhưng giờ chủ thể chỉ xem được khách của người 99.
-    exec(&mut c, &format!("INSERT INTO webhook_deliveries (endpoint_id, event_id, event_type, payload) VALUES ({id}, 1, 'contact.created', '{}')", contact_payload())).await;
-    let narrow = ActorScopes {
-        contacts_view: Scope::Owners(vec![99]),
-        ..admin_scopes()
-    };
-    let d = Dispatcher::new(s, Box::new(Actors(HashMap::from([(1, Some(narrow))]))));
-    d.tick(&t.tenant().await, true).await.unwrap();
-    assert!(m.received_requests().await.unwrap().is_empty());
-    let r = sqlx::query("SELECT status, last_error FROM webhook_deliveries")
-        .fetch_one(&mut c)
-        .await
-        .unwrap();
-    assert_eq!(
-        (r.get::<String, _>("status"), r.get::<Option<String>, _>("last_error")),
-        ("dead".to_owned(), Some("no_longer_visible".to_owned()))
-    );
 }
 
 #[tokio::test]

@@ -1,7 +1,6 @@
 //! Thương vụ (`DealsController`/`DealsService`): danh sách theo con trỏ, chi tiết, tạo, sửa, xoá, tìm người gán.
 //!
-//! Che SĐT khách gắn thương vụ theo TỪNG DÒNG ([`PhoneMasker`]), khoá theo chủ của khách (`assigned_to`/`created_by_id`) chứ
-//! không theo chủ thương vụ, đúng như `maskDealPhone`: một SĐT không lộ qua thương vụ khi màn Khách hàng đã che nó. Ghi và
+//! Che SĐT khách gắn thương vụ khi `mask_phones` (đường AI), như `maskDealPhone`: một SĐT không lộ qua thương vụ khi màn Khách hàng đã che nó. Ghi và
 //! sự kiện outbox đi chung một giao dịch.
 
 use serde::{Deserialize, Serialize};
@@ -12,12 +11,11 @@ use trinity_db::outbox::{CreatedNotification, NewNotification, create_notificati
 use trinity_db::types::{JsBigInt, JsonValue, Timestamp};
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::vi::{SQL_FOLD_FROM, SQL_FOLD_TO, escape_like, fold_contains, trim_js};
-use trinity_rbac::{OwnerIds, PhoneMasker, push_scope};
 
 use mod_contacts::snapshot::{DEAL_EVENT_COLS, DealEventRow};
 
 use crate::nullable::some_nullable;
-use crate::{Actor, Scopes, assert_in_scope, covers, db, http};
+use crate::{Actor, db, http, phone_view};
 
 /// Trần số id tên khớp sau khi bỏ dấu (`FOLD_ID_CAP`).
 const FOLD_ID_CAP: i64 = 5000;
@@ -92,11 +90,11 @@ pub struct Deal {
     pub contact: Option<DealContact>,
 }
 
-fn present(row: DealRow, masker: &PhoneMasker) -> Deal {
+fn present(row: DealRow, mask_phones: bool) -> Deal {
     let contact = row.c_id.map(|id| DealContact {
         id,
         full_name: row.c_full_name.clone(),
-        phone: masker.mask(&[row.c_assigned_to, row.c_created_by_id], row.c_phone.as_deref()),
+        phone: phone_view(mask_phones, row.c_phone.as_deref()),
         assigned_to: row.c_assigned_to,
         created_by_id: row.c_created_by_id,
     });
@@ -154,10 +152,9 @@ pub struct DealList {
     pub meta: Meta,
 }
 
-/// `GET /deals`: theo phạm vi `deals.view` (chủ = người được giao hoặc người tạo), mới nhất trước, con trỏ theo `id`.
-pub async fn find_all(conn: &mut PgConnection, scopes: &Scopes, query: &DealQuery) -> Result<DealList, AppError> {
+/// `GET /deals`: toàn bộ thương vụ của tổ chức, mới nhất trước, con trỏ theo `id`.
+pub async fn find_all(conn: &mut PgConnection, mask_phones: bool, query: &DealQuery) -> Result<DealList, AppError> {
     let limit = query.limit.map_or(DEFAULT_LIMIT, |l| l.clamp(1, MAX_LIMIT));
-    let owner = scopes.deals_view.clone().unwrap_or(OwnerIds::Ids(Vec::new()));
 
     // Con trỏ trỏ vào deal không tồn tại ⇒ trang rỗng (Prisma không tìm được điểm bắt đầu).
     let cursor_key: Option<(Timestamp, i32)> = match query.cursor {
@@ -180,8 +177,7 @@ pub async fn find_all(conn: &mut PgConnection, scopes: &Scopes, query: &DealQuer
         None => None,
     };
 
-    let mut qb = QueryBuilder::<Postgres>::new(format!("{DEAL_SELECT} WHERE "));
-    push_scope(&mut qb, &owner, &["d.assigned_to", "d.created_by"]);
+    let mut qb = QueryBuilder::<Postgres>::new(format!("{DEAL_SELECT} WHERE TRUE"));
     if let Some(s) = query.status.as_deref().filter(|s| !s.is_empty()) {
         qb.push(" AND d.status = ").push_bind(s.to_owned());
     }
@@ -218,21 +214,16 @@ pub async fn find_all(conn: &mut PgConnection, scopes: &Scopes, query: &DealQuer
         rows.pop();
         next_cursor = rows.last().map(|r| r.id);
     }
-    let masker = scopes.masker();
     Ok(DealList {
-        data: rows.into_iter().map(|r| present(r, &masker)).collect(),
+        data: rows.into_iter().map(|r| present(r, mask_phones)).collect(),
         meta: Meta { next_cursor },
     })
 }
 
-/// `GET /deals/:id`: ngoài phạm vi `deals.view` ⇒ 404.
-pub async fn find_one(conn: &mut PgConnection, scopes: &Scopes, id: i32) -> Result<Deal, AppError> {
+/// `GET /deals/:id`: không có ⇒ 404.
+pub async fn find_one(conn: &mut PgConnection, mask_phones: bool, id: i32) -> Result<Deal, AppError> {
     let row = load(conn, id).await?;
-    assert_in_scope(
-        scopes.deals_view.as_ref(),
-        &[Some(row.assigned_to), Some(row.created_by)],
-    )?;
-    Ok(present(row, &scopes.masker()))
+    Ok(present(row, mask_phones))
 }
 
 /// Body `POST /deals` (đã qua K15: tên 1..255, mô tả ≤1000, giá trị nguyên ≥0, ghi chú ≤2000, `status` ∈ open|won|lost).
@@ -259,16 +250,12 @@ pub struct Created {
     pub notifications: Vec<CreatedNotification>,
 }
 
-/// `POST /deals`: người được giao phải active và nằm trong phạm vi `deals.manage` của người tạo; `contact_id` (nếu có)
-/// phải nằm trong phạm vi `contacts.view` (chặn đọc ké PII qua `GET /deals/:id`). Deal tạo thẳng ở `won`/`lost` cũng bắn
+/// `POST /deals`: người được giao phải active trong tổ chức; `contact_id` (nếu có) phải tồn tại. Deal tạo thẳng ở `won`/`lost` cũng bắn
 /// `deal.won`/`deal.lost`.
-pub async fn create(db_: &TenantDb, scopes: &Scopes, actor: &Actor, dto: &CreateDeal) -> Result<Created, AppError> {
-    if !covers(scopes.deals_manage.as_ref(), dto.assigned_to) {
-        return Err(http(HttpError::forbidden("Không có quyền tạo thương vụ cho người này")));
-    }
+pub async fn create(db_: &TenantDb, actor: &Actor, dto: &CreateDeal) -> Result<Created, AppError> {
     let mut tx = db_.begin().await.map_err(internal)?;
     let conn: &mut PgConnection = &mut tx;
-    let active: Option<i32> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND status = 'active'")
+    let active: Option<i32> = sqlx::query_scalar("SELECT id FROM org_users WHERE id = $1 AND status = 'active'")
         .bind(dto.assigned_to)
         .fetch_optional(&mut *conn)
         .await
@@ -279,16 +266,14 @@ pub async fn create(db_: &TenantDb, scopes: &Scopes, actor: &Actor, dto: &Create
         )));
     }
     if let Some(cid) = dto.contact_id {
-        let owners: Option<(Option<i32>, Option<i32>)> =
-            sqlx::query_as("SELECT assigned_to, created_by_id FROM contacts WHERE id = $1")
-                .bind(cid)
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(db)?;
-        let Some((a, c)) = owners else {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM contacts WHERE id = $1)")
+            .bind(cid)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(db)?;
+        if !exists {
             return Err(http(HttpError::bad_request("Không tìm thấy khách hàng với ID này")));
-        };
-        assert_in_scope(scopes.contacts_view.as_ref(), &[a, c])?;
+        }
     }
 
     let status = dto.status.as_deref().unwrap_or("open");
@@ -341,7 +326,7 @@ pub async fn create(db_: &TenantDb, scopes: &Scopes, actor: &Actor, dto: &Create
     let notifications = notify_in_savepoint(&mut tx, &item).await;
     tx.commit().await.map_err(internal)?;
     Ok(Created {
-        deal: present(row, &scopes.masker()),
+        deal: present(row, actor.mask_phones),
         notifications,
     })
 }
@@ -395,27 +380,19 @@ pub struct UpdateDeal {
     pub note: Option<Option<String>>,
 }
 
-/// `PATCH /deals/:id`: ngoài phạm vi `deals.manage` ⇒ 404. Sang `won` (từ trạng thái khác) ghi ngày thắng, rời `won` xoá;
+/// `PATCH /deals/:id`: không có ⇒ 404. Sang `won` (từ trạng thái khác) ghi ngày thắng, rời `won` xoá;
 /// lưu lại `won` không đổi mốc cũ. Đổi `status` ⇒ `deal.stage_changed` (+ `deal.won`/`deal.lost`) cùng giao dịch.
-pub async fn update(
-    db_: &TenantDb,
-    scopes: &Scopes,
-    actor: &Actor,
-    id: i32,
-    dto: &UpdateDeal,
-) -> Result<Deal, AppError> {
+pub async fn update(db_: &TenantDb, actor: &Actor, id: i32, dto: &UpdateDeal) -> Result<Deal, AppError> {
     let mut tx = db_.begin().await.map_err(internal)?;
     let conn: &mut PgConnection = &mut tx;
-    let current: Option<(i32, i32, String)> =
-        sqlx::query_as("SELECT created_by, assigned_to, status FROM deals WHERE id = $1 FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-    let Some((created_by, assigned_to, prev_status)) = current else {
+    let current: Option<String> = sqlx::query_scalar("SELECT status FROM deals WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?;
+    let Some(prev_status) = current else {
         return Err(not_found());
     };
-    assert_in_scope(scopes.deals_manage.as_ref(), &[Some(assigned_to), Some(created_by)])?;
 
     let mut qb = QueryBuilder::<Postgres>::new("UPDATE deals SET updated_at = now()");
     if let Some(t) = &dto.title {
@@ -466,7 +443,7 @@ pub async fn update(
     }
     let row = load(conn, id).await?;
     tx.commit().await.map_err(internal)?;
-    Ok(present(row, &scopes.masker()))
+    Ok(present(row, actor.mask_phones))
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -474,22 +451,16 @@ pub struct Removed {
     pub success: bool,
 }
 
-/// `DELETE /deals/:id`: ngoài phạm vi `deals.delete` ⇒ 404.
-pub async fn remove(conn: &mut PgConnection, scopes: &Scopes, id: i32) -> Result<Removed, AppError> {
-    let row: Option<(i32, i32)> = sqlx::query_as("SELECT assigned_to, created_by FROM deals WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?;
-    let Some((assigned_to, created_by)) = row else {
-        return Err(not_found());
-    };
-    assert_in_scope(scopes.deals_delete.as_ref(), &[Some(assigned_to), Some(created_by)])?;
-    sqlx::query("DELETE FROM deals WHERE id = $1")
+/// `DELETE /deals/:id`: không có ⇒ 404.
+pub async fn remove(conn: &mut PgConnection, id: i32) -> Result<Removed, AppError> {
+    let done = sqlx::query("DELETE FROM deals WHERE id = $1")
         .bind(id)
         .execute(conn)
         .await
         .map_err(db)?;
+    if done.rows_affected() == 0 {
+        return Err(not_found());
+    }
     Ok(Removed { success: true })
 }
 
@@ -500,28 +471,20 @@ pub struct Sale {
     pub email: String,
 }
 
-/// `GET /deals/search-sales`: nhân sự active trong phạm vi `deals.manage` khớp tên/email (không phân biệt hoa thường),
+/// `GET /deals/search-sales`: nhân sự active của tổ chức khớp tên/email (không phân biệt hoa thường),
 /// tối đa 10; từ khoá ngắn hơn 2 ký tự ⇒ rỗng.
-pub async fn search_sales(conn: &mut PgConnection, scopes: &Scopes, q: Option<&str>) -> Result<Vec<Sale>, AppError> {
+pub async fn search_sales(conn: &mut PgConnection, q: Option<&str>) -> Result<Vec<Sale>, AppError> {
     let Some(term) = q.map(trim_js).filter(|t| t.encode_utf16().count() >= 2) else {
         return Ok(Vec::new());
     };
-    let owner = match scopes.deals_manage.clone() {
-        Some(OwnerIds::Ids(ids)) if ids.is_empty() => return Ok(Vec::new()),
-        None => return Ok(Vec::new()),
-        Some(o) => o,
-    };
     let like = format!("%{}%", escape_like(term));
     let mut qb = QueryBuilder::<Postgres>::new(
-        "SELECT id, full_name, email FROM users WHERE status = 'active' AND (full_name ILIKE ",
+        "SELECT id, full_name, email FROM org_users WHERE status = 'active' AND (full_name ILIKE ",
     );
     qb.push_bind(like.clone())
         .push(" ESCAPE '\\' OR email ILIKE ")
         .push_bind(like)
         .push(" ESCAPE '\\')");
-    if let OwnerIds::Ids(ids) = owner {
-        qb.push(" AND id = ANY(").push_bind(ids).push(")");
-    }
     qb.push(" ORDER BY id LIMIT 10");
     qb.build_query_as().fetch_all(conn).await.map_err(db)
 }

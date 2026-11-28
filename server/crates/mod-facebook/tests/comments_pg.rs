@@ -86,6 +86,11 @@ async fn clean(c: &mut PgConnection) {
     )
     .await;
     exec(c, "DELETE FROM setting_options WHERE value LIKE 'm49%'").await;
+    exec(
+        c,
+        "DELETE FROM notification_logs WHERE recipient_id IN (SELECT id FROM users WHERE email LIKE 'm49%@test.local')",
+    )
+    .await;
     exec(c, "DELETE FROM users WHERE email LIKE 'm49%@test.local'").await;
 }
 
@@ -266,7 +271,8 @@ async fn binh_luan_luat_tu_dong_va_tra_loi_tay() {
     assert!(count(&mut c, "SELECT count(*) FROM notification_logs WHERE event_type = 'facebook.comment_received' AND action_url = '/inbox?kenh=tuong-tac'").await >= 4);
 
     // ── Danh sách: chưa trả lời = test + received (done/skipped đã tính là trả lời) ──
-    let now = Utc::now();
+    // created_time cố định (1_800_000_000) nên "bây giờ" của test bám theo nó, không theo đồng hồ máy.
+    let now = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000 + 3600, 0).unwrap();
     let all = comments::list_comments(&mut c, &ListQuery::from_params(None, None, None), now)
         .await
         .unwrap();

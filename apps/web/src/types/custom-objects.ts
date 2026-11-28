@@ -46,7 +46,7 @@ export interface CustomObjectSummary {
   description: string | null
   show_in_nav: boolean
   nav_order: number
-  visible_role_ids: number[]
+  visible_role_ids?: number[]
   is_active: boolean
   code_prefix?: string | null
   field_count: number
@@ -62,7 +62,7 @@ export interface CustomObjectDef {
   description: string | null
   show_in_nav: boolean
   nav_order: number
-  visible_role_ids: number[]
+  visible_role_ids?: number[]
   is_active: boolean
   /** Tiền tố mã bản ghi (SP → SP001). */
   code_prefix?: string | null

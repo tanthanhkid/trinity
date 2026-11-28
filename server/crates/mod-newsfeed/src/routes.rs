@@ -34,7 +34,7 @@ use crate::{
 };
 
 const BASE: &str = "/api/v1/newsfeed";
-const NEEDS_POST: Access = Access::Can(&["newsfeed.post"]);
+const NEEDS_POST: Access = Access::Member;
 /// Trần từng tệp ở tầng multer (`UPLOAD_FIELD_SIZE_MAX`); mức đúng theo loại do `create` kiểm tiếp (ảnh 10 MB, video 40 MB).
 const UPLOAD_FIELD_MAX: usize = 40 * 1024 * 1024;
 /// Trần trường chữ của multer (`fieldSize` mặc định 1 MB).
@@ -126,7 +126,7 @@ pub struct Ctx {
 
 /// Bảng route (14 dòng) so với `routes.json`.
 pub fn specs() -> Vec<RouteSpec> {
-    let auth = || Access::AuthOnly;
+    let auth = || Access::Member;
     let id = &["param.id:ParseIntPipe"];
     vec![
         RouteSpec::new(Method::GET, BASE, auth()).status_ok(200),
@@ -204,11 +204,10 @@ async fn tenant(c: &Ctx, u: &CurrentUser) -> Result<TenantDb, Response> {
 }
 
 fn actor(u: &CurrentUser) -> Actor {
-    let can = |p: &str| trinity_rbac::can(&u.grants.grants, p, None);
     Actor {
         user_id: u.user.user_id,
-        can_post: can("newsfeed.post"),
-        can_moderate: can("newsfeed.moderate"),
+        can_post: true,
+        can_moderate: u.is_admin(),
     }
 }
 

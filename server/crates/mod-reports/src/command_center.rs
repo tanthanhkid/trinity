@@ -1,7 +1,6 @@
 //! `GET /reports/dashboard-command-center`: bốn khối của bố cục "Trung tâm điều hành" (issue #606): phễu bán hàng, nhiệt hoạt
 //! động theo `thứ × giờ`, xếp hạng nhân viên và tỉ lệ thắng (kèm kỳ trước). Kỳ chọn qua `date_from`/`date_to` (như
-//! `/reports/overview`); riêng nhiệt luôn là 7 ngày gần nhất. Mọi số đều nằm TRONG phạm vi `reports.overview` của người gọi:
-//! vai chỉ xem của mình chỉ thấy số của mình (xếp hạng chỉ có đúng một dòng). Giờ theo múi `Asia/Ho_Chi_Minh` (múi của tổ chức).
+//! `/reports/overview`); riêng nhiệt luôn là 7 ngày gần nhất. Mọi thành viên thấy số của toàn tổ chức. Giờ theo múi `Asia/Ho_Chi_Minh` (múi của tổ chức).
 //! Cache 120 giây theo người dùng, phạm vi và kỳ.
 
 use std::collections::BTreeMap;
@@ -10,23 +9,19 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use trinity_rbac::OwnerIds;
 
 use crate::cache::ReadCache;
 use crate::overview::scope_label;
 use crate::period::{Period, day_range, num, parse_period, previous_period, to_fixed_1};
-use crate::{Actor, Ctx, R, db, now, owner_part};
+use crate::{Actor, Ctx, R, Who, db, now, owner_part};
 
 pub const TTL: Duration = Duration::from_secs(120);
 const CACHE_VERSION: &str = "v1";
 /// Số dòng tối đa của bảng xếp hạng.
 pub const TOP_N: usize = 10;
 
-fn split(owner: &OwnerIds) -> (bool, Vec<i32>) {
-    match owner {
-        OwnerIds::All => (true, Vec::new()),
-        OwnerIds::Ids(v) => (false, v.clone()),
-    }
+fn split(owner: &Who) -> (bool, Vec<i32>) {
+    owner.split()
 }
 
 /// Tỉ lệ thắng theo phần trăm một chữ số thập phân; `null` khi chưa có thương vụ nào đóng.
@@ -60,7 +55,7 @@ pub fn peak_hours(m: &[Vec<i64>], k: usize) -> Vec<usize> {
     top
 }
 
-async fn funnel(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<Value> {
+async fn funnel(conn: &mut PgConnection, owner: &Who, p: Period) -> R<Value> {
     let (all, ids) = split(owner);
     let customers: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM contacts WHERE deleted_at IS NULL AND created_at >= $1 AND created_at <= $2
@@ -103,7 +98,7 @@ async fn funnel(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<Value
 }
 
 /// Thắng/thua đóng trong kỳ: thắng tính theo `won_at` (hoặc `updated_at` với thương vụ cũ chưa có `won_at`), thua theo `updated_at`.
-async fn closed(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<(i64, i64)> {
+async fn closed(conn: &mut PgConnection, owner: &Who, p: Period) -> R<(i64, i64)> {
     let (all, ids) = split(owner);
     sqlx::query_as(
         "SELECT count(*) FILTER (WHERE status = 'won' AND COALESCE(won_at, updated_at) >= $1 AND COALESCE(won_at, updated_at) <= $2),
@@ -119,7 +114,7 @@ async fn closed(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<(i64,
     .map_err(db)
 }
 
-async fn win(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<Value> {
+async fn win(conn: &mut PgConnection, owner: &Who, p: Period) -> R<Value> {
     let (won, lost) = closed(conn, owner, p).await?;
     let (pw, pl) = closed(conn, owner, previous_period(p)).await?;
     Ok(json!({
@@ -129,7 +124,7 @@ async fn win(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<Value> {
 }
 
 /// Xếp hạng: chỉ người nằm trong phạm vi. Sắp theo doanh thu thắng, rồi số cơ hội thắng, rồi việc hoàn thành.
-async fn leaderboard(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<Value> {
+async fn leaderboard(conn: &mut PgConnection, owner: &Who, p: Period) -> R<Value> {
     let (all, ids) = split(owner);
     let won: Vec<(i32, i64, i64)> = sqlx::query_as(
         "SELECT assigned_to, count(*), COALESCE(sum(value), 0)::bigint FROM deals
@@ -200,7 +195,7 @@ async fn leaderboard(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<
 
 /// Hoạt động 7 ngày gần nhất: tương tác (`activities`), việc hoàn thành (thẻ Kanban) và tin nhắn Zalo OA / Fanpage.
 /// Phạm vi theo người tạo / người được giao / người gửi; phạm vi `All` đếm cả tin khách gửi tới (không có người gửi).
-async fn heat(conn: &mut PgConnection, owner: &OwnerIds, at: DateTime<Utc>) -> R<Value> {
+async fn heat(conn: &mut PgConnection, owner: &Who, at: DateTime<Utc>) -> R<Value> {
     let (all, ids) = split(owner);
     let from = day_range(6, at).start;
     let to = day_range(0, at).end;
@@ -243,9 +238,8 @@ pub async fn get_at(
     at: DateTime<Utc>,
 ) -> R<Value> {
     let period = parse_period(date_from, date_to, at)?;
-    let owner = ctx.owner_ids(actor, "reports.overview").await?;
-    let label = scope_label(trinity_rbac::scope_of(&actor.grants, "reports.overview"));
-    let owner = owner.unwrap_or(OwnerIds::Ids(Vec::new()));
+    let owner = Who::All;
+    let label = scope_label();
     let key = ReadCache::tenant_key(
         actor.company,
         &format!(
@@ -259,7 +253,7 @@ pub async fn get_at(
     if let Some(hit) = ctx.cache.get(&key) {
         return Ok(hit);
     }
-    let result = if matches!(&owner, OwnerIds::Ids(v) if v.is_empty()) {
+    let result = if matches!(&owner, Who::Ids(v) if v.is_empty()) {
         json!({
             "scope_label": label,
             "funnel": {

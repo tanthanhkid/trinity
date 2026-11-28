@@ -23,7 +23,7 @@ const LOGIN: &str = "/api/v1/public/auth/login";
 
 /// 5 route `/api-keys`, `POST /public/auth/login` (`ApiKeyGuard` + `@Public()`), 2 route `/auth/teams`.
 pub fn routes() -> Vec<RouteSpec> {
-    let keys = Access::Can(&["settings.integrations"]);
+    let keys = Access::Admin;
     vec![
         RouteSpec::new(Method::GET, "/api/v1/api-keys", keys).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", keys)
@@ -39,8 +39,8 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(Method::POST, "/api/v1/public/auth/login", Access::Public)
             .status_ok(200)
             .guards(&["ApiKeyGuard"]),
-        RouteSpec::new(Method::GET, "/api/v1/auth/teams", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::POST, "/api/v1/auth/teams", Access::Can(&["org.manage"])).status_ok(201),
+        RouteSpec::new(Method::GET, "/api/v1/auth/teams", Access::Member).status_ok(200),
+        RouteSpec::new(Method::POST, "/api/v1/auth/teams", Access::Admin).status_ok(201),
     ]
 }
 
@@ -106,14 +106,8 @@ async fn create_key(State(c): S, Extension(u): U, req: Request) -> Response {
     let r = async {
         let input = api_keys::validate_create(&body)?;
         let company = company_of(&u)?;
-        // Nạp quyền của owner TRƯỚC khi lấy kết nối: `create` kiểm owner qua `PermissionService` (có thể mở kết nối khác),
-        // nên để bộ nhớ đệm nóng thì không phải giữ hai kết nối cùng lúc.
-        let _ = c.perms.grants_for(company, input.owner_user_id).await;
         let mut db = conn(&c, company).await?;
-        let ctx = api_keys::Ctx {
-            company,
-            permissions: &c.perms,
-        };
+        let ctx = api_keys::Ctx { company };
         api_keys::create(&mut db, &ctx, &input, u.user.user_id).await
     }
     .await;
@@ -125,10 +119,7 @@ async fn rotate_key(State(c): S, Extension(u): U, Path(id): Path<String>) -> Res
         let id = id_of(&id)?;
         let company = company_of(&u)?;
         let mut db = conn(&c, company).await?;
-        let ctx = api_keys::Ctx {
-            company,
-            permissions: &c.perms,
-        };
+        let ctx = api_keys::Ctx { company };
         api_keys::rotate(&mut db, &ctx, id, u.user.user_id).await
     }
     .await;

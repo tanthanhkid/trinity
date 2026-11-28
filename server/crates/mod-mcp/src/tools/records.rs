@@ -2,7 +2,7 @@
 //! `mod_custom::records` (cùng phạm vi, che SĐT, công thức như giao diện web); bảng lõi `contacts | deals | tasks` đi qua đúng
 //! các tool nhóm 1 / module nghiệp vụ. Phạm vi xem và người gọi luôn lấy TRƯỚC khi giữ kết nối.
 
-use mod_custom::refs::{Owners, RefAccess, RefType, RefView, parse_code, resolve_codes};
+use mod_custom::refs::{RefAccess, RefType, RefView, parse_code, resolve_codes};
 use serde_json::{Map, Value, json};
 use trinity_kernel::error::{AppError, Message};
 use trinity_kernel::json::js_json;
@@ -53,7 +53,7 @@ fn map_not_found(e: AppError, key: &str) -> ToolError {
 
 /// `requirePerm`: thiếu quyền ⇒ 403 `HttpException` (thành câu từ chối chung).
 fn require_perm(p: &Principal, perm: &str) -> Result<(), ToolError> {
-    if trinity_rbac::can(&p.grants, perm, None) {
+    if crate::exec::can(p, perm) {
         Ok(())
     } else {
         Err(ToolError::Http {
@@ -152,10 +152,9 @@ async fn resolve(
     p: &Principal,
     codes: &[String],
 ) -> Result<std::collections::HashMap<String, RefView>, ToolError> {
-    let (cctx, actor) = (deps.custom_ctx(), deps.custom_actor(p));
-    let owners = Owners::load(&cctx, &actor).await.map_err(app_err)?;
+    let actor = deps.custom_actor(p);
     let mut conn = deps.conn(p.company).await?;
-    let acc = RefAccess::build(&mut conn, &actor, owners).await.map_err(app_err)?;
+    let acc = RefAccess::build(&mut conn, &actor).await.map_err(app_err)?;
     resolve_codes(&mut conn, &acc, codes).await.map_err(app_err)
 }
 
@@ -302,7 +301,7 @@ async fn list_core(
     let cursor = cursor_of(cursor);
     match key {
         "tasks" => {
-            let (deps, actor) = (ctx.deps, ctx.deps.kanban_actor(p).await?);
+            let (deps, actor) = (ctx.deps, ctx.deps.kanban_actor(p));
             let q = mod_kanban::cards::ListCards {
                 search: search.map(str::to_owned),
                 limit: Some(limit),
@@ -373,14 +372,11 @@ async fn get_core(key: &str, id: i32, ctx: &ToolCtx<'_>) -> Result<Value, ToolEr
             Ok(contact_record(&unwrap_data(&out)))
         }
         "deals" => {
-            let (dscopes, cscopes) = (deps.deal_scopes(p).await?, deps.contact_scopes(p).await?);
             let mut conn = deps.conn(p.company).await?;
-            let d = mod_deals::deals::find_one(&mut conn, &dscopes, id)
-                .await
-                .map_err(app_err)?;
+            let d = mod_deals::deals::find_one(&mut conn, true, id).await.map_err(app_err)?;
             let d = to_json(&d)?;
             let cid = d["contact_id"].as_i64().and_then(|n| i32::try_from(n).ok());
-            let seen = super::visible_contacts(&cscopes, p, &mut conn, &[cid]).await?;
+            let seen = super::visible_contacts(&mut conn, &[cid]).await?;
             let visible = cid.is_some_and(|c| seen.contains(&c));
             Ok(json!({
                 "id": d["id"], "code": d["code"], "title": d["title"], "description": d["description"], "value": d["value"],
@@ -392,7 +388,7 @@ async fn get_core(key: &str, id: i32, ctx: &ToolCtx<'_>) -> Result<Value, ToolEr
             }))
         }
         _ => {
-            let actor = deps.kanban_actor(p).await?;
+            let actor = deps.kanban_actor(p);
             let mut conn = deps.conn(p.company).await?;
             let c = mod_kanban::cards::find_one(&mut conn, &actor, id)
                 .await

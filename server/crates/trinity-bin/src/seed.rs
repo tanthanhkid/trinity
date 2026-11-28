@@ -15,8 +15,6 @@ use clap::Args;
 use trinity_db::platform::conflict_from_trigger;
 use trinity_db::{CompanyRef, Db, DbConfig, TenantTx};
 
-const ADMIN_ROLE_NAME: &str = "Quản trị";
-
 #[derive(Debug, Args)]
 pub struct SeedArgs {
     /// Công ty cần seed (mặc định 1 = schema `public`); công ty khác cần MULTI_TENANT=true.
@@ -30,8 +28,6 @@ pub struct SeedArgs {
 
 /// Mật khẩu mặc định của tài khoản mẫu (chỉ dùng trên máy cục bộ; không dùng cho dữ liệu thật).
 pub const SAMPLE_PASSWORD_DEFAULT: &str = "Demo@12345";
-const LEAD_ROLE_NAME: &str = "Trưởng nhóm";
-const SALE_ROLE_NAME: &str = "Sale";
 
 struct Opt {
     group: &'static str,
@@ -149,25 +145,6 @@ pub async fn seed(db: &Db, company: CompanyRef, get: &dyn Fn(&str) -> Option<Str
         .map_err(|e| e.to_string())?;
     let mut log: Vec<String> = Vec::new();
 
-    // 1. Vai trò hệ thống duy nhất: mọi quyền phạm vi `all` do PermissionService suy ra, không cần dòng role_permissions.
-    sqlx::query("INSERT INTO roles (name, description, is_system, updated_at) VALUES ($1, $2, true, now()) ON CONFLICT (org_id, name) DO NOTHING")
-        .bind(ADMIN_ROLE_NAME)
-        .bind("Toàn quyền hệ thống — không sửa/xoá được")
-        .execute(&mut *tx)
-        .await
-        .map_err(sql)?;
-    sqlx::query("UPDATE roles SET is_system = true, updated_at = now() WHERE name = $1 AND NOT is_system")
-        .bind(ADMIN_ROLE_NAME)
-        .execute(&mut *tx)
-        .await
-        .map_err(sql)?;
-    let role_id: i32 = sqlx::query_scalar("SELECT id FROM roles WHERE name = $1")
-        .bind(ADMIN_ROLE_NAME)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(sql)?;
-    log.push(format!("Seeded role: {ADMIN_ROLE_NAME} (is_system)"));
-
     // 2. Nhóm tuỳ chọn. KHÔNG ghi đè is_active; chỉ ghi khi nhãn/thứ tự/is_system khác (seed lại không đổi gì).
     for opt in &OPTIONS {
         sqlx::query(
@@ -242,13 +219,7 @@ pub async fn seed(db: &Db, company: CompanyRef, get: &dyn Fn(&str) -> Option<Str
         log.push("==================================================================".to_owned());
         id
     };
-    sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT (user_id, role_id) DO NOTHING")
-        .bind(admin_id)
-        .bind(role_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(sql)?;
-    log.push(format!("Seeded user: {email} ({ADMIN_ROLE_NAME})"));
+    log.push(format!("Seeded user: {email} (Chủ sở hữu hoặc Quản trị)"));
     // Tổ chức chưa có chủ sở hữu (cài mới) ⇒ quản trị viên đầu tiên là chủ; có rồi thì ít nhất là admin.
     sqlx::query(
         "UPDATE org_members SET role = CASE
@@ -370,65 +341,13 @@ async fn demo_data(tx: &mut TenantTx, admin_id: i32) -> Result<String, String> {
     Ok(format!("Seeded demo data: {} teams, {created} contacts", teams.len()))
 }
 
-/// (quyền, phạm vi) của vai trò mẫu; `None` = quyền không có phạm vi.
-type Grant = (&'static str, Option<&'static str>);
-
-const LEAD_GRANTS: [Grant; 10] = [
-    ("contacts.view", Some("team")),
-    ("contacts.create", None),
-    ("contacts.update", Some("team")),
-    ("contacts.transfer", Some("team")),
-    ("deals.view", Some("team")),
-    ("deals.manage", Some("team")),
-    ("kanban.view", Some("team")),
-    ("kanban.manage", Some("team")),
-    ("reports.overview", Some("team")),
-    ("users.view", Some("team")),
-];
-
-const SALE_GRANTS: [Grant; 7] = [
-    ("contacts.view", Some("own")),
-    ("contacts.create", None),
-    ("contacts.update", Some("own")),
-    ("deals.view", Some("own")),
-    ("deals.manage", Some("own")),
-    ("kanban.view", Some("own")),
-    ("kanban.manage", Some("own")),
-];
-
-/// Tạo vai trò (nếu chưa có) và bổ sung quyền còn thiếu; không xoá quyền người dùng đã chỉnh. Trả về id vai trò.
-async fn ensure_role(tx: &mut TenantTx, name: &str, description: &str, grants: &[Grant]) -> Result<i32, String> {
-    sqlx::query("INSERT INTO roles (name, description, is_system, updated_at) VALUES ($1, $2, false, now()) ON CONFLICT (org_id, name) DO NOTHING")
-        .bind(name)
-        .bind(description)
-        .execute(&mut **tx)
-        .await
-        .map_err(sql)?;
-    let role_id: i32 = sqlx::query_scalar("SELECT id FROM roles WHERE name = $1")
-        .bind(name)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(sql)?;
-    for (permission, scope) in grants {
-        sqlx::query(
-            "INSERT INTO role_permissions (role_id, permission, scope) VALUES ($1, $2, $3) ON CONFLICT (role_id, permission) DO NOTHING",
-        )
-        .bind(role_id)
-        .bind(*permission)
-        .bind(*scope)
-        .execute(&mut **tx)
-        .await
-        .map_err(sql)?;
-    }
-    Ok(role_id)
-}
-
-/// Tạo tài khoản mẫu nếu email chưa có (mật khẩu chỉ ghi lúc tạo), gán vai trò. Trả về (id, có tạo mới không).
+/// Tạo tài khoản mẫu nếu email chưa có (mật khẩu chỉ ghi lúc tạo), đặt vai trò tổ chức và nhóm (`org_members`). Trả về (id,
+/// có tạo mới không).
 async fn ensure_user(
     tx: &mut TenantTx,
     email: &str,
     full_name: &str,
-    role_id: i32,
+    role: &str,
     team_id: Option<i32>,
     password: &str,
 ) -> Result<(i32, bool), String> {
@@ -444,23 +363,26 @@ async fn ensure_user(
             .await
             .map_err(|e| e.to_string())?;
         let id: i32 = sqlx::query_scalar(
-            "INSERT INTO users (email, password_hash, full_name, status, team_id, updated_at) VALUES ($1, $2, $3, 'active', $4, now()) RETURNING id",
+            "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ($1, $2, $3, 'active', now()) RETURNING id",
         )
         .bind(email)
         .bind(hash)
         .bind(full_name)
-        .bind(team_id)
         .fetch_one(&mut **tx)
         .await
         .map_err(sql)?;
         (id, true)
     };
-    sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT (user_id, role_id) DO NOTHING")
-        .bind(id)
-        .bind(role_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(sql)?;
+    // Người tạo trên kết nối tổ chức đã là thành viên (trigger); không hạ chủ sở hữu.
+    sqlx::query(
+        "UPDATE org_members SET role = $2, team_id = $3 WHERE org_id = trinity_org_id() AND user_id = $1 AND role <> 'owner'",
+    )
+    .bind(id)
+    .bind(role)
+    .bind(team_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql)?;
     Ok((id, created))
 }
 
@@ -487,32 +409,18 @@ async fn sample_data(tx: &mut TenantTx, admin_id: i32, password: &str) -> Result
         .await
         .map_err(sql)?;
 
-    // Vai trò + tài khoản.
-    let lead_role = ensure_role(
-        tx,
-        LEAD_ROLE_NAME,
-        "Quản lý nhóm kinh doanh (xem/sửa dữ liệu trong nhóm)",
-        &LEAD_GRANTS,
-    )
-    .await?;
-    let sale_role = ensure_role(
-        tx,
-        SALE_ROLE_NAME,
-        "Nhân viên kinh doanh (chỉ dữ liệu của mình)",
-        &SALE_GRANTS,
-    )
-    .await?;
+    // Tài khoản mẫu: một Quản trị (trưởng nhóm), hai Thành viên.
     let (lead_id, c1) = ensure_user(
         tx,
         "truongnhom@demo.local",
         "Đặng Minh Quân",
-        lead_role,
+        "admin",
         Some(team1),
         password,
     )
     .await?;
-    let (sale1_id, c2) = ensure_user(tx, "sale1@demo.local", "Vũ Thu Hà", sale_role, Some(team1), password).await?;
-    let (sale2_id, c3) = ensure_user(tx, "sale2@demo.local", "Bùi Quốc Bảo", sale_role, Some(team2), password).await?;
+    let (sale1_id, c2) = ensure_user(tx, "sale1@demo.local", "Vũ Thu Hà", "member", Some(team1), password).await?;
+    let (sale2_id, c3) = ensure_user(tx, "sale2@demo.local", "Bùi Quốc Bảo", "member", Some(team2), password).await?;
     sqlx::query("UPDATE teams SET team_lead_id = $1 WHERE id = $2 AND team_lead_id IS NULL")
         .bind(lead_id)
         .bind(team1)
@@ -689,17 +597,6 @@ async fn sample_data(tx: &mut TenantTx, admin_id: i32, password: &str) -> Result
 #[cfg(test)]
 mod sample_tests {
     use super::*;
-
-    #[test]
-    fn sample_grants_khong_trung_khoa() {
-        // Khoá chính role_permissions là (role_id, permission): không được trùng trong một vai trò.
-        for grants in [&LEAD_GRANTS[..], &SALE_GRANTS[..]] {
-            let mut keys: Vec<&str> = grants.iter().map(|(k, _)| *k).collect();
-            keys.sort_unstable();
-            keys.dedup();
-            assert_eq!(keys.len(), grants.len());
-        }
-    }
 
     #[test]
     fn mat_khau_mau_du_dai() {

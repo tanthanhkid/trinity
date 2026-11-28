@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use trinity_db::CompanyRef;
 
 use crate::login::{random_secret, safe_next, same_hash};
-use crate::{AuthService, GrantsSource, LoginReason, Res, internal};
+use crate::{AuthService, LoginReason, Res, internal};
 
 pub const DEFAULT_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const DEFAULT_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -312,7 +312,7 @@ struct TokenResponse {
     id_token: Option<String>,
 }
 
-impl<G: GrantsSource> AuthService<G> {
+impl AuthService {
     fn google_cfg(&self) -> Option<&GoogleConfig> {
         self.login.opts.google.as_ref()
     }

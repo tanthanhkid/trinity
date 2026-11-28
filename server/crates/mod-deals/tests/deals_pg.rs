@@ -5,17 +5,18 @@
 use chrono::{Duration, Utc};
 use mod_deals::deals::{CreateDeal, DealQuery, UpdateDeal, create, find_all, find_one, remove, search_sales, update};
 use mod_deals::interactions::{InteractionQuery, Sources, list, stats, thread};
-use mod_deals::{Actor, Scopes, activities};
+use mod_deals::{Actor, activities};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use trinity_db::{CompanyRef, Db, DbConfig, TenantDb};
 use trinity_kernel::error::{AppError, Message};
-use trinity_rbac::OwnerIds;
 
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn tenant() -> TenantDb {
     let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
+    // Đồng bộ sequence (test khác `TRUNCATE … RESTART IDENTITY` rồi chèn id cố định).
+    drop(trinity_db::testing::connect_org1(&url).await.expect("nối DB"));
     let mut cfg = DbConfig::new(url);
     cfg.pool_size = 3;
     Db::connect(&cfg)
@@ -59,14 +60,23 @@ async fn clean(c: &mut PgConnection) {
 }
 
 async fn user(c: &mut PgConnection, n: u8, name: &str) -> i32 {
-    sqlx::query_scalar(
+    let id: i32 = sqlx::query_scalar(
         "INSERT INTO users (email, password_hash, full_name, updated_at) VALUES ($1, 'x', $2, now()) RETURNING id",
     )
     .bind(format!("m08{n}@test.local"))
     .bind(name)
-    .fetch_one(c)
+    .fetch_one(&mut *c)
     .await
-    .unwrap()
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (trinity_org_id(), $1, 'member')
+         ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+    )
+    .bind(id)
+    .execute(c)
+    .await
+    .unwrap();
+    id
 }
 
 async fn contact(c: &mut PgConnection, phone: &str, name: &str, owner: i32) -> i32 {
@@ -86,28 +96,7 @@ fn actor(id: i32) -> Actor {
         user_id: id,
         is_admin: false,
         email: Some(format!("m08{id}@test.local")),
-    }
-}
-
-fn all() -> Scopes {
-    let a = || Some(OwnerIds::All);
-    Scopes {
-        deals_view: a(),
-        deals_manage: a(),
-        deals_delete: a(),
-        contacts_view: a(),
-        phone_full: a(),
-    }
-}
-
-fn own(id: i32) -> Scopes {
-    let o = || Some(OwnerIds::Ids(vec![id]));
-    Scopes {
-        deals_view: o(),
-        deals_manage: o(),
-        deals_delete: o(),
-        contacts_view: o(),
-        phone_full: None,
+        mask_phones: false,
     }
 }
 
@@ -147,9 +136,8 @@ async fn dong_thoi_gian_hoat_dong_theo_khach() {
         .unwrap();
         ids.push(id);
     }
-    let sa = own(a);
     // Trang 1: 2 dòng mới nhất, kèm người tạo; có con trỏ.
-    let p1 = activities::find_by_contact(&mut c, &sa, mine, None, Some("2"))
+    let p1 = activities::find_by_contact(&mut c, mine, None, Some("2"))
         .await
         .unwrap();
     let v = js(&p1);
@@ -158,27 +146,21 @@ async fn dong_thoi_gian_hoat_dong_theo_khach() {
     assert_eq!(v["data"][0]["user"]["full_name"], "Sale A");
     assert_eq!(v["next_cursor"], ids[3]);
     // Trang 2 theo con trỏ; trang cuối không còn con trỏ; dòng không có người tạo ⇒ user null.
-    let p2 = activities::find_by_contact(&mut c, &sa, mine, Some(&ids[3].to_string()), Some("2"))
+    let p2 = activities::find_by_contact(&mut c, mine, Some(&ids[3].to_string()), Some("2"))
         .await
         .unwrap();
     assert_eq!(js(&p2)["data"][0]["id"], ids[2]);
-    let p3 = activities::find_by_contact(&mut c, &sa, mine, Some(&ids[1].to_string()), Some("10"))
+    let p3 = activities::find_by_contact(&mut c, mine, Some(&ids[1].to_string()), Some("10"))
         .await
         .unwrap();
     let v3 = js(&p3);
     assert_eq!(v3["data"].as_array().unwrap().len(), 1);
     assert_eq!(v3["data"][0]["user"], Value::Null);
     assert_eq!(v3["next_cursor"], Value::Null);
-    // Ngoài phạm vi ⇒ 404; khách không tồn tại ⇒ 404 có ID.
+    // Khách của người khác cũng xem được; khách không tồn tại ⇒ 404 có ID.
+    assert!(activities::find_by_contact(&mut c, theirs, None, None).await.is_ok());
     assert_eq!(
-        err(activities::find_by_contact(&mut c, &sa, theirs, None, None)
-            .await
-            .unwrap_err())
-        .0,
-        404
-    );
-    assert_eq!(
-        err(activities::find_by_contact(&mut c, &sa, 999_999, None, None)
+        err(activities::find_by_contact(&mut c, 999_999, None, None)
             .await
             .unwrap_err()),
         (404, "Không tìm thấy khách hàng ID 999999".to_owned())
@@ -196,7 +178,8 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
     let a = user(&mut c, 2, "Sale An").await;
     let b = user(&mut c, 3, "Sale Bình").await;
     let locked = user(&mut c, 4, "Sale Khoá").await;
-    sqlx::query("UPDATE users SET status = 'locked' WHERE id = $1")
+    // Người bị khoá/rời tổ chức: không còn là thành viên ⇒ không có trong `org_users`.
+    sqlx::query("DELETE FROM org_members WHERE user_id = $1")
         .bind(locked)
         .execute(&mut *c)
         .await
@@ -204,37 +187,19 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
     let cb = contact(&mut c, "0908000201", "Khách của B", b).await;
     let ca = contact(&mut c, "0908000202", "Khách của A", a).await;
     let ab = actor(boss);
-    let team = Scopes {
-        deals_manage: Some(OwnerIds::Ids(vec![a])),
-        ..all()
-    };
-
-    // Tạo: ngoài phạm vi deals.manage ⇒ 403; người nhận bị khoá ⇒ 400; khách không có ⇒ 400; khách ngoài phạm vi xem ⇒ 404.
+    // Tạo: người nhận bị khoá ⇒ 400; khách không có ⇒ 400.
     assert_eq!(
         err(
-            create(&db, &team, &ab, &dto(json!({ "title": "M08 x", "assigned_to": b })))
+            create(&db, &ab, &dto(json!({ "title": "M08 x", "assigned_to": locked })))
                 .await
                 .unwrap_err()
         )
-        .0,
-        403
-    );
-    assert_eq!(
-        err(create(
-            &db,
-            &all(),
-            &ab,
-            &dto(json!({ "title": "M08 x", "assigned_to": locked }))
-        )
-        .await
-        .unwrap_err())
         .0,
         400
     );
     assert_eq!(
         err(create(
             &db,
-            &all(),
             &ab,
             &dto(json!({ "title": "M08 x", "assigned_to": a, "contact_id": 999_999 }))
         )
@@ -243,27 +208,9 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
         .0,
         400
     );
-    let narrow = Scopes {
-        contacts_view: Some(OwnerIds::Ids(vec![a])),
-        ..all()
-    };
-    assert_eq!(
-        err(create(
-            &db,
-            &narrow,
-            &ab,
-            &dto(json!({ "title": "M08 x", "assigned_to": a, "contact_id": cb }))
-        )
-        .await
-        .unwrap_err())
-        .0,
-        404
-    );
-
     // Tạo thẳng ở `won`: có ngày thắng, bắn deal.created + deal.won, thông báo cho người được giao.
     let made = create(
         &db,
-        &all(),
         &ab,
         &dto(json!({ "title": "M08 Thương vụ Á", "description": "mô tả", "value": 1500000000_i64, "status": "won", "assigned_to": a, "contact_id": ca })),
     )
@@ -298,7 +245,6 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
     // Danh sách theo phạm vi + che SĐT theo chủ của khách + tìm không dấu + con trỏ.
     let id2 = create(
         &db,
-        &all(),
         &ab,
         &dto(json!({ "title": "M08 Báo giá Đông", "assigned_to": b, "contact_id": cb })),
     )
@@ -306,28 +252,22 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
     .unwrap()
     .deal
     .id;
-    let id3 = create(
-        &db,
-        &all(),
-        &ab,
-        &dto(json!({ "title": "M08 Hợp đồng", "assigned_to": a })),
-    )
-    .await
-    .unwrap()
-    .deal
-    .id;
-    let sa = own(a);
-    let l = find_all(&mut c, &sa, &dq(json!({ "search": "M08" }))).await.unwrap();
+    let id3 = create(&db, &ab, &dto(json!({ "title": "M08 Hợp đồng", "assigned_to": a })))
+        .await
+        .unwrap()
+        .deal
+        .id;
+    let l = find_all(&mut c, true, &dq(json!({ "search": "M08" }))).await.unwrap();
     let ids: Vec<i32> = l.data.iter().map(|d| d.id).collect();
     assert_eq!(
         ids,
-        [id3, id1],
-        "chỉ thương vụ của A (người được giao), mới nhất trước: {ids:?}"
+        [id3, id2, id1],
+        "mọi thương vụ của tổ chức, mới nhất trước: {ids:?}"
     );
-    let masked = js(&l.data[1]);
-    assert_eq!(masked["contact"]["phone"], "***202", "own không có phone_full ⇒ che");
+    let masked = js(&l.data[2]);
+    assert_eq!(masked["contact"]["phone"], "***202", "mask_phones ⇒ che");
     assert_eq!(
-        find_all(&mut c, &all(), &dq(json!({ "search": "bao gia dong" })))
+        find_all(&mut c, false, &dq(json!({ "search": "bao gia dong" })))
             .await
             .unwrap()
             .data[0]
@@ -335,21 +275,21 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
         id2
     );
     assert_eq!(
-        find_all(&mut c, &all(), &dq(json!({ "search": "M08 100%" })))
+        find_all(&mut c, false, &dq(json!({ "search": "M08 100%" })))
             .await
             .unwrap()
             .data
             .len(),
         0
     );
-    let p1 = find_all(&mut c, &all(), &dq(json!({ "search": "M08", "limit": 2 })))
+    let p1 = find_all(&mut c, false, &dq(json!({ "search": "M08", "limit": 2 })))
         .await
         .unwrap();
     assert_eq!(p1.data.len(), 2);
     assert_eq!(p1.meta.next_cursor, Some(id2));
     let p2 = find_all(
         &mut c,
-        &all(),
+        false,
         &dq(json!({ "search": "M08", "limit": 2, "cursor": id2 })),
     )
     .await
@@ -357,14 +297,14 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
     assert_eq!(p2.data.iter().map(|d| d.id).collect::<Vec<_>>(), [id1]);
     assert_eq!(p2.meta.next_cursor, None);
     assert!(
-        find_all(&mut c, &all(), &dq(json!({ "cursor": 999_999 })))
+        find_all(&mut c, false, &dq(json!({ "cursor": 999_999 })))
             .await
             .unwrap()
             .data
             .is_empty()
     );
     assert_eq!(
-        find_all(&mut c, &all(), &dq(json!({ "search": "M08", "status": "won" })))
+        find_all(&mut c, false, &dq(json!({ "search": "M08", "status": "won" })))
             .await
             .unwrap()
             .data
@@ -372,20 +312,20 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
         1
     );
 
-    // Chi tiết: ngoài phạm vi ⇒ 404.
+    // Chi tiết: thấy mọi thương vụ; không có ⇒ 404.
     assert_eq!(
-        js(&find_one(&mut c, &sa, id1).await.unwrap())["title"],
+        js(&find_one(&mut c, false, id1).await.unwrap())["title"],
         "M08 Thương vụ Á"
     );
     assert_eq!(
-        err(find_one(&mut c, &sa, id2).await.unwrap_err()),
-        (404, "Không tìm thấy".to_owned())
+        js(&find_one(&mut c, false, id2).await.unwrap())["title"],
+        "M08 Báo giá Đông"
     );
+    assert_eq!(err(find_one(&mut c, false, 999_999).await.unwrap_err()).0, 404);
 
-    // Sửa: rời `won` xoá ngày thắng và bắn stage_changed; lưu lại `won` giữ mốc; null xoá mô tả; ngoài phạm vi ⇒ 404.
+    // Sửa: rời `won` xoá ngày thắng và bắn stage_changed; lưu lại `won` giữ mốc; null xoá mô tả; không có ⇒ 404.
     let upd = update(
         &db,
-        &all(),
         &ab,
         id1,
         &patch(json!({ "status": "lost", "description": null, "value": null })),
@@ -410,7 +350,7 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
             .await
             .unwrap();
     assert_eq!(types, ["deal.created", "deal.won", "deal.stage_changed", "deal.lost"]);
-    update(&db, &all(), &ab, id1, &patch(json!({ "note": "ghi chú" })))
+    update(&db, &ab, id1, &patch(json!({ "note": "ghi chú" })))
         .await
         .unwrap();
     let still: i64 = sqlx::query_scalar("SELECT count(*) FROM integration_events WHERE resource_id = $1")
@@ -420,34 +360,28 @@ async fn thuong_vu_tao_xem_sua_xoa_va_su_kien() {
         .unwrap();
     assert_eq!(still, 4, "không đổi status ⇒ không thêm sự kiện");
     assert_eq!(
-        err(update(&db, &sa, &ab, id2, &patch(json!({ "title": "M08 sửa" })))
+        err(update(&db, &ab, 999_999, &patch(json!({ "title": "M08 sửa" })))
             .await
             .unwrap_err())
         .0,
         404
     );
 
-    // Xoá: ngoài phạm vi ⇒ 404; trong phạm vi ⇒ success.
-    assert_eq!(err(remove(&mut c, &sa, id2).await.unwrap_err()).0, 404);
-    assert!(
-        js(&remove(&mut c, &sa, id3).await.unwrap())["success"]
-            .as_bool()
-            .unwrap()
-    );
-    assert_eq!(err(find_one(&mut c, &all(), id3).await.unwrap_err()).0, 404);
+    // Xoá: không có ⇒ 404; có ⇒ success.
+    assert_eq!(err(remove(&mut c, 999_999).await.unwrap_err()).0, 404);
+    assert!(js(&remove(&mut c, id3).await.unwrap())["success"].as_bool().unwrap());
+    assert_eq!(err(find_one(&mut c, false, id3).await.unwrap_err()).0, 404);
 
-    // Tìm người gán: <2 ký tự ⇒ rỗng; trong phạm vi deals.manage; không phân biệt hoa thường; % không phải ký tự đại diện.
-    assert!(search_sales(&mut c, &all(), Some("S")).await.unwrap().is_empty());
-    let found = search_sales(&mut c, &all(), Some("sale")).await.unwrap();
+    // Tìm người gán: <2 ký tự ⇒ rỗng; của tổ chức; không phân biệt hoa thường; % không phải ký tự đại diện.
+    assert!(search_sales(&mut c, Some("S")).await.unwrap().is_empty());
+    let found = search_sales(&mut c, Some("sale")).await.unwrap();
     let names: Vec<String> = found.iter().filter_map(|s| s.full_name.clone()).collect();
     assert!(
         names.contains(&"Sale An".to_owned()) && names.contains(&"Sale Bình".to_owned()),
         "{names:?}"
     );
     assert!(!names.contains(&"Sale Khoá".to_owned()), "người bị khoá không được gán");
-    let only_a = search_sales(&mut c, &team, Some("sale")).await.unwrap();
-    assert_eq!(only_a.iter().map(|s| s.id).collect::<Vec<_>>(), [a]);
-    assert!(search_sales(&mut c, &all(), Some("%%")).await.unwrap().is_empty());
+    assert!(search_sales(&mut c, Some("%%")).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -761,7 +695,6 @@ async fn loi_thong_bao_khong_lam_hong_viec_tao_thuong_vu_va_con_tro_am() {
         .unwrap();
     let made = create(
         &db,
-        &all(),
         &actor(boss),
         &dto(json!({ "title": "M08 Vẫn tạo", "assigned_to": a, "contact_id": ca })),
     )
@@ -796,14 +729,11 @@ async fn loi_thong_bao_khong_lam_hong_viec_tao_thuong_vu_va_con_tro_am() {
         .execute(&mut *c)
         .await
         .unwrap();
-    let sa = own(a);
     for bad in ["-5", "2.5"] {
-        let t = activities::find_by_contact(&mut c, &sa, ca, Some(bad), None)
-            .await
-            .unwrap();
+        let t = activities::find_by_contact(&mut c, ca, Some(bad), None).await.unwrap();
         assert!(t.data.is_empty(), "{bad}");
     }
-    let first = activities::find_by_contact(&mut c, &sa, ca, Some("abc"), None)
+    let first = activities::find_by_contact(&mut c, ca, Some("abc"), None)
         .await
         .unwrap();
     assert_eq!(first.data.len(), 1);

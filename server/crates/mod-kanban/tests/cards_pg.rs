@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use trinity_db::{CompanyRef, Db, DbConfig, TenantConn};
 use trinity_kernel::error::{AppError, Message};
-use trinity_rbac::OwnerIds;
 
 async fn conn() -> TenantConn {
     let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
@@ -67,18 +66,15 @@ async fn user(c: &mut PgConnection, n: u8) -> i32 {
     .unwrap()
 }
 
-fn actor(id: i32, admin: bool, owner: OwnerIds) -> Actor {
+fn actor(id: i32, admin: bool) -> Actor {
     Actor {
         user_id: id,
         is_admin: admin,
         access: Access {
-            can_manage_boards: admin,
+            can_manage_boards: true,
             role_ids: vec![],
         },
-        card_owner: Some(owner),
-        can_view_contacts: true,
-        contact_view: Some(OwnerIds::All),
-        contact_phone_full: None,
+        mask_phones: false,
     }
 }
 
@@ -111,9 +107,9 @@ async fn the_ma_pham_vi_sua_xoa_khoi_phuc() {
     sqlx::query("INSERT INTO kanban_field_defs (board_id, key, label, type, required, position, updated_at) VALUES ($1, 'gia', 'Giá', 'money', true, 1024, now())").bind(board).execute(&mut *c).await.unwrap();
     let contact: i32 = sqlx::query_scalar("INSERT INTO contacts (phone, full_name, assigned_to, created_by_id, updated_at) VALUES ('0916000001', 'Khách M16', $1, $1, now()) RETURNING id").bind(a).fetch_one(&mut *c).await.unwrap();
 
-    let admin = actor(a, true, OwnerIds::All);
-    let mine_b = actor(b, false, OwnerIds::Ids(vec![b]));
-    let nobody = actor(outsider, false, OwnerIds::Ids(vec![outsider]));
+    let admin = actor(a, true);
+    let mine_b = actor(b, false);
+    let _ = outsider;
 
     // Tạo: thiếu trường bắt buộc ⇒ 400; đủ ⇒ mã do trigger sinh, nối cuối cột, có hoạt động `created`.
     let r = cards::create(
@@ -128,8 +124,8 @@ async fn the_ma_pham_vi_sua_xoa_khoi_phuc() {
     assert!(j1["code"].as_str().is_some_and(|x| x.starts_with("CV")), "{j1}");
     assert_eq!(j1["position"], 1024);
     assert_eq!(j1["assignee_ids"], json!([b]));
-    assert_eq!(j1["contact"]["phone"], "***001");
-    assert_eq!(j1["contact"]["masked"], true);
+    assert_eq!(j1["contact"]["phone"], "0916000001");
+    assert_eq!(j1["contact"]["masked"], false);
     let c2 = cards::create(
         &mut c,
         &admin,
@@ -141,17 +137,9 @@ async fn the_ma_pham_vi_sua_xoa_khoi_phuc() {
     let id1 = c1.id;
     let id2 = c2.id;
 
-    // Phạm vi: B (người phụ trách thẻ 1) thấy thẻ 1, không thấy thẻ 2; người ngoài 404 ở mọi đường, kể cả endpoint con.
+    // Mọi thành viên thấy mọi thẻ.
     assert_eq!(cards::find_one(&mut c, &mine_b, id1).await.unwrap().id, id1);
-    assert_eq!(
-        err(cards::find_one(&mut c, &mine_b, id2).await.unwrap_err()),
-        (404, format!("Không tìm thấy card ID {id2}"))
-    );
-    assert_eq!(err(cards::find_one(&mut c, &nobody, id1).await.unwrap_err()).0, 404);
-    assert_eq!(err(checklist::list(&mut c, &nobody, id1).await.unwrap_err()).0, 404);
-    assert_eq!(err(activities::list(&mut c, &nobody, id1).await.unwrap_err()).0, 404);
-    let l = cards::list(&mut c, &mine_b, &ListCards::default()).await.unwrap();
-    assert_eq!(l.cards.iter().map(|x| x.id).collect::<Vec<_>>(), [id1]);
+    assert_eq!(cards::find_one(&mut c, &mine_b, id2).await.unwrap().id, id2);
     let all = cards::list(
         &mut c,
         &admin,
@@ -209,15 +197,6 @@ async fn the_ma_pham_vi_sua_xoa_khoi_phuc() {
         .len(),
         1
     );
-    // Khách ngoài quyền xem bị ẩn kể cả id.
-    let mut no_contacts = admin.clone();
-    no_contacts.can_view_contacts = false;
-    let hidden = js(&cards::find_one(&mut c, &no_contacts, id1).await.unwrap());
-    assert_eq!(
-        (hidden["contact"].clone(), hidden["contact_id"].clone()),
-        (Value::Null, Value::Null)
-    );
-
     // Sửa: gửi lại người cũ + attributes một phần; hoạt động `updated` giữ đúng thứ tự khoá gửi.
     let upd = cards::update(
         &mut c,
@@ -368,10 +347,7 @@ async fn the_ma_pham_vi_sua_xoa_khoi_phuc() {
     .await
     .unwrap();
     assert_eq!(
-        err(cards::remove(&mut c, &actor(a, false, OwnerIds::All), owner_b.id)
-            .await
-            .unwrap_err())
-        .0,
+        err(cards::remove(&mut c, &actor(a, false), owner_b.id).await.unwrap_err()).0,
         403
     );
     assert_eq!(
@@ -383,14 +359,7 @@ async fn the_ma_pham_vi_sua_xoa_khoi_phuc() {
         404
     );
     assert_eq!(
-        err(cards::restore(&mut c, &nobody, owner_b.id).await.unwrap_err()).0,
-        404
-    );
-    assert_eq!(
-        err(cards::restore(&mut c, &actor(a, false, OwnerIds::All), owner_b.id)
-            .await
-            .unwrap_err())
-        .0,
+        err(cards::restore(&mut c, &actor(a, false), owner_b.id).await.unwrap_err()).0,
         403
     );
     assert_eq!(
@@ -417,7 +386,7 @@ fn mine_b_admin(b: i32) -> Actor {
             can_manage_boards: true,
             role_ids: vec![],
         },
-        ..actor(b, false, OwnerIds::All)
+        ..actor(b, false)
     }
 }
 
@@ -437,13 +406,13 @@ async fn checklist_dinh_kem_va_binh_luan() {
     .await
     .unwrap();
     let col: i32 = sqlx::query_scalar("INSERT INTO kanban_columns (board_id, name, position, updated_at) VALUES ($1, 'Cột', 1024, now()) RETURNING id").bind(board).fetch_one(&mut *c).await.unwrap();
-    let admin = actor(a, true, OwnerIds::All);
+    let admin = actor(a, true);
     let other = Actor {
         access: Access {
             can_manage_boards: true,
             role_ids: vec![],
         },
-        ..actor(b, false, OwnerIds::All)
+        ..actor(b, false)
     };
     let card = cards::create(
         &mut c,

@@ -1,40 +1,34 @@
 //! Dựng bản ghi để TRẢ RA API (chuyển từ `record-presenter.service.ts`): chỉ trường còn sống, che SĐT theo
-//! `custom_records.phone_full` (một lần lấy phạm vi), tính công thức, và giải nhãn liên kết theo LÔ chỉ với bản ghi người
-//! xem được (không rò tiêu đề).
+//! `Actor::mask_phones` (đường AI/MCP; người dùng HTTP thấy đủ), tính công thức, và giải nhãn liên kết theo LÔ
+//! (mọi thành viên xem được mọi bản ghi của tổ chức).
 
 use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use trinity_kernel::formula::{Val, evaluate_formula, parse_formula};
-use trinity_rbac::{OwnerIds, PhoneMasker, push_scope};
+use trinity_rbac::mask_phone;
 
 use crate::access::ObjectDef;
 use crate::record_query::RawRow;
 use crate::record_values::number_value;
-use crate::refs::{Owners, Ref, RefAccess, RefView, parse_ref, resolve_refs};
+use crate::refs::{Ref, RefAccess, RefView, parse_ref, resolve_refs};
 use crate::types::FieldDef;
 use crate::values::formula_input;
-use crate::{Actor, Ctx, R, db};
+use crate::{Actor, R, db};
 
-/// Phạm vi xem cần để dựng bản ghi, lấy TRƯỚC khi giữ kết nối.
+/// Ngữ cảnh dựng bản ghi.
 #[derive(Debug, Clone)]
 pub struct Env {
-    pub owners: Owners,
-    pub phone: Option<OwnerIds>,
+    /// `true` ⇒ che mọi SĐT (đường AI/MCP).
+    pub mask_phones: bool,
 }
 
 impl Env {
-    pub async fn load(ctx: &Ctx, actor: &Actor) -> R<Self> {
-        let phone = ctx
-            .scopes
-            .owner_ids(actor.company, actor.user_id, &actor.grants, "custom_records.phone_full")
-            .await
-            .map_err(trinity_kernel::error::AppError::internal)?;
-        Ok(Self {
-            owners: Owners::load(ctx, actor).await?,
-            phone,
-        })
+    pub fn new(actor: &Actor) -> Self {
+        Self {
+            mask_phones: actor.mask_phones,
+        }
     }
 }
 
@@ -148,7 +142,6 @@ async fn resolve_labels(
     conn: &mut PgConnection,
     def: &ObjectDef,
     rows: &[RawRow],
-    env: &Env,
     acc: Option<&RefAccess>,
 ) -> R<HashMap<(String, i64), Label>> {
     let mut objs: HashMap<i32, Vec<i64>> = HashMap::new();
@@ -175,7 +168,7 @@ async fn resolve_labels(
         }
     }
     let mut out = HashMap::new();
-    if let (Some(acc), Some(owners)) = (acc, &env.owners.record) {
+    if let Some(acc) = acc {
         for (obj_id, ids) in &objs {
             let Some(target) = acc.objects.get(obj_id) else {
                 continue;
@@ -184,9 +177,7 @@ async fn resolve_labels(
             qb.push_bind(*obj_id)
                 .push(" AND deleted_at IS NULL AND id = ANY(")
                 .push_bind(ids.clone())
-                .push("::int8[]) AND (");
-            push_scope(&mut qb, owners, &["owner_id", "created_by"]);
-            qb.push(")");
+                .push("::int8[])");
             for r in qb.build().fetch_all(&mut *conn).await.map_err(db)? {
                 let id: i32 = r.try_get("id").map_err(db)?;
                 let t: Option<String> = r.try_get("title").map_err(db)?;
@@ -200,12 +191,10 @@ async fn resolve_labels(
             }
         }
     }
-    if let (false, Some(owners)) = (contacts.is_empty(), &env.owners.contact) {
+    if !contacts.is_empty() {
         let mut qb =
             QueryBuilder::<Postgres>::new("SELECT id, full_name FROM contacts WHERE deleted_at IS NULL AND id = ANY(");
-        qb.push_bind(contacts).push("::int8[]) AND (");
-        push_scope(&mut qb, owners, &["assigned_to", "created_by_id"]);
-        qb.push(")");
+        qb.push_bind(contacts).push("::int8[])");
         for r in qb.build().fetch_all(&mut *conn).await.map_err(db)? {
             let id: i32 = r.try_get("id").map_err(db)?;
             let n: Option<String> = r.try_get("full_name").map_err(db)?;
@@ -220,7 +209,7 @@ async fn resolve_labels(
         }
     }
     if !users.is_empty() {
-        // Chỉ tên hiển thị, KHÔNG lùi về email (không lộ định danh của người ngoài phạm vi).
+        // Chỉ tên hiển thị, KHÔNG lùi về email.
         let r: Vec<(i32, String)> = sqlx::query_as("SELECT id, full_name FROM users WHERE id = ANY($1::int8[])")
             .bind(users)
             .fetch_all(&mut *conn)
@@ -260,13 +249,12 @@ pub async fn present(
     let acc = match (acc, needs_acc) {
         (Some(a), _) => Some(a),
         (None, true) => {
-            built = RefAccess::build(conn, actor, env.owners.clone()).await?;
+            built = RefAccess::build(conn, actor).await?;
             Some(&built)
         }
         (None, false) => None,
     };
-    let mask = PhoneMasker::new(env.phone.clone());
-    let labels = resolve_labels(conn, def, rows, env, acc).await?;
+    let labels = resolve_labels(conn, def, rows, acc).await?;
     let owners = owner_names(conn, rows).await?;
     let link_keys: Vec<&str> = def
         .fields
@@ -306,9 +294,9 @@ pub async fn present(
                 continue;
             };
             let shown = match (f.kind.as_str(), v) {
-                ("phone", Value::String(s)) => mask
-                    .mask(&[r.owner_id, r.created_by], Some(s))
-                    .map_or(Value::Null, Value::String),
+                ("phone", Value::String(s)) if env.mask_phones => {
+                    mask_phone(Some(s)).map_or(Value::Null, Value::String)
+                }
                 _ => v.clone(),
             };
             data.insert(f.key.clone(), shown);

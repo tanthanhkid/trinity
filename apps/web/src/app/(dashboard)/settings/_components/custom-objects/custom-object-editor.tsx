@@ -58,7 +58,7 @@ export function CustomObjectEditor({ objectKey, onBack }: { objectKey: string; o
             <div className="flex flex-wrap gap-1.5">
               <Badge variant="outline">{obj.show_in_nav ? "Hiện trên menu" : "Ẩn khỏi menu"}</Badge>
               {!obj.is_active && <Badge variant="outline">Đang tắt</Badge>}
-              {obj.visible_role_ids.length > 0 && <Badge variant="outline">Giới hạn theo {obj.visible_role_ids.length} vai trò</Badge>}
+              
             </div>
           </div>
         </CardContent>

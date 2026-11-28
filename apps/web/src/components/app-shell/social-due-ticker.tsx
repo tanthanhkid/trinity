@@ -11,6 +11,6 @@ export function SocialDueTicker() {
   const { can } = usePermissions()
   const { features } = useOrgFeatures()
   useSocialDueTicker(isPollMode() && can("social.post") && features.social_posting !== false)
-  useFacebookDueTicker(isPollMode() && can("integrations.webhooks") && features.facebook_page !== false)
+  useFacebookDueTicker(isPollMode() && can("contacts.update") && features.facebook_page !== false)
   return null
 }

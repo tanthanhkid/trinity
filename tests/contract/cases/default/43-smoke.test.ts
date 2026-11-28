@@ -7,55 +7,47 @@ import { loginSeeded } from '../../lib/session.js'
 
 afterAll(closeDb)
 
-/** Smoke của RBAC (chuyển từ `smoke.e2e-spec.ts`, 4 ca): `/auth/me`, quyền admin, không token, danh mục quyền. */
+/** Smoke của vai trò tổ chức: `/auth/me`, vai trò Admin/Member, không token, danh sách vai trò của hợp đồng. */
 interface Me {
-  permissions: Record<string, unknown>
+  role: string
   isAdmin: boolean
+  isOwner: boolean
+  org: { id: number; name: string; role: string; role_name: string }
+  orgs: { id: number; role: string }[]
   user: { id: number }
+  permissions?: unknown
+  roles?: unknown
 }
 
-describe('smoke RBAC', () => {
-  it("GET /auth/me với user có {contacts.view:'team'} → permissions đúng", async () => {
-    const u = await seedUser({ label: 'smoke-team', grants: { 'contacts.view': 'team', 'contacts.create': null } })
+describe('smoke vai trò', () => {
+  it('GET /auth/me với thành viên thường → role member, isAdmin false, không còn permissions/roles', async () => {
+    const u = await seedUser({ label: 'smoke-member', role: 'member' })
     const s = await loginSeeded(u)
     const res = await api.get('/auth/me', { token: s.token, ip: freshIp() })
     expect(res.status).toBe(200)
     const b = res.body as Me
-    expect(b.permissions).toEqual({ 'contacts.view': 'team', 'contacts.create': true })
-    expect(b.isAdmin).toBe(false)
+    expect(b).toMatchObject({ role: 'member', isAdmin: false, isOwner: false })
+    expect(b.org.role).toBe('member')
+    expect(b.orgs.length).toBeGreaterThan(0)
     expect(b.user.id).toBe(u.id)
+    expect(b.permissions).toBeUndefined()
+    expect(b.roles).toBeUndefined()
   })
 
-  it('GET /auth/me với user admin → isAdmin true, mọi quyền scope all', async () => {
+  it('GET /auth/me với Admin → role admin, isAdmin true, isOwner false', async () => {
     const u = await seedAdmin('smoke-admin')
     const s = await loginSeeded(u)
     const res = await api.get('/auth/me', { token: s.token, ip: freshIp() })
     expect(res.status).toBe(200)
-    const b = res.body as Me
-    expect(b.isAdmin).toBe(true)
-    expect(b.permissions['contacts.view']).toBe('all')
-    expect(b.permissions['contacts.create']).toBe(true)
+    expect(res.body as Me).toMatchObject({ role: 'admin', isAdmin: true, isOwner: false })
   })
 
   it('GET /auth/me không token → 401', async () => {
     expect((await api.get('/auth/me', { ip: freshIp() })).status).toBe(401)
   })
 
-  it('GET /rbac/catalog → số quyền, nhóm, scope khớp hợp đồng C04 (mọi user đã đăng nhập đọc được)', async () => {
-    const u = await seedUser({ label: 'smoke-catalog', grants: {} })
-    const s = await loginSeeded(u)
-    const res = await api.get('/rbac/catalog', { token: s.token, ip: freshIp() })
-    expect(res.status).toBe(200)
-    const b = res.body as { permissions: unknown[]; groups: unknown[]; scopes: unknown[] }
-    // Số quyền/nhóm/scope lấy từ `server/contracts/rbac.json` (thêm/bớt quyền thì sinh lại hợp đồng, không sửa số ở đây).
-    const c = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../server/contracts/rbac.json'), 'utf8')) as {
-      permissions: unknown[]
-      permission_groups: unknown[]
-      scope_order: unknown[]
-    }
-    expect(b.permissions).toHaveLength(c.permissions.length)
-    expect(b.groups).toHaveLength(c.permission_groups.length)
-    expect(b.scopes).toHaveLength(c.scope_order.length)
-    expect(c.scope_order).toHaveLength(4)
+  it('hợp đồng rbac.json chỉ còn ba vai trò owner/admin/member', () => {
+    const c = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../../../server/contracts/rbac.json'), 'utf8')) as { roles: string[] }
+    expect(c.roles).toEqual(['owner', 'admin', 'member'])
   })
 })

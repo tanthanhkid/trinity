@@ -24,15 +24,15 @@ Global tables (one row for the whole install):
 | Table | Content | RLS |
 |---|---|---|
 | `orgs` | id, name, logo_url, plan, features, status (`active`/`suspended`), channel lock (`channels_locked`, reason, time) | yes: an org connection sees its own row, a platform connection all |
-| `org_members` | (org_id, user_id) primary key, role `owner`/`admin`/`member`, joined_at, last_used_at; exactly one owner per org (partial unique index) | yes: own org / platform |
-| `org_invitations` | org_id, email, role (`admin`/`member`), token_hash, invited_by, expires_at, accepted_at, revoked_at (+ `role_id` of the current role system) | yes: own org / platform |
+| `org_members` | (org_id, user_id) primary key, role `owner`/`admin`/`member`, status (`active`/`locked`), removed_at, team_id, joined_at, last_used_at; exactly one owner per org (partial unique index), the owner is always active | yes: own org / platform |
+| `org_invitations` | org_id, email, role (`admin`/`member`), token_hash, invited_by, expires_at, accepted_at, revoked_at | yes: own org / platform |
 | `org_routes` | (kind, external_id) → org_id: Facebook Page, Zalo OA, open OAuth `state`, store slug | yes: own org / platform |
 | `users` | one account per email for the whole install (email unique globally) | yes: a user is visible to an org only while a member of it; platform sees all |
 | `user_identities` | Google `sub` → user | no |
 | `login_challenges` | email login codes/links; `org_id` remembers which org the link opens | no |
 | `oauth_clients` | MCP client registry (registration happens before anyone signs in) | no |
 
-Every other table (contacts, deals, settings, roles, user_roles, teams, kanban, POS, Facebook/Zalo data, API keys, OAuth
+Every other table (contacts, deals, settings, teams, kanban, POS, Facebook/Zalo data, API keys, OAuth
 codes and tokens, sessions, …) is a per-org table:
 
 - `org_id bigint NOT NULL REFERENCES orgs(id) DEFAULT current_setting('app.org_id')::bigint` — existing `INSERT`s that do
@@ -40,7 +40,7 @@ codes and tokens, sessions, …) is a per-org table:
 - `ENABLE` + `FORCE ROW LEVEL SECURITY`, policy `org_id = current_setting('app.org_id')::bigint` for `USING` and
   `WITH CHECK`. Without `app.org_id` the cast fails: a query that forgot to choose an org errors instead of reading or
   writing another org's rows.
-- Business keys are unique per org: `settings (org_id, key)`, codes of contacts/deals/cards/custom records, roles and team
+- Business keys are unique per org: `settings (org_id, key)`, codes of contacts/deals/cards/custom records, team
   names, setting options, POS areas/orders, product codes, store orders, the POS shop settings (one row per org), and the
   external ids of channels (Page id, PSID conversations, message `mid`, comment id, lead id, Zalo OA and thread, social
   account), so an org that reconnects a Page another org used before does not collide with that org's invisible rows.
@@ -51,11 +51,9 @@ codes and tokens, sessions, …) is a per-org table:
 - API keys, OAuth codes/tokens and invitations are looked up by hash on a platform connection to find their org, so their
   policy also lets a platform connection see all rows; an org connection sees only its own.
 
-Roles and permissions (`roles`, `user_roles`, `role_permissions`, `users.status`, `users.team_id`, `users.manager_id`)
-still work as before inside each org. `org_members.role` is filled (owner from the `owner_user_id` setting or the first
-active administrator, admin for holders of an administrator role, member otherwise) and kept for new members, but
-permissions are not read from it yet: the next step replaces the permission matrix with these three roles and moves
-per-org user state (locked, deleted) onto the membership.
+Roles: `org_members.role` (`owner`/`admin`/`member`) is the only permission source, and per-org user state lives on the
+membership (`status`, `removed_at`, `team_id`; migration `0036`). The view `org_users` gives the users of the session's org
+with that state. Routes declare the minimum role; see [thanh-vien.md](thanh-vien.md).
 
 ## How a request reaches its org
 
@@ -66,7 +64,9 @@ per-org user state (locked, deleted) onto the membership.
 - `Db::platform()` sets `app.platform = on` instead: login, webhook routing, invitation/API-key/OAuth-token lookups by hash,
   jobs listing orgs. It reads the global tables of every org; per-org tables still fail because there is no org.
 - Signed-in requests: the JWT carries `org_id` (tokens issued before carry `cid`; neither = org 1, so existing sessions of
-  org 1 keep working). The guard also checks the user is still a member: the `users` row is invisible otherwise.
+  org 1 keep working). On every request the guard reads the account and the membership in that org (role, status,
+  removed_at): a removed or locked member gets 401 at once. `POST /orgs/:id/switch` issues a token for another org the user
+  belongs to.
 - Login (password, email code, Google): the account is global; the user enters the org they used last
   (`org_members.last_used_at`), updated at every login. Google first looks the identity up by `sub`, then by email.
 - API keys, MCP authorization codes and tokens, invitation links and email login links carry no org prefix any more: the
@@ -155,11 +155,9 @@ Signing in again is not required: tokens without `org_id` belong to org 1.
 
 ## Inviting staff
 
-Unchanged from the user's point of view (see `docs/dang-nhap-khong-mat-khau.md` and Settings › Users): an invitation is a
-link (32 random bytes, stored only as a SHA-256 hash, 7 days, single use) for an email and a role, within the plan's user
-limit. The invitation row records its org; accepting it creates the user inside that org (the user becomes a member with
-the invitation's role). An email that already has an account in another org cannot be invited yet (409); joining several
-orgs with one account comes with the organization API.
+See [thanh-vien.md](thanh-vien.md): invitations (`/org/invitations`, several emails at once, mailed through the SMTP mailer)
+record their org and role; accepting needs proof of the invited email (signed in with that account, or the 6-digit code
+mailed to it). An account that already belongs to another org becomes a member of both.
 
 ## Channel abuse protection
 
@@ -205,9 +203,8 @@ usage, lock/pause state and recent events.
 
 - Foreign keys are checked by PostgreSQL without RLS, so a guessed id of another org in a foreign-key column would pass the
   constraint (it stays invisible through RLS). Handlers read the referenced row through their own org before writing it.
-- `users.status`, `deleted_at`, `team_id`, `manager_id`, `pinned_menu_keys` are still per account, not per membership.
-  Deleting (hard) a user removes the account for every org; the app only soft-deletes. These move to `org_members` with the
-  role rework.
+- `pinned_menu_keys` and the profile (name, phone, avatar) are per account, shared by every org of the user. Email and
+  password of another person can only be changed by an org admin when that account belongs to no other org.
 - Superusers and the table owner without `FORCE` bypass RLS; the server never runs as them (see Database roles).
 
 ## Tests

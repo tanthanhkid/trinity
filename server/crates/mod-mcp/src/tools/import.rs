@@ -4,8 +4,8 @@
 //!
 //! Khác bản TS: ghi theo từng dòng (không tất-cả-hoặc-không) và chưa ghép liên kết bằng khoá nghiệp vụ `$key` (liên kết dùng id/mã).
 
+use crate::exec::can;
 use serde_json::{Map, Value, json};
-use trinity_rbac::can;
 
 use super::structure::{app_msg, load_def};
 use super::write::{Detail, clean_text, line, prepared, user, user_err};
@@ -225,17 +225,12 @@ async fn write_contacts(
     source_id: Option<i32>,
 ) -> Result<Value, ToolError> {
     let p = ctx.principal;
-    if !can(&p.grants, "contacts.create", None) {
+    if !can(p, "contacts.create") {
         return Err(ToolError::Forbidden(
             "Bạn không còn quyền tạo khách hàng (contacts.create).".to_owned(),
         ));
     }
-    let scopes = ctx.deps.contact_scopes(p).await?;
-    let actor = mod_contacts::Actor {
-        user_id: p.user_id,
-        is_admin: false,
-        email: Some(p.email.clone()),
-    };
+    let actor = ctx.deps.contacts_actor(p);
     let t = ctx
         .deps
         .db
@@ -245,7 +240,7 @@ async fn write_contacts(
     let (mut created, mut errors) = (0_usize, Vec::<RowError>::new());
     for (i, r) in rows.iter().enumerate() {
         let one = match contact_row(r, source_id) {
-            Ok(dto) => mod_contacts::write::create(&t, &scopes, &actor, &dto)
+            Ok(dto) => mod_contacts::write::create(&t, &actor, &dto)
                 .await
                 .map(|_| ())
                 .map_err(app_msg),
@@ -354,7 +349,7 @@ pub(crate) static IMPORT_RECORDS: ActionDef = ActionDef {
 };
 
 fn assert_can_create_contacts(ctx: &ActionCx<'_>) -> Result<(), ToolError> {
-    if !can(&ctx.principal.grants, "contacts.create", None) {
+    if !can(ctx.principal, "contacts.create") {
         return Err(ToolError::Forbidden(
             "Bạn không có quyền tạo khách hàng (contacts.create).".to_owned(),
         ));

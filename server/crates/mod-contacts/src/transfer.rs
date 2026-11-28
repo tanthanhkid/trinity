@@ -5,15 +5,14 @@
 
 use serde::Serialize;
 use serde_json::json;
-use sqlx::{PgConnection, Postgres, QueryBuilder};
+use sqlx::PgConnection;
 use trinity_db::TenantDb;
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::OwnerIds;
 
 use crate::read::UserBrief;
 use crate::snapshot::contact_event;
 use crate::write::{duplicate_count, lock_phone};
-use crate::{Actor, Scopes, covers, db, error_message, http};
+use crate::{Actor, db, error_message, http};
 use trinity_db::outbox::publish_integration_event;
 
 /// Trần một lần chuyển hàng loạt (an toàn kết nối DB).
@@ -52,7 +51,6 @@ fn internal(e: impl std::error::Error + Send + Sync + 'static) -> AppError {
 /// thấy người phụ trách đã đổi ⇒ 409 (không bắn sự kiện với `from_user_id` cũ).
 pub async fn transfer(
     db_: &TenantDb,
-    scopes: &Scopes,
     actor: &Actor,
     contact_id: i32,
     new_assigned_to: i32,
@@ -74,17 +72,13 @@ pub async fn transfer(
         ))));
     };
 
-    let allowed = scopes.transfer.clone().unwrap_or(OwnerIds::Ids(Vec::new()));
-    if !assigned_to.is_some_and(|a| covers(Some(&allowed), a)) && allowed != OwnerIds::All {
-        return Err(http(HttpError::forbidden("Bạn không có quyền chuyển khách hàng này")));
-    }
     if Some(new_assigned_to) == assigned_to {
         return Err(http(HttpError::bad_request(
             "Sale được chọn đang là người phụ trách hiện tại. Không thực hiện cập nhật.",
         )));
     }
     let target: Option<(Option<String>, String, bool)> =
-        sqlx::query_as("SELECT full_name, status, deleted_at IS NOT NULL FROM users WHERE id = $1")
+        sqlx::query_as("SELECT full_name, status, deleted_at IS NOT NULL FROM org_users WHERE id = $1")
             .bind(new_assigned_to)
             .fetch_optional(&mut *conn)
             .await
@@ -94,11 +88,6 @@ pub async fn transfer(
             "Người được chọn không hợp lệ, đã bị khoá hoặc nghỉ việc",
         )));
     };
-    if !covers(Some(&allowed), new_assigned_to) {
-        return Err(http(HttpError::forbidden(
-            "Chỉ được chuyển khách hàng cho người thuộc phạm vi contacts.transfer của bạn",
-        )));
-    }
 
     if !phone.is_empty() {
         lock_phone(conn, &phone).await?;
@@ -170,7 +159,6 @@ pub async fn transfer(
 /// được khách nào ⇒ 400 kèm lỗi đầu tiên.
 pub async fn bulk_transfer(
     db_: &TenantDb,
-    scopes: &Scopes,
     actor: &Actor,
     contact_ids: &[i32],
     new_assigned_to: i32,
@@ -184,7 +172,7 @@ pub async fn bulk_transfer(
     let mut transferred_ids = Vec::new();
     let mut failed = Vec::new();
     for &contact_id in contact_ids {
-        match transfer(db_, scopes, actor, contact_id, new_assigned_to, reason).await {
+        match transfer(db_, actor, contact_id, new_assigned_to, reason).await {
             Ok(r) => transferred_ids.push(r.contact_id),
             Err(e) => failed.push(Failed {
                 contact_id,
@@ -206,20 +194,13 @@ pub async fn bulk_transfer(
     })
 }
 
-/// `GET /contacts/assignable-sales`: nhân sự active trong phạm vi `contacts.transfer`, sắp theo tên, tối đa 500.
-pub async fn assignable_sales(conn: &mut PgConnection, scopes: &Scopes) -> Result<Vec<UserBrief>, AppError> {
-    let mut qb = QueryBuilder::<Postgres>::new(
-        "SELECT id, full_name, email FROM users WHERE deleted_at IS NULL AND status = 'active' AND ",
-    );
-    match scopes.transfer.clone().unwrap_or(OwnerIds::Ids(Vec::new())) {
-        OwnerIds::All => {
-            qb.push("TRUE");
-        }
-        OwnerIds::Ids(ids) if ids.is_empty() => return Ok(Vec::new()),
-        OwnerIds::Ids(ids) => {
-            qb.push("id = ANY(").push_bind(ids).push(")");
-        }
-    }
-    qb.push(" ORDER BY full_name ASC LIMIT 500");
-    qb.build_query_as().fetch_all(conn).await.map_err(db)
+/// `GET /contacts/assignable-sales`: nhân sự active của tổ chức, sắp theo tên, tối đa 500.
+pub async fn assignable_sales(conn: &mut PgConnection) -> Result<Vec<UserBrief>, AppError> {
+    sqlx::query_as(
+        "SELECT id, full_name, email FROM org_users WHERE deleted_at IS NULL AND status = 'active'
+         ORDER BY full_name ASC LIMIT 500",
+    )
+    .fetch_all(conn)
+    .await
+    .map_err(db)
 }

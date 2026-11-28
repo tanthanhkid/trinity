@@ -9145,6 +9145,54 @@
         ]
       }
     },
+    "/api/v1/invite/{token}": {
+      "get": {
+        "operationId": "InviteController_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Xem trước lời mời (công khai)"
+          }
+        },
+        "summary": "Xem trước lời mời (công khai)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/invite/{token}/accept": {
+      "post": {
+        "operationId": "InviteController_accept",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Nhận lời mời: đang đăng nhập đúng email hoặc mã xác nhận email (công khai)"
+          }
+        },
+        "summary": "Nhận lời mời: đang đăng nhập đúng email hoặc mã xác nhận email (công khai)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
     "/api/v1/kanban/attachments/{id}": {
       "delete": {
         "operationId": "KanbanAttachmentsController_remove",
@@ -11408,6 +11456,341 @@
         ]
       }
     },
+    "/api/v1/org": {
+      "get": {
+        "operationId": "OrgController_get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Tổ chức hiện tại (Thành viên)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tổ chức hiện tại (Thành viên)",
+        "tags": [
+          "Organizations"
+        ]
+      },
+      "patch": {
+        "operationId": "OrgController_update",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Sửa tên/logo tổ chức (Quản trị)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sửa tên/logo tổ chức (Quản trị)",
+        "tags": [
+          "Organizations"
+        ]
+      },
+      "delete": {
+        "operationId": "OrgController_remove",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Xoá tổ chức, gõ đúng tên để xác nhận (Chủ sở hữu)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Xoá tổ chức, gõ đúng tên để xác nhận (Chủ sở hữu)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/org/invitations": {
+      "get": {
+        "operationId": "OrgInvitationsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Lời mời của tổ chức (Quản trị)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lời mời của tổ chức (Quản trị)",
+        "tags": [
+          "Organizations"
+        ]
+      },
+      "post": {
+        "operationId": "OrgInvitationsController_create",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Mời nhiều email với vai trò admin/member (Quản trị)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Mời nhiều email với vai trò admin/member (Quản trị)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/org/invitations/{id}": {
+      "delete": {
+        "operationId": "OrgInvitationsController_revoke",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Thu hồi lời mời (Quản trị)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Thu hồi lời mời (Quản trị)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/org/invitations/{id}/resend": {
+      "post": {
+        "operationId": "OrgInvitationsController_resend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gửi lại lời mời với link mới (Quản trị)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Gửi lại lời mời với link mới (Quản trị)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/org/members": {
+      "get": {
+        "operationId": "OrgMembersController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Thành viên của tổ chức (Thành viên)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Thành viên của tổ chức (Thành viên)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/org/members/leave": {
+      "post": {
+        "operationId": "OrgMembersController_leave",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Tự rời tổ chức (không phải Chủ sở hữu)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tự rời tổ chức (không phải Chủ sở hữu)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/org/members/{uid}": {
+      "patch": {
+        "operationId": "OrgMembersController_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Đổi vai trò admin/member, khoá/mở khoá (Quản trị)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Đổi vai trò admin/member, khoá/mở khoá (Quản trị)",
+        "tags": [
+          "Organizations"
+        ]
+      },
+      "delete": {
+        "operationId": "OrgMembersController_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uid",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Xoá khỏi tổ chức, chuyển dữ liệu cho reassign_to (Quản trị)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Xoá khỏi tổ chức, chuyển dữ liệu cho reassign_to (Quản trị)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/org/transfer-owner": {
+      "post": {
+        "operationId": "OrgMembersController_transferOwner",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Chuyển quyền Chủ sở hữu (Chủ sở hữu)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Chuyển quyền Chủ sở hữu (Chủ sở hữu)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/orgs": {
+      "get": {
+        "operationId": "OrgsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Tổ chức của tôi kèm vai trò (Thành viên)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tổ chức của tôi kèm vai trò (Thành viên)",
+        "tags": [
+          "Organizations"
+        ]
+      },
+      "post": {
+        "operationId": "OrgsController_create",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Tạo tổ chức mới, tôi là Chủ sở hữu; trả token mới (Thành viên)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tạo tổ chức mới, tôi là Chủ sở hữu; trả token mới (Thành viên)",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
+    "/api/v1/orgs/{id}/switch": {
+      "post": {
+        "operationId": "OrgsController_switch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cấp token cho tổ chức khác mà tôi là thành viên"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Cấp token cho tổ chức khác mà tôi là thành viên",
+        "tags": [
+          "Organizations"
+        ]
+      }
+    },
     "/api/v1/pos/areas": {
       "get": {
         "operationId": "PosLayoutController_areas",
@@ -13055,85 +13438,6 @@
         ]
       }
     },
-    "/api/v1/rbac/audit": {
-      "get": {
-        "operationId": "RbacAuditController_list",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "targetType",
-            "required": false,
-            "schema": {
-              "enum": [
-                "role",
-                "user"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "targetId",
-            "required": false,
-            "schema": {
-              "type": "number"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "type": "number"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 30,
-              "type": "number"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Nhật ký thay đổi vai trò/quyền (mới nhất trước)",
-        "tags": [
-          "RBAC"
-        ]
-      }
-    },
-    "/api/v1/rbac/catalog": {
-      "get": {
-        "operationId": "RbacCatalogController_getCatalog",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Danh mục quyền (nhóm, nhãn, scoped, sensitive) + 4 mức phạm vi",
-        "tags": [
-          "RBAC"
-        ]
-      }
-    },
     "/api/v1/ready": {
       "get": {
         "operationId": "HealthController_ready",
@@ -13861,244 +14165,6 @@
         "summary": "KPI Tổng quan CRM — kỳ hiện tại so với kỳ trước cùng độ dài",
         "tags": [
           "Reports"
-        ]
-      }
-    },
-    "/api/v1/roles": {
-      "get": {
-        "operationId": "RolesController_list",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Danh sách vai trò: {id,name,description,is_system,member_count}",
-        "tags": [
-          "Roles"
-        ]
-      },
-      "post": {
-        "operationId": "RolesController_create",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateRoleDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Tạo vai trò (quyền mới phải ⊆ quyền của bạn)",
-        "tags": [
-          "Roles"
-        ]
-      }
-    },
-    "/api/v1/roles/{id}": {
-      "delete": {
-        "operationId": "RolesController_remove",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Xoá vai trò (409 nếu hệ thống hoặc còn người giữ)",
-        "tags": [
-          "Roles"
-        ]
-      },
-      "get": {
-        "operationId": "RolesController_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Chi tiết vai trò + quyền (grants)",
-        "tags": [
-          "Roles"
-        ]
-      },
-      "patch": {
-        "operationId": "RolesController_update",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateRoleDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Đổi tên / mô tả vai trò (không sửa được vai trò hệ thống)",
-        "tags": [
-          "Roles"
-        ]
-      }
-    },
-    "/api/v1/roles/{id}/clone": {
-      "post": {
-        "operationId": "RolesController_clone",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Nhân bản vai trò",
-        "tags": [
-          "Roles"
-        ]
-      }
-    },
-    "/api/v1/roles/{id}/grants": {
-      "put": {
-        "operationId": "RolesController_setGrants",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetGrantsDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Thay toàn bộ quyền của vai trò",
-        "tags": [
-          "Roles"
-        ]
-      }
-    },
-    "/api/v1/roles/{id}/members": {
-      "get": {
-        "operationId": "RolesController_members",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Người đang giữ vai trò (email chỉ hiện với người trong phạm vi users.view của bạn)",
-        "tags": [
-          "Roles"
         ]
       }
     },
@@ -17216,45 +17282,6 @@
           }
         ],
         "summary": "Reset mật khẩu người dùng",
-        "tags": [
-          "Users"
-        ]
-      }
-    },
-    "/api/v1/users/{id}/roles": {
-      "put": {
-        "operationId": "UserRolesController_setRoles",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetUserRolesDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Gán (thay toàn bộ) vai trò cho người dùng — chống leo thang",
         "tags": [
           "Users"
         ]

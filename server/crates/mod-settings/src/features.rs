@@ -228,11 +228,7 @@ pub struct Usage {
 pub async fn usage_summary(conn: &mut PgConnection, ctx: Ctx) -> Result<Usage, AppError> {
     let plan = get_plan(conn, ctx).await;
     let def = plan.def();
-    let active_users: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM users WHERE status = 'active' AND deleted_at IS NULL")
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(db)?;
+    let active_users: i64 = trinity_rbac::membership::active_count(conn).await.map_err(db)?;
     let features = get(conn, ctx).await?;
     Ok(Usage {
         plan: plan.as_str(),

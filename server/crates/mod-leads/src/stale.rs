@@ -1,7 +1,7 @@
 //! Nhắc việc treo: cấu hình ngưỡng, quét 4 loại việc treo gộp theo người phụ trách, thống kê của tôi + cấp dưới, và tổng hợp
 //! gửi hằng ngày (job `stale-work.digest`, `POST /stale-work/run`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::{DateTime, Duration, Utc};
 use serde::Serialize;
@@ -198,59 +198,36 @@ pub async fn scan(
     Ok(out)
 }
 
-/// Người dùng và quan hệ `manager_id` của cả công ty (kể cả người đã khoá, như `ScopeService.subtree`).
-struct Tree {
-    manager: HashMap<i32, Option<i32>>,
+/// Thành viên còn hoạt động và các Quản trị/Chủ sở hữu của tổ chức hiện tại.
+struct Org {
     active: HashSet<i32>,
-    children: HashMap<i32, Vec<i32>>,
+    admins: Vec<i32>,
 }
 
-async fn load_tree(conn: &mut PgConnection) -> Result<Tree, AppError> {
-    let rows: Vec<(i32, Option<i32>, bool)> =
-        sqlx::query_as("SELECT id, manager_id, (status = 'active' AND deleted_at IS NULL) FROM users ORDER BY id")
-            .fetch_all(conn)
-            .await
-            .map_err(db)?;
-    let mut t = Tree {
-        manager: HashMap::new(),
-        active: HashSet::new(),
-        children: HashMap::new(),
-    };
-    for (id, manager, active) in rows {
-        t.manager.insert(id, manager);
-        if active {
-            t.active.insert(id);
-        }
-        if let Some(m) = manager {
-            t.children.entry(m).or_default().push(id);
-        }
-    }
-    Ok(t)
+async fn load_org(conn: &mut PgConnection) -> Result<Org, AppError> {
+    let ids: Vec<i32> = sqlx::query_scalar("SELECT id FROM org_users WHERE status = 'active' AND deleted_at IS NULL")
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db)?;
+    let admins = trinity_rbac::membership::admin_ids(conn)
+        .await
+        .map_err(AppError::internal)?;
+    Ok(Org {
+        active: ids.into_iter().collect(),
+        admins,
+    })
 }
 
-impl Tree {
-    /// Cấp dưới trực tiếp và gián tiếp của `root` (không gồm chính họ); cây có vòng không treo.
-    fn descendants(&self, root: i32) -> Vec<i32> {
-        let mut seen: HashSet<i32> = HashSet::from([root]);
-        let mut stack = vec![root];
-        let mut out = Vec::new();
-        while let Some(n) = stack.pop() {
-            for c in self.children.get(&n).into_iter().flatten() {
-                if seen.insert(*c) {
-                    out.push(*c);
-                    stack.push(*c);
-                }
-            }
+impl Org {
+    /// Việc của mọi người khác (không gồm `admin`) nếu `admin` là Quản trị/Chủ sở hữu; thành viên thường ⇒ rỗng.
+    fn team_stats(&self, user: i32, stats: &BTreeMap<i32, OwnerStats>) -> OwnerStats {
+        if !self.admins.contains(&user) {
+            return OwnerStats::default();
         }
-        out
-    }
-
-    fn team_stats(&self, manager: i32, stats: &BTreeMap<i32, OwnerStats>) -> OwnerStats {
-        self.descendants(manager)
-            .into_iter()
-            .fold(OwnerStats::default(), |sum, id| {
-                sum.add(stats.get(&id).copied().unwrap_or_default())
-            })
+        stats
+            .iter()
+            .filter(|(id, _)| **id != user)
+            .fold(OwnerStats::default(), |sum, (_, s)| sum.add(*s))
     }
 }
 
@@ -258,48 +235,34 @@ impl Tree {
 pub struct Digest {
     pub recipient_id: i32,
     pub own: OwnerStats,
-    /// Việc của cấp dưới (cây `manager_id`), KHÔNG gồm của chính người nhận.
+    /// Việc của mọi người khác trong tổ chức (chỉ Quản trị/Chủ sở hữu mới có; thành viên thường = 0), KHÔNG gồm của chính người nhận.
     pub team: OwnerStats,
 }
 
-/// Người nhận = chủ việc + mọi cấp trên trực tiếp/gián tiếp của họ (chỉ user còn hoạt động; gặp cấp trên đã khoá thì dừng).
+/// Người nhận = chủ việc còn hoạt động + mọi Quản trị/Chủ sở hữu của tổ chức.
 pub async fn build_digests(conn: &mut PgConnection, now: DateTime<Utc>) -> Result<Vec<Digest>, AppError> {
     let cfg = get_config(conn).await?;
     let stats = scan(conn, &cfg, now).await?;
     if stats.is_empty() {
         return Ok(Vec::new());
     }
-    let tree = load_tree(conn).await?;
+    let org = load_org(conn).await?;
     let mut recipients: Vec<i32> = Vec::new();
-    let add = |id: i32, v: &mut Vec<i32>| {
-        if !v.contains(&id) {
-            v.push(id);
-        }
-    };
     for owner in stats.keys() {
-        if !tree.active.contains(owner) {
-            continue;
+        if org.active.contains(owner) && !recipients.contains(owner) {
+            recipients.push(*owner);
         }
-        add(*owner, &mut recipients);
-        let mut seen: HashSet<i32> = HashSet::from([*owner]);
-        let mut m = tree.manager.get(owner).copied().flatten();
-        while let Some(cur) = m {
-            if !seen.insert(cur) {
-                break;
-            }
-            if tree.active.contains(&cur) {
-                add(cur, &mut recipients);
-                m = tree.manager.get(&cur).copied().flatten();
-            } else {
-                m = None;
-            }
+    }
+    for a in &org.admins {
+        if !recipients.contains(a) {
+            recipients.push(*a);
         }
     }
     Ok(recipients
         .into_iter()
         .filter_map(|r| {
             let own = stats.get(&r).copied().unwrap_or_default();
-            let team = tree.team_stats(r, &stats);
+            let team = org.team_stats(r, &stats);
             (own.total() + team.total() > 0).then_some(Digest {
                 recipient_id: r,
                 own,
@@ -316,14 +279,14 @@ pub struct Summary {
     pub config: StaleWorkConfig,
 }
 
-/// `GET /stale-work/summary`: việc của mình + của cấp dưới (người không có cấp dưới ⇒ chỉ của mình).
+/// `GET /stale-work/summary`: việc của mình + (Quản trị/Chủ sở hữu) của mọi người khác.
 pub async fn summary_for(conn: &mut PgConnection, user: i32, now: DateTime<Utc>) -> Result<Summary, AppError> {
     let config = get_config(conn).await?;
     let stats = scan(conn, &config, now).await?;
-    let tree = load_tree(conn).await?;
+    let org = load_org(conn).await?;
     Ok(Summary {
         own: stats.get(&user).copied().unwrap_or_default(),
-        team: tree.team_stats(user, &stats),
+        team: org.team_stats(user, &stats),
         config,
     })
 }
@@ -461,21 +424,5 @@ mod tests {
             "5 khách im lặng quá 7 ngày, 2 việc quá hạn, 1 lịch hẹn nhắc bị lỡ"
         );
         assert_eq!(s.total(), 8);
-    }
-
-    #[test]
-    fn cay_cap_duoi_khong_treo_khi_co_vong() {
-        let mut t = Tree {
-            manager: HashMap::new(),
-            active: HashSet::new(),
-            children: HashMap::new(),
-        };
-        for (id, m) in [(1, Some(2)), (2, Some(1)), (3, Some(1))] {
-            t.manager.insert(id, m);
-            t.children.entry(m.unwrap()).or_default().push(id);
-        }
-        let mut d = t.descendants(1);
-        d.sort_unstable();
-        assert_eq!(d, [2, 3]);
     }
 }

@@ -35,8 +35,8 @@ const ID: &[&str] = &["param.id:ParseIntPipe"];
 
 /// 11 route của `ZaloOaController` + `save-phone` (chỉ có ở Rust, khai ở `RUST_ONLY_AUTHED_ROUTES`).
 pub fn routes() -> Vec<RouteSpec> {
-    let inbox = Access::Can(&["contacts.update"]);
-    let manage = Access::Can(&["integrations.webhooks"]);
+    let inbox = Access::Member;
+    let manage = Access::Admin;
     let r =
         |m: Method, p: &'static str, a: Access, ok: u16| RouteSpec::new(m, p, a).status_ok(ok).org_feature("zalo_oa");
     vec![
@@ -50,7 +50,7 @@ pub fn routes() -> Vec<RouteSpec> {
         r(Method::POST, "/api/v1/zalo-oa/threads/:id/read", inbox, 204).param_pipes(ID),
         r(Method::POST, "/api/v1/zalo-oa/threads/:id/link", inbox, 200).param_pipes(ID),
         r(Method::POST, "/api/v1/zalo-oa/threads/:id/save-phone", inbox, 200).param_pipes(ID),
-        r(Method::POST, "/api/v1/zalo-oa/zns", manage, 200),
+        r(Method::POST, "/api/v1/zalo-oa/zns", inbox, 200),
         RouteSpec::new(Method::POST, "/api/v1/zalo-oa/webhook", Access::Public).status_ok(200),
     ]
 }

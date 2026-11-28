@@ -10,10 +10,10 @@ const PLAN_GUARD: &[&str] = &["PlanTokenGuard"];
 /// 13 route của `SettingsOptionsController` (4), `SettingsController` (5, kể cả `client-ip/alerts`),
 /// `OrgFeaturesController` (2) và `UsageController` (2).
 pub fn routes() -> Vec<RouteSpec> {
-    let catalog = Access::Can(&["contacts.catalog"]);
-    let features = Access::Can(&["settings.features"]);
+    let catalog = Access::Admin;
+    let features = Access::Admin;
     vec![
-        RouteSpec::new(Method::GET, "/api/v1/settings/options", Access::AuthOnly).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/settings/options", Access::Member).status_ok(200),
         RouteSpec::new(Method::POST, "/api/v1/settings/options", catalog).status_ok(201),
         RouteSpec::new(Method::PATCH, "/api/v1/settings/options/:id", catalog)
             .status_ok(200)
@@ -21,22 +21,12 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(Method::DELETE, "/api/v1/settings/options/:id", catalog)
             .status_ok(200)
             .param_pipes(ID),
-        RouteSpec::new(Method::GET, "/api/v1/settings/notification-sound", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(
-            Method::PATCH,
-            "/api/v1/settings/notification-sound",
-            Access::Can(&["settings.integrations"]),
-        )
-        .status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/settings/client-ip/alerts", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/settings/departments", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(
-            Method::PATCH,
-            "/api/v1/settings/departments",
-            Access::Can(&["org.manage"]),
-        )
-        .status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/settings/org-features", Access::AuthOnly).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/settings/notification-sound", Access::Member).status_ok(200),
+        RouteSpec::new(Method::PATCH, "/api/v1/settings/notification-sound", Access::Admin).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/settings/client-ip/alerts", Access::Member).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/settings/departments", Access::Member).status_ok(200),
+        RouteSpec::new(Method::PATCH, "/api/v1/settings/departments", Access::Admin).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/settings/org-features", Access::Member).status_ok(200),
         RouteSpec::new(Method::PUT, "/api/v1/settings/org-features", features).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/settings/usage", features).status_ok(200),
         RouteSpec::new(Method::PUT, "/api/v1/settings/plan", features)

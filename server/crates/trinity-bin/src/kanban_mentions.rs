@@ -21,8 +21,8 @@ fn actor_of(u: &CurrentUser) -> Option<Actor> {
     Some(Actor {
         user_id: u.user.user_id,
         company: CompanyRef::new(i64::from(u.user.company_id)).ok()?,
-        grants: u.grants.grants.clone(),
-        is_admin: u.grants.is_admin,
+        is_admin: u.is_admin(),
+        mask_phones: false,
     })
 }
 

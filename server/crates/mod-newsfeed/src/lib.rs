@@ -115,7 +115,7 @@ fn forbidden(msg: &str) -> Error {
     Error::Http(Box::new(HttpError::forbidden(msg)))
 }
 
-/// Người gọi: id và hai quyền của module (`newsfeed.post`, `newsfeed.moderate`).
+/// Người gọi: id; `can_post` luôn `true` cho thành viên; `can_moderate` = Quản trị/Chủ sở hữu (sửa/xoá/ghim bài của người khác).
 #[derive(Debug, Clone, Copy)]
 pub struct Actor {
     pub user_id: i32,
@@ -685,7 +685,7 @@ async fn create_inner<S: MediaStore>(
 async fn notify_new_post(db: &TenantDb, post: &Post) -> Result<Vec<CreatedNotification>> {
     let mut tx = db.begin().await?;
     let recipients: Vec<i32> =
-        sqlx::query_scalar("SELECT id FROM users WHERE status = 'active' AND id <> $1 ORDER BY id")
+        sqlx::query_scalar("SELECT id FROM org_users WHERE status = 'active' AND id <> $1 ORDER BY id")
             .bind(post.author_id)
             .fetch_all(&mut *tx)
             .await?;

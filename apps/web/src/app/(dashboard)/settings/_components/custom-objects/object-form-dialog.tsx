@@ -14,8 +14,6 @@ import { getApiErrorMessage } from "@/lib/api-client"
 import { CUSTOM_ICON_NAMES, customIcon } from "@/lib/custom-objects/icons"
 import { cn } from "@/lib/utils"
 import type { CustomObjectDef } from "@/types/custom-objects"
-import { RoleMultiSelect } from "../roles/role-multi-select"
-import { useRoleList } from "../roles/use-roles-api"
 
 /** Bỏ dấu tiếng Việt → slug a-z0-9_ (khoá URL của tính năng). */
 export function slugifyObjectKey(label: string): string {
@@ -36,7 +34,6 @@ export function ObjectFormDialog({ open, onOpenChange, object, onCreated }: {
   const editing = !!object
   const create = useCreateCustomObject()
   const update = useUpdateCustomObject(object?.key ?? "")
-  const roles = useRoleList(open)
   const [label, setLabel] = useState(object?.label ?? "")
   const [plural, setPlural] = useState(object?.label_plural ?? "")
   const [pluralTouched, setPluralTouched] = useState(editing)
@@ -46,7 +43,6 @@ export function ObjectFormDialog({ open, onOpenChange, object, onCreated }: {
   const [description, setDescription] = useState(object?.description ?? "")
   const [showInNav, setShowInNav] = useState(object?.show_in_nav ?? true)
   const [active, setActive] = useState(object?.is_active ?? true)
-  const [roleIds, setRoleIds] = useState<number[]>(object?.visible_role_ids ?? [])
   const [prefix, setPrefix] = useState(object?.code_prefix ?? "")
   const pending = create.isPending || update.isPending
 
@@ -56,7 +52,7 @@ export function ObjectFormDialog({ open, onOpenChange, object, onCreated }: {
     const p = prefix.trim().toUpperCase()
     if (p && !/^[A-Z]{2,4}$/.test(p)) { toast.error("Tiền tố mã gồm 2–4 chữ cái không dấu, vd HS"); return }
     const codePrefix = p && p !== (object?.code_prefix ?? "") ? { code_prefix: p } : {}
-    const body = { label: label.trim(), label_plural: plural.trim(), icon, description: description.trim() || null, show_in_nav: showInNav, is_active: active, visible_role_ids: roleIds, ...codePrefix }
+    const body = { label: label.trim(), label_plural: plural.trim(), icon, description: description.trim() || null, show_in_nav: showInNav, is_active: active, ...codePrefix }
     const done = (k: string) => { toast.success(editing ? "Đã lưu thay đổi" : "Đã thêm tính năng"); onOpenChange(false); onCreated?.(k) }
     const fail = (err: unknown) => toast.error(getApiErrorMessage(err, "Không lưu được, vui lòng thử lại"))
     if (editing) update.mutate(body, { onSuccess: (o) => done(o.key), onError: fail })
@@ -122,13 +118,6 @@ export function ObjectFormDialog({ open, onOpenChange, object, onCreated }: {
               <Switch checked={active} onCheckedChange={setActive} aria-label="Đang bật" />
             </label>
           )}
-          <div className="space-y-1.5">
-            <Label>Vai trò được thấy</Label>
-            <p className="text-xs text-muted-foreground">Để trống = mọi người có quyền xem dữ liệu tuỳ biến. Chọn vai trò = chỉ những vai trò này thấy (không cấp thêm quyền).</p>
-            {roles.isError
-              ? <p className="text-sm text-amber-700">Bạn không có quyền xem danh sách vai trò nên chưa đặt được mục này.</p>
-              : <RoleMultiSelect roles={roles.data ?? []} value={roleIds} onChange={setRoleIds} canGrantSystem loading={roles.isLoading} />}
-          </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={pending}>Huỷ</Button>
             <Button type="submit" disabled={pending}>{pending && <Loader2 className="mr-1.5 size-4 animate-spin" />}{editing ? "Lưu thay đổi" : "Thêm tính năng"}</Button>

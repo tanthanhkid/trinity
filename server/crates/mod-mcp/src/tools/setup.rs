@@ -1,11 +1,11 @@
 //! `get_setup_guide`, `list_features` (`setup-tools.ts`, `setup-guide.ts`, `feature-tools.ts`). Chỉ đọc; bảng ẩn và vai trò chỉ lộ
 //! cho người có quyền tương ứng.
 
+use crate::exec::can;
 use mod_custom::access::{OBJ_COLS, is_object_visible, load_access};
 use serde_json::{Value, json};
 use trinity_db::models::CustomObject;
 use trinity_integrations::status::{mcp_resource_url, public_base_url};
-use trinity_rbac::can;
 use trinity_rbac::plan::ORG_FEATURES;
 
 use super::wrapped;
@@ -84,7 +84,7 @@ fn steps() -> Value {
         "1. Hỏi từng câu trong interview, MỘT câu mỗi lượt, bằng tiếng Việt dễ hiểu; tóm tắt lại và hỏi khách xác nhận.",
         "1b. Khách chỉ cần hệ thống gần với một ngành có sẵn (giáo dục, bất động sản, bán lẻ và dịch vụ, phòng khám, khác) thì gọi setup_build {industry, features?} — dựng đủ trong một lần, không cần propose_workspace.",
         "2. Có thể gọi list_object_templates để tham khảo mẫu ngành, nhưng dựng theo đúng lời khách.",
-        "2b. TRA VAI TRÒ TRƯỚC: get_setup_guide.current.roles là các vai trò CÓ THẬT trong hệ thống. Chỉ dùng đúng tên đó cho menu.roles; vai trò khách nói mà chưa có (vd \"Lễ tân\") thì hỏi khách: bỏ trống (mọi người thấy) hoặc nhờ quản trị viên tạo ở Cài đặt › Vai trò rồi mới dựng.",
+        "2b. Hệ thống chỉ có ba vai trò của tổ chức (chủ sở hữu, quản trị, thành viên) và mọi thành viên thấy mọi dữ liệu: không đặt vai trò cho menu (menu.roles bị bỏ qua).",
         "3. Gọi propose_workspace MỘT lần: objects (bảng + trường; bước quy trình = trường select có choices theo thứ tự), views (kanban group_by = trường trạng thái), menu, features (module có sẵn cần bật). Gói được dựng ngay theo quyền của khách. (Chỉ khi workspace bật \"Yêu cầu duyệt thay đổi do AI\": báo khách vào mục \"Hoạt động AI\" trong Trinity để duyệt.)",
         "4. Kiểm kết quả trả về (status=executed). Nếu lỗi: hỏi lại khách, sửa rồi gọi lại. (Chế độ duyệt: hỏi get_action_status tới khi approved.)",
         "5. Đọc Google Sheet/Excel của khách, ghép cột theo describe_schema, gọi import_records từng lô ≤500 dòng (kèm mapping + source). Bảng có liên kết (vd Khách hàng ← Đơn hàng ← Sản phẩm): gửi CẢ CÁC BẢNG trong một lần import_records với tables (cha trước), bảng con tham chiếu cha bằng khoá nghiệp vụ {\"ma_kh\": \"C001\"} hoặc mã chung — một lần ghi hết, không phải gửi lô cha rồi mới gửi lô con.",
@@ -97,7 +97,7 @@ fn steps() -> Value {
 pub fn get_setup_guide<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
     Box::pin(async move {
         let (p, deps) = (ctx.principal, ctx.deps);
-        let can_build = can(&p.grants, "custom_objects.manage", None);
+        let can_build = can(p, "custom_objects.manage");
         let actor = deps.custom_actor(p);
         let settings = deps.settings_ctx(p);
         let mut conn = deps.conn(p.company).await?;
@@ -115,18 +115,11 @@ pub fn get_setup_guide<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'
         let features = mod_settings::features::get(&mut conn, settings)
             .await
             .map_err(app_err)?;
-        // Tên vai trò chỉ phục vụ menu.roles của propose_workspace/set_menu: người không dựng được cấu trúc không cần.
-        let roles: Vec<String> = if can_build {
-            sqlx::query_scalar("SELECT name FROM roles ORDER BY id ASC LIMIT 50")
-                .fetch_all(&mut *conn)
-                .await
-                .map_err(internal)?
-        } else {
-            Vec::new()
-        };
+        // Vai trò tuỳ biến đã bỏ: giữ khoá `roles` (rỗng) cho khớp hợp đồng cũ.
+        let roles: Vec<String> = Vec::new();
         let access = load_access(&mut conn, &actor).await.map_err(app_err)?;
         // Cùng bộ lọc với describe_schema: bảng ẩn hoặc người không có custom_records.view thì không lộ tên/khoá/mã.
-        let objects: Vec<&CustomObject> = if can(&p.grants, "custom_records.view", None) || can_build {
+        let objects: Vec<&CustomObject> = if can(p, "custom_records.view") || can_build {
             all.iter().filter(|o| is_object_visible(o, &access)).collect()
         } else {
             Vec::new()

@@ -9,13 +9,13 @@ use trinity_db::outbox::{CreatedNotification, NewNotification, create_notificati
 use trinity_db::types::NaiveTimestamp;
 use trinity_kernel::error::{AppError, HttpError, Message};
 use trinity_kernel::phone::{normalize_phone, phone_variants};
-use trinity_rbac::{OwnerIds, mask_phone};
+use trinity_rbac::mask_phone;
 
 use crate::filter::parse_js_instant;
 use crate::nullable::some_nullable;
 use crate::read::{ContactDetail, DETAIL_SELECT};
 use crate::snapshot::{DEAL_EVENT_COLS, DealEventRow, contact_event};
-use crate::{Actor, RESTORE_WINDOW_MINUTES, Scopes, assert_in_scope, covers, db, http};
+use crate::{Actor, RESTORE_WINDOW_MINUTES, db, http};
 
 fn internal(e: impl std::error::Error + Send + Sync + 'static) -> AppError {
     AppError::internal(e)
@@ -153,7 +153,7 @@ async fn assert_option(conn: &mut PgConnection, id: i32, group: &str) -> Result<
 /// Người dùng đã bị khoá hoặc xoá (nghỉ việc) không nhận được thương vụ.
 async fn assert_not_resigned(conn: &mut PgConnection, user_id: i32) -> Result<(), AppError> {
     let row: Option<(String, Option<NaiveTimestamp>)> =
-        sqlx::query_as("SELECT status, deleted_at::timestamp FROM users WHERE id = $1")
+        sqlx::query_as("SELECT status, deleted_at::timestamp FROM org_users WHERE id = $1")
             .bind(user_id)
             .fetch_optional(conn)
             .await
@@ -222,20 +222,13 @@ async fn audit(
 }
 
 /// `POST /contacts`: SĐT trùng khách CÙNG người phụ trách ⇒ 409 (khách của người khác không chặn). Khoá advisory theo SĐT
-/// khép race hai request cùng lúc. `deal_assigned_to` cần `deals.manage` phủ người đó; khi có, người phụ trách là người
+/// khép race hai request cùng lúc. `deal_assigned_to`: khi có, người phụ trách là người
 /// đó và thương vụ được tạo cùng, kèm thông báo.
-pub async fn create(db_: &TenantDb, scopes: &Scopes, actor: &Actor, dto: &CreateContact) -> Result<Created, AppError> {
+pub async fn create(db_: &TenantDb, actor: &Actor, dto: &CreateContact) -> Result<Created, AppError> {
     let mut tx = db_.begin().await.map_err(internal)?;
     let conn: &mut PgConnection = &mut tx;
 
     assert_option(conn, dto.source_id, "contact_source").await?;
-    if let Some(to) = dto.deal_assigned_to
-        && !covers(scopes.deals_manage.as_ref(), to)
-    {
-        return Err(forbidden(
-            "Không có quyền gán thương vụ cho người được chọn (cần deals.manage phủ người này)",
-        ));
-    }
     let stage_id = match dto.stage_id.filter(|s| *s != 0) {
         Some(s) => {
             assert_option(conn, s, "contact_stage").await?;
@@ -255,7 +248,7 @@ pub async fn create(db_: &TenantDb, scopes: &Scopes, actor: &Actor, dto: &Create
     let (assigned_to, team_id): (i32, Option<i32>) = match dto.deal_assigned_to {
         Some(to) => {
             let row: Option<(i32, Option<i32>)> =
-                sqlx::query_as("SELECT id, team_id FROM users WHERE id = $1 AND status = 'active'")
+                sqlx::query_as("SELECT id, team_id FROM org_users WHERE id = $1 AND status = 'active'")
                     .bind(to)
                     .fetch_optional(&mut *conn)
                     .await
@@ -269,7 +262,7 @@ pub async fn create(db_: &TenantDb, scopes: &Scopes, actor: &Actor, dto: &Create
             (id, team)
         }
         None => {
-            let team: Option<Option<i32>> = sqlx::query_scalar("SELECT team_id FROM users WHERE id = $1")
+            let team: Option<Option<i32>> = sqlx::query_scalar("SELECT team_id FROM org_users WHERE id = $1")
                 .bind(actor.user_id)
                 .fetch_optional(&mut *conn)
                 .await
@@ -388,7 +381,6 @@ async fn detail(conn: &mut PgConnection, id: i32) -> Result<ContactDetail, AppEr
 #[derive(sqlx::FromRow)]
 struct Existing {
     assigned_to: Option<i32>,
-    created_by_id: Option<i32>,
     full_name: Option<String>,
     source_id: Option<i32>,
     source_locked: bool,
@@ -396,40 +388,18 @@ struct Existing {
     stage_id: Option<i32>,
 }
 
-/// Quyền đổi người phụ trách: cần `contacts.transfer` phủ cả người đang phụ trách và người nhận (bỏ gán cũng là chuyển).
+/// Kiểm người nhận và team khi đổi người phụ trách (mọi thành viên được đổi; bỏ gán cũng được).
 async fn validate_assignment(
     conn: &mut PgConnection,
-    scopes: &Scopes,
     dto: &UpdateContact,
     current: Option<i32>,
 ) -> Result<(), AppError> {
-    let transfer = scopes.transfer.as_ref();
     match dto.assigned_to {
-        Some(None) => {
-            if let Some(cur) = current
-                && !covers(transfer, cur)
-            {
-                return Err(forbidden(
-                    "Cần quyền contacts.transfer phủ người đang phụ trách để bỏ gán",
-                ));
-            }
-        }
-        Some(Some(to)) if current == Some(to) => {} // giữ nguyên người phụ trách: không phải chuyển, không kiểm quyền transfer
+        Some(None) => {}
+        Some(Some(to)) if current == Some(to) => {} // giữ nguyên người phụ trách
         Some(Some(to)) => {
-            if let Some(cur) = current
-                && !covers(transfer, cur)
-            {
-                return Err(forbidden(
-                    "Cần quyền contacts.transfer phủ người đang phụ trách để đổi phụ trách",
-                ));
-            }
-            if !covers(transfer, to) {
-                return Err(forbidden(
-                    "Cần quyền contacts.transfer phủ người được chọn để đổi phụ trách",
-                ));
-            }
             let target: Option<(String, bool)> =
-                sqlx::query_as("SELECT status, deleted_at IS NOT NULL FROM users WHERE id = $1")
+                sqlx::query_as("SELECT status, deleted_at IS NOT NULL FROM org_users WHERE id = $1")
                     .bind(to)
                     .fetch_optional(&mut *conn)
                     .await
@@ -453,47 +423,26 @@ async fn validate_assignment(
     Ok(())
 }
 
-/// `PATCH /contacts/:id`. `phone` cần thêm `contacts.phone_full` phủ chủ khách; `full_name` và `source_id` chỉ điền khi
-/// đang trống (Quản trị được ghi đè); đổi `assigned_to` cần `contacts.transfer`; `custom_fields` chỉ chủ hồ sơ hoặc Quản
+/// `PATCH /contacts/:id`. `full_name` và `source_id` chỉ điền khi
+/// đang trống (Quản trị được ghi đè); `custom_fields` chỉ chủ hồ sơ hoặc Quản
 /// trị. Ghi và sự kiện `contact.updated`/`stage_changed`/`assigned` cùng giao dịch; đổi giai đoạn ghi thêm hoạt động
-/// `stage_change`. Trả chi tiết đã che SĐT theo `contacts.phone_full`.
-pub async fn update(
-    db_: &TenantDb,
-    scopes: &Scopes,
-    actor: &Actor,
-    id: i32,
-    dto: &UpdateContact,
-) -> Result<ContactDetail, AppError> {
+/// `stage_change`. Trả chi tiết, che SĐT khi `actor.mask_phones`.
+pub async fn update(db_: &TenantDb, actor: &Actor, id: i32, dto: &UpdateContact) -> Result<ContactDetail, AppError> {
     let mut tx = db_.begin().await.map_err(internal)?;
     let conn: &mut PgConnection = &mut tx;
     let existing: Existing = sqlx::query_as(
-        "SELECT assigned_to, created_by_id, full_name, source_id, source_locked, phone, stage_id FROM contacts WHERE id = $1 AND deleted_at IS NULL",
+        "SELECT assigned_to, full_name, source_id, source_locked, phone, stage_id FROM contacts WHERE id = $1 AND deleted_at IS NULL",
     )
     .bind(id)
     .fetch_optional(&mut *conn)
     .await
     .map_err(db)?
     .ok_or_else(|| not_found(format!("Không tìm thấy contact ID {id}")))?;
-    let owners = [existing.assigned_to, existing.created_by_id];
-    assert_in_scope(scopes.update.as_ref(), &owners)?;
-
-    if dto.phone.is_some() {
-        let ok = match &scopes.phone_full {
-            Some(OwnerIds::All) => true,
-            Some(OwnerIds::Ids(ids)) => owners.iter().flatten().any(|o| ids.contains(o)),
-            None => false,
-        };
-        if !ok {
-            return Err(forbidden(
-                "Cần quyền contacts.phone_full phủ khách hàng này để sửa số điện thoại",
-            ));
-        }
-    }
     if dto.custom_fields.is_some() && !actor.is_admin && existing.assigned_to != Some(actor.user_id) {
         return Err(forbidden("Chỉ chủ hồ sơ hoặc Quản trị được chỉnh custom field"));
     }
     if dto.assigned_to.is_some() || dto.team_id.is_some() {
-        validate_assignment(conn, scopes, dto, existing.assigned_to).await?;
+        validate_assignment(conn, dto, existing.assigned_to).await?;
     }
     if let Some(Some(s)) = dto.stage_id.filter(|s| s.is_some_and(|v| v != 0)) {
         assert_option(conn, s, "contact_stage").await?;
@@ -660,7 +609,7 @@ pub async fn update(
     }
     let mut out = detail(conn, id).await?;
     tx.commit().await.map_err(internal)?;
-    out.mask(scopes);
+    out.mask(actor.mask_phones);
     Ok(out)
 }
 
@@ -711,13 +660,12 @@ struct Trash {
     deleted_at: Option<NaiveTimestamp>,
     deleted_by_id: Option<i32>,
     assigned_to: Option<i32>,
-    created_by_id: Option<i32>,
     expired: bool,
 }
 
 async fn load_any(conn: &mut PgConnection, id: i32) -> Result<Option<Trash>, AppError> {
     sqlx::query_as(
-        "SELECT phone, full_name, deleted_at, deleted_by_id, assigned_to, created_by_id,
+        "SELECT phone, full_name, deleted_at, deleted_by_id, assigned_to,
            COALESCE((now() AT TIME ZONE 'UTC') - deleted_at > make_interval(mins => $2), false) AS expired
          FROM contacts WHERE id = $1",
     )
@@ -728,16 +676,14 @@ async fn load_any(conn: &mut PgConnection, id: i32) -> Result<Option<Trash>, App
     .map_err(db)
 }
 
-/// `DELETE /contacts/:id`: xoá mềm (bảng lớn, nhiều khoá ngoại, hoạt động giữ liên kết). Khách đã xoá hoặc ngoài phạm
-/// vi `contacts.delete` là 404. Ghi nhật ký kiểm toán cùng giao dịch.
-pub async fn remove(db_: &TenantDb, scopes: &Scopes, actor: &Actor, id: i32) -> Result<Done, AppError> {
+/// `DELETE /contacts/:id`: xoá mềm (bảng lớn, nhiều khoá ngoại, hoạt động giữ liên kết). Khách đã xoá là 404. Ghi nhật ký kiểm toán cùng giao dịch.
+pub async fn remove(db_: &TenantDb, actor: &Actor, id: i32) -> Result<Done, AppError> {
     let mut tx = db_.begin().await.map_err(internal)?;
     let conn: &mut PgConnection = &mut tx;
     let existing = load_any(conn, id).await?.filter(|t| t.deleted_at.is_none());
     let Some(existing) = existing else {
         return Err(not_found(format!("Không tìm thấy contact ID {id}")));
     };
-    assert_in_scope(scopes.delete.as_ref(), &[existing.assigned_to, existing.created_by_id])?;
     let done = sqlx::query(
         "UPDATE contacts SET deleted_at = (now() AT TIME ZONE 'UTC'), deleted_by_id = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL",
     )
@@ -766,9 +712,8 @@ pub async fn remove(db_: &TenantDb, scopes: &Scopes, actor: &Actor, id: i32) -> 
     })
 }
 
-/// `POST /contacts/:id/restore` (nút Hoàn tác): người đã xoá hoặc Quản trị, trong 10 phút (quá hạn ⇒ 410), vẫn trong
-/// phạm vi `contacts.delete`. SĐT trùng khách đang có của cùng người phụ trách ⇒ 409.
-pub async fn restore(db_: &TenantDb, scopes: &Scopes, actor: &Actor, id: i32) -> Result<Done, AppError> {
+/// `POST /contacts/:id/restore` (nút Hoàn tác): người đã xoá hoặc Quản trị, trong 10 phút (quá hạn ⇒ 410). SĐT trùng khách đang có của cùng người phụ trách ⇒ 409.
+pub async fn restore(db_: &TenantDb, actor: &Actor, id: i32) -> Result<Done, AppError> {
     let mut tx = db_.begin().await.map_err(internal)?;
     let conn: &mut PgConnection = &mut tx;
     let existing = load_any(conn, id).await?.filter(|t| t.deleted_at.is_some());
@@ -786,7 +731,6 @@ pub async fn restore(db_: &TenantDb, scopes: &Scopes, actor: &Actor, id: i32) ->
             )),
         )));
     }
-    assert_in_scope(scopes.delete.as_ref(), &[existing.assigned_to, existing.created_by_id])?;
     if !existing.phone.is_empty() {
         lock_phone(conn, &existing.phone).await?;
     }

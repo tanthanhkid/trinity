@@ -56,7 +56,6 @@ mod-teams = { path = "crates/mod-teams" }
 mod-briefings = { path = "crates/mod-briefings" }
 mod-leads = { path = "crates/mod-leads" }
 mod-settings = { path = "crates/mod-settings" }
-mod-rbac-admin = { path = "crates/mod-rbac-admin" }
 mod-zalo = { path = "crates/mod-zalo" }
 mod-deals = { path = "crates/mod-deals" }
 

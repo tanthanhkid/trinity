@@ -36,9 +36,8 @@ pub use endpoint::{HttpIn, HttpOut, McpConfig, McpEndpoint};
 pub use exec::{ToolCtx, ToolError, ToolOutput, ToolRegistry, ToolRunner, ToolSpec};
 pub use routes::{McpState, api_router, specs};
 pub use tools::{
-    AuthInvitations, ChannelsDeps, DraftOverrides, DraftPublishPort, FanpageDeps, FanpagePorts, ImportPort, InboxDeps,
-    InvitationsPort, Kick, MetricsPort, PortFut, PostInfra, PostsDeps, RecurrencePort, RefreshReport, SettingsDeps,
-    SocialAdapter, SocialDeps, fanpage_deps, register_channels, register_fanpage, register_group1, register_group2,
-    register_group3, register_inbox_invitations, register_report_briefing, register_settings, register_social,
-    register_structure,
+    AuthOrg, ChannelsDeps, DraftOverrides, DraftPublishPort, FanpageDeps, FanpagePorts, ImportPort, InboxDeps, Kick,
+    MetricsPort, OrgPort, PortFut, PostInfra, PostsDeps, RecurrencePort, RefreshReport, SettingsDeps, SocialAdapter,
+    SocialDeps, fanpage_deps, register_channels, register_fanpage, register_group1, register_group2, register_group3,
+    register_inbox_invitations, register_report_briefing, register_settings, register_social, register_structure,
 };

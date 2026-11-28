@@ -20,14 +20,13 @@ use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::{Db, DbConfig};
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache};
 
 const JWT: &str = "m19-jwt-secret-0123456789abcdef0123456789abcdef";
 const WHERE_KEYS: &str = "key IN ('org_features', 'setup_status', 'setup_built', 'setup_industry', 'sample_records', 'onboarding_wizard') OR key LIKE 'onboarding\\_%:user:%'";
 
-const ADMIN: i32 = 9701; // quản trị + ghi bản ghi + kênh
-const MEMBER: i32 = 9702; // không quyền
-const MANAGER: i32 = 9703; // dựng được nhưng không ghi được bản ghi tuỳ biến
+const ADMIN: i32 = 9701; // admin
+const MEMBER: i32 = 9702; // member
+const MANAGER: i32 = 9703; // member thứ hai
 const LATE: i32 = 9704; // tạo SAU lúc dựng
 
 fn url() -> String {
@@ -61,8 +60,6 @@ struct App {
 async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let security = Security::new(db.clone(), Platform::new(&db), false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache);
     let env: Arc<Mutex<HashMap<String, String>>> = Arc::default();
     let removed = Arc::new(AtomicUsize::new(0));
     let (e2, r2) = (env.clone(), removed.clone());
@@ -76,7 +73,6 @@ async fn app() -> App {
     });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });
@@ -204,9 +200,7 @@ async fn teardown() {
           DELETE FROM custom_objects WHERE key IN ({keys});
           DELETE FROM contacts WHERE phone LIKE 'm19-%' OR phone IN ('0900000001', '0900000002', '0900000003');
           DELETE FROM oauth_tokens WHERE user_id BETWEEN 9701 AND 9799;
-          DELETE FROM user_roles WHERE user_id BETWEEN 9701 AND 9799;
-          DELETE FROM role_permissions WHERE role_id BETWEEN 9701 AND 9799;
-          DELETE FROM roles WHERE id BETWEEN 9701 AND 9799;
+          DELETE FROM org_members WHERE user_id BETWEEN 9701 AND 9799;
           DELETE FROM users WHERE id BETWEEN 9701 AND 9799"
     ))
     .await;
@@ -215,6 +209,8 @@ async fn teardown() {
 
 async fn setup() {
     teardown().await;
+    // Kênh do bộ test khác (Facebook, Zalo) để lại trên cùng DB làm sai phần "kênh đã nối".
+    exec("TRUNCATE facebook_pages, zalo_oa_connections, social_accounts CASCADE").await;
     for (id, name) in [
         (ADMIN, "M19 Quản trị"),
         (MEMBER, "M19 Thành viên"),
@@ -222,15 +218,7 @@ async fn setup() {
     ] {
         exec(&format!("INSERT INTO users (id, email, password_hash, full_name, updated_at) VALUES ({id}, 'u{id}@m19.test', 'x', '{name}', now())")).await;
     }
-    exec(
-        "INSERT INTO roles (id, name, is_system, updated_at) VALUES (9701, 'm19-admin', false, now()), (9703, 'm19-manager', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope) VALUES
-           (9701, 'custom_objects.manage', NULL), (9701, 'settings.features', NULL), (9701, 'custom_records.manage', 'all'),
-           (9701, 'social.manage', NULL), (9701, 'social.post', NULL),
-           (9703, 'custom_objects.manage', NULL), (9703, 'settings.features', NULL);
-         INSERT INTO user_roles (user_id, role_id) VALUES (9701, 9701), (9703, 9703)",
-    )
-    .await;
+    exec("INSERT INTO org_members (org_id, user_id, role) SELECT trinity_org_id(), u, CASE WHEN u = 9701 THEN 'admin' ELSE 'member' END FROM unnest(ARRAY[9701, 9702, 9703]) AS u ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role").await;
     set_setting("setup_status", "chua_dung").await;
 }
 
@@ -268,7 +256,7 @@ async fn quyen_va_kiem_du_lieu() {
     ] {
         assert_eq!(call(&a, m, &p, Some(MEMBER), Some(json!({}))).await.status, 403, "{p}");
     }
-    // Build cần CẢ hai quyền (mode all).
+    // Dựng hệ thống chỉ Quản trị: member bị 403, admin dựng được.
     let one = call(
         &a,
         Method::POST,
@@ -277,7 +265,16 @@ async fn quyen_va_kiem_du_lieu() {
         Some(json!({ "industry": "other" })),
     )
     .await;
-    assert_eq!(one.status, 200, "{:?}", one.body); // MANAGER có đủ hai quyền ⇒ dựng được
+    assert_eq!(one.status, 403, "{:?}", one.body);
+    let two = call(
+        &a,
+        Method::POST,
+        &format!("{S}/build"),
+        Some(ADMIN),
+        Some(json!({ "industry": "other" })),
+    )
+    .await;
+    assert_eq!(two.status, 200, "{:?}", two.body);
 
     // Kiểm dữ liệu strict (câu của class-validator).
     let bad = call(
@@ -402,7 +399,7 @@ async fn mau_bang_ap_idempotent_co_du_lieu_mau() {
         (nf.status, msg(&nf).as_str()),
         (StatusCode::NOT_FOUND, "Không tìm thấy mẫu này")
     );
-    // Dữ liệu mẫu cần thêm quyền ghi bản ghi.
+    // Áp mẫu (kể cả dữ liệu mẫu) chỉ Quản trị.
     let no = call(
         &a,
         Method::POST,
@@ -411,8 +408,7 @@ async fn mau_bang_ap_idempotent_co_du_lieu_mau() {
         Some(json!({ "with_sample_data": true })),
     )
     .await;
-    assert_eq!(no.status, 403);
-    assert!(msg(&no).contains("Tạo dữ liệu mẫu cần thêm quyền"));
+    assert_eq!(no.status, 403, "áp mẫu chỉ Quản trị");
 
     let r = ok(&a, Method::POST, &format!("{TPL}/clinic/apply"), ADMIN, Some(json!({}))).await;
     assert_eq!(
@@ -610,14 +606,18 @@ async fn dung_crm_co_ban_khach_mau_va_quyen_ghi() {
     setup().await;
     let a = app().await;
     let b = format!("{S}/build");
-    // Thiếu quyền ghi bản ghi (MANAGER): vẫn dựng, không có mẫu.
-    let r = ok(&a, Method::POST, &b, MANAGER, Some(json!({ "industry": "other" }))).await;
-    assert_eq!(
-        (r["sample_contacts"].clone(), r["created_objects"].clone()),
-        (json!(0), json!([]))
-    );
+    // Member không dựng được: 403, không có khách mẫu.
+    let r = call(
+        &a,
+        Method::POST,
+        &b,
+        Some(MANAGER),
+        Some(json!({ "industry": "other" })),
+    )
+    .await;
+    assert_eq!(r.status, 403);
     assert_eq!(scalar::<i64>("SELECT count(*) FROM contacts").await, 0);
-    // Dựng lại bằng quản trị có quyền: `samples_seeded` chưa bật nên vẫn sinh 3 khách mẫu, đã đăng ký theo dõi.
+    // Quản trị dựng: `samples_seeded` chưa bật nên sinh 3 khách mẫu, đã đăng ký theo dõi.
     let r = ok(&a, Method::POST, &b, ADMIN, Some(json!({ "industry": "other" }))).await;
     assert_eq!(r["sample_contacts"], 3);
     assert_eq!(a.removed.load(Ordering::SeqCst), 1);

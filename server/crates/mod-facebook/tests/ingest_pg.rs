@@ -83,6 +83,11 @@ async fn clean(c: &mut PgConnection) {
     )
     .await;
     exec(c, "DELETE FROM setting_options WHERE value LIKE 'm47b%'").await;
+    exec(
+        c,
+        "DELETE FROM notification_logs WHERE recipient_id IN (SELECT id FROM users WHERE email LIKE 'm47b%@test.local')",
+    )
+    .await;
     exec(c, "DELETE FROM users WHERE email LIKE 'm47b%@test.local'").await;
 }
 

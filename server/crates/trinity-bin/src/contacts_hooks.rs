@@ -10,12 +10,10 @@ use mod_reports::cache::DASHBOARD_PREFIX;
 use trinity_db::outbox::CreatedNotification;
 use trinity_db::{CompanyRef, Db};
 use trinity_http::router::CurrentUser;
-use trinity_rbac::ScopeService;
 use trinity_realtime::{NotifSocket, NotificationPayload};
 
 pub struct ContactsHooks {
     pub db: Db,
-    pub scopes: ScopeService,
     /// Bộ nhớ đệm số liệu Tổng quan (cùng bản mà router báo cáo đọc).
     pub reports: Arc<mod_reports::Ctx>,
     /// Ngữ cảnh module dựng sẵn (dọn mẫu).
@@ -120,15 +118,12 @@ impl Hooks for ContactsHooks {
         reminder_notes: Option<&'a str>,
     ) -> HookFuture<'a> {
         Box::pin(async move {
-            let ctx = mod_custom::Ctx {
-                db: self.db.clone(),
-                scopes: self.scopes.clone(),
-            };
+            let ctx = mod_custom::Ctx { db: self.db.clone() };
             let actor = mod_custom::Actor {
                 user_id: user.user.user_id,
                 company,
-                grants: user.grants.grants.clone(),
-                is_admin: user.grants.is_admin,
+                is_admin: user.is_admin(),
+                mask_phones: false,
             };
             let source = Ref {
                 ty: RefType::Contact,
@@ -147,15 +142,12 @@ impl Hooks for ContactsHooks {
         note: &'a str,
     ) -> HookFuture<'a> {
         Box::pin(async move {
-            let ctx = mod_custom::Ctx {
-                db: self.db.clone(),
-                scopes: self.scopes.clone(),
-            };
+            let ctx = mod_custom::Ctx { db: self.db.clone() };
             let actor = mod_custom::Actor {
                 user_id: user.user.user_id,
                 company,
-                grants: user.grants.grants.clone(),
-                is_admin: user.grants.is_admin,
+                is_admin: user.is_admin(),
+                mask_phones: false,
             };
             let source = Ref {
                 ty: RefType::Contact,
@@ -174,15 +166,12 @@ impl Hooks for ContactsHooks {
         activity_id: i32,
     ) -> HookFuture<'a> {
         Box::pin(async move {
-            let ctx = mod_custom::Ctx {
-                db: self.db.clone(),
-                scopes: self.scopes.clone(),
-            };
+            let ctx = mod_custom::Ctx { db: self.db.clone() };
             let actor = mod_custom::Actor {
                 user_id: user.user.user_id,
                 company,
-                grants: user.grants.grants.clone(),
-                is_admin: user.grants.is_admin,
+                is_admin: user.is_admin(),
+                mask_phones: false,
             };
             let source = Ref {
                 ty: RefType::Contact,

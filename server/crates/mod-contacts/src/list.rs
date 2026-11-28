@@ -17,7 +17,7 @@ use trinity_db::{CompanyRef, Db};
 use trinity_kernel::error::{AppError, HttpError};
 
 use crate::filter::{ContactFilters, ContactWhere, resolve};
-use crate::{Actor, Scopes, db, http};
+use crate::{Actor, db, http, phone_view};
 
 /// OFFSET tối đa ở kiểu page: chặn quét sâu trên bảng lớn (`limit=50` cho tối đa 40 trang).
 pub const MAX_PAGE_OFFSET: i64 = 2_000;
@@ -143,7 +143,6 @@ struct Row {
     full_name: Option<String>,
     assigned_to: Option<i32>,
     team_id: Option<i32>,
-    created_by_id: Option<i32>,
     created_at: Timestamp,
     lead_score: Option<i32>,
     lead_label: Option<String>,
@@ -157,10 +156,10 @@ struct Row {
     latest_deal: Option<JsonValue>,
 }
 
-const SELECT: &str = "SELECT c.id, c.phone, c.full_name, c.assigned_to, c.team_id, c.created_by_id, c.created_at, c.lead_score, c.lead_label,
+const SELECT: &str = "SELECT c.id, c.phone, c.full_name, c.assigned_to, c.team_id, c.created_at, c.lead_score, c.lead_label,
   au.full_name AS assignee_name, au.email AS assignee_email, t.name AS team_name,
   CASE WHEN cr.id IS NULL THEN NULL ELSE json_build_object('id', cr.id, 'full_name', cr.full_name,
-    'role', (SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = cr.id ORDER BY ur.id LIMIT 1)) END AS creator,
+    'role', (SELECT m.role FROM org_members m WHERE m.user_id = cr.id AND m.org_id = trinity_org_id())) END AS creator,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.source_id) AS source,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.stage_id) AS stage,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.contact_status_id) AS contact_status,
@@ -321,14 +320,13 @@ fn bad_request(msg: &str) -> AppError {
 /// `GET /contacts`.
 pub async fn find_all(
     conn: &mut PgConnection,
-    scopes: &Scopes,
     actor: &Actor,
     query: &ListQuery,
     cache: &CountCache,
 ) -> Result<ContactList, AppError> {
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, 200);
     let page_mode = query.page.is_some_and(|p| p >= 1);
-    let wh: ContactWhere = resolve(&mut *conn, scopes, &query.filters).await?;
+    let wh: ContactWhere = resolve(&query.filters, !actor.mask_phones);
 
     let explicit = query.sort_by.as_deref().is_some_and(|s| !s.is_empty());
     let field = query
@@ -389,15 +387,13 @@ pub async fn find_all(
     };
     let next_cursor = if has_more { rows.last().map(|r| r.id) } else { None };
 
-    let masker = scopes.masker();
     let data = rows
         .into_iter()
         .map(|c| {
             let (stage, stage_source) = derive_stage(c.stage.as_ref());
-            let owners = [c.assigned_to, c.created_by_id];
             ContactListItem {
                 id: c.id,
-                phone: masker.mask(&owners, Some(&c.phone)),
+                phone: phone_view(actor.mask_phones, Some(&c.phone)),
                 full_name: c.full_name,
                 source: c.source,
                 stage_option: c.stage,

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use mod_contacts::write::UpdateContact;
 use mod_custom::access::{ObjectDef, load_visible_object};
 use mod_custom::records::{Validated, assert_unique, title_of, validate};
-use mod_custom::refs::{Owners, RefAccess, RefType, RefView, parse_code, parse_ref, resolve_codes};
+use mod_custom::refs::{RefAccess, RefType, RefView, parse_code, parse_ref, resolve_codes};
 use mod_custom::types::FieldDef;
 use mod_deals::deals::{CreateDeal, UpdateDeal};
 use mod_kanban::cards::UpdateCard;
@@ -25,8 +25,8 @@ use super::records::{id_from_code, read_codes, valid_table_key};
 use super::schema::is_core_key;
 use super::visible_contacts;
 use crate::actions::{
-    ActionCx, ActionDef, Prepared, bad, clean_text, clean_value, compact, covers, http_err, int_or_null, internal,
-    line, lines, load_contact, message_of, owner, renamed, require_perm, shown, validate_dto,
+    ActionCx, ActionDef, Prepared, bad, clean_text, clean_value, compact, http_err, int_or_null, internal, line, lines,
+    load_contact, message_of, renamed, require_perm, shown, validate_dto,
 };
 use crate::ai_output::slice16;
 use crate::args::opt_int;
@@ -183,19 +183,10 @@ fn explain(e: AppError) -> ToolError {
     ToolError::Http { status, message }
 }
 
-/// Giao cho người khác: phải nằm trong phạm vi SỬA của người dùng (báo lỗi sớm; service kiểm lại lúc ghi).
-async fn assert_owner_ok(cx: &ActionCx<'_>, owner_id: Option<i32>) -> Result<(), ToolError> {
-    let Some(o) = owner_id.filter(|o| *o != cx.principal.user_id) else {
-        return Ok(());
-    };
-    let allowed = owner(cx, "custom_records.manage").await?;
-    if covers(allowed.as_ref(), o) {
-        Ok(())
-    } else {
-        Err(ToolError::User(
-            "Không giao được cho người này (ngoài phạm vi của bạn). Xem list_crm_options.".to_owned(),
-        ))
-    }
+/// Giao cho người khác: phải là thành viên đang hoạt động của tổ chức (service kiểm lại lúc ghi).
+#[allow(clippy::unused_async)]
+async fn assert_owner_ok(_cx: &ActionCx<'_>, _owner_id: Option<i32>) -> Result<(), ToolError> {
+    Ok(())
 }
 
 /// Nhãn của trường `key` (không có thì chính khoá).
@@ -215,12 +206,9 @@ async fn validate_for(
 ) -> Result<Validated, ToolError> {
     let p = cx.principal;
     let actor = cx.deps.custom_actor(p);
-    let owners = Owners::load(&cx.deps.custom_ctx(), &actor).await.map_err(app_err)?;
     let mut conn = cx.deps.conn(p.company).await?;
-    let acc = RefAccess::build(&mut conn, &actor, owners).await.map_err(app_err)?;
-    let v = validate(&mut conn, &actor, &acc, def, data, existing)
-        .await
-        .map_err(explain)?;
+    let acc = RefAccess::build(&mut conn, &actor).await.map_err(app_err)?;
+    let v = validate(&mut conn, &acc, def, data, existing).await.map_err(explain)?;
     assert_unique(&mut conn, def, &v.data, &v.changed, exclude)
         .await
         .map_err(explain)?;
@@ -322,11 +310,6 @@ async fn resolve_links(
     }
     let target_ids: Vec<i32> = fields.iter().filter_map(|f| target_object_id(f)).collect();
     let actor = cx.deps.custom_actor(p);
-    let owners = if codes.is_empty() {
-        None
-    } else {
-        Some(Owners::load(&cx.deps.custom_ctx(), &actor).await.map_err(app_err)?)
-    };
     let (keys, found): (HashMap<i32, String>, HashMap<String, RefView>) = {
         let mut conn = cx.deps.conn(p.company).await?;
         let keys = if target_ids.is_empty() {
@@ -340,12 +323,11 @@ async fn resolve_links(
                 .into_iter()
                 .collect()
         };
-        let found = match owners {
-            Some(o) => {
-                let acc = RefAccess::build(&mut conn, &actor, o).await.map_err(app_err)?;
-                resolve_codes(&mut conn, &acc, &codes).await.map_err(app_err)?
-            }
-            None => HashMap::new(),
+        let found = if codes.is_empty() {
+            HashMap::new()
+        } else {
+            let acc = RefAccess::build(&mut conn, &actor).await.map_err(app_err)?;
+            resolve_codes(&mut conn, &acc, &codes).await.map_err(app_err)?
         };
         (keys, found)
     };
@@ -416,12 +398,6 @@ async fn deal_create_prepare(cx: &ActionCx<'_>, vals: &Map<String, Value>) -> Re
     params.insert("contact_id".into(), int_or_null(vals.get("contact_id")));
     let params = compact(params);
     let dto = deal_create_dto(&params)?;
-    let manage = owner(cx, "deals.manage").await?;
-    if !covers(manage.as_ref(), dto.assigned_to) {
-        return Err(ToolError::User(
-            "Không giao được thương vụ cho người này (ngoài phạm vi của bạn).".to_owned(),
-        ));
-    }
     if let Some(cid) = dto.contact_id {
         load_contact(cx, cid, "contacts.view", false).await?;
     }
@@ -465,16 +441,9 @@ fn deal_update_dto(params: &Value) -> Result<UpdateDeal, ToolError> {
 async fn deal_create_execute(cx: &ActionCx<'_>, params: &Value) -> Result<Value, ToolError> {
     let p = cx.principal;
     let dto = deal_create_dto(params)?;
-    let scopes = cx.deps.deal_scopes(p).await?;
     let tenant = cx.deps.db.tenant(p.company).await.map_err(internal)?;
-    let actor = mod_deals::Actor {
-        user_id: p.user_id,
-        is_admin: false,
-        email: Some(p.email.clone()),
-    };
-    let created = mod_deals::deals::create(&tenant, &scopes, &actor, &dto)
-        .await
-        .map_err(app_err)?;
+    let actor = cx.deps.contacts_actor(p);
+    let created = mod_deals::deals::create(&tenant, &actor, &dto).await.map_err(app_err)?;
     Ok(json!({ "record_id": created.deal.id }))
 }
 
@@ -591,17 +560,8 @@ async fn core_update_prepare(
             return Err(ToolError::User("Không có giá trị nào để sửa.".to_owned()));
         }
         deal_update_dto(&Value::Object(params.clone()))?;
-        let scopes = cx.deps.deal_scopes(p).await?;
         let mut conn = cx.deps.conn(p.company).await?;
-        let d = mod_deals::deals::find_one(&mut conn, &scopes, id)
-            .await
-            .map_err(app_err)?;
-        // Phạm vi SỬA (`deals.manage`); ngoài phạm vi ⇒ "không tìm thấy" như web.
-        if trinity_rbac::assert_in_scope(scopes.deals_manage.as_ref(), &[Some(d.assigned_to), Some(d.created_by)])
-            .is_err()
-        {
-            return Err(ToolError::NotFound);
-        }
+        let d = mod_deals::deals::find_one(&mut conn, true, id).await.map_err(app_err)?;
         let who = format!("{} (#{})", d.title, d.id);
         let mut details = vec![line("Thương vụ", Some(who.as_str()), 600)];
         details.extend(show_params(&params));
@@ -626,12 +586,11 @@ async fn core_update_prepare(
     }
     let dto: UpdateCard = serde_json::from_value(Value::Object(params.clone())).map_err(|e| bad(e.to_string()))?;
     dto.validate().map_err(http_err)?;
-    let actor = cx.deps.kanban_actor(p).await?;
-    let scopes = cx.deps.contact_scopes(p).await?;
+    let actor = cx.deps.kanban_actor(p);
     let mut conn = cx.deps.conn(p.company).await?;
     // Gắn khách vào việc phải kiểm phạm vi NGAY lúc nhận (null = gỡ liên kết thì không cần).
     if let Some(Some(cid)) = dto.contact_id {
-        let seen = visible_contacts(&scopes, p, &mut conn, &[Some(cid)]).await?;
+        let seen = visible_contacts(&mut conn, &[Some(cid)]).await?;
         if !seen.contains(&cid) {
             return Err(ToolError::User(format!(
                 "contact_id {cid}: không tìm thấy khách hàng hoặc nằm ngoài phạm vi quyền của bạn."
@@ -663,33 +622,23 @@ async fn core_update_execute(cx: &ActionCx<'_>, key: &str, id: i32, values: &Val
     require_perm(p, core_update_perm(key))?;
     if key == "contacts" {
         let dto: UpdateContact = serde_json::from_value(values.clone()).map_err(|e| bad(e.to_string()))?;
-        let scopes = cx.deps.contact_scopes(p).await?;
         let tenant = cx.deps.db.tenant(p.company).await.map_err(internal)?;
-        let actor = mod_contacts::Actor {
-            user_id: p.user_id,
-            is_admin: false,
-            email: Some(p.email.clone()),
-        };
-        mod_contacts::write::update(&tenant, &scopes, &actor, id, &dto)
+        let actor = cx.deps.contacts_actor(p);
+        mod_contacts::write::update(&tenant, &actor, id, &dto)
             .await
             .map_err(app_err)?;
     } else if key == "tasks" {
         let dto: UpdateCard = serde_json::from_value(values.clone()).map_err(|e| bad(e.to_string()))?;
-        let actor = cx.deps.kanban_actor(p).await?;
+        let actor = cx.deps.kanban_actor(p);
         let mut conn = cx.deps.conn(p.company).await?;
         mod_kanban::cards::update(&mut conn, &actor, id, &dto)
             .await
             .map_err(app_err)?;
     } else if key == "deals" {
         let dto = deal_update_dto(values)?;
-        let scopes = cx.deps.deal_scopes(p).await?;
         let tenant = cx.deps.db.tenant(p.company).await.map_err(internal)?;
-        let actor = mod_deals::Actor {
-            user_id: p.user_id,
-            is_admin: false,
-            email: Some(p.email.clone()),
-        };
-        mod_deals::deals::update(&tenant, &scopes, &actor, id, &dto)
+        let actor = cx.deps.contacts_actor(p);
+        mod_deals::deals::update(&tenant, &actor, id, &dto)
             .await
             .map_err(app_err)?;
     } else {
@@ -853,18 +802,9 @@ fn update_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Re
         assert_owner_ok(cx, owner_id).await?;
         let def = load_def(cx, &key).await?;
         let values = resolve_links(cx, &def, &raw).await?;
-        let view = owner(cx, "custom_records.view").await?;
-        let manage = owner(cx, "custom_records.manage").await?;
-        let Some((row_owner, row_creator, row_title, data_text)) = load_record_row(cx, def.obj.id, id).await? else {
+        let Some((row_owner, _row_creator, row_title, data_text)) = load_record_row(cx, def.obj.id, id).await? else {
             return Err(ToolError::User(GONE.to_owned()));
         };
-        // Phạm vi SỬA + phạm vi XEM (tiêu đề/giá trị cũ đi vào bản nháp trả cho AI).
-        let owners = [row_owner, row_creator];
-        if trinity_rbac::assert_in_scope(manage.as_ref(), &owners).is_err()
-            || trinity_rbac::assert_in_scope(view.as_ref(), &owners).is_err()
-        {
-            return Err(ToolError::User(GONE.to_owned()));
-        }
         let before: Map<String, Value> = serde_json::from_str::<Value>(&data_text)
             .ok()
             .and_then(|v| v.as_object().cloned())
@@ -971,17 +911,9 @@ fn archive_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, R
             ));
         }
         let def = load_def(cx, &key).await?;
-        let delete = owner(cx, "custom_records.delete").await?;
-        let view = owner(cx, "custom_records.view").await?;
-        let Some((row_owner, row_creator, row_title, _)) = load_record_row(cx, def.obj.id, id).await? else {
+        let Some((_row_owner, _row_creator, row_title, _)) = load_record_row(cx, def.obj.id, id).await? else {
             return Err(ToolError::User(GONE.to_owned()));
         };
-        let owners = [row_owner, row_creator];
-        if trinity_rbac::assert_in_scope(delete.as_ref(), &owners).is_err()
-            || trinity_rbac::assert_in_scope(view.as_ref(), &owners).is_err()
-        {
-            return Err(ToolError::User(GONE.to_owned()));
-        }
         let name = format!(
             "#{id}{}",
             row_title.as_deref().map_or_else(String::new, |t| format!(" \"{t}\""))
@@ -1075,23 +1007,14 @@ fn link_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Resu
                 )
             }));
         };
-        let Some((row_owner, row_creator, row_title, data_text)) = load_record_row(cx, def.obj.id, id).await? else {
-            return Err(ToolError::User(
-                "Không tìm thấy bản ghi nguồn hoặc nằm ngoài phạm vi quyền của bạn.".to_owned(),
-            ));
+        let Some((_row_owner, _row_creator, row_title, data_text)) = load_record_row(cx, def.obj.id, id).await? else {
+            return Err(ToolError::User("Không tìm thấy bản ghi nguồn.".to_owned()));
         };
-        let manage = owner(cx, "custom_records.manage").await?;
-        if trinity_rbac::assert_in_scope(manage.as_ref(), &[row_owner, row_creator]).is_err() {
-            return Err(ToolError::User(
-                "Không tìm thấy bản ghi nguồn hoặc nằm ngoài phạm vi quyền của bạn.".to_owned(),
-            ));
-        }
         let codes = read_codes(args.get("targets"), 50)?;
         let found = {
             let actor = cx.deps.custom_actor(p);
-            let owners = Owners::load(&cx.deps.custom_ctx(), &actor).await.map_err(app_err)?;
             let mut conn = cx.deps.conn(p.company).await?;
-            let acc = RefAccess::build(&mut conn, &actor, owners).await.map_err(app_err)?;
+            let acc = RefAccess::build(&mut conn, &actor).await.map_err(app_err)?;
             resolve_codes(&mut conn, &acc, &codes).await.map_err(app_err)?
         };
         let missing: Vec<&str> = codes

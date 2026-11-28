@@ -5,11 +5,9 @@ use mod_kanban::cards::CreateCard;
 use serde_json::{Map, Value, json};
 use trinity_kernel::vi::{escape_like, trim_js};
 use trinity_kernel::vn_time::{VnDateStyle, format_vn_date};
-use trinity_rbac::OwnerIds;
 
 use crate::actions::{
-    ActionCx, ActionDef, Prepared, bad, clean_value, compact, http_err, int_or_null, internal, line, lines, owner,
-    shown,
+    ActionCx, ActionDef, Prepared, bad, clean_value, compact, http_err, int_or_null, internal, line, lines, shown,
 };
 use crate::args::opt_int;
 use crate::deps::{app_err, to_json};
@@ -25,49 +23,30 @@ async fn default_column(cx: &ActionCx<'_>, actor: &mod_kanban::Actor) -> Result<
     let id: Option<i32> = sqlx::query_scalar(
         "SELECT c.id FROM kanban_columns c JOIN kanban_boards b ON b.id = c.board_id
          WHERE b.id IN (SELECT id FROM kanban_boards WHERE deleted_at IS NULL ORDER BY id LIMIT 50)
-           AND ($1 OR (b.is_active AND (cardinality(b.visibility_role_ids) = 0 OR b.visibility_role_ids && $2)))
+           AND ($1 OR b.is_active)
            AND NOT c.is_archived AND NOT c.is_done
          ORDER BY b.id, c.position LIMIT 1",
     )
     .bind(actor.access.can_manage_boards)
-    .bind(&actor.access.role_ids)
     .fetch_optional(&mut *conn)
     .await
     .map_err(internal)?;
     id.ok_or_else(|| ToolError::User(NO_BOARD.to_owned()))
 }
 
-fn with_me(mut ids: Vec<i32>, me: i32) -> Vec<i32> {
-    if !ids.contains(&me) {
-        ids.push(me);
-    }
-    ids
-}
-
-/// Người được giao: chính mình, hoặc người trong phạm vi `kanban.manage` của mình. `None` = mọi người.
-fn assignable(o: Option<OwnerIds>, me: i32) -> Option<Vec<i32>> {
-    match o {
-        Some(OwnerIds::All) => None,
-        Some(OwnerIds::Ids(ids)) => Some(with_me(ids, me)),
-        None => Some(with_me(Vec::new(), me)),
-    }
-}
-
-/// Tìm người được giao theo email (khớp đúng) hoặc tên (chứa), trong phạm vi quyền. Bỏ trống = chính người dùng.
+/// Tìm người được giao theo email (khớp đúng) hoặc tên (chứa) trong các thành viên đang hoạt động của tổ chức. Bỏ trống = chính người dùng.
 async fn resolve_assignee(cx: &ActionCx<'_>, query: Option<&str>) -> Result<(i32, String), ToolError> {
     let me = cx.principal.user_id;
     let q = query.map_or("", trim_js);
     if q.is_empty() {
         return Ok((me, "Bạn".to_owned()));
     }
-    let allowed = assignable(owner(cx, "kanban.manage").await?, me);
     let mut conn = cx.deps.conn(cx.principal.company).await?;
     let by_email: Option<(i32, String)> = sqlx::query_as(
-        "SELECT id, full_name FROM users
-         WHERE status = 'active' AND deleted_at IS NULL AND ($1::int4[] IS NULL OR id = ANY($1::int4[]))
-           AND lower(email) = lower($2) ORDER BY id LIMIT 1",
+        "SELECT id, full_name FROM org_users
+         WHERE status = 'active' AND deleted_at IS NULL
+           AND lower(email) = lower($1) ORDER BY id LIMIT 1",
     )
-    .bind(&allowed)
     .bind(q)
     .fetch_optional(&mut *conn)
     .await
@@ -77,11 +56,10 @@ async fn resolve_assignee(cx: &ActionCx<'_>, query: Option<&str>) -> Result<(i32
     }
     // Tên khớp đúng tra riêng (không bị cắt bởi giới hạn kết quả gần đúng bên dưới).
     let mut found: Vec<(i32, String, String)> = sqlx::query_as(
-        "SELECT id, full_name, email FROM users
-         WHERE status = 'active' AND deleted_at IS NULL AND ($1::int4[] IS NULL OR id = ANY($1::int4[]))
-           AND lower(full_name) = lower($2) ORDER BY id LIMIT 6",
+        "SELECT id, full_name, email FROM org_users
+         WHERE status = 'active' AND deleted_at IS NULL
+           AND lower(full_name) = lower($1) ORDER BY id LIMIT 6",
     )
-    .bind(&allowed)
     .bind(q)
     .fetch_all(&mut *conn)
     .await
@@ -91,11 +69,10 @@ async fn resolve_assignee(cx: &ActionCx<'_>, query: Option<&str>) -> Result<(i32
     }
     if found.is_empty() {
         found = sqlx::query_as(
-            "SELECT id, full_name, email FROM users
-             WHERE status = 'active' AND deleted_at IS NULL AND ($1::int4[] IS NULL OR id = ANY($1::int4[]))
-               AND full_name ILIKE $2 ESCAPE '\\' ORDER BY id LIMIT 6",
+            "SELECT id, full_name, email FROM org_users
+             WHERE status = 'active' AND deleted_at IS NULL
+               AND full_name ILIKE $1 ESCAPE '\\' ORDER BY id LIMIT 6",
         )
-        .bind(&allowed)
         .bind(format!("%{}%", escape_like(q)))
         .fetch_all(&mut *conn)
         .await
@@ -104,7 +81,7 @@ async fn resolve_assignee(cx: &ActionCx<'_>, query: Option<&str>) -> Result<(i32
     match found.as_slice() {
         [(id, name, _)] => Ok((*id, name.clone())),
         [] => Err(ToolError::User(format!(
-            "Không tìm thấy người tên hoặc email \"{q}\" trong phạm vi bạn được giao việc. Hỏi lại người dùng tên đầy đủ hoặc email; nếu bạn chỉ được giao việc cho chính mình thì bỏ trống assignee."
+            "Không tìm thấy người tên hoặc email \"{q}\" trong tổ chức. Hỏi lại người dùng tên đầy đủ hoặc email; nếu bạn chỉ được giao việc cho chính mình thì bỏ trống assignee."
         ))),
         many => {
             let list: Vec<String> = many.iter().map(|(_, n, e)| format!("{n} ({e})")).collect();
@@ -146,7 +123,7 @@ pub(crate) static CREATE_TASK: ActionDef = ActionDef {
 fn task_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Result<Prepared, ToolError>> {
     Box::pin(async move {
         let p = cx.principal;
-        let actor = cx.deps.kanban_actor(p).await?;
+        let actor = cx.deps.kanban_actor(p);
         let column_id = match opt_int(args.get("column_id")) {
             Some(c) => c,
             None => default_column(cx, &actor).await?,
@@ -164,7 +141,6 @@ fn task_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Resu
         let params = compact(m);
         let dto = card_input(&params, None)?;
         dto.validate().map_err(http_err)?;
-        let scopes = cx.deps.contact_scopes(p).await?;
         let mut conn = cx.deps.conn(p.company).await?;
         let col: Option<(String, i32, bool)> =
             sqlx::query_as("SELECT name, board_id, is_archived FROM kanban_columns WHERE id = $1")
@@ -182,7 +158,7 @@ fn task_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Resu
             return Err(bad("Cột đã ẩn — chọn cột khác"));
         }
         if let Some(cid) = dto.contact_id {
-            let seen = visible_contacts(&scopes, p, &mut conn, &[Some(cid)]).await?;
+            let seen = visible_contacts(&mut conn, &[Some(cid)]).await?;
             if !seen.contains(&cid) {
                 return Err(ToolError::User(format!(
                     "contact_id {cid}: không tìm thấy khách hàng hoặc nằm ngoài phạm vi quyền của bạn."
@@ -240,22 +216,14 @@ fn task_execute<'a>(
 ) -> BoxFuture<'a, Result<Value, ToolError>> {
     Box::pin(async move {
         let p = cx.principal;
-        // Người phụ trách: kiểm lại phạm vi lúc chạy (quyền có thể đã đổi từ lúc soạn nháp); không có ⇒ chính người dùng.
+        // Người phụ trách: không có ⇒ chính người dùng.
         let target = params
             .get("assignee_id")
             .and_then(Value::as_i64)
             .and_then(|n| i32::try_from(n).ok())
             .unwrap_or(p.user_id);
-        if target != p.user_id {
-            let allowed = assignable(owner(cx, "kanban.manage").await?, p.user_id);
-            if allowed.is_some_and(|ids| !ids.contains(&target)) {
-                return Err(ToolError::User(
-                    "Người được giao không còn trong phạm vi quyền giao việc của bạn.".to_owned(),
-                ));
-            }
-        }
         let dto = card_input(params, Some(target))?;
-        let actor = cx.deps.kanban_actor(p).await?;
+        let actor = cx.deps.kanban_actor(p);
         let mut conn = cx.deps.conn(p.company).await?;
         let card = mod_kanban::cards::create(&mut conn, &actor, &dto)
             .await
@@ -268,14 +236,6 @@ fn task_execute<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn nguoi_duoc_giao_trong_pham_vi() {
-        assert_eq!(assignable(Some(OwnerIds::All), 1), None);
-        assert_eq!(assignable(None, 1), Some(vec![1]));
-        assert_eq!(assignable(Some(OwnerIds::Ids(vec![2, 3])), 1), Some(vec![2, 3, 1]));
-        assert_eq!(assignable(Some(OwnerIds::Ids(vec![1, 2])), 1), Some(vec![1, 2]));
-    }
 
     #[test]
     fn dung_the_tu_tham_so_de_xuat() {

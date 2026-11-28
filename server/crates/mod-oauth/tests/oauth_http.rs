@@ -27,7 +27,6 @@ use trinity_http::edge::client_ip::{ClientIpResolver, NetProbe};
 use trinity_http::outbound::safe_get::{SAFE_GET_MAX_BYTES, SAFE_GET_TIMEOUT, SafeGetOptions};
 use trinity_http::outbound::ssrf::SystemResolver;
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache};
 
 const JWT: &str = "m37-jwt-secret-0123456789abcdef0123456789abcdef";
 const BASE: &str = "http://127.0.0.1:4390";
@@ -35,10 +34,10 @@ const ISS: &str = "http://127.0.0.1:4390/api/v1/oauth";
 const MCP: &str = "http://127.0.0.1:4390/api/v1/mcp";
 const REDIRECT: &str = "https://client.example.com/cb";
 
-const AIA: i32 = 9701; // integrations.ai_connect
-const AIB: i32 = 9702; // integrations.ai_connect
-const ADM: i32 = 9703; // integrations.ai_admin
-const NOAI: i32 = 9704; // chỉ contacts.view
+const AIA: i32 = 9701; // member
+const AIB: i32 = 9702; // member
+const ADM: i32 = 9703; // admin
+const NOAI: i32 = 9704; // member (không dùng)
 
 fn url() -> String {
     std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
@@ -65,7 +64,6 @@ async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::P
 struct App {
     router: Router,
     ctx: Arc<OauthCtx>,
-    cache: Arc<RbacCache>,
 }
 
 fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
@@ -86,8 +84,6 @@ async fn app_with(env: &[(&str, &str)]) -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
     let config = OauthConfig::from_lookup(env_of(env));
     let safe_get = SafeGetOptions::new(
         config.policy,
@@ -114,7 +110,6 @@ async fn app_with(env: &[(&str, &str)]) -> App {
     let ctx = Arc::new(OauthCtx {
         db: db.clone(),
         platform,
-        perms: perms.clone(),
         config,
         ip,
         safe_get,
@@ -122,7 +117,6 @@ async fn app_with(env: &[(&str, &str)]) -> App {
     });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });
@@ -131,7 +125,6 @@ async fn app_with(env: &[(&str, &str)]) -> App {
     App {
         router: router.with_state(ctx.clone()),
         ctx,
-        cache,
     }
 }
 
@@ -327,9 +320,6 @@ fn err(r: &Res) -> &str {
 async fn teardown() {
     exec("TRUNCATE TABLE oauth_clients, oauth_authorization_codes, oauth_tokens, integration_audit_logs RESTART IDENTITY;
           DELETE FROM token_blacklist WHERE user_id BETWEEN 9701 AND 9799;
-          DELETE FROM user_roles WHERE user_id BETWEEN 9701 AND 9799;
-          DELETE FROM role_permissions WHERE role_id BETWEEN 9701 AND 9799;
-          DELETE FROM roles WHERE id BETWEEN 9701 AND 9799;
           DELETE FROM users WHERE id BETWEEN 9701 AND 9799").await;
 }
 
@@ -342,11 +332,7 @@ async fn setup() {
         ))
         .await;
     }
-    exec("INSERT INTO roles (id, name, is_system, updated_at) VALUES
-            (9701, 'm37-ai', false, now()), (9702, 'm37-ai-admin', false, now()), (9703, 'm37-khong-ai', false, now());
-          INSERT INTO role_permissions (role_id, permission, scope) VALUES
-            (9701, 'integrations.ai_connect', NULL), (9702, 'integrations.ai_admin', NULL), (9703, 'contacts.view', 'own');
-          INSERT INTO user_roles (user_id, role_id) VALUES (9701, 9701), (9702, 9701), (9703, 9702), (9704, 9703)").await;
+    exec("UPDATE org_members SET role = 'admin' WHERE org_id = trinity_org_id() AND user_id = 9703").await;
 }
 
 // ================================================================= metadata, DCR
@@ -492,21 +478,10 @@ async fn dcr_chan_spam_theo_ip() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "cần Postgres"]
-async fn authorize_thieu_quyen_ai_connect_la_403() {
+async fn authorize_khong_dang_nhap_la_401() {
     setup().await;
     let a = app().await;
-    let c = register(&a, json!({})).await;
-    let cid = c["client_id"].as_str().unwrap();
-    assert_eq!(
-        auth_context(&a, NOAI, &params(cid, &pkce().1, json!({}))).await.status,
-        403
-    );
-    assert_eq!(
-        auth_decision(&a, NOAI, json!({ "params": {}, "approve": true, "consent_token": "x" }))
-            .await
-            .status,
-        403
-    );
+    let _c = register(&a, json!({})).await;
     // Không đăng nhập ⇒ 401.
     let r = send(
         &a,
@@ -964,7 +939,7 @@ async fn refresh_client_khac_scope_rong_hon_va_het_han() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "cần Postgres"]
-async fn user_bi_khoa_hoac_mat_quyen_thi_token_chet() {
+async fn user_bi_khoa_hoac_roi_to_chuc_thi_token_chet() {
     setup().await;
     let a = app().await;
     let c = register(&a, json!({})).await;
@@ -976,9 +951,8 @@ async fn user_bi_khoa_hoac_mat_quyen_thi_token_chet() {
     assert!(a.ctx.verify_access_token(&at).await.is_none());
     exec("UPDATE users SET status = 'active' WHERE id = 9701").await;
     assert!(a.ctx.verify_access_token(&at).await.is_some());
-    // Gỡ quyền ai_connect (+ xoá cache RBAC) ⇒ refresh bị từ chối.
-    exec("DELETE FROM role_permissions WHERE permission = 'integrations.ai_connect' AND role_id = 9701").await;
-    a.cache.invalidate_users(1, trinity_rbac::cache::Users::All).await;
+    // Bị gỡ khỏi tổ chức ⇒ refresh bị từ chối.
+    exec("UPDATE org_members SET removed_at = now() WHERE user_id = 9701").await;
     let r = form(
         &a,
         "/api/v1/oauth/token",
@@ -1217,33 +1191,6 @@ async fn danh_sach_va_thu_hoi_ket_noi_ai() {
         scalar::<i64>("SELECT count(*) FROM integration_audit_logs WHERE action = 'oauth.revoke'").await,
         2
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "cần Postgres"]
-async fn ket_noi_ai_khong_quyen_la_403() {
-    setup().await;
-    let a = app().await;
-    let g = send(
-        &a,
-        Method::GET,
-        "/api/v1/integrations/ai-connections",
-        Some(NOAI),
-        Payload::None,
-        None,
-    )
-    .await;
-    assert_eq!(g.status, 403);
-    let d = send(
-        &a,
-        Method::DELETE,
-        "/api/v1/integrations/ai-connections/x",
-        Some(NOAI),
-        Payload::None,
-        None,
-    )
-    .await;
-    assert_eq!(d.status, 403);
 }
 
 // ================================================================= CIMD

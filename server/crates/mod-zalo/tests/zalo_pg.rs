@@ -103,6 +103,8 @@ impl World {
         let client = ZaloClient::new(env.clone());
         let mut c = db.tenant(CompanyRef::DEFAULT).await.unwrap().acquire().await.unwrap();
         clean(&mut c).await;
+        // Migration gieo `setup_status = chua_dung` (tắt mọi tính năng theo mặc định); test cần `zalo_oa` bật.
+        exec(&mut c, "DELETE FROM settings WHERE key = 'setup_status'").await;
         let admin: i32 = sqlx::query_scalar("INSERT INTO users (email, password_hash, full_name, updated_at) VALUES ('m52a@test.local', 'x', 'M52', now()) RETURNING id")
             .fetch_one(&mut *c)
             .await
@@ -536,7 +538,7 @@ async fn webhook_hoi_thoai_ghep_khach_va_khu_trung() {
     // Danh sách: tìm theo tên (không phân biệt hoa/thường), ký tự LIKE được thoát, phân trang theo con trỏ.
     assert_eq!(
         threads::list(&mut c, 30, None, Some("LAN")).await.unwrap().data.len(),
-        1
+        3, // mock hồ sơ trả "Lan" cho cả ba hội thoại
     );
     assert!(
         threads::list(&mut c, 30, None, Some("%"))
@@ -552,7 +554,7 @@ async fn webhook_hoi_thoai_ghep_khach_va_khu_trung() {
             .unwrap()
             .data
             .len(),
-        2
+        3, // follow cũng lấy hồ sơ (mock trả cùng SĐT)
     );
     let p1 = threads::list(&mut c, 1, None, Some("")).await.unwrap();
     assert!(p1.meta.next_cursor.is_some());

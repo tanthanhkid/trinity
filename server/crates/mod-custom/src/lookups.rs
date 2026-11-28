@@ -2,7 +2,6 @@
 
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
-use trinity_rbac::{OwnerIds, push_scope};
 
 use crate::types::Limits;
 use crate::{Actor, Ctx, R, db};
@@ -11,7 +10,7 @@ use crate::{Actor, Ctx, R, db};
 pub struct LookupQuery {
     pub q: Option<String>,
     pub limit: Option<i64>,
-    /// `manage` ⇒ lấy trong phạm vi quyền sửa (chọn người phụ trách); còn lại phạm vi quyền xem.
+    /// `manage` ⇒ chọn người phụ trách (giữ cho tương thích; không còn khác phạm vi).
     pub for_manage: bool,
 }
 
@@ -25,33 +24,12 @@ impl LookupQuery {
     }
 }
 
-/// `GET /custom-objects/lookup/users`: người đang hoạt động trong phạm vi (cộng chính mình), tên A→Z, tối đa 50.
+/// `GET /custom-objects/lookup/users`: thành viên đang hoạt động của tổ chức, tên A→Z, tối đa 50.
 pub async fn lookup_users(ctx: &Ctx, actor: &Actor, q: &LookupQuery) -> R<Value> {
-    let perm = if q.for_manage {
-        "custom_records.manage"
-    } else {
-        "custom_records.view"
-    };
-    let owners = ctx
-        .scopes
-        .owner_ids(actor.company, actor.user_id, &actor.grants, perm)
-        .await
-        .map_err(trinity_kernel::error::AppError::internal)?
-        .unwrap_or_else(|| OwnerIds::Ids(vec![actor.user_id]));
-    let scope = match owners {
-        OwnerIds::All => OwnerIds::All,
-        OwnerIds::Ids(mut v) => {
-            if !v.contains(&actor.user_id) {
-                v.push(actor.user_id);
-            }
-            OwnerIds::Ids(v)
-        }
-    };
     let mut c = ctx.conn(actor.company).await?;
     let mut qb = QueryBuilder::<Postgres>::new(
-        "SELECT id, full_name, email FROM users WHERE status = 'active' AND deleted_at IS NULL AND ",
+        "SELECT id, full_name, email FROM org_users WHERE status = 'active' AND deleted_at IS NULL",
     );
-    push_scope(&mut qb, &scope, &["id"]);
     if let Some(t) =
         q.q.as_deref()
             .map(trinity_kernel::vi::trim_js)
@@ -77,25 +55,18 @@ pub async fn lookup_users(ctx: &Ctx, actor: &Actor, q: &LookupQuery) -> R<Value>
     ))
 }
 
-/// `GET /custom-objects/lookup/contacts`: khách trong phạm vi `contacts.view`, cần từ khoá ≥ 2 ký tự, mới nhất trước.
+/// `GET /custom-objects/lookup/contacts`: khách của tổ chức, cần từ khoá ≥ 2 ký tự, mới nhất trước.
 pub async fn lookup_contacts(ctx: &Ctx, actor: &Actor, q: &LookupQuery) -> R<Value> {
-    let owners = ctx
-        .scopes
-        .owner_ids(actor.company, actor.user_id, &actor.grants, "contacts.view")
-        .await
-        .map_err(trinity_kernel::error::AppError::internal)?;
     let term = q.q.as_deref().map_or("", trinity_kernel::vi::trim_js);
-    let Some(owners) = owners.filter(|_| term.chars().count() >= 2) else {
+    if term.chars().count() < 2 {
         return Ok(json!([]));
-    };
+    }
     let mut c = ctx.conn(actor.company).await?;
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT id, full_name FROM contacts WHERE deleted_at IS NULL AND full_name ILIKE ",
     );
     qb.push_bind(format!("%{}%", trinity_kernel::vi::escape_like(term)))
-        .push(" ESCAPE '\\' AND ");
-    push_scope(&mut qb, &owners, &["assigned_to", "created_by_id"]);
-    qb.push(" ORDER BY id DESC LIMIT ")
+        .push(" ESCAPE '\\' ORDER BY id DESC LIMIT ")
         .push_bind(q.limit.unwrap_or(Limits::LOOKUP_LIMIT).min(50));
     let rows: Vec<(i32, Option<String>)> = qb.build_query_as().fetch_all(&mut *c).await.map_err(db)?;
     Ok(Value::Array(

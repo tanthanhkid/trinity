@@ -2508,6 +2508,7 @@ dependencies = [
  "mod-setup",
  "mod-social",
  "mod-store",
+ "mod-users",
  "mod-zalo",
  "regex",
  "rustls",
@@ -2631,24 +2632,6 @@ dependencies = [
  "sqlx",
  "tokio",
  "tower",
- "tracing",
- "trinity-auth",
- "trinity-db",
- "trinity-http",
- "trinity-kernel",
- "trinity-rbac",
-]
-
-[[package]]
-name = "mod-rbac-admin"
-version = "0.3.0"
-dependencies = [
- "axum",
- "http",
- "serde",
- "serde_json",
- "sqlx",
- "tokio",
  "tracing",
  "trinity-auth",
  "trinity-db",
@@ -2809,6 +2792,7 @@ dependencies = [
  "sqlx",
  "tokio",
  "tower",
+ "trinity-auth",
  "trinity-db",
  "trinity-http",
  "trinity-kernel",
@@ -2819,6 +2803,8 @@ name = "mod-users"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "mod-auth",
+ "mod-contacts",
  "serde",
  "serde_json",
  "sqlx",
@@ -2831,6 +2817,7 @@ dependencies = [
  "trinity-http",
  "trinity-kernel",
  "trinity-rbac",
+ "trinity-storage",
 ]
 
 [[package]]
@@ -5022,7 +5009,6 @@ dependencies = [
  "mod-oauth",
  "mod-pos",
  "mod-public-api",
- "mod-rbac-admin",
  "mod-reports",
  "mod-settings",
  "mod-setup",

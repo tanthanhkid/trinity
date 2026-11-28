@@ -1,23 +1,22 @@
-import type { Grants } from '@trinity/rbac'
+import type { Grants, OrgRole } from '@trinity/rbac'
 
 /**
- * 🔴 RBAC quyền + phạm vi — `/auth/me` (và response login/refresh)
- * KHÔNG còn trả `role`/`team_id`/`team_name`; chỉ còn `manager_id`
- * (nguồn phạm vi `own|team|subtree|all`, xem `@trinity/rbac`). Mọi gate phía FE
- * dùng `usePermissions()` (`@/lib/rbac`); tên vai trò hiển thị lấy từ
- * `roles[]` (`useRoleNames()`).
+ * Vai trò theo tổ chức (owner/admin/member): `/auth/me` (và response login/refresh) trả `role`, `org`, `orgs`,
+ * `isAdmin`, `isOwner`; KHÔNG còn `permissions`/`roles`. FE tự suy quyền giao diện từ vai trò
+ * (`grantsForRole` của `@trinity/rbac`, lưu ở `useAuthStore`); mọi gate dùng `usePermissions()` (`@/lib/rbac`).
  */
 export interface User {
   id: number
   email: string
   full_name: string
   avatar_url: string | null
-  manager_id: number | null
+  /** Không còn trong `/auth/me` (cây quản lý đã bỏ). */
+  manager_id?: number | null
   /** `/auth/me` hiện không trả — form Hồ sơ cá nhân (đổi thông tin tài khoản) vẫn gửi `phone` qua PATCH profile. */
   phone?: string | null
 }
 
-/** 1 vai trò user đang giữ — trả từ `/auth/me`.roles[] (nhiều vai trò, cộng dồn). */
+/** @deprecated Vai trò hiển thị của người dùng; suy từ `org.role_name`, không còn trả `roles[]` từ máy chủ. */
 export interface Role {
   id: number
   name: string
@@ -35,11 +34,26 @@ export interface AuthTokens {
  */
 export interface AuthMe {
   user: User
-  roles: Role[]
-  permissions: Grants
-  isAdmin: boolean
+  /** Vai trò của người dùng trong tổ chức đang chọn. */
+  role?: OrgRole
+  isAdmin?: boolean
+  isOwner?: boolean
+  org?: OrgSummary
+  orgs?: OrgSummary[]
+  /** @deprecated Máy chủ cũ; bản mới không trả. */
+  roles?: Role[]
+  /** @deprecated Máy chủ cũ; bản mới không trả — quyền suy từ `role`. */
+  permissions?: Grants
   /** Company of the user (`/auth/me`). */
   company?: Company
+}
+
+export interface OrgSummary {
+  id: number
+  name: string
+  role: OrgRole
+  role_name: string
+  last_used_at?: string | null
 }
 
 export interface Company {

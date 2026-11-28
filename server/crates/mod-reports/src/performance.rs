@@ -1,5 +1,5 @@
 //! Nhóm "Hiệu suất nhân viên" (`report-employee-performance*.service.ts`): khách mới được giao và số hoạt động trong kỳ của từng
-//! nhân viên TRONG phạm vi quyền `reports.staff`, và xuất xlsx (cần thêm `reports.export`).
+//! nhân viên của tổ chức, và xuất xlsx.
 
 use std::collections::BTreeMap;
 
@@ -7,11 +7,9 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use trinity_docgen::xlsx::{Cell, Column, SheetSpec, write_xlsx};
 use trinity_kernel::error::AppError;
-use trinity_rbac::OwnerIds;
 
-use crate::customers::split_owner;
 use crate::period::{Period, parse_period};
-use crate::{Actor, Ctx, R, db, now};
+use crate::{Actor, Ctx, R, Who, db, now};
 
 /// Trần số dòng xuất (không phải PII khách hàng: chỉ tên nhân viên và số liệu tổng hợp).
 pub const EXPORT_CAP: usize = 5_000;
@@ -37,14 +35,8 @@ impl Row {
 /// Bảng hiệu suất: chỉ nhân viên trong phạm vi (nhóm theo `assigned_to` / `created_by`, nên ghim cả cột nhóm vào phạm vi để
 /// khách do mình tạo nhưng giao cho người ngoài phạm vi không làm lộ dòng của người đó).
 pub async fn rows(ctx: &Ctx, actor: &Actor, p: Period) -> R<Vec<Row>> {
-    let owner = ctx
-        .owner_ids(actor, "reports.staff")
-        .await?
-        .unwrap_or(OwnerIds::Ids(Vec::new()));
-    if matches!(&owner, OwnerIds::Ids(v) if v.is_empty()) {
-        return Ok(Vec::new());
-    }
-    let (all, ids) = split_owner(&owner);
+    let owner = Who::All;
+    let (all, ids) = owner.split();
     let mut c = ctx.conn(actor.company).await?;
     let by_customer: Vec<(i32, i64)> = sqlx::query_as(
         "SELECT assigned_to, count(*) FROM contacts WHERE deleted_at IS NULL AND created_at >= $3 AND created_at <= $4

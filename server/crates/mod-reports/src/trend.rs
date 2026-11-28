@@ -6,11 +6,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, Duration as Dur, Utc};
 use serde_json::{Map, Value, json};
-use trinity_rbac::OwnerIds;
 
 use crate::cache::ReadCache;
 use crate::period::day_range;
-use crate::{Actor, Ctx, R, db, now, owner_part};
+use crate::{Actor, Ctx, R, Who, db, now, owner_part};
 
 pub const TTL: Duration = Duration::from_secs(120);
 const CACHE_VERSION: &str = "v5";
@@ -25,18 +24,14 @@ pub async fn get(ctx: &Ctx, actor: &Actor) -> R<Value> {
 }
 
 pub async fn get_at(ctx: &Ctx, actor: &Actor, at: DateTime<Utc>) -> R<Value> {
-    let contacts = ctx.owner_ids(actor, "contacts.view").await?;
-    // Chuỗi không phụ thuộc danh tính (`all`/`none`) thì mọi người cùng phạm vi dùng chung một lần quét.
-    let who = if matches!(contacts, None | Some(OwnerIds::All)) {
-        "shared".to_owned()
-    } else {
-        actor.user_id.to_string()
-    };
+    let contacts = Who::All;
+    // Chuỗi không phụ thuộc danh tính nên mọi người dùng chung một lần quét.
+    let who = "shared";
     let key = ReadCache::tenant_key(
         actor.company,
         &format!(
             "dashboard:trend14:{CACHE_VERSION}:{who}:k{}",
-            owner_part(contacts.as_ref())
+            owner_part(Some(&contacts))
         ),
     );
     if let Some(hit) = ctx.cache.get(&key) {
@@ -47,13 +42,11 @@ pub async fn get_at(ctx: &Ctx, actor: &Actor, at: DateTime<Utc>) -> R<Value> {
         .map(|i| day_key(day_range(i as i64, at).start))
         .collect();
     let mut series = Map::new();
-    if let Some(owner) = &contacts {
+    {
+        let owner = &contacts;
         let mut counts = vec![0_i64; DAYS];
-        if !matches!(owner, OwnerIds::Ids(v) if v.is_empty()) {
-            let (all, ids) = match owner {
-                OwnerIds::All => (true, Vec::new()),
-                OwnerIds::Ids(v) => (false, v.clone()),
-            };
+        {
+            let (all, ids) = owner.split();
             let mut c = ctx.conn(actor.company).await?;
             let rows: Vec<(String, i64)> = sqlx::query_as(
                 "SELECT to_char((created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date, 'YYYY-MM-DD'), count(*) FROM contacts

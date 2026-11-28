@@ -39,7 +39,7 @@ pub mod templates;
 
 use trinity_kernel::error::{AppError, HttpError};
 
-/// Người gọi, đủ cho lọc hiển thị board (`kanban.boards` thấy mọi board; vai trò còn lại theo `visibility_role_ids`).
+/// Người gọi, đủ cho lọc hiển thị board (mọi thành viên thấy mọi board nên luôn `true`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Access {
     /// Giữ quyền `kanban.boards`.
@@ -80,7 +80,7 @@ pub(crate) fn board_not_found(id: i32) -> AppError {
 }
 
 /// Cột của `kanban_boards` theo thứ tự model [`trinity_db::models::KanbanBoard`].
-pub(crate) const BOARD_COLS: &str = "id, name, description, icon, color, is_active, visibility_role_ids, card_prefix, \
+pub(crate) const BOARD_COLS: &str = "id, name, description, icon, color, is_active, card_prefix, \
      settings, label_defs, created_by, created_at, updated_at, deleted_at";
 pub(crate) const COLUMN_COLS: &str =
     "id, board_id, name, color, position, wip_limit, is_done, is_archived, created_at, updated_at";
@@ -93,20 +93,15 @@ pub struct Deleted {
     pub deleted: bool,
 }
 
-/// Người gọi cho các thao tác trên thẻ: [`Access`] của board cộng phạm vi `kanban.view` và quyền Danh bạ (hiển thị khách gắn
-/// trên thẻ). Do tầng route dựng từ guard và `ScopeService`.
+/// Người gọi cho các thao tác trên thẻ: [`Access`] của board cộng cờ che SĐT khách gắn trên thẻ. Mọi thành viên thấy mọi thẻ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Actor {
     pub user_id: i32,
-    /// Vai trò hệ thống "Quản trị": xoá/khôi phục thẻ của người khác.
+    /// Quản trị hoặc Chủ sở hữu tổ chức: xoá/khôi phục thẻ của người khác.
     pub is_admin: bool,
     pub access: Access,
-    /// Phạm vi `kanban.view` (`None` = không có quyền ⇒ không thẻ nào; fail-closed như `owner ?? []`).
-    pub card_owner: Option<trinity_rbac::OwnerIds>,
-    /// Giữ quyền `contacts.view` (không có thì khách trên thẻ bị ẩn hoàn toàn, kể cả id).
-    pub can_view_contacts: bool,
-    pub contact_view: Option<trinity_rbac::OwnerIds>,
-    pub contact_phone_full: Option<trinity_rbac::OwnerIds>,
+    /// `true` (đường AI/MCP) ⇒ che SĐT khách trên thẻ bằng `trinity_rbac::mask_phone`; route HTTP đặt `false`.
+    pub mask_phones: bool,
 }
 
 /// `Date.now() - deleted_at > RESTORE_WINDOW_MS`: cửa sổ Hoàn tác 10 phút.

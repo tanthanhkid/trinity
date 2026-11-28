@@ -1,7 +1,6 @@
-//! Luật bảo vệ dùng chung của quản lý người dùng: chống leo thang, Quản trị cuối cùng, hạn mức người dùng của gói, lời
-//! mời đang chờ và giai đoạn làm việc. Chuyển từ `role-guardrails.ts`, `plan-limits.ts`, `invitations.ts` và
-//! `employment-periods.ts`. Mọi hàm nhận `&mut PgConnection` đã gắn công ty (`TenantConn`/`TenantTx` deref ra kiểu này);
-//! hàm cần khoá advisory phải chạy TRONG giao dịch.
+//! Luật bảo vệ dùng chung của quản lý thành viên (mô hình Claude Team): Chủ sở hữu không bị ai khoá/xoá/hạ vai trò, hạn mức
+//! người dùng của gói, lời mời đang chờ. Mọi hàm nhận `&mut PgConnection` đã gắn tổ chức (`TenantConn`/`TenantTx` deref ra kiểu
+//! này); hàm cần khoá advisory phải chạy TRONG giao dịch.
 
 // AppError/HttpError của kernel là kiểu lỗi chung của handler; giữ nguyên, không bọc Box.
 #![allow(clippy::result_large_err)]
@@ -10,10 +9,10 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 use sqlx::PgConnection;
+use trinity_auth::OrgRole;
 use trinity_db::CompanyRef;
 use trinity_db::pg_error::app_error;
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::{Grants, ScopeError, ScopeService, is_subset};
 
 pub type R<T> = Result<T, AppError>;
 
@@ -45,75 +44,71 @@ pub async fn lock_user_slots(conn: &mut PgConnection, company: CompanyRef) -> R<
     Ok(())
 }
 
-/// Hệ thống luôn còn ít nhất 1 Quản trị đang hoạt động: `user` là Quản trị mà không còn Quản trị active khác ⇒ 409.
-pub async fn assert_not_last_admin(conn: &mut PgConnection, user: i32) -> R<()> {
-    let is_admin: Option<i32> = sqlx::query_scalar(
-        "SELECT u.id FROM users u WHERE u.id = $1
-           AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.is_system)",
+/// Người thực hiện (đã xác thực, có vai trò trong tổ chức).
+#[derive(Debug, Clone)]
+pub struct Actor {
+    pub user_id: i32,
+    pub company: CompanyRef,
+    pub role: OrgRole,
+}
+
+impl Actor {
+    pub fn is_admin(&self) -> bool {
+        self.role.is_admin()
+    }
+}
+
+/// Tư cách thành viên của `user` trong tổ chức của kết nối: `(role, status, removed)`; không có ⇒ 404.
+pub async fn membership(conn: &mut PgConnection, user: i32) -> R<(OrgRole, String, bool)> {
+    let row: Option<(String, String, bool)> = sqlx::query_as(
+        "SELECT role, status, removed_at IS NOT NULL FROM org_members WHERE org_id = trinity_org_id() AND user_id = $1",
     )
     .bind(user)
     .fetch_optional(&mut *conn)
     .await
     .map_err(db)?;
-    if is_admin.is_none() {
-        return Ok(());
+    let (role, status, removed) = row.ok_or_else(|| HttpError::not_found("Không tìm thấy người dùng"))?;
+    Ok((OrgRole::parse(&role).unwrap_or(OrgRole::Member), status, removed))
+}
+
+/// Người thực hiện quản lý được `target`: phải là Admin/Owner (router đã chặn), không tự thao tác lên mình, không đụng Chủ sở
+/// hữu (phải chuyển quyền chủ trước). Trả vai trò hiện tại của người bị thao tác.
+pub async fn assert_can_manage_user(conn: &mut PgConnection, actor: &Actor, target: i32, what: &str) -> R<OrgRole> {
+    if !actor.is_admin() {
+        return Err(HttpError::forbidden("Chỉ Quản trị hoặc Chủ sở hữu mới làm được việc này").into());
     }
-    let others: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM users u WHERE u.id <> $1 AND u.status = 'active' AND u.deleted_at IS NULL
-           AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.is_system)",
+    if actor.user_id == target {
+        return Err(HttpError::forbidden(format!("Không thể tự {what} chính mình")).into());
+    }
+    let (role, _, removed) = membership(conn, target).await?;
+    if removed {
+        return Err(HttpError::not_found("Không tìm thấy người dùng").into());
+    }
+    if role.is_owner() {
+        return Err(HttpError::forbidden(format!("Không thể {what} Chủ sở hữu. Hãy chuyển quyền chủ trước.")).into());
+    }
+    Ok(role)
+}
+
+/// Tài khoản `target` chỉ thuộc tổ chức này (không là thành viên tổ chức nào khác)? Việc đụng tới TÀI KHOẢN (email, mật khẩu)
+/// chỉ được làm khi đúng vậy: quản trị tổ chức A không được đổi mật khẩu của người còn ở tổ chức B.
+pub async fn assert_account_only_here(pdb: &trinity_db::Db, company: CompanyRef, target: i32) -> R<()> {
+    // Kết nối platform: tư cách thành viên ở tổ chức khác không hiện trên kết nối của tổ chức này (RLS).
+    let mut c = pdb.platform().acquire().await.map_err(AppError::internal)?;
+    let elsewhere: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM org_members m JOIN orgs o ON o.id = m.org_id
+                         WHERE m.user_id = $1 AND m.org_id <> $2 AND m.removed_at IS NULL AND o.status <> 'deleted')",
     )
-    .bind(user)
-    .fetch_one(&mut *conn)
+    .bind(target)
+    .bind(i64::from(company.id()))
+    .fetch_one(&mut *c)
     .await
     .map_err(db)?;
-    if others == 0 {
-        return Err(HttpError::conflict("Phải còn ít nhất 1 Quản trị").into());
-    }
-    Ok(())
-}
-
-/// Người gọi, đủ cho kiểm quyền theo dữ liệu. Do guard của router điền (`CurrentUser`).
-#[derive(Debug, Clone)]
-pub struct Actor {
-    pub user_id: i32,
-    pub company: CompanyRef,
-    pub grants: Grants,
-    pub is_admin: bool,
-}
-
-pub fn scope_err(e: ScopeError) -> AppError {
-    match e {
-        ScopeError::NotFound(b) => AppError::Http(*b),
-        ScopeError::Db(d) => AppError::internal(d),
-    }
-}
-
-/// Target ngoài phạm vi `users.manage` ⇒ 404; quyền hiện có của target không ⊆ quyền actor ⇒ 403. Quản trị luôn qua.
-pub async fn assert_can_manage_user(
-    scopes: &ScopeService,
-    perms: &trinity_rbac::PermissionService,
-    actor: &Actor,
-    target: i32,
-) -> R<()> {
-    scopes
-        .assert_in_scope(
-            actor.company,
-            actor.user_id,
-            &actor.grants,
-            "users.manage",
-            &[Some(target)],
+    if elsewhere {
+        return Err(HttpError::conflict(
+            "Người này còn là thành viên tổ chức khác: chỉ chính họ đổi được email/mật khẩu của tài khoản",
         )
-        .await
-        .map_err(scope_err)?;
-    if actor.is_admin {
-        return Ok(());
-    }
-    let t = perms
-        .grants_for(actor.company, target)
-        .await
-        .map_err(AppError::internal)?;
-    if t.is_admin || !is_subset(&t.grants, &actor.grants) {
-        return Err(HttpError::forbidden("Không thể thao tác người có quyền cao hơn bạn").into());
+        .into());
     }
     Ok(())
 }
@@ -147,15 +142,13 @@ pub fn max_users(raw: Option<&str>, company: CompanyRef) -> Option<i64> {
     PLANS.plans.get(&key).and_then(|p| p.max_users)
 }
 
-/// Lời mời "nhận được thật" (còn hạn, chưa dùng/huỷ, vai trò còn, người mời còn hoạt động và còn `users.manage`).
+/// Lời mời "nhận được thật" (còn hạn, chưa dùng/huỷ, người mời còn là Admin/Owner đang hoạt động). Cùng câu với
+/// `mod_auth::USABLE_INVITATION_SQL`.
 const USABLE_INVITATION_SQL: &str = "i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
-  AND i.role_id IS NOT NULL AND EXISTS (SELECT 1 FROM roles r0 WHERE r0.id = i.role_id)
   AND EXISTS (
-    SELECT 1 FROM users u WHERE u.id = i.invited_by AND u.status = 'active' AND u.deleted_at IS NULL
-      AND EXISTS (
-        SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-          LEFT JOIN role_permissions rp ON rp.role_id = r.id AND rp.permission = 'users.manage'
-         WHERE ur.user_id = u.id AND (r.is_system OR rp.role_id IS NOT NULL)))";
+    SELECT 1 FROM org_members m JOIN users u ON u.id = m.user_id
+     WHERE m.org_id = i.org_id AND m.user_id = i.invited_by AND m.role IN ('owner', 'admin')
+       AND m.removed_at IS NULL AND m.status = 'active' AND u.status = 'active' AND u.deleted_at IS NULL)";
 
 /// Chặn thêm/kích hoạt người khi `người active + lời mời đang chờ` đã đạt `maxUsers` của gói. PHẢI chạy trong giao dịch và
 /// TRƯỚC khi ghi người mới (lấy khoá advisory của công ty đến hết giao dịch).
@@ -168,10 +161,7 @@ pub async fn assert_user_slot_available(conn: &mut PgConnection, company: Compan
         return Ok(());
     };
     lock_user_slots(conn, company).await?;
-    let active: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE status = 'active' AND deleted_at IS NULL")
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(db)?;
+    let active = trinity_rbac::membership::active_count(conn).await.map_err(db)?;
     let pending: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM org_invitations i WHERE {USABLE_INVITATION_SQL}"
     )))
@@ -184,41 +174,17 @@ pub async fn assert_user_slot_available(conn: &mut PgConnection, company: Compan
     Ok(())
 }
 
-/// Thêm người trực tiếp cho email đang có lời mời chờ: huỷ lời mời TRONG giao dịch và TRƯỚC khi kiểm chỗ. `owners = None`
-/// = mọi lời mời; có danh sách thì lời mời còn hiệu lực của người ngoài phạm vi ⇒ 409.
-pub async fn revoke_pending_for_email(
-    conn: &mut PgConnection,
-    company: CompanyRef,
-    email: &str,
-    owners: Option<&[i32]>,
-) -> R<()> {
+/// Thêm người trực tiếp cho email đang có lời mời chờ: huỷ lời mời TRONG giao dịch và TRƯỚC khi kiểm chỗ.
+pub async fn revoke_pending_for_email(conn: &mut PgConnection, company: CompanyRef, email: &str) -> R<()> {
     lock_user_slots(conn, company).await?;
-    let open: Vec<(i32, Option<i32>, bool)> = sqlx::query_as(
-        "SELECT id, invited_by, expires_at > now() FROM org_invitations
-         WHERE email = $1 AND accepted_at IS NULL AND revoked_at IS NULL",
+    sqlx::query(
+        "UPDATE org_invitations SET revoked_at = now()
+          WHERE lower(email) = lower($1) AND accepted_at IS NULL AND revoked_at IS NULL",
     )
-    .bind(email.trim().to_lowercase())
-    .fetch_all(&mut *conn)
+    .bind(email.trim())
+    .execute(&mut *conn)
     .await
     .map_err(db)?;
-    if let Some(owners) = owners
-        && open
-            .iter()
-            .any(|(_, by, live)| *live && by.is_none_or(|b| !owners.contains(&b)))
-    {
-        return Err(HttpError::conflict(
-            "Email này đang có lời mời do người khác tạo. Nhờ người đó huỷ lời mời trước.",
-        )
-        .into());
-    }
-    if !open.is_empty() {
-        let ids: Vec<i32> = open.iter().map(|o| o.0).collect();
-        sqlx::query("UPDATE org_invitations SET revoked_at = now() WHERE id = ANY($1) AND accepted_at IS NULL AND revoked_at IS NULL")
-            .bind(ids)
-            .execute(&mut *conn)
-            .await
-            .map_err(db)?;
-    }
     Ok(())
 }
 

@@ -10,7 +10,6 @@ use mod_briefings::types::{Owners, Slot};
 use mod_briefings::{Error as BriefingError, Ports, now_slot};
 use serde_json::{Value, json};
 use trinity_kernel::error::AppError;
-use trinity_rbac::OwnerIds;
 
 use super::{forbidden, wrapped};
 use crate::ai_output::slice16;
@@ -18,7 +17,6 @@ use crate::deps::{app_err, to_json};
 use crate::exec::{ToolCtx, ToolError, ToolOutput};
 use crate::protocol::BoxFuture;
 
-const PERMISSION: &str = "reports.overview";
 const TITLE_MAX: usize = 200;
 /// Trần nội dung bản tin agent viết (`BRIEFING_TEXT_MAX`).
 const TEXT_MAX: usize = 6000;
@@ -116,19 +114,10 @@ fn slot_of(args: &Value, now: DateTime<Utc>) -> Slot {
         .unwrap_or_else(|| now_slot(now))
 }
 
-/// Phạm vi `reports.overview` của người gọi; `None` = không có quyền.
-async fn briefing_owners(ctx: &ToolCtx<'_>) -> Result<Option<Owners>, ToolError> {
-    let p = ctx.principal;
-    let owners = ctx
-        .deps
-        .scopes
-        .owner_ids(p.company, p.user_id, &p.grants, PERMISSION)
-        .await
-        .map_err(internal)?;
-    Ok(owners.map(|o| match o {
-        OwnerIds::All => Owners::All,
-        OwnerIds::Ids(ids) => Owners::Users(ids),
-    }))
+/// Phạm vi dữ liệu bản tin: mọi thành viên thấy số liệu toàn tổ chức.
+#[allow(clippy::unused_async)]
+async fn briefing_owners(_ctx: &ToolCtx<'_>) -> Result<Option<Owners>, ToolError> {
+    Ok(Some(Owners::All))
 }
 
 fn briefing_err(e: BriefingError) -> ToolError {

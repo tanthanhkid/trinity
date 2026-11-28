@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::exec::can;
 use chrono::{DateTime, TimeDelta, Utc};
 use mod_channel_guard::ChannelGuard;
 use mod_facebook::inbox::{
@@ -28,7 +29,7 @@ use trinity_db::platform::Platform;
 use trinity_db::types::Timestamp;
 use trinity_http::router::OrgFeatureGate;
 use trinity_kernel::error::AppError;
-use trinity_rbac::{can, mask_phone};
+use trinity_rbac::mask_phone;
 
 use super::confirm::is_user_confirmation;
 use super::wrapped;
@@ -78,7 +79,7 @@ fn manage_url(base: &str) -> String {
 }
 
 fn can_zalo(p: &Principal) -> bool {
-    can(&p.grants, "contacts.update", None)
+    can(p, "contacts.update")
 }
 
 /// Lỗi của dịch vụ gửi: 400/404 ⇒ lỗi người dùng (câu nguyên văn, như `BadRequestException`/`NotFoundException` bản TS); còn lại

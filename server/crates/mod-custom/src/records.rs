@@ -1,6 +1,6 @@
 //! Bản ghi tuỳ biến: kiểm dữ liệu, tạo, sửa, xoá mềm kèm outbox cùng giao dịch, danh sách, chi tiết, tra cứu, liên kết ngược
 //! (chuyển từ `custom-records.service.ts`, `custom-records-list.service.ts`, `record-validator.service.ts`,
-//! `record-events.ts`). Phạm vi theo `owner_id ∪ created_by`: ngoài phạm vi theo id ⇒ 404; SĐT che theo `custom_records.phone_full`.
+//! `record-events.ts`). Mọi thành viên thấy/sửa mọi bản ghi của tổ chức; SĐT che khi `Actor::mask_phones` (đường AI/MCP).
 
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
@@ -8,7 +8,6 @@ use trinity_db::models::{CustomField, CustomObject};
 use trinity_db::outbox::publish_integration_event;
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::json::js_json;
-use trinity_rbac::{OwnerIds, assert_in_scope, can, push_scope};
 
 use crate::access::{FIELD_COLS, OBJ_COLS, ObjectDef, is_object_visible, load_access, load_visible_object};
 use crate::present::{Env, ids_of, present};
@@ -16,7 +15,7 @@ use crate::record_query::{ROW_COLS, RawRow, RowQuery, query_rows, read_row};
 use crate::record_values::{is_empty_value, normalize_value};
 use crate::refs::{Ref, RefAccess, RefType, linking_fields, resolve_tokens, sync_links, targets_for};
 use crate::types::{FieldDef, Limits};
-use crate::{Actor, Ctx, R, db, forbidden, not_found};
+use crate::{Actor, Ctx, R, db, not_found};
 
 /// Khoá advisory tuần tự hoá ghi của bảng có trường "duy nhất".
 const LOCK_NS: i32 = 7373;
@@ -52,7 +51,7 @@ pub fn title_of(def: &ObjectDef, data: &Map<String, Value>) -> Option<String> {
 /// `objectRef` của sự kiện outbox.
 pub fn object_ref(def: &ObjectDef) -> Value {
     let o = &def.obj;
-    json!({ "id": o.id, "key": o.key, "label": o.label, "is_active": o.is_active, "visible_role_ids": o.visible_role_ids.0 })
+    json!({ "id": o.id, "key": o.key, "label": o.label, "is_active": o.is_active, "visible_role_ids": [] })
 }
 
 /// `recordSnapshot`: ảnh chụp THÔ cho outbox: chỉ trường sống, không công thức; SĐT liệt kê ở `phone_fields`.
@@ -87,41 +86,21 @@ pub struct Validated {
 }
 
 /// Số id (không trùng) thật sự tồn tại VÀ người ghi được phép tham chiếu.
-async fn count_accessible(
-    conn: &mut PgConnection,
-    actor: &Actor,
-    acc: &RefAccess,
-    f: &FieldDef,
-    ids: &[i64],
-) -> R<usize> {
-    let owners = &acc.owners;
+async fn count_accessible(conn: &mut PgConnection, acc: &RefAccess, f: &FieldDef, ids: &[i64]) -> R<usize> {
     let count = |mut qb: QueryBuilder<Postgres>| async move {
         qb.build_query_scalar::<i64>().fetch_one(&mut *conn).await.map_err(db)
     };
     let n = if f.kind == "user" {
-        // Chỉ chọn được nhân viên TRONG phạm vi xem của người ghi (cùng nguồn với danh sách chọn), không dò thư mục theo id.
-        let Some(o) = &owners.record else { return Ok(0) };
-        let in_scope: Vec<i64> = match o {
-            OwnerIds::All => ids.to_vec(),
-            OwnerIds::Ids(list) => ids
-                .iter()
-                .copied()
-                .filter(|i| *i == i64::from(actor.user_id) || list.iter().any(|l| i64::from(*l) == *i))
-                .collect(),
-        };
         let mut qb = QueryBuilder::<Postgres>::new(
-            "SELECT count(*)::bigint FROM users WHERE status = 'active' AND deleted_at IS NULL AND id = ANY(",
+            "SELECT count(*)::bigint FROM org_users WHERE status = 'active' AND deleted_at IS NULL AND id = ANY(",
         );
-        qb.push_bind(in_scope).push("::int8[])");
+        qb.push_bind(ids.to_vec()).push("::int8[])");
         count(qb).await?
     } else if f.options.get("target").and_then(Value::as_str) == Some("contact") {
-        let Some(o) = &owners.contact else { return Ok(0) };
         let mut qb = QueryBuilder::<Postgres>::new(
             "SELECT count(*)::bigint FROM contacts WHERE deleted_at IS NULL AND id = ANY(",
         );
-        qb.push_bind(ids.to_vec()).push("::int8[]) AND (");
-        push_scope(&mut qb, o, &["assigned_to", "created_by_id"]);
-        qb.push(")");
+        qb.push_bind(ids.to_vec()).push("::int8[])");
         count(qb).await?
     } else {
         let target = f
@@ -129,7 +108,7 @@ async fn count_accessible(
             .get("target_object_id")
             .and_then(Value::as_i64)
             .and_then(|t| i32::try_from(t).ok());
-        let (Some(t), Some(o)) = (target, &owners.record) else {
+        let Some(t) = target else {
             return Ok(0);
         };
         if !acc.objects.contains_key(&t) {
@@ -141,9 +120,7 @@ async fn count_accessible(
         qb.push_bind(t)
             .push(" AND id = ANY(")
             .push_bind(ids.to_vec())
-            .push("::int8[]) AND (");
-        push_scope(&mut qb, o, &["owner_id", "created_by"]);
-        qb.push(")");
+            .push("::int8[])");
         count(qb).await?
     };
     Ok(usize::try_from(n).unwrap_or(0))
@@ -153,7 +130,6 @@ async fn count_accessible(
 /// và trả dữ liệu đã chuẩn hoá. Lỗi gom theo trường ⇒ 400 `{message, errors:{khoá: thông báo}}`.
 pub async fn validate(
     conn: &mut PgConnection,
-    actor: &Actor,
     acc: &RefAccess,
     def: &ObjectDef,
     input: &Map<String, Value>,
@@ -201,7 +177,7 @@ pub async fn validate(
         if ids.is_empty() {
             continue;
         }
-        if count_accessible(conn, actor, acc, f, &ids).await? != ids.len() {
+        if count_accessible(conn, acc, f, &ids).await? != ids.len() {
             errors.insert(
                 f.key.clone(),
                 json!(format!(
@@ -371,10 +347,6 @@ async fn find_row(conn: &mut PgConnection, def: &ObjectDef, id: i32) -> R<RawRow
         .ok_or_else(|| not_found("Không tìm thấy bản ghi"))
 }
 
-fn in_scope(owners: Option<&OwnerIds>, row: &RawRow) -> R<()> {
-    assert_in_scope(owners, &[row.owner_id, row.created_by]).map_err(|e| AppError::from(*e))
-}
-
 /// Id trong đường dẫn: lớn hơn `int4` không thể có trong DB ⇒ 404.
 fn int4_id(id: i64) -> R<i32> {
     i32::try_from(id).map_err(|_| not_found("Không tìm thấy bản ghi"))
@@ -413,35 +385,27 @@ pub fn row_query(q: &Value, with_total_default: bool) -> RowQuery {
 
 /// `GET /custom-objects/:key/records`
 pub async fn list(ctx: &Ctx, actor: &Actor, key: &str, q: &Value) -> R<Value> {
-    let env = Env::load(ctx, actor).await?;
+    let env = Env::new(actor);
     let mut conn = ctx.conn(actor.company).await?;
     let def = load_visible_object(&mut conn, actor, key, None).await?;
-    let Some(owners) = env.owners.record.clone() else {
-        return Ok(json!({ "items": [], "next_cursor": null, "total": 0 }));
-    };
-    let page = query_rows(&mut conn, &def, &[owners], &row_query(q, true)).await?;
+    let page = query_rows(&mut conn, &def, &row_query(q, true)).await?;
     let items = present(&mut conn, actor, &def, &page.rows, &env, None).await?;
     Ok(json!({ "items": items, "next_cursor": page.next, "total": page.total }))
 }
 
 /// `GET /custom-objects/:key/records/:id`
 pub async fn get_one(ctx: &Ctx, actor: &Actor, key: &str, id: i64) -> R<Value> {
-    let env = Env::load(ctx, actor).await?;
+    let env = Env::new(actor);
     let mut conn = ctx.conn(actor.company).await?;
     let def = load_visible_object(&mut conn, actor, key, None).await?;
     let row = find_row(&mut conn, &def, int4_id(id)?).await?;
-    in_scope(env.owners.record.as_ref(), &row)?;
     Ok(present(&mut conn, actor, &def, &[row], &env, None).await?.remove(0))
 }
 
-/// `GET /custom-objects/:key/lookup`: combobox liên kết, chỉ bản ghi TRONG phạm vi xem, chỉ `{id, code, title}`.
+/// `GET /custom-objects/:key/lookup`: combobox liên kết, chỉ `{id, code, title}`.
 pub async fn lookup(ctx: &Ctx, actor: &Actor, key: &str, q: &Value) -> R<Value> {
-    let env = Env::load(ctx, actor).await?;
     let mut conn = ctx.conn(actor.company).await?;
     let def = load_visible_object(&mut conn, actor, key, None).await?;
-    let Some(owners) = &env.owners.record else {
-        return Ok(json!([]));
-    };
     let term = str_of(q, "q")
         .map(trinity_kernel::vi::trim_js)
         .filter(|t| !t.is_empty());
@@ -455,14 +419,12 @@ pub async fn lookup(ctx: &Ctx, actor: &Actor, key: &str, q: &Value) -> R<Value> 
             .push_bind(format!("{}%", trinity_kernel::vi::escape_like(&t.to_uppercase())))
             .push(" ESCAPE '\\')");
     }
-    qb.push(" AND (");
-    push_scope(&mut qb, owners, &["owner_id", "created_by"]);
     let take = q
         .get("limit")
         .and_then(Value::as_i64)
         .unwrap_or(Limits::LOOKUP_LIMIT)
         .min(50);
-    qb.push(") ORDER BY id DESC LIMIT ").push_bind(take);
+    qb.push(" ORDER BY id DESC LIMIT ").push_bind(take);
     let rows: Vec<(i32, Option<String>, Option<String>)> =
         qb.build_query_as().fetch_all(&mut *conn).await.map_err(db)?;
     Ok(Value::Array(
@@ -474,12 +436,10 @@ pub async fn lookup(ctx: &Ctx, actor: &Actor, key: &str, q: &Value) -> R<Value> 
 
 /// `GET /custom-objects/:key/records/:id/related`: bản ghi của thực thể KHÁC đang trỏ tới bản ghi này, chỉ phần người xem được.
 pub async fn related(ctx: &Ctx, actor: &Actor, key: &str, id: i64) -> R<Value> {
-    let env = Env::load(ctx, actor).await?;
     let mut conn = ctx.conn(actor.company).await?;
     let def = load_visible_object(&mut conn, actor, key, None).await?;
     let id = int4_id(id)?;
-    let row = find_row(&mut conn, &def, id).await?;
-    in_scope(env.owners.record.as_ref(), &row)?;
+    find_row(&mut conn, &def, id).await?;
     let access = load_access(&mut conn, actor).await?;
     let fields: Vec<CustomField> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {FIELD_COLS} FROM custom_fields WHERE deleted_at IS NULL AND type = 'relation' \
@@ -491,9 +451,6 @@ pub async fn related(ctx: &Ctx, actor: &Actor, key: &str, id: i64) -> R<Value> {
     .fetch_all(&mut *conn)
     .await
     .map_err(db)?;
-    let Some(owners) = &env.owners.record else {
-        return Ok(json!([]));
-    };
     let mut groups = Vec::new();
     for rf in &fields {
         let obj: Option<CustomObject> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -510,9 +467,7 @@ pub async fn related(ctx: &Ctx, actor: &Actor, key: &str, id: i64) -> R<Value> {
         let where_sql = |qb: &mut QueryBuilder<Postgres>| {
             qb.push(" WHERE object_id = ")
                 .push_bind(rf.object_id)
-                .push(" AND deleted_at IS NULL AND (");
-            push_scope(qb, owners, &["owner_id", "created_by"]);
-            qb.push(") AND ((data -> ")
+                .push(" AND deleted_at IS NULL AND ((data -> ")
                 .push_bind(f.key.clone())
                 .push(") @> ")
                 .push_bind(id.to_string())
@@ -542,28 +497,11 @@ pub async fn related(ctx: &Ctx, actor: &Actor, key: &str, id: i64) -> R<Value> {
 // ---------------------------------------------------------------------------------------------------------------
 // Ghi
 
-/// Phản hồi sau khi ghi: bản ghi đầy đủ CHỈ khi nó nằm trong phạm vi XEM của người ghi (phạm vi sửa có thể rộng hơn); ngoài ra chỉ
-/// trả `{id}` để PATCH không thành đường ĐỌC dữ liệu ngoài phạm vi.
+/// Phản hồi sau khi ghi: bản ghi đầy đủ.
 async fn respond(ctx: &Ctx, actor: &Actor, def: &ObjectDef, env: &Env, id: i32) -> R<Value> {
     let mut conn = ctx.conn(actor.company).await?;
     let row = load_row(&mut conn, id).await?;
-    let visible = env
-        .owners
-        .record
-        .as_ref()
-        .is_some_and(|o| o.contains_any(&[row.owner_id, row.created_by]));
-    if visible {
-        Ok(present(&mut conn, actor, def, &[row], env, None).await?.remove(0))
-    } else {
-        Ok(json!({ "id": row.id }))
-    }
-}
-
-async fn owner_ids_of(ctx: &Ctx, actor: &Actor, perm: &str) -> R<Option<OwnerIds>> {
-    ctx.scopes
-        .owner_ids(actor.company, actor.user_id, &actor.grants, perm)
-        .await
-        .map_err(AppError::internal)
+    Ok(present(&mut conn, actor, def, &[row], env, None).await?.remove(0))
 }
 
 fn owner_error(msg: &str) -> AppError {
@@ -572,26 +510,13 @@ fn owner_error(msg: &str) -> AppError {
     invalid(e)
 }
 
-/// Người phụ trách: mặc định = người ghi; người khác phải active và nằm trong phạm vi quyền sửa của người ghi.
-async fn resolve_owner(
-    conn: &mut PgConnection,
-    actor: &Actor,
-    manage: Option<&OwnerIds>,
-    requested: Option<i64>,
-) -> R<i32> {
+/// Người phụ trách: mặc định = người ghi; người khác phải là thành viên đang hoạt động của tổ chức.
+async fn resolve_owner(conn: &mut PgConnection, actor: &Actor, requested: Option<i64>) -> R<i32> {
     let Some(req) = requested.filter(|r| *r != i64::from(actor.user_id)) else {
         return Ok(actor.user_id);
     };
-    let allowed = match manage {
-        None => false,
-        Some(OwnerIds::All) => true,
-        Some(OwnerIds::Ids(ids)) => ids.iter().any(|i| i64::from(*i) == req),
-    };
-    if !allowed {
-        return Err(owner_error("Không giao được cho người này (ngoài phạm vi của bạn)"));
-    }
     let n: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM users WHERE id = $1::int8 AND status = 'active' AND deleted_at IS NULL",
+        "SELECT count(*)::bigint FROM org_users WHERE id = $1::int8 AND status = 'active' AND deleted_at IS NULL",
     )
     .bind(req)
     .fetch_one(&mut *conn)
@@ -613,17 +538,13 @@ fn body_owner(v: &Value) -> Option<i64> {
 
 /// `POST /custom-objects/:key/records`. Mọi nơi gọi (route, MCP, nhập Sheet, chương trình con) đi qua đây ⇒ kiểm quyền ghi ở tầng này.
 pub async fn create(ctx: &Ctx, actor: &Actor, key: &str, body: &Value) -> R<Value> {
-    if !can(&actor.grants, "custom_records.manage", None) {
-        return Err(forbidden("Không đủ quyền tạo bản ghi tuỳ biến"));
-    }
-    let env = Env::load(ctx, actor).await?;
-    let manage = owner_ids_of(ctx, actor, "custom_records.manage").await?;
+    let env = Env::new(actor);
     let (def, owner, v, targets) = {
         let mut conn = ctx.conn(actor.company).await?;
         let def = load_visible_object(&mut conn, actor, key, None).await?;
-        let owner = resolve_owner(&mut conn, actor, manage.as_ref(), body_owner(body)).await?;
-        let acc = RefAccess::build(&mut conn, actor, env.owners.clone()).await?;
-        let v = validate(&mut conn, actor, &acc, &def, &body_data(body), None).await?;
+        let owner = resolve_owner(&mut conn, actor, body_owner(body)).await?;
+        let acc = RefAccess::build(&mut conn, actor).await?;
+        let v = validate(&mut conn, &acc, &def, &body_data(body), None).await?;
         let targets = targets_for(&mut conn, &acc, &def, &v.data, None).await?;
         (def, owner, v, targets)
     };
@@ -667,21 +588,17 @@ pub async fn create(ctx: &Ctx, actor: &Actor, key: &str, body: &Value) -> R<Valu
 
 /// `PATCH /custom-objects/:key/records/:id`: chỉ trường gửi lên đổi; `null` xoá giá trị.
 pub async fn update(ctx: &Ctx, actor: &Actor, key: &str, id: i64, body: &Value) -> R<Value> {
-    let env = Env::load(ctx, actor).await?;
-    let manage = owner_ids_of(ctx, actor, "custom_records.manage").await?;
+    let env = Env::new(actor);
     let id = int4_id(id)?;
     let (def, acc, owner_wanted) = {
         let mut conn = ctx.conn(actor.company).await?;
         let def = load_visible_object(&mut conn, actor, key, None).await?;
         let pre = find_row(&mut conn, &def, id).await?;
-        in_scope(manage.as_ref(), &pre)?;
         let wanted = match body_owner(body) {
-            Some(o) if Some(o) != pre.owner_id.map(i64::from) => {
-                Some(resolve_owner(&mut conn, actor, manage.as_ref(), Some(o)).await?)
-            }
+            Some(o) if Some(o) != pre.owner_id.map(i64::from) => Some(resolve_owner(&mut conn, actor, Some(o)).await?),
             _ => None,
         };
-        let acc = RefAccess::build(&mut conn, actor, env.owners.clone()).await?;
+        let acc = RefAccess::build(&mut conn, actor).await?;
         (def, acc, wanted)
     };
     let mut tx = ctx.begin(actor.company).await?;
@@ -701,7 +618,6 @@ pub async fn update(ctx: &Ctx, actor: &Actor, key: &str, id: i64, body: &Value) 
     let empty = Map::new();
     let v = validate(
         &mut tx,
-        actor,
         &acc,
         &def,
         &body_data(body),
@@ -758,13 +674,11 @@ pub async fn update(ctx: &Ctx, actor: &Actor, key: &str, id: i64, body: &Value) 
 
 /// `DELETE /custom-objects/:key/records/:id`: xoá mềm.
 pub async fn remove(ctx: &Ctx, actor: &Actor, key: &str, id: i64) -> R<Value> {
-    let delete = owner_ids_of(ctx, actor, "custom_records.delete").await?;
     let id = int4_id(id)?;
     let (def, cur) = {
         let mut conn = ctx.conn(actor.company).await?;
         let def = load_visible_object(&mut conn, actor, key, None).await?;
         let cur = find_row(&mut conn, &def, id).await?;
-        in_scope(delete.as_ref(), &cur)?;
         (def, cur)
     };
     let mut tx = ctx.begin(actor.company).await?;

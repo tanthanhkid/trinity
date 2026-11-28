@@ -1,6 +1,6 @@
-//! Lớp thực thi `Access` cho từng route, theo `packages/rbac-nest/src/permission.guard.ts` rồi các guard cấp route:
-//! `Public` qua; `Internal` so `x-service-secret`; `AuthOnly`/`Can`/`CanAny` xác thực rồi nạp quyền, admin qua hết,
-//! thiếu quyền 403 `Bạn không có quyền thực hiện thao tác này`. Sau đó (đúng thứ tự guard của Nest) cổng tính năng của
+//! Lớp thực thi `Access` cho từng route rồi các guard cấp route: `Public` qua; `Internal` so `x-service-secret`;
+//! `Member`/`Admin`/`Owner` xác thực (token còn hạn, tài khoản và tư cách thành viên còn hoạt động, đọc DB mỗi request) rồi so
+//! vai trò trong tổ chức với mức của route, thiếu thì 403 ([`role_denied_message`]). Sau đó (đúng thứ tự guard của Nest) cổng tính năng của
 //! tổ chức và các guard riêng (`ApiKeyGuard`…), rồi pipe của tham số đường dẫn, và áp mã thành công đã khai.
 //!
 //! Mọi tên guard/pipe đã khai phải có cài đặt: thiếu thì [`ApiRouter::route`](super::ApiRouter::route) dừng lúc khởi động,
@@ -18,10 +18,10 @@ use axum::extract::{FromRequestParts, RawPathParams, Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::Response;
-use trinity_auth::{AuthUser, Authenticator};
+use trinity_auth::{AuthUser, Authenticator, OrgRole};
 use trinity_db::CompanyRef;
 use trinity_kernel::error::HttpError;
-use trinity_rbac::{GrantsResult, PermissionService, can, catalog};
+use trinity_rbac::catalog;
 
 use super::{Access, RouteSpec};
 use crate::edge::body::error_response;
@@ -48,10 +48,18 @@ pub fn feature_disabled_message(feature: &str) -> String {
     format!("Tính năng \"{label}\" chưa bật hoặc không có trong gói hiện tại.")
 }
 
+/// Câu 403 khi vai trò không đủ mức của route.
+pub fn role_denied_message(min: OrgRole) -> &'static str {
+    match min {
+        OrgRole::Owner => "Chỉ Chủ sở hữu của tổ chức làm được thao tác này",
+        OrgRole::Admin => "Chỉ Quản trị hoặc Chủ sở hữu của tổ chức làm được thao tác này",
+        OrgRole::Member => "Bạn không có quyền thực hiện thao tác này",
+    }
+}
+
 /// Thứ route cần để thực thi quyền.
 pub struct AccessDeps {
     pub auth: Arc<Authenticator>,
-    pub permissions: PermissionService,
     /// `None` = không có cổng tính năng (mọi tính năng coi như bật): chỉ dùng trong test. Route có `org_feature` mà không
     /// có cổng thì [`ApiRouter::route`](super::ApiRouter::route) dừng lúc khởi động.
     pub features: Option<Arc<dyn OrgFeatureGate>>,
@@ -64,16 +72,24 @@ pub struct AccessDeps {
 #[derive(Debug, Clone, Copy)]
 pub struct KeepStatus;
 
-/// Người dùng đã xác thực kèm quyền: handler lấy từ `Extension<CurrentUser>` (như `req.user` của bản Node).
+/// Người dùng đã xác thực kèm vai trò trong tổ chức: handler lấy từ `Extension<CurrentUser>`.
 #[derive(Debug, Clone)]
 pub struct CurrentUser {
     pub user: AuthUser,
-    pub grants: Arc<GrantsResult>,
 }
 
 impl CurrentUser {
+    pub fn role(&self) -> OrgRole {
+        self.user.role
+    }
+
+    /// Admin hoặc Owner.
     pub fn is_admin(&self) -> bool {
-        self.grants.is_admin
+        self.user.role.is_admin()
+    }
+
+    pub fn is_owner(&self) -> bool {
+        self.user.role.is_owner()
     }
 }
 
@@ -161,7 +177,7 @@ impl RouteGuard {
         let route = format!("{} {}", spec.method, spec.path);
         if spec.org_feature.is_some() {
             assert!(
-                matches!(spec.access, Access::Can(_) | Access::CanAny(_) | Access::AuthOnly),
+                spec.access.needs_login(),
                 "{route}: org_feature trên route {} chưa hỗ trợ: cần công ty đã resolve của route công khai/nội bộ",
                 spec.access.kind()
             );
@@ -242,7 +258,7 @@ pub(super) async fn enforce(State(g): State<Arc<RouteGuard>>, mut req: Request, 
                 return error_response(&e.into());
             }
         }
-        Access::AuthOnly | Access::Can(_) | Access::CanAny(_) => {
+        Access::Member | Access::Admin | Access::Owner => {
             let authorization = header(&req, "authorization");
             let user = match g.deps.auth.authenticate(authorization.as_deref()).await {
                 Ok(u) => u,
@@ -251,25 +267,13 @@ pub(super) async fn enforce(State(g): State<Arc<RouteGuard>>, mut req: Request, 
             let Ok(co) = CompanyRef::new(i64::from(user.company_id)) else {
                 return error_response(&HttpError::from(trinity_auth::AuthError::InvalidToken));
             };
-            // Ngoài try/catch của JwtAuthGuard: lỗi DB khi nạp quyền là 500 như Node (không đội lốt 401).
-            let grants = match g.deps.permissions.grants_for(co, user.user_id).await {
-                Ok(v) => v,
-                Err(e) => {
-                    tracing::error!("[router] nạp quyền lỗi: {e}");
-                    return error_response(&HttpError::nest(500, None));
-                }
-            };
-            let allowed = grants.is_admin
-                || match g.access {
-                    Access::Can(ps) => ps.iter().all(|p| can(&grants.grants, p, None)),
-                    Access::CanAny(ps) => ps.iter().any(|p| can(&grants.grants, p, None)),
-                    _ => true,
-                };
-            if !allowed {
-                return error_response(&HttpError::forbidden("Bạn không có quyền thực hiện thao tác này"));
+            if let Some(min) = g.access.min_role()
+                && !user.role.at_least(min)
+            {
+                return error_response(&HttpError::forbidden(role_denied_message(min)));
             }
             company = Some(co);
-            req.extensions_mut().insert(CurrentUser { user, grants });
+            req.extensions_mut().insert(CurrentUser { user });
         }
     }
     // Guard cấp route chạy SAU APP_GUARD, theo thứ tự khai (`OrgFeatureGuard` đứng đầu danh sách guard).

@@ -4,8 +4,8 @@
 //! | Nhóm | Route | Quyền |
 //! |---|---|---|
 //! | `IntegrationsController` | `GET /integrations/status`, `GET /integrations/audit-logs` | any(3 quyền) / `integrations.ai_admin` |
-//! | `WebhooksController` | 10 route `/integrations/webhooks/{events,endpoints*,deliveries*}` | `integrations.webhooks` |
-//! | `WebhookInboundSourcesController` | 6 route `/integrations/webhooks/inbound-sources*` | `integrations.webhooks` (+ `contacts.create` khi ghi) |
+//! | `WebhooksController` | 10 route `/integrations/webhooks/{events,endpoints*,deliveries*}` | Admin/Owner |
+//! | `WebhookInboundSourcesController` | 6 route `/integrations/webhooks/inbound-sources*` | Admin/Owner |
 //! | `WebhookInboundController` | `POST /hooks/in/:token` | công khai, xác thực bằng token trong đường dẫn (+ chữ ký) |
 //!
 //! Thân của mọi route là hàm của [`crate::webhooks`] / [`crate::audit`] / [`crate::status`]; ở đây chỉ kiểm DTO (theo
@@ -28,7 +28,6 @@ use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, KeepStatu
 use trinity_http::validate::{Mode, query_to_json, validate_value};
 use trinity_kernel::error::{AppError, HttpError, Message};
 use trinity_kernel::instant::parse_instant_with;
-use trinity_rbac::ScopeService;
 
 use crate::audit::{self, AuditQuery, AuditStatus, Channel};
 use crate::status;
@@ -41,14 +40,6 @@ use crate::webhooks::sender::Sender;
 /// Body JSON tối đa như `bodyParser` của bản Node.
 const BODY_LIMIT: usize = 5 * 1024 * 1024;
 
-const WEBHOOKS: &[&str] = &["integrations.webhooks"];
-const WEBHOOKS_WRITE: &[&str] = &["integrations.webhooks", "contacts.create"];
-const ANY_STATUS: &[&str] = &[
-    "integrations.webhooks",
-    "integrations.ai_connect",
-    "integrations.ai_admin",
-];
-const ADMIN: &[&str] = &["integrations.ai_admin"];
 const ID: &[&str] = &["param.id:ParseIntPipe"];
 const UUID: &[&str] = &["param.id:ParseUUIDPipe"];
 
@@ -59,7 +50,6 @@ pub type EnvFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 pub struct IntegrationsState {
     pub db: Db,
     pub platform: Platform,
-    pub scopes: ScopeService,
     pub env: EnvFn,
     pub sender: Sender,
     pub inbound: InboundService,
@@ -83,116 +73,106 @@ impl IntegrationsState {
 pub fn specs() -> Vec<RouteSpec> {
     let r = |m: Method, p: &'static str, a: Access, ok: u16| RouteSpec::new(m, p, a).status_ok(ok);
     vec![
-        r(
-            Method::GET,
-            "/api/v1/integrations/status",
-            Access::CanAny(ANY_STATUS),
-            200,
-        ),
-        r(Method::GET, "/api/v1/integrations/audit-logs", Access::Can(ADMIN), 200),
-        r(
-            Method::GET,
-            "/api/v1/integrations/webhooks/events",
-            Access::Can(WEBHOOKS),
-            200,
-        ),
+        r(Method::GET, "/api/v1/integrations/status", Access::Member, 200),
+        r(Method::GET, "/api/v1/integrations/audit-logs", Access::Admin, 200),
+        r(Method::GET, "/api/v1/integrations/webhooks/events", Access::Admin, 200),
         r(
             Method::GET,
             "/api/v1/integrations/webhooks/endpoints",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         ),
         r(
             Method::POST,
             "/api/v1/integrations/webhooks/endpoints",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             201,
         ),
         r(
             Method::GET,
             "/api/v1/integrations/webhooks/endpoints/:id",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
         r(
             Method::PATCH,
             "/api/v1/integrations/webhooks/endpoints/:id",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
         r(
             Method::DELETE,
             "/api/v1/integrations/webhooks/endpoints/:id",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
         r(
             Method::POST,
             "/api/v1/integrations/webhooks/endpoints/:id/rotate-secret",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
         r(
             Method::POST,
             "/api/v1/integrations/webhooks/endpoints/:id/test",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
         r(
             Method::GET,
             "/api/v1/integrations/webhooks/deliveries",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         ),
         r(
             Method::POST,
             "/api/v1/integrations/webhooks/deliveries/:id/retry",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         )
         .param_pipes(UUID),
         r(
             Method::GET,
             "/api/v1/integrations/webhooks/inbound-sources",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         ),
         r(
             Method::POST,
             "/api/v1/integrations/webhooks/inbound-sources",
-            Access::Can(WEBHOOKS_WRITE),
+            Access::Admin,
             201,
         ),
         r(
             Method::GET,
             "/api/v1/integrations/webhooks/inbound-sources/:id",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
         r(
             Method::PATCH,
             "/api/v1/integrations/webhooks/inbound-sources/:id",
-            Access::Can(WEBHOOKS_WRITE),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
         r(
             Method::DELETE,
             "/api/v1/integrations/webhooks/inbound-sources/:id",
-            Access::Can(WEBHOOKS),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
         r(
             Method::POST,
             "/api/v1/integrations/webhooks/inbound-sources/:id/rotate-token",
-            Access::Can(WEBHOOKS_WRITE),
+            Access::Admin,
             200,
         )
         .param_pipes(ID),
@@ -653,21 +633,11 @@ async fn delivery_retry(
 
 // ---- WebhookInboundSourcesController -------------------------------------------------------------------------------------
 
-/// Người cấu hình kèm phạm vi `contacts.transfer` (người nhận mặc định phải nằm trong đó).
-async fn actor_of(s: &IntegrationsState, u: &CurrentUser, with_transfer: bool) -> Result<Actor, Response> {
-    let transfer = if with_transfer {
-        let co = company_of(u)?;
-        s.scopes
-            .owner_ids(co, u.user.user_id, &u.grants.grants, "contacts.transfer")
-            .await
-            .map_err(internal)?
-    } else {
-        None
-    };
-    Ok(Actor {
+/// Người cấu hình (mọi thành viên có quyền vào route đều được chọn người nhận mặc định là bất kỳ ai còn hoạt động).
+fn actor_of(u: &CurrentUser) -> Actor {
+    Actor {
         user_id: u.user.user_id,
-        transfer,
-    })
+    }
 }
 
 fn tenant_info(_s: &IntegrationsState, u: &CurrentUser) -> Tenant {
@@ -696,10 +666,7 @@ async fn src_create(
         Err(e) => return src_err(e),
     };
     gate!(s);
-    let actor = match actor_of(&s, &u, true).await {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    let actor = actor_of(&u);
     let t = tenant!(s, u);
     let mut c = conn!(t);
     match sources::create(&mut c, &s.inbound_keys(), tenant_info(&s, &u), &dto, &actor).await {
@@ -741,10 +708,7 @@ async fn src_update(
         Ok(i) => i,
         Err(r) => return r,
     };
-    let actor = match actor_of(&s, &u, true).await {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    let actor = actor_of(&u);
     let t = tenant!(s, u);
     let mut c = conn!(t);
     match sources::update(&mut c, &s.inbound_keys(), id, &dto, &actor).await {
@@ -763,10 +727,7 @@ async fn src_rotate(
         Ok(i) => i,
         Err(r) => return r,
     };
-    let actor = match actor_of(&s, &u, true).await {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    let actor = actor_of(&u);
     let t = tenant!(s, u);
     let mut c = conn!(t);
     match sources::rotate_token(&mut c, tenant_info(&s, &u), id, &actor).await {
@@ -785,10 +746,7 @@ async fn src_remove(
         Ok(i) => i,
         Err(r) => return r,
     };
-    let actor = match actor_of(&s, &u, false).await {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    let actor = actor_of(&u);
     let t = tenant!(s, u);
     let mut c = conn!(t);
     match sources::remove(&mut c, id, &actor).await {

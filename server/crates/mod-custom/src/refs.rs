@@ -12,7 +12,6 @@ use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use trinity_db::models::CustomObject;
 use trinity_kernel::vi::{Collation, SQL_FOLD_FROM, SQL_FOLD_TO, compare, escape_like, fold_vi, trim_js};
-use trinity_rbac::{OwnerIds, can, push_scope};
 
 use crate::access::{OBJ_COLS, ObjectDef, is_object_visible, load_access, load_visible_object};
 use crate::dates::{vn_date, vn_date_time};
@@ -194,46 +193,17 @@ impl RefView {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Quyền
-
-/// Phạm vi xem của người hỏi ở 4 nguồn. Lấy TRƯỚC khi giữ kết nối (tránh xin kết nối thứ hai khi đang giữ một).
-#[derive(Debug, Clone)]
-pub struct Owners {
-    pub record: Option<OwnerIds>,
-    pub contact: Option<OwnerIds>,
-    pub deal: Option<OwnerIds>,
-    pub kanban: Option<OwnerIds>,
-}
-
-impl Owners {
-    pub async fn load(ctx: &Ctx, actor: &Actor) -> R<Self> {
-        let get = |p: &'static str| async move {
-            ctx.scopes
-                .owner_ids(actor.company, actor.user_id, &actor.grants, p)
-                .await
-                .map_err(trinity_kernel::error::AppError::internal)
-        };
-        Ok(Self {
-            record: get("custom_records.view").await?,
-            contact: get("contacts.view").await?,
-            deal: get("deals.view").await?,
-            kanban: get("kanban.view").await?,
-        })
-    }
-}
+// Quyền (mọi thành viên thấy mọi nguồn của tổ chức; chỉ bảng tuỳ biến tắt bị ẩn với người không phải Quản trị)
 
 #[derive(Debug, Clone)]
 pub struct RefAccess {
     pub user_id: i32,
-    boards_admin: bool,
     pub objects: HashMap<i32, CustomObject>,
-    pub owners: Owners,
-    role_ids: Vec<i32>,
 }
 
 impl RefAccess {
-    /// Bảng tuỳ biến được thấy (theo vai trò) và vai trò của người dùng (cho bảng kanban).
-    pub async fn build(conn: &mut PgConnection, actor: &Actor, owners: Owners) -> R<Self> {
+    /// Bảng tuỳ biến được thấy.
+    pub async fn build(conn: &mut PgConnection, actor: &Actor) -> R<Self> {
         let access = load_access(conn, actor).await?;
         let objs: Vec<CustomObject> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {OBJ_COLS} FROM custom_objects WHERE deleted_at IS NULL ORDER BY id LIMIT 200"
@@ -248,10 +218,7 @@ impl RefAccess {
             .collect();
         Ok(Self {
             user_id: actor.user_id,
-            boards_admin: can(&actor.grants, "kanban.boards", None),
             objects,
-            owners,
-            role_ids: access.role_ids,
         })
     }
 }
@@ -299,9 +266,6 @@ async fn find_records(
     limit: i64,
     order: Pusher<'_>,
 ) -> R<Vec<RecHit>> {
-    let Some(owners) = &acc.owners.record else {
-        return Ok(Vec::new());
-    };
     if acc.objects.is_empty() || limit <= 0 {
         return Ok(Vec::new());
     }
@@ -310,8 +274,6 @@ async fn find_records(
         "SELECT id, code, title, object_id, code_seq FROM custom_records WHERE (deleted_at IS NULL) AND (object_id = ANY(",
     );
     qb.push_bind(objs).push(")) AND (");
-    push_scope(&mut qb, owners, &["owner_id", "created_by"]);
-    qb.push(") AND (");
     cond(&mut qb);
     qb.push(") ORDER BY ");
     order(&mut qb);
@@ -344,18 +306,13 @@ fn views(hits: Vec<RecHit>) -> Vec<RefView> {
     hits.into_iter().map(|h| h.view).collect()
 }
 
-async fn find_contacts(conn: &mut PgConnection, acc: &RefAccess, pred: Pred<'_>, limit: i64) -> R<Vec<RefView>> {
-    let Some(owners) = &acc.owners.contact else {
-        return Ok(Vec::new());
-    };
+async fn find_contacts(conn: &mut PgConnection, pred: Pred<'_>, limit: i64) -> R<Vec<RefView>> {
     if limit <= 0 {
         return Ok(Vec::new());
     }
     let mut qb =
         QueryBuilder::<Postgres>::new("SELECT id, code, full_name FROM contacts WHERE (deleted_at IS NULL) AND (");
     push_pred(&mut qb, pred);
-    qb.push(") AND (");
-    push_scope(&mut qb, owners, &["assigned_to", "created_by_id"]);
     qb.push(") ORDER BY id DESC LIMIT ").push_bind(limit);
     let rows = qb.build().fetch_all(&mut *conn).await.map_err(db)?;
     let mut out = Vec::new();
@@ -375,17 +332,12 @@ async fn find_contacts(conn: &mut PgConnection, acc: &RefAccess, pred: Pred<'_>,
     Ok(out)
 }
 
-async fn find_deals(conn: &mut PgConnection, acc: &RefAccess, pred: Pred<'_>, limit: i64) -> R<Vec<RefView>> {
-    let Some(owners) = &acc.owners.deal else {
-        return Ok(Vec::new());
-    };
+async fn find_deals(conn: &mut PgConnection, pred: Pred<'_>, limit: i64) -> R<Vec<RefView>> {
     if limit <= 0 {
         return Ok(Vec::new());
     }
     let mut qb = QueryBuilder::<Postgres>::new("SELECT id, code, title, contact_id FROM deals WHERE (");
     push_pred(&mut qb, pred);
-    qb.push(") AND (");
-    push_scope(&mut qb, owners, &["assigned_to", "created_by"]);
     qb.push(") ORDER BY id DESC LIMIT ").push_bind(limit);
     let rows = qb.build().fetch_all(&mut *conn).await.map_err(db)?;
     let mut out = Vec::new();
@@ -406,38 +358,15 @@ async fn find_deals(conn: &mut PgConnection, acc: &RefAccess, pred: Pred<'_>, li
     Ok(out)
 }
 
-async fn find_tasks(conn: &mut PgConnection, acc: &RefAccess, pred: Pred<'_>, limit: i64) -> R<Vec<RefView>> {
-    let Some(owners) = &acc.owners.kanban else {
-        return Ok(Vec::new());
-    };
+async fn find_tasks(conn: &mut PgConnection, pred: Pred<'_>, limit: i64) -> R<Vec<RefView>> {
     if limit <= 0 {
         return Ok(Vec::new());
     }
     let mut qb =
         QueryBuilder::<Postgres>::new("SELECT id, code, title FROM kanban_cards WHERE (deleted_at IS NULL) AND (");
     push_pred(&mut qb, pred);
-    qb.push(") AND (");
-    match owners {
-        OwnerIds::All => {
-            qb.push("TRUE");
-        }
-        OwnerIds::Ids(ids) => {
-            qb.push("created_by = ANY(")
-                .push_bind(ids.clone())
-                .push(") OR assignee_id = ANY(")
-                .push_bind(ids.clone());
-            qb.push(") OR EXISTS (SELECT 1 FROM kanban_card_assignees a WHERE a.card_id = kanban_cards.id AND a.user_id = ANY(");
-            qb.push_bind(ids.clone()).push("))");
-        }
-    }
-    qb.push(") AND EXISTS (SELECT 1 FROM kanban_boards b WHERE b.id = kanban_cards.board_id AND b.deleted_at IS NULL");
-    if !acc.boards_admin {
-        qb.push(
-            " AND b.is_active AND (coalesce(cardinality(b.visibility_role_ids), 0) = 0 OR b.visibility_role_ids && ",
-        );
-        qb.push_bind(acc.role_ids.clone()).push("::int4[])");
-    }
-    qb.push(") ORDER BY id DESC LIMIT ").push_bind(limit);
+    qb.push(") AND EXISTS (SELECT 1 FROM kanban_boards b WHERE b.id = kanban_cards.board_id AND b.deleted_at IS NULL)");
+    qb.push(" ORDER BY id DESC LIMIT ").push_bind(limit);
     let rows = qb.build().fetch_all(&mut *conn).await.map_err(db)?;
     let mut out = Vec::new();
     for r in &rows {
@@ -530,9 +459,9 @@ async fn search_code(conn: &mut PgConnection, acc: &RefAccess, q: &str, n: i64) 
     for t in core {
         let pred = Pred::CodePrefix(q);
         all.extend(match t {
-            RefType::Contact => find_contacts(conn, acc, pred, n).await?,
-            RefType::Deal => find_deals(conn, acc, pred, n).await?,
-            _ => find_tasks(conn, acc, pred, n).await?,
+            RefType::Contact => find_contacts(conn, pred, n).await?,
+            RefType::Deal => find_deals(conn, pred, n).await?,
+            _ => find_tasks(conn, pred, n).await?,
         });
     }
     all.sort_by(|a, b| {
@@ -606,9 +535,9 @@ async fn search_name(conn: &mut PgConnection, acc: &RefAccess, q: &str, n: i64) 
         )
         .await?,
     );
-    out.extend(find_contacts(conn, acc, Pred::Ids(&c_ids), n).await?);
-    out.extend(find_deals(conn, acc, Pred::Ids(&d_ids), n).await?);
-    out.extend(find_tasks(conn, acc, Pred::Ids(&t_ids), n).await?);
+    out.extend(find_contacts(conn, Pred::Ids(&c_ids), n).await?);
+    out.extend(find_deals(conn, Pred::Ids(&d_ids), n).await?);
+    out.extend(find_tasks(conn, Pred::Ids(&t_ids), n).await?);
     Ok(out)
 }
 
@@ -676,9 +605,9 @@ pub async fn resolve_codes(conn: &mut PgConnection, acc: &RefAccess, codes: &[St
         }
         let pred = Pred::CodesIn(&list);
         let found = match ty {
-            RefType::Contact => find_contacts(conn, acc, pred, 100).await?,
-            RefType::Deal => find_deals(conn, acc, pred, 100).await?,
-            _ => find_tasks(conn, acc, pred, 100).await?,
+            RefType::Contact => find_contacts(conn, pred, 100).await?,
+            RefType::Deal => find_deals(conn, pred, 100).await?,
+            _ => find_tasks(conn, pred, 100).await?,
         };
         for v in found {
             if let Some(c) = v.code.clone() {
@@ -727,13 +656,13 @@ pub async fn resolve_refs(conn: &mut PgConnection, acc: &RefAccess, refs: &[Ref]
         ));
     }
     if !con.is_empty() {
-        all.extend(find_contacts(conn, acc, Pred::Ids(&con), 500).await?);
+        all.extend(find_contacts(conn, Pred::Ids(&con), 500).await?);
     }
     if !deal.is_empty() {
-        all.extend(find_deals(conn, acc, Pred::Ids(&deal), 500).await?);
+        all.extend(find_deals(conn, Pred::Ids(&deal), 500).await?);
     }
     if !task.is_empty() {
-        all.extend(find_tasks(conn, acc, Pred::Ids(&task), 500).await?);
+        all.extend(find_tasks(conn, Pred::Ids(&task), 500).await?);
     }
     for v in all {
         out.insert(v.reference(), v);
@@ -900,9 +829,8 @@ pub async fn sync_links(
 /// nhắc mà NGƯỜI GHI thấy được; văn bản rỗng xoá cạnh cũ. Không làm hỏng thao tác lưu chính: lỗi chỉ ghi log.
 pub async fn sync_mentions(ctx: &Ctx, actor: &Actor, source: Ref, field: &str, text: Option<&str>) {
     let run = async {
-        let owners = Owners::load(ctx, actor).await?;
         let mut conn = ctx.conn(actor.company).await?;
-        let acc = RefAccess::build(&mut conn, actor, owners).await?;
+        let acc = RefAccess::build(&mut conn, actor).await?;
         let codes = text.map(|t| extract_mention_codes(t, 50)).unwrap_or_default();
         let found = if codes.is_empty() {
             HashMap::new()

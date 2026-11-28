@@ -66,6 +66,11 @@ async fn clean(c: &mut PgConnection) {
     exec(c, "DELETE FROM facebook_conversations WHERE page_id LIKE 'm48%'").await;
     exec(c, "DELETE FROM facebook_pages WHERE page_id LIKE 'm48%'").await;
     exec(c, "DELETE FROM setting_options WHERE value LIKE 'm48%'").await;
+    exec(
+        c,
+        "DELETE FROM notification_logs WHERE recipient_id IN (SELECT id FROM users WHERE email LIKE 'm48%@test.local')",
+    )
+    .await;
     exec(c, "DELETE FROM users WHERE email LIKE 'm48%@test.local'").await;
 }
 

@@ -6,12 +6,11 @@
 //!
 //! | Route | Việc |
 //! |---|---|
-//! | `POST /api/v1/exports/contacts` | xếp việc xuất danh bạ (cùng query và quyền `contacts.export` như `GET /contacts/export`) |
+//! | `POST /api/v1/exports/contacts` | xếp việc xuất danh bạ (cùng query và quyền Admin/Owner như `GET /contacts/export`) |
 //! | `GET /api/v1/exports/:id` | trạng thái, tiến độ (chỉ của chính người xếp việc) |
 //! | `GET /api/v1/exports/:id/download` | tải tệp khi `status = done` |
 //!
-//! Phạm vi dữ liệu (`Scopes`) chốt LÚC XẾP VIỆC rồi ghi vào payload, worker không tra lại quyền: tệp là ảnh chụp theo
-//! quyền của người bấm tại thời điểm bấm. Tệp lưu trong `platform.export_files` (bytea), hết hạn sau
+//! Route chỉ cho Admin/Owner; bộ lọc chốt LÚC XẾP VIỆC rồi ghi vào payload, worker không tra lại quyền. Tệp lưu trong `platform.export_files` (bytea), hết hạn sau
 //! [`store::TTL_HOURS`] giờ và bị dọn mỗi lần có việc xuất mới.
 //!
 //! Thêm loại xuất mới: một nhánh trong [`worker::build`], một route xếp việc (`enqueue_*`), không đổi phần còn lại.

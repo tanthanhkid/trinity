@@ -3,7 +3,6 @@
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use trinity_rbac::can;
 
 use crate::{Actor, Ctx, R, bad, connect, db, iso, now_iso, read_setting, samples, write_setting};
 
@@ -107,7 +106,7 @@ pub async fn status(ctx: &Ctx, actor: &Actor) -> R<Value> {
         "ai_granted": mine.granted,
         "ai_last_active_at": json_time(mine.last_active_at),
         "ai_connected_anyone": anyone.active,
-        "can_build": can(&actor.grants, "custom_objects.manage", None),
+        "can_build": actor.is_admin,
         "has_sample_data": sample.is_some(),
     }))
 }

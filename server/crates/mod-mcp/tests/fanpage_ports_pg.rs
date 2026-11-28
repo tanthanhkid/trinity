@@ -54,6 +54,14 @@ async fn clean(c: &mut PgConnection) {
     exec(c, "DELETE FROM users WHERE email LIKE 'fp44%@test.local'").await;
 }
 
+/// Dọn dữ liệu của ca thử khi xong để không rò sang binary test khác dùng chung DB.
+async fn final_clean() {
+    let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
+    let db = Db::connect(&DbConfig::new(url)).await.expect("nối DB");
+    let mut c = db.tenant(CompanyRef::DEFAULT).await.unwrap().acquire().await.unwrap();
+    clean(&mut c).await;
+}
+
 struct Fixture {
     ingest: Arc<FacebookIngest>,
     company: CompanyRef,
@@ -128,6 +136,7 @@ async fn page_va_flows_trong() {
     let p = pages.iter().find(|p| p.page_id == "fp44p").expect("có Page fp44p");
     assert_eq!(p.name, "Quán FP44");
     assert!(p.is_active);
+    final_clean().await;
 }
 
 #[tokio::test]
@@ -199,6 +208,7 @@ async fn luat_binh_luan_tao_sua_thu_va_link_hong() {
         cm.normalize_post_id("linh tinh", None).unwrap_err(),
         ToolError::User(_)
     ));
+    final_clean().await;
 }
 
 #[tokio::test]
@@ -225,6 +235,7 @@ async fn link_chat_tao_va_liet_ke() {
         .await
         .unwrap_err();
     assert!(matches!(e, ToolError::User(_)), "{e:?}");
+    final_clean().await;
 }
 
 #[tokio::test]
@@ -246,6 +257,7 @@ async fn huong_dan_quan_tri_page_soan_theo_page_id_facebook() {
     // Page lạ ⇒ câu nghiệp vụ (404 của dịch vụ), không phải lỗi hệ thống.
     let e = g.compose(f.company, "fp44-khong-co", None, None).await.unwrap_err();
     assert!(matches!(e, ToolError::User(_)), "{e:?}");
+    final_clean().await;
 }
 
 #[tokio::test]
@@ -325,4 +337,5 @@ async fn gui_hang_loat_kiem_tao_gui_huy() {
         bc.get(f.company, 999_999).await.unwrap_err(),
         ToolError::User(_)
     ));
+    final_clean().await;
 }

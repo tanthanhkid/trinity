@@ -4,8 +4,8 @@ import { api, freshIp, type Res } from './http.js'
 import { loginAdmin, loginSeeded } from './session.js'
 
 /**
- * Route đọc dữ liệu khách đổi hình dạng theo quyền (cột `shape_permissions` của `routes.json`): golden ghi cho 3 vai.
- * `sale` là token của người dùng đang được thử trong ca; Quản trị và Trưởng nhóm (xem mọi thứ, thấy SĐT đầy đủ) dựng một lần mỗi file.
+ * Golden của route đọc dữ liệu khách ghi cho 3 token (tên vai giữ cho khớp tên tệp golden): Admin, một thành viên thường (`leader`)
+ * và `sale` (token của người dùng đang được thử trong ca). Mô hình 3 vai trò: mọi thành viên thấy dữ liệu và SĐT đầy đủ như nhau.
  */
 let leader: SeededUser | null = null
 let adminToken = ''
@@ -16,7 +16,7 @@ export async function threeRoleTokens(saleToken: string): Promise<[Role, string]
   if (!leader) {
     leader = await seedUser({
       label: 'leader',
-      grants: { 'contacts.view': 'all', 'contacts.create': null, 'contacts.phone_full': 'all', 'deals.view': 'all', 'custom_records.view': 'all', 'custom_records.phone_full': 'all' },
+      role: 'member',
     })
     leaderToken = (await loginSeeded(leader)).token
   }

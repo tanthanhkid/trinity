@@ -1,21 +1,10 @@
-//! Catalog quyền từ `server/contracts/rbac.json`, nhúng lúc biên dịch (web tiếp tục import gói TS `@trinity/rbac`; CI
-//! kiểm JSON khớp gói TS ở C04).
+//! Catalog gói và tính năng từ `server/contracts/rbac.json`, nhúng lúc biên dịch (web import gói TS `@trinity/rbac`; CI kiểm
+//! JSON khớp gói TS ở C04). Từ PR C không còn danh mục quyền: vai trò là `owner`/`admin`/`member` (`roles` trong JSON).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use serde::Deserialize;
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct PermissionDef {
-    pub key: String,
-    pub group: String,
-    pub label: String,
-    /// Quyền có phạm vi own/team/subtree/all; không thì chỉ có/không.
-    pub scoped: bool,
-    #[serde(default)]
-    pub sensitive: bool,
-}
 
 /// Công tắc tính năng của tổ chức (`org_features` trong `rbac.json`).
 #[derive(Debug, Clone, Deserialize)]
@@ -37,40 +26,22 @@ struct Raw {
     default_plan: String,
     default_signup_plan: String,
     org_features: Vec<OrgFeatureDef>,
-    scope_order: Vec<String>,
-    permission_groups: Vec<String>,
-    retired_permissions: Vec<String>,
-    permissions: Vec<PermissionDef>,
+    roles: Vec<String>,
 }
 
 #[derive(Debug)]
 pub struct Catalog {
-    permissions: Vec<PermissionDef>,
     org_features: Vec<OrgFeatureDef>,
-    index: HashMap<String, usize>,
-    pub scope_order: Vec<String>,
-    pub permission_groups: Vec<String>,
-    pub retired: Vec<String>,
+    /// `["owner", "admin", "member"]`.
+    pub roles: Vec<String>,
     plans: HashMap<String, PlanDef>,
     default_plan: String,
     default_signup_plan: String,
 }
 
 impl Catalog {
-    pub fn permissions(&self) -> &[PermissionDef] {
-        &self.permissions
-    }
-
     pub fn org_feature(&self, key: &str) -> Option<&OrgFeatureDef> {
         self.org_features.iter().find(|f| f.key == key)
-    }
-
-    pub fn get(&self, key: &str) -> Option<&PermissionDef> {
-        self.index.get(key).map(|i| &self.permissions[*i])
-    }
-
-    pub fn is_permission(&self, key: &str) -> bool {
-        self.index.contains_key(key)
     }
 
     pub fn plan(&self, key: &str) -> Option<&PlanDef> {
@@ -100,20 +71,14 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     // (rỗng = mọi quyền bị từ chối hoặc, tệ hơn, admin không có quyền nào được liệt kê).
     #[allow(clippy::expect_used)]
     let raw: Raw = serde_json::from_str(include_str!("../../../contracts/rbac.json")).expect("rbac.json nhúng hỏng");
-    assert!(!raw.permissions.is_empty(), "rbac.json nhúng không có quyền nào");
-    let index = raw
-        .permissions
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.key.clone(), i))
-        .collect();
+    assert_eq!(
+        raw.roles,
+        ["owner", "admin", "member"],
+        "rbac.json: roles phải là owner/admin/member"
+    );
     Catalog {
-        permissions: raw.permissions,
         org_features: raw.org_features,
-        index,
-        scope_order: raw.scope_order,
-        permission_groups: raw.permission_groups,
-        retired: raw.retired_permissions,
+        roles: raw.roles,
         plans: raw.plans,
         default_plan: raw.default_plan,
         default_signup_plan: raw.default_signup_plan,

@@ -32,7 +32,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use trinity_db::Db;
 use trinity_kernel::error::AppError;
-use trinity_rbac::Grants;
+use trinity_rbac::OrgRole;
 
 pub use job::{JOB_AI_ACTION_EXPIRY, expiry_job};
 pub use mcp_executor::McpExecutor;
@@ -46,8 +46,8 @@ pub const REQUIRE_APPROVAL_KEY: &str = "ai_require_approval";
 pub struct ActionUser {
     pub user_id: i32,
     pub email: String,
-    pub is_admin: bool,
-    pub grants: Grants,
+    /// Vai trò trong tổ chức (Admin/Owner duyệt được mọi đề xuất của tổ chức theo luật route; thành viên thường chỉ của mình).
+    pub role: OrgRole,
     pub company: trinity_db::CompanyRef,
 }
 
@@ -55,8 +55,6 @@ pub struct ActionUser {
 #[derive(Debug, Clone)]
 pub struct ToolInfo {
     pub label: String,
-    /// Quyền người duyệt phải còn giữ lúc duyệt.
-    pub permissions: Vec<String>,
     /// Đổi cấu trúc ⇒ lưu phiên bản cấu trúc trước khi chạy.
     pub structure: bool,
 }

@@ -175,7 +175,6 @@ fn def_with_title(is_title: bool) -> mod_custom::access::ObjectDef {
             description: None,
             show_in_nav: true,
             nav_order: 0,
-            visible_role_ids: PgList(Vec::new()),
             is_active: true,
             code_prefix: None,
             code_prefix_aliases: PgList(Vec::new()),

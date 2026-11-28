@@ -1,3 +1,4 @@
+/** @deprecated Từ vựng quyền phía giao diện còn giữ tạm (PR D bỏ); quyền thật nay theo vai trò tổ chức, xem `roles.ts`. */
 import { PERMISSIONS, Permission, isPermission } from './catalog'
 
 export type Scope = 'own' | 'team' | 'subtree' | 'all'

@@ -25,7 +25,6 @@ mod-pos = { workspace = true }
 mod-teams = { workspace = true }
 mod-system = { workspace = true }
 mod-settings = { workspace = true }
-mod-rbac-admin = { workspace = true }
 mod-newsfeed = { workspace = true }
 mod-notify = { workspace = true }
 trinity-testhooks = { workspace = true, optional = true }

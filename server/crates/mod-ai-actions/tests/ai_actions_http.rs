@@ -17,12 +17,11 @@ use trinity_db::platform::Platform;
 use trinity_db::{Db, DbConfig};
 use trinity_http::router::AccessDeps;
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::{PermissionService, RbacCache};
 
 const JWT: &str = "m38-jwt-secret-0123456789abcdef0123456789abcdef";
-const A: i32 = 9901; // contacts.create
-const B: i32 = 9902; // không quyền
-const ADM: i32 = 9903; // integrations.ai_admin
+const A: i32 = 9901; // thành viên
+const B: i32 = 9902; // thành viên
+const ADM: i32 = 9903; // Quản trị
 
 fn url() -> String {
     std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
@@ -54,15 +53,14 @@ struct Mock {
 
 impl ActionExecutor for Mock {
     fn info(&self, tool: &str) -> Option<ToolInfo> {
-        let (label, perms, structure) = match tool {
-            "ok_tool" => ("Tạo khách", vec!["contacts.create".to_owned()], false),
-            "structure_tool" => ("Đổi cấu trúc", vec![], true),
-            "boom" | "refuse" | "slow" => ("Hỏng", vec![], false),
+        let (label, structure) = match tool {
+            "ok_tool" => ("Tạo khách", false),
+            "structure_tool" => ("Đổi cấu trúc", true),
+            "boom" | "refuse" | "slow" => ("Hỏng", false),
             _ => return None,
         };
         Some(ToolInfo {
             label: label.to_owned(),
-            permissions: perms,
             structure,
         })
     }
@@ -115,8 +113,6 @@ async fn app_t(enabled: bool, exec_timeout: std::time::Duration) -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform, false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache);
     let mock = Arc::new(Mock {
         runs: AtomicUsize::new(0),
         versions: AtomicUsize::new(0),
@@ -129,7 +125,6 @@ async fn app_t(enabled: bool, exec_timeout: std::time::Duration) -> App {
     });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });
@@ -194,16 +189,21 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn setup() -> tokio::sync::MutexGuard<'static, ()> {
     let guard = SERIAL.lock().await;
-    exec("TRUNCATE ai_action_drafts, oauth_clients, integration_audit_logs RESTART IDENTITY;
+    exec(
+        "TRUNCATE ai_action_drafts, oauth_clients, integration_audit_logs RESTART IDENTITY;
           DELETE FROM settings WHERE key = 'ai_require_approval';
-          DELETE FROM user_roles WHERE user_id BETWEEN 9901 AND 9999; DELETE FROM role_permissions WHERE role_id BETWEEN 9901 AND 9999;
-          DELETE FROM roles WHERE id BETWEEN 9901 AND 9999; DELETE FROM users WHERE id BETWEEN 9901 AND 9999").await;
+          DELETE FROM users WHERE id BETWEEN 9901 AND 9999",
+    )
+    .await;
     for id in [A, B, ADM] {
         exec(&format!("INSERT INTO users (id, email, password_hash, full_name, status, updated_at) VALUES ({id}, 'u{id}@m38.test', 'x', 'U{id}', 'active', now())")).await;
     }
-    exec("INSERT INTO roles (id, name, is_system, updated_at) VALUES (9901, 'm38-a', false, now()), (9902, 'm38-b', false, now()), (9903, 'm38-adm', false, now());
-          INSERT INTO role_permissions (role_id, permission, scope) VALUES (9901, 'contacts.create', NULL), (9903, 'integrations.ai_admin', NULL);
-          INSERT INTO user_roles (user_id, role_id) VALUES (9901, 9901), (9902, 9902), (9903, 9903)").await;
+    exec(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES
+            (trinity_org_id(), 9901, 'member'), (trinity_org_id(), 9902, 'member'), (trinity_org_id(), 9903, 'admin')
+         ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+    )
+    .await;
     exec(
         "INSERT INTO oauth_clients (client_id, kind, name, redirect_uris, token_endpoint_auth_method, metadata)
           VALUES ('trn_c_m38', 'dcr', 'Trợ lý M38', ARRAY['https://client.example.com/cb'], 'none', '{}'::jsonb)",
@@ -493,22 +493,9 @@ async fn duyet_chay_dung_mot_lan_ngay_ca_khi_duyet_song_song() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "cần Postgres"]
-async fn duyet_kiem_lai_quyen_loi_chuyen_failed_va_che_sdt() {
+async fn duyet_loi_chuyen_failed_va_che_sdt() {
     let _s = setup().await;
     let a = app(true).await;
-    // Mất quyền nghiệp vụ lúc duyệt ⇒ 403 + failed kèm lý do.
-    let id = draft(B, "ok_tool", "pending", "").await; // B không có contacts.create
-    let r = call(&a, Method::POST, &format!("{P}/{id}/approve"), Some(B), None).await;
-    assert_eq!(
-        (r.status.as_u16(), msg(&r).as_str()),
-        (
-            403,
-            "Bạn không còn quyền thực hiện thao tác này (cần quyền contacts.create)"
-        )
-    );
-    let v = call(&a, Method::GET, &format!("{P}/{id}"), Some(B), None).await;
-    assert_eq!(v.body["status"], "failed");
-    assert!(v.body["error"].as_str().unwrap().contains("contacts.create"));
     // Loại đề xuất không còn hỗ trợ ⇒ 400 + failed.
     let id = draft(A, "da_go_tool", "pending", "").await;
     let r = call(&a, Method::POST, &format!("{P}/{id}/approve"), Some(A), None).await;

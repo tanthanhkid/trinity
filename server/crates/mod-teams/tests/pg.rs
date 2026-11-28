@@ -31,7 +31,7 @@ fn serial() -> &'static tokio::sync::Mutex<()> {
 }
 
 async fn clean(c: &mut PgConnection) {
-    sqlx::query("UPDATE users SET team_id = NULL WHERE team_id IN (SELECT id FROM teams WHERE name LIKE 'm09%')")
+    sqlx::query("UPDATE org_members SET team_id = NULL WHERE team_id IN (SELECT id FROM teams WHERE name LIKE 'm09%')")
         .execute(&mut *c)
         .await
         .unwrap();
@@ -45,13 +45,12 @@ async fn clean(c: &mut PgConnection) {
         .unwrap();
 }
 
-async fn user(c: &mut PgConnection, n: &str, manager: Option<i32>) -> i32 {
+async fn user(c: &mut PgConnection, n: &str) -> i32 {
     sqlx::query_scalar(
-        "INSERT INTO users (email, password_hash, full_name, manager_id, updated_at) VALUES ($1, 'x', $2, $3, now()) RETURNING id",
+        "INSERT INTO users (email, password_hash, full_name, updated_at) VALUES ($1, 'x', $2, now()) RETURNING id",
     )
     .bind(format!("m09-{n}@test.local"))
     .bind(format!("M09 {n}"))
-    .bind(manager)
     .fetch_one(c)
     .await
     .unwrap()
@@ -63,9 +62,9 @@ async fn vong_doi_team_va_thanh_vien() {
     let _g = serial().lock().await;
     let mut c = conn().await;
     clean(&mut c).await;
-    let lead = user(&mut c, "lead", None).await;
-    let direct = user(&mut c, "direct", None).await;
-    let under = user(&mut c, "under", Some(lead)).await;
+    let lead = user(&mut c, "lead").await;
+    let direct = user(&mut c, "direct").await;
+    let under = user(&mut c, "under").await;
 
     let t = teams::create(
         &mut c,
@@ -84,8 +83,8 @@ async fn vong_doi_team_va_thanh_vien() {
     assert_eq!(t.description, None);
     assert_eq!(t.color.as_deref(), Some("#abcdef"));
     assert_eq!(t.team_lead_name.as_deref(), Some("M09 lead"));
-    // Chưa gán trực tiếp: trưởng nhóm và người dưới quyền tính theo cây quản lý.
-    assert_eq!(t.member_count, 2);
+    // Chưa gán trực tiếp: chỉ trưởng nhóm tính vào nhóm mình phụ trách.
+    assert_eq!(t.member_count, 1);
     let json = serde_json::from_str::<serde_json::Value>(&serde_json::to_string(&t).unwrap()).unwrap();
     let keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
     assert_eq!(
@@ -149,8 +148,8 @@ async fn vong_doi_team_va_thanh_vien() {
     assert_eq!(members.len(), 1);
     assert_eq!(members[0].user_id, direct);
     assert_eq!(members[0].email.as_deref(), Some("m09-direct@test.local"));
-    assert_eq!(members[0].role, None);
-    assert_eq!(teams::find_one(&mut c, t.id).await.unwrap().member_count, 3);
+    assert_eq!(members[0].role.as_deref(), Some("Thành viên"));
+    assert_eq!(teams::find_one(&mut c, t.id).await.unwrap().member_count, 2);
 
     // Sửa: null xoá, vắng giữ nguyên, màu sai thành null.
     let upd: UpdateTeam = serde_json::from_str(r#"{"department":null,"color":"xanh","name":" m09 Nhóm A2 "}"#).unwrap();
@@ -180,11 +179,8 @@ async fn vong_doi_team_va_thanh_vien() {
             .any(|r| r.id == t.id)
     );
     let lf = teams::list_team_lead_filter(&mut c).await.unwrap();
-    // Người đang quản lý người khác nhưng chưa có team xuất hiện với tên họ.
-    assert!(
-        lf.iter().any(|r| r.team_lead_id == lead && r.name == "M09 lead"),
-        "{lf:?}"
-    );
+    // Team đã gỡ người phụ trách ⇒ không còn khoá theo `team_lead_id` này (cây quản lý đã bỏ).
+    assert!(!lf.iter().any(|r| r.team_lead_id == lead), "{lf:?}");
 
     // Gỡ thành viên: đúng team mới được, sai team ⇒ 404.
     assert_eq!(
@@ -198,7 +194,7 @@ async fn vong_doi_team_va_thanh_vien() {
     teams::add_members(&mut c, t.id, &[direct]).await.unwrap();
     teams::remove(&mut c, t.id).await.unwrap();
     assert_eq!(status(teams::find_one(&mut c, t.id).await.unwrap_err()).0, 404);
-    let tid: Option<i32> = sqlx::query_scalar("SELECT team_id FROM users WHERE id = $1")
+    let tid: Option<i32> = sqlx::query_scalar("SELECT team_id FROM org_users WHERE id = $1")
         .bind(direct)
         .fetch_one(&mut *c)
         .await

@@ -71,7 +71,7 @@ export interface KanbanBoard {
   color: string | null
   is_active: boolean
   /** RBAC quyền+phạm vi — id vai trò được thấy board này, rỗng = mọi người có `kanban.view`. */
-  visibility_role_ids: number[]
+  visibility_role_ids?: number[]
   card_prefix: string | null
   created_by: number | null
   created_at: string

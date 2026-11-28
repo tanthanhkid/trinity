@@ -9,8 +9,8 @@ const ID: &[&str] = &["param.id:ParseIntPipe"];
 
 /// 5 route của `SocialController` (tài khoản) và `SocialPublicController.callback`.
 pub fn routes() -> Vec<RouteSpec> {
-    let post = Access::Can(&["social.post"]);
-    let manage = Access::Can(&["social.manage"]);
+    let post = Access::Member;
+    let manage = Access::Admin;
     // Tính năng tổ chức `social_posting` (kèm `OrgFeatureGuard`) áp cho mọi route quản trị; callback công khai không có.
     let r = |m: Method, p: &'static str, a: Access, ok: u16| {
         RouteSpec::new(m, p, a).status_ok(ok).org_feature("social_posting")
@@ -73,7 +73,7 @@ pub fn routes() -> Vec<RouteSpec> {
 /// 5 route tải video theo phần (X15a, [`crate::chunked`]). Route CHỈ CÓ Ở RUST (không có trong `routes.json`) nên tách khỏi
 /// [`routes`]; khai ở `RUST_ONLY_AUTHED_ROUTES` của `trinity-http` (cần `social.post`) và gộp vào bảng của binary.
 pub fn upload_routes() -> Vec<RouteSpec> {
-    let post = Access::Can(&["social.post"]);
+    let post = Access::Member;
     let r =
         |m: Method, p: &'static str, ok: u16| RouteSpec::new(m, p, post).status_ok(ok).org_feature("social_posting");
     vec![

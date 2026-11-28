@@ -18,7 +18,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, QueryBuilder};
 use trinity_db::models::{KanbanBoard, KanbanCard, KanbanColumn, KanbanFieldDef};
 use trinity_db::types::{JsNumber, JsonValue, PgList, Timestamp};
 use trinity_kernel::error::{AppError, HttpError, Message};
-use trinity_rbac::{OwnerIds, PhoneMasker, push_scope};
+use trinity_rbac::mask_phone;
 
 use crate::activities::log_activity;
 use crate::attributes;
@@ -140,18 +140,6 @@ fn to_dto(row: Row, contact: Option<ContactDisplay>) -> CardDto {
 
 // ───────────────────────────── phạm vi và khách ─────────────────────────────
 
-fn card_in_scope(actor: &Actor, created_by: i32, assignee: Option<i32>, assignees: &[i32]) -> bool {
-    match &actor.card_owner {
-        Some(OwnerIds::All) => true,
-        Some(OwnerIds::Ids(ids)) => {
-            ids.contains(&created_by)
-                || assignee.is_some_and(|a| ids.contains(&a))
-                || assignees.iter().any(|a| ids.contains(a))
-        }
-        None => false,
-    }
-}
-
 /// Thẻ (chưa xoá) cùng người phụ trách, sau khi kiểm board hiển thị và phạm vi thẻ: 404 `Không tìm thấy card ID …`.
 pub struct Scoped {
     pub card: KanbanCard,
@@ -196,9 +184,6 @@ pub async fn load_scoped(conn: &mut PgConnection, actor: &Actor, id: i32) -> Res
         return Err(card_not_found(id));
     }
     let assignee_ids = assignees_of(conn, id).await?;
-    if !card_in_scope(actor, card.created_by, card.assignee_id, &assignee_ids) {
-        return Err(card_not_found(id));
-    }
     Ok(Scoped {
         card,
         board,
@@ -206,8 +191,7 @@ pub async fn load_scoped(conn: &mut PgConnection, actor: &Actor, id: i32) -> Res
     })
 }
 
-/// Khách gắn thẻ: người gọi không có `contacts.view` ⇒ mọi khách ẩn; khách ngoài phạm vi `contacts.view` ẩn; SĐT che theo
-/// `contacts.phone_full`. Khách không tồn tại/đã xoá không có khoá trong kết quả.
+/// Khách gắn thẻ: SĐT che khi `actor.mask_phones` (đường AI). Khách không tồn tại/đã xoá không có khoá trong kết quả.
 async fn contact_displays(
     conn: &mut PgConnection,
     actor: &Actor,
@@ -220,25 +204,18 @@ async fn contact_displays(
     if uniq.is_empty() {
         return Ok(out);
     }
-    if !actor.can_view_contacts {
-        return Ok(uniq.into_iter().map(|i| (i, None)).collect());
-    }
-    let rows: Vec<(i32, Option<String>, String, Option<i32>, Option<i32>)> = sqlx::query_as(
-        "SELECT id, full_name, phone, assigned_to, created_by_id FROM contacts WHERE id = ANY($1) AND deleted_at IS NULL",
-    )
-    .bind(&uniq)
-    .fetch_all(conn)
-    .await
-    .map_err(db)?;
-    let masker = PhoneMasker::new(actor.contact_phone_full.clone());
-    for (id, full_name, phone, assigned, created_by) in rows {
-        let owners = [assigned, created_by];
-        let visible = actor.contact_view.as_ref().is_some_and(|o| o.contains_any(&owners));
-        if !visible {
-            out.insert(id, None);
-            continue;
-        }
-        let shown = masker.mask(&owners, Some(&phone)).unwrap_or_default();
+    let rows: Vec<(i32, Option<String>, String)> =
+        sqlx::query_as("SELECT id, full_name, phone FROM contacts WHERE id = ANY($1) AND deleted_at IS NULL")
+            .bind(&uniq)
+            .fetch_all(conn)
+            .await
+            .map_err(db)?;
+    for (id, full_name, phone) in rows {
+        let shown = if actor.mask_phones {
+            mask_phone(Some(&phone)).unwrap_or_default()
+        } else {
+            phone.clone()
+        };
         out.insert(
             id,
             Some(ContactDisplay {
@@ -252,24 +229,15 @@ async fn contact_displays(
     Ok(out)
 }
 
-async fn assert_contact_linkable(conn: &mut PgConnection, actor: &Actor, id: i32) -> Result<(), AppError> {
-    let row: Option<(Option<i32>, Option<i32>, bool)> =
-        sqlx::query_as("SELECT assigned_to, created_by_id, deleted_at IS NOT NULL FROM contacts WHERE id = $1")
-            .bind(id)
-            .fetch_optional(conn)
-            .await
-            .map_err(db)?;
+async fn assert_contact_linkable(conn: &mut PgConnection, _actor: &Actor, id: i32) -> Result<(), AppError> {
+    let row: Option<bool> = sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM contacts WHERE id = $1")
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+        .map_err(db)?;
     match row {
-        Some((a, c, false)) if actor.contact_view.as_ref().is_some_and(|o| o.contains_any(&[a, c])) => Ok(()),
+        Some(false) => Ok(()),
         _ => Err(not_found(format!("Không tìm thấy khách hàng ID {id}"))),
-    }
-}
-
-fn assert_contact_mutable(actor: &Actor) -> Result<(), AppError> {
-    if actor.can_view_contacts {
-        Ok(())
-    } else {
-        Err(forbidden("Bạn không có quyền gắn/gỡ khách hàng trên card"))
     }
 }
 
@@ -318,7 +286,7 @@ async fn assert_assignable(conn: &mut PgConnection, ids: &[i32]) -> Result<(), A
         return Ok(());
     }
     let found: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM users WHERE id = ANY($1) AND deleted_at IS NULL AND status = 'active'",
+        "SELECT count(*) FROM org_users WHERE id = ANY($1) AND deleted_at IS NULL AND status = 'active'",
     )
     .bind(ids)
     .fetch_one(conn)
@@ -665,27 +633,6 @@ pub async fn list(conn: &mut PgConnection, actor: &Actor, q: &ListCards) -> Resu
     let limit = q.limit.unwrap_or(CARDS_DEFAULT_LIMIT).clamp(1, CARDS_MAX_LIMIT);
     let mut qb = QueryBuilder::<Postgres>::new(SELECT);
     qb.push(" JOIN kanban_boards b ON b.id = c.board_id WHERE c.deleted_at IS NULL AND b.deleted_at IS NULL");
-    if !actor.access.can_manage_boards {
-        qb.push(" AND b.is_active AND (cardinality(b.visibility_role_ids) = 0 OR b.visibility_role_ids && ")
-            .push_bind(actor.access.role_ids.clone())
-            .push(")");
-    }
-    qb.push(" AND ");
-    match &actor.card_owner {
-        Some(OwnerIds::All) => {
-            qb.push("TRUE");
-        }
-        Some(OwnerIds::Ids(ids)) if !ids.is_empty() => {
-            qb.push("(");
-            push_scope(&mut qb, &OwnerIds::Ids(ids.clone()), &["c.created_by", "c.assignee_id"]);
-            qb.push(" OR EXISTS (SELECT 1 FROM kanban_card_assignees ca WHERE ca.card_id = c.id AND ca.user_id = ANY(")
-                .push_bind(ids.clone())
-                .push(")))");
-        }
-        _ => {
-            qb.push("FALSE");
-        }
-    }
     for (col, v) in [
         ("board_id", q.board_id),
         ("column_id", q.column_id),
@@ -883,7 +830,7 @@ pub async fn update(conn: &mut PgConnection, actor: &Actor, id: i32, input: &Upd
         ..
     } = load_scoped(conn, actor, id).await?;
     match input.contact_id {
-        Some(None) => assert_contact_mutable(actor)?,
+        Some(None) => {}
         Some(Some(c)) => assert_contact_linkable(conn, actor, c).await?,
         None => {}
     }
@@ -1150,13 +1097,9 @@ pub async fn restore(conn: &mut PgConnection, actor: &Actor, id: i32) -> Result<
     .await
     .map_err(db)?
     .ok_or_else(nf)?;
-    let (board_id, created_by, assignee, deleted_by, expired) = card;
+    let (board_id, _created_by, _assignee, deleted_by, expired) = card;
     let board = board_of(conn, board_id).await?.ok_or_else(nf)?;
     if !is_visible(&actor.access, &board) {
-        return Err(nf());
-    }
-    let assignees = assignees_of(conn, id).await?;
-    if !card_in_scope(actor, created_by, assignee, &assignees) {
         return Err(nf());
     }
     if deleted_by != Some(actor.user_id) && !actor.is_admin {

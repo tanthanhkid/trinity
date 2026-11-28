@@ -14,13 +14,10 @@ use mod_mcp::frozen::{Frozen, INSTRUCTIONS, TOOLS_JSON, minify};
 use mod_mcp::limits::McpLimits;
 use mod_mcp::protocol::BoxFuture;
 use serde_json::{Value, json};
-use trinity_auth::Security;
-use trinity_db::platform::Platform;
+use trinity_auth::OrgRole;
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_http::edge::client_ip::{ClientIp, Source};
 use trinity_integrations::audit::{AuditEntry, AuditStatus};
-use trinity_rbac::{Grant, Grants, Scope};
-use trinity_rbac::{RbacCache, ScopeService};
 
 const DIR: &str = "../../contracts/mcp";
 const OK_TOOL: &str = "get_setup_guide";
@@ -49,7 +46,7 @@ impl Identity for Stub {
     }
 }
 
-fn principal(scopes: &[&str], grants: &[(&str, Grant)]) -> Principal {
+fn principal(scopes: &[&str], role: OrgRole) -> Principal {
     Principal {
         company: CompanyRef::DEFAULT,
         user_id: 1,
@@ -57,7 +54,7 @@ fn principal(scopes: &[&str], grants: &[(&str, Grant)]) -> Principal {
         client_id: "c".into(),
         scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
         token_id: 1,
-        grants: grants.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect::<Grants>(),
+        role,
     }
 }
 
@@ -86,7 +83,7 @@ fn registry_all(run: Arc<Run>) -> ToolRegistry {
         r.register(ToolSpec {
             name,
             scope: None,
-            permissions: &[],
+            admin_only: false,
             runner: Arc::new(FnRunner(run.clone())),
         });
     }
@@ -96,16 +93,12 @@ fn registry_all(run: Arc<Run>) -> ToolRegistry {
 /// Phụ thuộc tool giả: DB lười (không bao giờ nối vì các tool giả không đụng DB).
 fn lazy_deps() -> Arc<ToolDeps> {
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/x")).unwrap();
-    let security = Security::new(db.clone(), Platform::new(&db), false);
-    let scopes = ScopeService::new(db.clone(), RbacCache::new(security));
     let reports = Arc::new(mod_reports::Ctx {
         db: db.clone(),
-        scopes: scopes.clone(),
         cache: mod_reports::cache::ReadCache::new(true),
     });
     Arc::new(ToolDeps {
         db,
-        scopes,
         reports,
         social: None,
     })
@@ -142,7 +135,7 @@ fn rig(identity: Result<Principal, AuthError>, registry: ToolRegistry, enabled: 
 
 fn default_rig() -> Rig {
     rig(
-        Ok(principal(&["crm.read", "crm.write"], &[])),
+        Ok(principal(&["crm.read", "crm.write"], OrgRole::Member)),
         registry_all(Arc::new(|_| Ok(ok_output()))),
         true,
     )
@@ -314,16 +307,16 @@ async fn tools_list_khop_tung_byte() {
     let rep = post(&r, &rpc("tools/list", None), &[]).await;
     assert_eq!(rep.status, 200);
     let tools = &rep.json()["result"]["tools"];
-    assert_eq!(tools.as_array().unwrap().len(), 107);
+    assert_eq!(tools.as_array().unwrap().len(), 113);
     // `tools.json` ghi `{ tool_count, tools }` bằng JSON.stringify(…, null, 2): in đẹp mảng nhận về phải ra đúng tệp.
     let array = rep
         .body
         .strip_prefix("{\"result\":{\"tools\":")
         .and_then(|b| b.strip_suffix("},\"jsonrpc\":\"2.0\",\"id\":2}"))
         .expect("khung tools/list");
-    let rebuilt = pretty(&format!("{{\"tool_count\":107,\"tools\":{array}}}")) + "\n";
+    let rebuilt = pretty(&format!("{{\"tool_count\":113,\"tools\":{array}}}")) + "\n";
     assert_eq!(rebuilt, TOOLS_JSON);
-    assert_eq!(minify(TOOLS_JSON).matches("\"inputSchema\"").count(), 107);
+    assert_eq!(minify(TOOLS_JSON).matches("\"inputSchema\"").count(), 113);
 }
 
 #[tokio::test]
@@ -396,7 +389,7 @@ async fn tool_bo_khoa_la_khong_tu_choi() {
     let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
     let s = seen.clone();
     let r = rig(
-        Ok(principal(&["crm.read"], &[])),
+        Ok(principal(&["crm.read"], OrgRole::Member)),
         registry_all(Arc::new(move |a| {
             s.lock().unwrap().push(a.clone());
             Ok(ok_output())
@@ -438,7 +431,7 @@ async fn doi_so_sai_schema_va_ket_qua_sai_output_schema_la_iserror() {
     assert_eq!(bad.json()["result"]["isError"], true);
     // Tool trả `structuredContent` sai outputSchema.
     let r = rig(
-        Ok(principal(&["crm.read"], &[])),
+        Ok(principal(&["crm.read"], OrgRole::Member)),
         registry_all(Arc::new(|_| {
             Ok(ToolOutput {
                 text: None,
@@ -521,7 +514,7 @@ async fn origin_batch_co_va_405() {
         assert!(rep.body.contains("Method not allowed"));
     }
     let off = rig(
-        Ok(principal(&["crm.read"], &[])),
+        Ok(principal(&["crm.read"], OrgRole::Member)),
         registry_all(Arc::new(|_| Ok(ok_output()))),
         false,
     );
@@ -697,11 +690,11 @@ fn one(spec: ToolSpec) -> ToolRegistry {
     r
 }
 
-fn spec(scope: Option<&'static str>, permissions: &'static [&'static str], run: Arc<Run>) -> ToolSpec {
+fn spec(scope: Option<&'static str>, admin_only: bool, run: Arc<Run>) -> ToolSpec {
     ToolSpec {
         name: OK_TOOL,
         scope,
-        permissions,
+        admin_only,
         runner: Arc::new(FnRunner(run)),
     }
 }
@@ -718,8 +711,8 @@ async fn text_of(r: &Rig, call: &Value) -> (String, bool) {
 async fn scope_quyen_va_anh_xa_loi() {
     // Thiếu scope ghi.
     let (r, call) = call_with(
-        one(spec(Some("crm.write"), &[], Arc::new(|_| Ok(ok_output())))),
-        principal(&["crm.read"], &[]),
+        one(spec(Some("crm.write"), false, Arc::new(|_| Ok(ok_output())))),
+        principal(&["crm.read"], OrgRole::Member),
     );
     let (t, e) = text_of(&r, &call).await;
     assert!(
@@ -730,24 +723,27 @@ async fn scope_quyen_va_anh_xa_loi() {
         r.audit.0.lock().unwrap()[0].1.error.as_deref(),
         Some("insufficient_scope:crm.write")
     );
-    // Thiếu quyền của tool.
+    // Tool chỉ dành cho quản trị: member bị từ chối, admin chạy được.
     let (r, call) = call_with(
-        one(spec(None, &["deals.view"], Arc::new(|_| Ok(ok_output())))),
-        principal(&["crm.read"], &[("contacts.view", Grant::Scope(Scope::All))]),
+        one(spec(None, true, Arc::new(|_| Ok(ok_output())))),
+        principal(&["crm.read"], OrgRole::Member),
     );
-    let (t, _) = text_of(&r, &call).await;
-    assert!(
-        t.starts_with("Bạn không có quyền thực hiện thao tác này (cần quyền deals.view)"),
-        "{t}"
-    );
-    // Có quyền ⇒ chạy.
+    let (t, e) = text_of(&r, &call).await;
+    assert!(e && t.starts_with("Thao tác này chỉ dành cho quản trị viên"), "{t}");
+    assert_eq!(r.audit.0.lock().unwrap()[0].1.error.as_deref(), Some("admin_only"));
     let (r, call) = call_with(
-        one(spec(None, &["deals.view"], Arc::new(|_| Ok(ok_output())))),
-        principal(&["crm.read"], &[("deals.view", Grant::Scope(Scope::Own))]),
+        one(spec(None, true, Arc::new(|_| Ok(ok_output())))),
+        principal(&["crm.read"], OrgRole::Admin),
+    );
+    assert!(!text_of(&r, &call).await.1);
+    // Tool thường: member chạy được.
+    let (r, call) = call_with(
+        one(spec(None, false, Arc::new(|_| Ok(ok_output())))),
+        principal(&["crm.read"], OrgRole::Member),
     );
     assert!(!text_of(&r, &call).await.1);
     // Tool trong hợp đồng chưa đăng ký ⇒ báo chưa sẵn sàng.
-    let (r, call) = call_with(ToolRegistry::new(), principal(&["crm.read"], &[]));
+    let (r, call) = call_with(ToolRegistry::new(), principal(&["crm.read"], OrgRole::Member));
     let (t, e) = text_of(&r, &call).await;
     assert!(e && t.contains("chưa sẵn sàng"), "{t}");
     // Ánh xạ lỗi.
@@ -837,10 +833,10 @@ async fn scope_quyen_va_anh_xa_loi() {
         let (r, call) = call_with(
             one(spec(
                 None,
-                &[],
+                false,
                 Arc::new(move |_| Err(c.lock().unwrap().take().unwrap())),
             )),
-            principal(&["crm.read"], &[]),
+            principal(&["crm.read"], OrgRole::Member),
         );
         let (t, e) = text_of(&r, &call).await;
         assert!(e);
@@ -862,7 +858,7 @@ async fn cat_40000_utf16_va_ghi_nhat_ky_da_che_sdt() {
     let (r, call) = call_with(
         one(spec(
             None,
-            &[],
+            false,
             Arc::new(move |_| {
                 Ok(ToolOutput {
                     text: Some(l.clone()),
@@ -870,7 +866,7 @@ async fn cat_40000_utf16_va_ghi_nhat_ky_da_che_sdt() {
                 })
             }),
         )),
-        principal(&["crm.read"], &[]),
+        principal(&["crm.read"], OrgRole::Member),
     );
     let v = post(&r, &call, &[]).await.json();
     let text = v["result"]["content"][0]["text"].as_str().unwrap().to_owned();
@@ -880,7 +876,7 @@ async fn cat_40000_utf16_va_ghi_nhat_ky_da_che_sdt() {
     let (r, call) = call_with(
         one(spec(
             None,
-            &[],
+            false,
             Arc::new(|_| {
                 Ok(ToolOutput {
                     text: None,
@@ -888,7 +884,7 @@ async fn cat_40000_utf16_va_ghi_nhat_ky_da_che_sdt() {
                 })
             }),
         )),
-        principal(&["crm.read"], &[]),
+        principal(&["crm.read"], OrgRole::Member),
     );
     let v = post(&r, &call, &[]).await.json();
     assert_eq!(
@@ -897,8 +893,8 @@ async fn cat_40000_utf16_va_ghi_nhat_ky_da_che_sdt() {
     );
     // Nhật ký: có người, client, thời lượng; `args` che SĐT.
     let (r, _) = call_with(
-        one(spec(None, &[], Arc::new(|_| Ok(ok_output())))),
-        principal(&["crm.read"], &[]),
+        one(spec(None, false, Arc::new(|_| Ok(ok_output())))),
+        principal(&["crm.read"], OrgRole::Member),
     );
     let call = rpc(
         "tools/call",
@@ -973,51 +969,35 @@ fn tool_ghi_khop_hop_dong_va_khong_co_tool_xoa() {
 }
 
 /// Ghi thương vụ qua `create_record`/`update_record` (issue #600): đăng ký thật nhóm ghi, DB lười (lỗi đọc cài đặt duyệt ⇒ chế độ
-/// đề xuất, `prepare` chạy trước mọi truy vấn khác). Vai không có `deals.manage` bị từ chối; vai có quyền đi qua kiểm DTO web.
+/// đề xuất, `prepare` chạy trước mọi truy vấn khác). Mọi thành viên đi qua kiểm DTO web.
 #[tokio::test]
-async fn ghi_thuong_vu_theo_vai_va_kiem_dto() {
+async fn ghi_thuong_vu_va_kiem_dto() {
     let call = |name: &str, args: Value| rpc("tools/call", Some(json!({ "name": name, "arguments": args })));
-    let run = |grants: &[(&str, Grant)], name: &str, args: Value| {
+    let run = |name: &str, args: Value| {
         let mut reg = ToolRegistry::new();
         mod_mcp::register_group3(&mut reg);
-        let r = rig(Ok(principal(&["crm.read", "crm.write"], grants)), reg, true);
+        let r = rig(Ok(principal(&["crm.read", "crm.write"], OrgRole::Member)), reg, true);
         let c = call(name, args);
         async move { text_of(&r, &c).await }
     };
-    let create = json!({ "object": "deals", "values": { "title": "Gói niềng", "value": 45_000_000 } });
-    let update = json!({ "object": "deals", "id": 1, "values": { "value": 1 } });
 
-    // Bị từ chối: chỉ có deals.view / contacts.view, không có deals.manage.
-    let viewer = [
-        ("deals.view", Grant::Scope(Scope::Own)),
-        ("contacts.view", Grant::Scope(Scope::Own)),
-    ];
-    for (name, args) in [("create_record", &create), ("update_record", &update)] {
-        let (t, e) = run(&viewer, name, args.clone()).await;
-        assert!(e && t.contains("cần quyền deals.manage"), "{name}: {t}");
-    }
-
-    // Được phép (có deals.manage) nhưng dữ liệu sai ⇒ lỗi DTO/trường, không đụng DB.
-    let manager = [
-        ("deals.view", Grant::Scope(Scope::Own)),
-        ("deals.manage", Grant::Scope(Scope::Own)),
-    ];
+    // Member được ghi thương vụ, nhưng dữ liệu sai ⇒ lỗi DTO/trường, không đụng DB.
     let bad_status = json!({ "object": "deals", "values": { "title": "A", "status": "pending" } });
-    let (t, e) = run(&manager, "create_record", bad_status).await;
-    assert!(e && t.contains("status") && !t.contains("deals.manage"), "{t}");
+    let (t, e) = run("create_record", bad_status).await;
+    assert!(e && t.contains("status") && !t.contains("quyền"), "{t}");
     let no_title = json!({ "object": "deals", "values": { "value": 5 } });
-    let (t, e) = run(&manager, "create_record", no_title).await;
+    let (t, e) = run("create_record", no_title).await;
     assert!(e && t.contains("title"), "{t}");
     let stranger = json!({ "object": "deals", "values": { "title": "A", "la": 1 } });
-    let (t, e) = run(&manager, "create_record", stranger).await;
+    let (t, e) = run("create_record", stranger).await;
     assert!(e && t.contains("la"), "{t}");
     let not_editable = json!({ "object": "deals", "id": 1, "values": { "assigned_to": 2 } });
-    let (t, e) = run(&manager, "update_record", not_editable).await;
+    let (t, e) = run("update_record", not_editable).await;
     assert!(e && t.contains("Bảng thương vụ chỉ sửa được"), "{t}");
     let neg = json!({ "object": "deals", "id": 1, "values": { "value": -5 } });
-    let (t, e) = run(&manager, "update_record", neg).await;
+    let (t, e) = run("update_record", neg).await;
     assert!(e && t.contains("value"), "{t}");
     let null_title = json!({ "object": "deals", "id": 1, "values": { "title": null } });
-    let (t, e) = run(&manager, "update_record", null_title).await;
+    let (t, e) = run("update_record", null_title).await;
     assert!(e && t.contains("title"), "{t}");
 }

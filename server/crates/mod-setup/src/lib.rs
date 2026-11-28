@@ -36,7 +36,6 @@ use sqlx::PgConnection;
 use trinity_db::pg_error::app_error;
 use trinity_db::{CompanyRef, Db};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::Grants;
 
 pub use routes::{api_router, specs};
 
@@ -88,7 +87,6 @@ impl Ctx {
 pub struct Actor {
     pub user_id: i32,
     pub company: CompanyRef,
-    pub grants: Grants,
     pub is_admin: bool,
 }
 

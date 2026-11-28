@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use trinity_db::{CompanyRef, Db, DbConfig, TenantDb};
 use trinity_kernel::error::{AppError, Message};
-use trinity_rbac::OwnerIds;
 
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -26,6 +25,8 @@ impl Features for Flags {
 
 async fn connect() -> Db {
     let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
+    // Đồng bộ sequence (test khác `TRUNCATE … RESTART IDENTITY` rồi chèn id cố định).
+    drop(trinity_db::testing::connect_org1(&url).await.expect("nối DB"));
     let mut cfg = DbConfig::new(url);
     cfg.pool_size = 4;
     Db::connect(&cfg).await.expect("nối DB")
@@ -64,13 +65,12 @@ async fn clean(c: &mut PgConnection) {
     }
 }
 
-async fn user(c: &mut PgConnection, n: u8, name: &str, manager: Option<i32>) -> i32 {
+async fn user(c: &mut PgConnection, n: u8, name: &str, _manager: Option<i32>) -> i32 {
     sqlx::query_scalar(
-        "INSERT INTO users (email, password_hash, full_name, manager_id, updated_at) VALUES ($1, 'x', $2, $3, now()) RETURNING id",
+        "INSERT INTO users (email, password_hash, full_name, updated_at) VALUES ($1, 'x', $2, now()) RETURNING id",
     )
     .bind(format!("m24{n}@test.local"))
     .bind(name)
-    .bind(manager)
     .fetch_one(c)
     .await
     .unwrap()
@@ -142,8 +142,7 @@ async fn cham_diem_quy_tac_tung_khach_outbox_va_job() {
         .await
         .unwrap();
     let before = ts(&mut c, "SELECT updated_at FROM contacts WHERE id = $1", mine).await;
-    let view_a = Some(OwnerIds::Ids(vec![a]));
-    let scored = js(&lead::recompute_one(&mut c, view_a.as_ref(), mine, now).await.unwrap());
+    let scored = js(&lead::recompute_one(&mut c, mine, now).await.unwrap());
     let reasons = scored["lead_score_reasons"].as_array().unwrap();
     let pts = |k: &str| reasons.iter().find(|r| r["key"] == k).map(|r| r["points"].clone());
     assert_eq!(
@@ -168,21 +167,8 @@ async fn cham_diem_quy_tac_tung_khach_outbox_va_job() {
         ts(&mut c, "SELECT updated_at FROM contacts WHERE id = $1", mine).await,
         "không nhảy updated_at"
     );
-    // Ngoài phạm vi ⇒ 404; không có ⇒ 404.
-    assert_eq!(
-        err(lead::recompute_one(&mut c, view_a.as_ref(), theirs, now)
-            .await
-            .unwrap_err())
-        .0,
-        404
-    );
-    assert_eq!(
-        err(lead::recompute_one(&mut c, view_a.as_ref(), 999_999, now)
-            .await
-            .unwrap_err())
-        .0,
-        404
-    );
+    // Không có ⇒ 404.
+    assert_eq!(err(lead::recompute_one(&mut c, 999_999, now).await.unwrap_err()).0, 404);
 
     // Chấm lại khách chưa chấm: `theirs` được chấm.
     assert!(lead::rescore_stale(&mut c, 500, now).await.unwrap() >= 1);
@@ -282,6 +268,12 @@ async fn viec_treo_quet_thong_ke_va_tong_hop_nguyen_tu() {
     let boss = user(&mut c, 1, "Trưởng phòng", None).await;
     let lead_u = user(&mut c, 2, "Trưởng nhóm", Some(boss)).await;
     let sale = user(&mut c, 3, "Sale", Some(lead_u)).await;
+    // Trưởng phòng là Quản trị của tổ chức: nhận bản tổng hợp của cả tổ chức.
+    sqlx::query("UPDATE org_members SET role = 'admin' WHERE org_id = trinity_org_id() AND user_id = $1")
+        .bind(boss)
+        .execute(&mut *c)
+        .await
+        .unwrap();
     let now = Utc::now();
 
     // Cấu hình: mặc định; lưu rác ⇒ về mặc định theo trường.
@@ -349,17 +341,21 @@ async fn viec_treo_quet_thong_ke_va_tong_hop_nguyen_tu() {
         "{:?}",
         sum.own
     );
-    assert_eq!(sum.team.total(), 0, "Sale không có cấp dưới");
+    assert_eq!(sum.team.total(), 0, "Thành viên thường không có phần của tổ chức");
     let lead_sum = stale::summary_for(&mut c, lead_u, now).await.unwrap();
     assert_eq!(lead_sum.own.total(), 0);
-    assert_eq!(lead_sum.team, sum.own, "Trưởng nhóm thấy việc của cấp dưới");
+    assert_eq!(
+        lead_sum.team.total(),
+        0,
+        "Thành viên thường không thấy việc của người khác"
+    );
     assert_eq!(
         stale::summary_for(&mut c, boss, now).await.unwrap().team,
         sum.own,
-        "Trưởng phòng thấy cả cây"
+        "Quản trị thấy việc của cả tổ chức"
     );
 
-    // Người nhận = chủ việc + mọi cấp trên.
+    // Người nhận = chủ việc + mọi Quản trị/Chủ sở hữu.
     let mut who: Vec<i32> = stale::build_digests(&mut c, now)
         .await
         .unwrap()
@@ -367,7 +363,7 @@ async fn viec_treo_quet_thong_ke_va_tong_hop_nguyen_tu() {
         .map(|d| d.recipient_id)
         .collect();
     who.sort_unstable();
-    assert_eq!(who, [boss, lead_u, sale]);
+    assert_eq!(who, [boss, sale]);
     drop(c);
 
     let flags = Flags(AtomicBool::new(false));
@@ -400,9 +396,9 @@ async fn viec_treo_quet_thong_ke_va_tong_hop_nguyen_tu() {
         stale::run_once(&db, &flags, now, false)
     );
     let (r1, r2) = (r1.unwrap(), r2.unwrap());
-    assert_eq!(r1.result.sent + r2.result.sent, 3, "{:?} {:?}", r1.result, r2.result);
+    assert_eq!(r1.result.sent + r2.result.sent, 2, "{:?} {:?}", r1.result, r2.result);
     assert!([r1.result.skipped, r2.result.skipped].contains(&Some("da-gui-hom-nay")));
-    let winner = if r1.result.sent == 3 { &r1 } else { &r2 };
+    let winner = if r1.result.sent == 2 { &r1 } else { &r2 };
     assert!(winner.notifications.iter().all(|n| n.event_type == "stale_work.digest"));
     let sale_n = winner.notifications.iter().find(|n| n.recipient_id == sale).unwrap();
     assert_eq!(sale_n.action_url.as_deref(), Some("/contacts"));
@@ -418,12 +414,12 @@ async fn viec_treo_quet_thong_ke_va_tong_hop_nguyen_tu() {
         .fetch_one(&mut *c)
         .await
         .unwrap();
-    assert_eq!(logs, 3);
+    assert_eq!(logs, 2);
     drop(c);
     // Lượt thường tiếp theo vẫn bỏ qua; chạy tay (force) gửi lại.
     assert_eq!(
         stale::run_once(&db, &flags, now, false).await.unwrap().result.skipped,
         Some("da-gui-hom-nay")
     );
-    assert_eq!(stale::run_once(&db, &flags, now, true).await.unwrap().result.sent, 3);
+    assert_eq!(stale::run_once(&db, &flags, now, true).await.unwrap().result.sent, 2);
 }

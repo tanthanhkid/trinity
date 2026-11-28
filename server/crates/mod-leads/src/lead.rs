@@ -7,7 +7,6 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use trinity_db::types::{JsonValue, Timestamp};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::OwnerIds;
 
 use crate::rules::{LeadScoringRules, LeadSignals, default_rules, normalize_rules, score_lead};
 use crate::{Features, db, http, put_setting, setting};
@@ -291,23 +290,16 @@ pub struct Scored {
     pub lead_scored_at: Option<Timestamp>,
 }
 
-/// `POST /lead-scoring/contacts/:id/recompute`: phải thấy khách (phạm vi `contacts.view`); trả điểm mới.
-pub async fn recompute_one(
-    conn: &mut PgConnection,
-    view: Option<&OwnerIds>,
-    id: i32,
-    now: DateTime<Utc>,
-) -> Result<Scored, AppError> {
-    let owners: Option<(Option<i32>, Option<i32>)> =
-        sqlx::query_as("SELECT assigned_to, created_by_id FROM contacts WHERE id = $1 AND deleted_at IS NULL")
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-    let Some((assigned_to, created_by)) = owners else {
+/// `POST /lead-scoring/contacts/:id/recompute`: khách không tồn tại ⇒ 404; trả điểm mới.
+pub async fn recompute_one(conn: &mut PgConnection, id: i32, now: DateTime<Utc>) -> Result<Scored, AppError> {
+    let found: Option<i32> = sqlx::query_scalar("SELECT id FROM contacts WHERE id = $1 AND deleted_at IS NULL")
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?;
+    if found.is_none() {
         return Err(http(HttpError::not_found("Không tìm thấy")));
-    };
-    trinity_rbac::assert_in_scope(view, &[assigned_to, created_by]).map_err(|e| AppError::Http(*e))?;
+    }
     recompute(conn, &[id], now).await?;
     sqlx::query_as("SELECT id, lead_score, lead_label, lead_score_reasons, lead_scored_at FROM contacts WHERE id = $1")
         .bind(id)

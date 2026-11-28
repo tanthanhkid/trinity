@@ -8,7 +8,6 @@ use trinity_db::types::Timestamp;
 use trinity_kernel::error::{AppError, HttpError, Message};
 use trinity_kernel::phone::{normalize_phone, phone_variants};
 use trinity_kernel::vn_time::js_iso_string;
-use trinity_rbac::{Grants, OwnerIds, can};
 
 use crate::PublicCtx;
 use crate::guards::KeyInfo;
@@ -21,10 +20,6 @@ fn db(e: sqlx::Error) -> AppError {
 
 fn bad(msg: impl Into<Message>) -> AppError {
     HttpError::bad_request(msg).into()
-}
-
-fn forbidden(msg: &str) -> AppError {
-    HttpError::forbidden(msg).into()
 }
 
 fn iso(t: DateTime<Utc>) -> Value {
@@ -58,11 +53,12 @@ pub struct Owner {
 }
 
 async fn load_owner(conn: &mut PgConnection, id: i32) -> R<Owner> {
-    let row: Option<(String, Option<i32>)> = sqlx::query_as("SELECT status, team_id FROM users WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?;
+    let row: Option<(String, Option<i32>)> =
+        sqlx::query_as("SELECT status, team_id FROM org_users WHERE id = $1 AND deleted_at IS NULL")
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db)?;
     match row {
         Some((s, team_id)) if s == "active" => Ok(Owner { id, team_id }),
         _ => Err(bad(format!(
@@ -209,11 +205,10 @@ pub async fn list_sources(ctx: &PublicCtx, key: &KeyInfo) -> R<Value> {
 
 // ---------------------------------------------------------------- việc chạy dưới danh nghĩa chủ khoá
 
-/// Chủ khoá dưới dạng người dùng (quyền tính lại mỗi lần: đổi vai trò có hiệu lực ngay).
+/// Chủ khoá dưới dạng người dùng: thành viên đang hoạt động của tổ chức, làm việc với đủ quyền thành viên.
 pub struct Actor {
     pub user_id: i32,
     pub email: String,
-    pub grants: Grants,
     pub company: trinity_db::CompanyRef,
 }
 
@@ -226,52 +221,24 @@ pub async fn actor(ctx: &PublicCtx, key: &KeyInfo) -> R<Actor> {
         .acquire()
         .await
         .map_err(AppError::internal)?;
-    let u: Option<(String, String)> = sqlx::query_as("SELECT email, status FROM users WHERE id = $1")
-        .bind(key.owner_user_id)
-        .fetch_optional(&mut *c)
-        .await
-        .map_err(db)?;
+    let u: Option<String> =
+        sqlx::query_scalar("SELECT email FROM org_users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL")
+            .bind(key.owner_user_id)
+            .fetch_optional(&mut *c)
+            .await
+            .map_err(db)?;
     drop(c);
-    let Some((email, status)) = u.filter(|(_, s)| s == "active") else {
+    let Some(email) = u else {
         return Err(bad("Người giữ khoá API không còn hoạt động. Liên hệ quản trị viên."));
     };
-    let _ = status;
-    let g = ctx
-        .perms
-        .grants_for(key.company, key.owner_user_id)
-        .await
-        .map_err(AppError::internal)?;
-    // Khoá không được cấp cho Quản trị (Auth chặn lúc tạo); chủ khoá được nâng lên Quản trị SAU đó thì chặn luôn.
-    if g.is_admin {
-        return Err(forbidden(
-            "Chủ khoá API hiện là Quản trị — khoá bị chặn. Tạo khoá mới với tài khoản nhân viên có đúng quyền cần dùng.",
-        ));
-    }
     Ok(Actor {
         user_id: key.owner_user_id,
         email,
-        grants: g.grants.clone(),
         company: key.company,
     })
 }
 
-fn need(a: &Actor, permission: &str, label: &str) -> R<()> {
-    if can(&a.grants, permission, None) {
-        Ok(())
-    } else {
-        Err(forbidden(&format!("Người giữ khoá không có quyền {label}.")))
-    }
-}
-
-async fn owners(ctx: &PublicCtx, a: &Actor, permission: &str) -> R<Option<OwnerIds>> {
-    ctx.scopes
-        .owner_ids(a.company, a.user_id, &a.grants, permission)
-        .await
-        .map_err(AppError::internal)
-}
-
-/// Khách gắn kèm: tìm theo SĐT trong phạm vi `contacts.view` của chủ khoá; không thấy thì tạo mới khi có `contact_name`
-/// (cần quyền `contacts.create`). Không gửi SĐT ⇒ không gắn khách. Trả `(id, đã_tạo_mới)`.
+/// Khách gắn kèm: tìm theo SĐT trong tổ chức; không thấy thì tạo mới khi có `contact_name`. Không gửi SĐT ⇒ không gắn khách. Trả `(id, đã_tạo_mới)`.
 pub async fn resolve_contact(ctx: &PublicCtx, a: &Actor, dto: &Map<String, Value>) -> R<Option<(i32, bool)>> {
     let Some(raw) = dto
         .get("contact_phone")
@@ -281,7 +248,6 @@ pub async fn resolve_contact(ctx: &PublicCtx, a: &Actor, dto: &Map<String, Value
         return Ok(None);
     };
     let phone = normalize_phone(raw).unwrap_or_else(|| raw.to_owned());
-    let view = owners(ctx, a, "contacts.view").await?;
     let mut c = ctx
         .db
         .tenant(a.company)
@@ -290,24 +256,15 @@ pub async fn resolve_contact(ctx: &PublicCtx, a: &Actor, dto: &Map<String, Value
         .acquire()
         .await
         .map_err(AppError::internal)?;
-    if let Some(view) = &view {
-        let ids: Vec<i32> = match view {
-            OwnerIds::All => Vec::new(),
-            OwnerIds::Ids(v) => v.clone(),
-        };
-        let found: Option<i32> = sqlx::query_scalar(
-            "SELECT id FROM contacts WHERE phone = ANY($1) AND deleted_at IS NULL \
-             AND ($2 OR assigned_to = ANY($3) OR created_by_id = ANY($3)) ORDER BY id ASC LIMIT 1",
-        )
-        .bind(phone_variants(&phone))
-        .bind(matches!(view, OwnerIds::All))
-        .bind(&ids)
-        .fetch_optional(&mut *c)
-        .await
-        .map_err(db)?;
-        if let Some(id) = found {
-            return Ok(Some((id, false)));
-        }
+    let found: Option<i32> = sqlx::query_scalar(
+        "SELECT id FROM contacts WHERE phone = ANY($1) AND deleted_at IS NULL ORDER BY id ASC LIMIT 1",
+    )
+    .bind(phone_variants(&phone))
+    .fetch_optional(&mut *c)
+    .await
+    .map_err(db)?;
+    if let Some(id) = found {
+        return Ok(Some((id, false)));
     }
     let name = dto
         .get("contact_name")
@@ -319,10 +276,6 @@ pub async fn resolve_contact(ctx: &PublicCtx, a: &Actor, dto: &Map<String, Value
             "Không tìm thấy khách có SĐT này. Gửi thêm contact_name để tạo khách mới.",
         ));
     };
-    need(a, "contacts.create", "tạo khách hàng")?;
-    // Khách mới gắn vào thương vụ/việc phải nằm trong phạm vi `contacts.view` của chủ khoá: kiểm TRƯỚC khi tạo để không để lại
-    // khách mồ côi khi bước sau từ chối.
-    trinity_rbac::assert_in_scope(view.as_ref(), &[Some(a.user_id), None]).map_err(|e| AppError::Http(*e))?;
     let source = dto.get("contact_source_id").and_then(Value::as_i64);
     if let Some(sid) = source {
         let opt: Option<(String, bool)> =
@@ -335,7 +288,7 @@ pub async fn resolve_contact(ctx: &PublicCtx, a: &Actor, dto: &Map<String, Value
             return Err(bad(format!("contact_source_id {sid} không phải nguồn khách đang bật")));
         }
     }
-    let team: Option<i32> = sqlx::query_scalar("SELECT team_id FROM users WHERE id = $1")
+    let team: Option<i32> = sqlx::query_scalar("SELECT team_id FROM org_users WHERE id = $1")
         .bind(a.user_id)
         .fetch_one(&mut *c)
         .await
@@ -374,15 +327,8 @@ pub async fn resolve_contact(ctx: &PublicCtx, a: &Actor, dto: &Map<String, Value
 
 // ---------------------------------------------------------------- thương vụ
 
-/// Tạo thương vụ qua `mod_deals::deals::create` (cùng luật với `POST /deals`: phạm vi `deals.manage`, `contacts.view`, outbox,
-/// thông báo "được giao thương vụ", SĐT khách che theo `contacts.phone_full`), gán cho chính chủ khoá.
-async fn insert_deal(
-    ctx: &PublicCtx,
-    a: &Actor,
-    scopes: &mod_deals::Scopes,
-    dto: &Map<String, Value>,
-    contact_id: Option<i32>,
-) -> R<Value> {
+/// Tạo thương vụ qua `mod_deals::deals::create` (cùng luật với `POST /deals`: outbox, thông báo "được giao thương vụ"), gán cho chính chủ khoá.
+async fn insert_deal(ctx: &PublicCtx, a: &Actor, dto: &Map<String, Value>, contact_id: Option<i32>) -> R<Value> {
     let tenant = ctx.db.tenant(a.company).await.map_err(AppError::internal)?;
     let input = mod_deals::deals::CreateDeal {
         title: dto.get("title").and_then(Value::as_str).unwrap_or("").to_owned(),
@@ -397,8 +343,9 @@ async fn insert_deal(
         user_id: a.user_id,
         is_admin: false,
         email: Some(a.email.clone()),
+        mask_phones: false,
     };
-    let created = mod_deals::deals::create(&tenant, scopes, &actor, &input).await?;
+    let created = mod_deals::deals::create(&tenant, &actor, &input).await?;
     let text = serde_json::to_string(&created.deal).map_err(AppError::internal)?;
     serde_json::from_str(&text).map_err(AppError::internal)
 }
@@ -406,19 +353,8 @@ async fn insert_deal(
 /// `POST /public/deals`. `dto` đã qua `PublicCreateDealDto`.
 pub async fn create_deal(ctx: &PublicCtx, key: &KeyInfo, dto: &Map<String, Value>) -> R<Value> {
     let a = actor(ctx, key).await?;
-    need(&a, "deals.manage", "tạo thương vụ")?;
-    // Mọi kiểm phạm vi TRƯỚC khi có thể tạo khách mới: bị từ chối ở bước thương vụ thì không để lại khách mồ côi.
-    let scopes = mod_deals::Scopes::resolve(&ctx.scopes, a.company, a.user_id, &a.grants).await?;
-    let manage_ok = match &scopes.deals_manage {
-        Some(OwnerIds::All) => true,
-        Some(OwnerIds::Ids(ids)) => ids.contains(&a.user_id),
-        None => false,
-    };
-    if !manage_ok {
-        return Err(forbidden("Không có quyền tạo thương vụ cho người này"));
-    }
     let contact = resolve_contact(ctx, &a, dto).await?;
-    let deal = insert_deal(ctx, &a, &scopes, dto, contact.map(|c| c.0)).await?;
+    let deal = insert_deal(ctx, &a, dto, contact.map(|c| c.0)).await?;
     tracing::info!(
         "PublicApi deal created api_key={} owner={} contact_created={}",
         key.id,
@@ -434,40 +370,21 @@ pub async fn create_deal(ctx: &PublicCtx, key: &KeyInfo, dto: &Map<String, Value
 
 // ---------------------------------------------------------------- việc (thẻ Kanban)
 
-async fn kanban_actor(ctx: &PublicCtx, a: &Actor) -> R<mod_kanban::Actor> {
-    let role_ids: Vec<i32> = {
-        let mut c = ctx
-            .db
-            .tenant(a.company)
-            .await
-            .map_err(AppError::internal)?
-            .acquire()
-            .await
-            .map_err(AppError::internal)?;
-        sqlx::query_scalar("SELECT role_id FROM user_roles WHERE user_id = $1")
-            .bind(a.user_id)
-            .fetch_all(&mut *c)
-            .await
-            .map_err(db)?
-    };
+async fn kanban_actor(_ctx: &PublicCtx, a: &Actor) -> R<mod_kanban::Actor> {
     Ok(mod_kanban::Actor {
         user_id: a.user_id,
         is_admin: false,
         access: mod_kanban::Access {
-            can_manage_boards: can(&a.grants, "kanban.boards", None),
-            role_ids,
+            can_manage_boards: true,
+            role_ids: Vec::new(),
         },
-        card_owner: owners(ctx, a, "kanban.view").await?,
-        can_view_contacts: can(&a.grants, "contacts.view", None),
-        contact_view: owners(ctx, a, "contacts.view").await?,
-        contact_phone_full: owners(ctx, a, "contacts.phone_full").await?,
+        mask_phones: false,
     })
 }
 
 /// `POST /public/tasks`. `dto` đã qua `PublicCreateTaskDto`.
 pub async fn create_task(ctx: &PublicCtx, key: &KeyInfo, dto: &Map<String, Value>) -> R<Value> {
     let a = actor(ctx, key).await?;
-    need(&a, "kanban.manage", "tạo việc trên bảng Kanban")?;
     let ka = kanban_actor(ctx, &a).await?;
     let tenant = ctx.db.tenant(a.company).await.map_err(AppError::internal)?;
     let mut c = tenant.acquire().await.map_err(AppError::internal)?;
@@ -531,8 +448,6 @@ pub async fn create_task(ctx: &PublicCtx, key: &KeyInfo, dto: &Map<String, Value
 /// `GET /public/tasks/columns`: bảng và cột Kanban chủ khoá được thấy (để điền `column_id`).
 pub async fn columns(ctx: &PublicCtx, key: &KeyInfo) -> R<Value> {
     let a = actor(ctx, key).await?;
-    need(&a, "kanban.view", "xem bảng Kanban")?;
-    let ka = kanban_actor(ctx, &a).await?;
     let mut c = ctx
         .db
         .tenant(a.company)
@@ -543,10 +458,8 @@ pub async fn columns(ctx: &PublicCtx, key: &KeyInfo) -> R<Value> {
         .map_err(AppError::internal)?;
     let boards: Vec<(i32, String)> = sqlx::query_as(
         "SELECT id, name FROM kanban_boards WHERE deleted_at IS NULL \
-         AND ($1 OR (is_active AND (cardinality(visibility_role_ids) = 0 OR visibility_role_ids && $2))) ORDER BY id ASC",
+         ORDER BY id ASC",
     )
-    .bind(ka.access.can_manage_boards)
-    .bind(&ka.access.role_ids)
     .fetch_all(&mut *c)
     .await
     .map_err(db)?;

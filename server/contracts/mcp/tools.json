@@ -1,5 +1,5 @@
 {
-  "tool_count": 107,
+  "tool_count": 113,
   "tools": [
     {
       "name": "get_setup_guide",
@@ -9688,21 +9688,16 @@
       }
     },
     {
-      "name": "list_invitations",
-      "title": "Lời mời nhân viên / List staff invitations",
-      "description": "Liệt kê lời mời nhân viên bằng link: email, vai trò, trạng thái (pending = còn hiệu lực, accepted = đã vào, revoked = đã huỷ, expired = hết hạn), hạn dùng; kèm roles = các vai trò có thể mời vào (id + tên). Mặc định chỉ lời mời còn hiệu lực; all = true để xem cả cái đã dùng/huỷ/hết hạn. Link không xem lại được (chỉ hiện lúc tạo) — cần link mới thì create_invitation lại cho cùng email; huỷ một lời mời thì cancel_invitation. Chỉ đọc. / Lists staff invitations (links are shown only once, at creation) plus the roles one can invite to. Read-only.",
+      "name": "list_my_orgs",
+      "title": "Tổ chức của tôi / My organizations",
+      "description": "Liệt kê các tổ chức mà người dùng đang kết nối là thành viên (id, tên, vai trò của họ ở mỗi tổ chức) và current_org_id = tổ chức mà kết nối này đang gắn vào. Kết nối AI luôn làm việc trong MỘT tổ chức; chuyển sang tổ chức khác là việc người dùng tự làm ở màn Tổ chức, AI không đổi được. Chỉ đọc. / Lists the organisations the connected user belongs to (with their role) and the one this connection is bound to. Read-only.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
-        "properties": {
-          "all": {
-            "description": "true = cả lời mời đã dùng/huỷ/hết hạn / Include non-pending ones",
-            "type": "boolean"
-          }
-        }
+        "properties": {}
       },
       "annotations": {
-        "title": "Lời mời nhân viên / List staff invitations",
+        "title": "Tổ chức của tôi / My organizations",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
@@ -9734,38 +9729,72 @@
       }
     },
     {
-      "name": "create_invitation",
-      "title": "Mời nhân viên bằng link / Invite a staff member by link",
-      "description": "Tạo link mời một nhân viên vào công ty này (Trinity không gửi email): trả invite_link — đưa nguyên link cho người dùng để họ tự gửi qua Zalo/Messenger. Link hết hạn sau 7 ngày, dùng một lần; người được mời mở link, nhập tên + mật khẩu là có tài khoản với vai trò đã chọn. Cần email và vai trò (role_id hoặc role_name, xem list_invitations → roles). Mời lại cùng email thì link cũ chết. Báo lỗi rõ khi: vượt số người của gói, email đã dùng ở công ty khác hoặc đã có tài khoản, vai trò to hơn quyền người dùng (vai trò Quản trị không mời qua AI được). Chỉ tạo khi CHÍNH người dùng yêu cầu mời người đó. Huỷ lời mời: cancel_invitation (không xoá được gì; người dùng tự đặt lại mật khẩu nhân viên trên màn Người dùng — AI không đụng mật khẩu). / Creates a one-time invitation link (7 days) for a new staff member; no email is sent — hand the link to the user.",
+      "name": "get_org",
+      "title": "Thông tin tổ chức / Organisation info",
+      "description": "Thông tin tổ chức đang dùng: tên, logo, gói đăng ký, số thành viên đang hoạt động, chủ sở hữu và vai trò của người dùng đang kết nối (owner = chủ sở hữu, admin = quản trị, member = thành viên). Chỉ đọc. / The current organisation: name, logo, plan, active member count, owner and the connected user's role. Read-only.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "title": "Thông tin tổ chức / Organisation info",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "notice",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_org",
+      "title": "Tạo tổ chức mới / Create an organization",
+      "description": "Tạo thêm một tổ chức mới cho CHÍNH người dùng đang kết nối (họ là chủ sở hữu, gói mặc định). Không đổi tổ chức của kết nối này: muốn làm việc trong tổ chức mới, người dùng tự chuyển ở màn Tổ chức. Chỉ tạo khi CHÍNH người dùng yêu cầu. Bước 1: gọi KHÔNG có confirmed_by_user ⇒ chưa làm gì, trả bản xem trước; đưa người dùng xem. Bước 2: người dùng đồng ý thì gọi lại y hệt, thêm confirmed_by_user = câu đồng ý chép nguyên văn. Cần scope crm.write. / Creates another organisation owned by the connected user; this connection stays bound to the current one. Call once without confirmed_by_user for a preview, then again with the user approval verbatim.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {
-          "email": {
+          "name": {
             "type": "string",
-            "maxLength": 255,
-            "format": "email",
-            "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$",
-            "description": "Email người được mời / Invitee email"
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Tên tổ chức / Organisation name"
           },
-          "role_id": {
-            "description": "Id vai trò / Role id",
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 2147483647
-          },
-          "role_name": {
-            "description": "Tên vai trò (nếu không có role_id) / Role name",
+          "confirmed_by_user": {
+            "description": "Lời người dùng đồng ý, chép nguyên văn; bỏ trống ở lần gọi đầu / User approval verbatim; omit for preview",
             "type": "string",
-            "maxLength": 100
+            "maxLength": 300
           }
         },
         "required": [
-          "email"
+          "name"
         ]
       },
       "annotations": {
-        "title": "Mời nhân viên bằng link / Invite a staff member by link",
+        "title": "Tạo tổ chức mới / Create an organization",
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
@@ -9797,9 +9826,297 @@
       }
     },
     {
-      "name": "cancel_invitation",
-      "title": "Huỷ lời mời nhân viên / Cancel a staff invitation",
-      "description": "Huỷ một lời mời còn hiệu lực (invitation_id lấy từ list_invitations): link chết ngay, người được mời không dùng được nữa. Không xoá gì, mời lại bằng create_invitation. Chỉ huỷ lời mời trong phạm vi users.manage của người dùng; chỉ làm khi CHÍNH người dùng yêu cầu. / Cancels a pending invitation (the link stops working); nothing is deleted.",
+      "name": "update_org",
+      "title": "Sửa thông tin tổ chức / Update the organization",
+      "description": "Đổi tên và/hoặc logo (logo_url = link ảnh, null để gỡ logo) của tổ chức đang dùng. Chỉ quản trị viên (admin hoặc chủ sở hữu); thành viên thường gọi sẽ bị từ chối. Bước 1: gọi KHÔNG có confirmed_by_user ⇒ chưa làm gì, trả bản xem trước; đưa người dùng xem. Bước 2: người dùng đồng ý thì gọi lại y hệt, thêm confirmed_by_user = câu đồng ý chép nguyên văn. Cần scope crm.write. / Renames the current organisation and/or sets its logo. Admins only. Call once without confirmed_by_user for a preview, then again with the user approval verbatim.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Tên mới / New name"
+          },
+          "logo_url": {
+            "description": "Link ảnh logo, null để gỡ / Logo URL, null to remove",
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2048
+          },
+          "confirmed_by_user": {
+            "description": "Lời người dùng đồng ý, chép nguyên văn; bỏ trống ở lần gọi đầu / User approval verbatim; omit for preview",
+            "type": "string",
+            "maxLength": 300
+          }
+        }
+      },
+      "annotations": {
+        "title": "Sửa thông tin tổ chức / Update the organization",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "notice",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_org_members",
+      "title": "Thành viên tổ chức / List organization members",
+      "description": "Liệt kê thành viên của tổ chức đang dùng: tên, email, vai trò (owner/admin/member), trạng thái (active/locked), ngày tham gia, lần hoạt động gần nhất; kèm chủ sở hữu, số người đang hoạt động và hạn mức người của gói. Mọi thành viên xem được. SĐT không có trong kết quả. Chỉ đọc. / Lists the organisation's members with role and status. Read-only.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "title": "Thành viên tổ chức / List organization members",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "notice",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "update_org_member_role",
+      "title": "Đổi vai trò thành viên / Change a member's role",
+      "description": "Đổi vai trò của một thành viên giữa admin và member (user_id lấy từ list_org_members). Không đổi được chủ sở hữu, không tự đổi vai trò của mình thành cao hơn; chuyển quyền chủ sở hữu, khoá hay xoá thành viên người dùng tự làm ở màn Thành viên (AI không có các thao tác đó). Chỉ quản trị viên. Bước 1: gọi KHÔNG có confirmed_by_user ⇒ chưa làm gì, trả bản xem trước; đưa người dùng xem. Bước 2: người dùng đồng ý thì gọi lại y hệt, thêm confirmed_by_user = câu đồng ý chép nguyên văn. Cần scope crm.write. / Changes a member's role between admin and member. Admins only. Call once without confirmed_by_user for a preview, then again with the user approval verbatim.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "Id thành viên (list_org_members) / Member user id"
+          },
+          "role": {
+            "description": "Vai trò: admin (quản trị) hoặc member (thành viên) / Role",
+            "type": "string",
+            "enum": [
+              "admin",
+              "member"
+            ]
+          },
+          "confirmed_by_user": {
+            "description": "Lời người dùng đồng ý, chép nguyên văn; bỏ trống ở lần gọi đầu / User approval verbatim; omit for preview",
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "user_id",
+          "role"
+        ]
+      },
+      "annotations": {
+        "title": "Đổi vai trò thành viên / Change a member's role",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "notice",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_org_invitations",
+      "title": "Lời mời vào tổ chức / List organization invitations",
+      "description": "Liệt kê lời mời vào tổ chức: email, vai trò, trạng thái (pending = còn hiệu lực, accepted = đã vào, revoked = đã huỷ, expired = hết hạn), hạn dùng. Mặc định chỉ lời mời còn hiệu lực; all = true để xem cả cái đã dùng/huỷ/hết hạn. Link không xem lại được (chỉ hiện lúc mời). Chỉ quản trị viên. Chỉ đọc. / Lists organisation invitations (links are shown only once, when created). Admins only. Read-only.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "all": {
+            "description": "true = cả lời mời đã dùng/huỷ/hết hạn / Include non-pending ones",
+            "type": "boolean"
+          },
+          "limit": {
+            "description": "Số dòng tối đa (mặc định 100) / Max rows",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
+      "annotations": {
+        "title": "Lời mời vào tổ chức / List organization invitations",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "notice",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "invite_org_members",
+      "title": "Mời người vào tổ chức / Invite people to the organization",
+      "description": "Mời một hoặc nhiều email (tối đa 50) vào tổ chức với cùng một vai trò (admin hoặc member). Trinity gửi email mời có link dùng một lần, hạn 7 ngày; kết quả cho từng email (invited hoặc lỗi: đã là thành viên, vượt số người của gói, email không hợp lệ) kèm invite_link — nếu email_sent = false thì đưa nguyên link cho người dùng tự gửi qua Zalo/Messenger. Mời lại cùng email thì link cũ chết. Chỉ quản trị viên; chỉ mời khi CHÍNH người dùng yêu cầu. Không có công cụ đặt/đổi mật khẩu: người được mời tự đặt ở link. Bước 1: gọi KHÔNG có confirmed_by_user ⇒ chưa làm gì, trả bản xem trước; đưa người dùng xem. Bước 2: người dùng đồng ý thì gọi lại y hệt, thêm confirmed_by_user = câu đồng ý chép nguyên văn. Cần scope crm.write. / Invites emails to the organisation with one role; links are one-time, 7 days. Admins only. Call once without confirmed_by_user for a preview, then again with the user approval verbatim.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "emails": {
+            "description": "Danh sách email người được mời / Invitee emails",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "maxLength": 255
+            }
+          },
+          "role": {
+            "description": "Vai trò: admin (quản trị) hoặc member (thành viên) / Role",
+            "type": "string",
+            "enum": [
+              "admin",
+              "member"
+            ]
+          },
+          "confirmed_by_user": {
+            "description": "Lời người dùng đồng ý, chép nguyên văn; bỏ trống ở lần gọi đầu / User approval verbatim; omit for preview",
+            "type": "string",
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "emails",
+          "role"
+        ]
+      },
+      "annotations": {
+        "title": "Mời người vào tổ chức / Invite people to the organization",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "notice",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "resend_org_invitation",
+      "title": "Gửi lại lời mời / Resend an invitation",
+      "description": "Gửi lại một lời mời còn hiệu lực (invitation_id lấy từ list_org_invitations): link cũ chết, tạo link mới hạn 7 ngày và gửi email lại. Không xoá hay huỷ gì. Chỉ quản trị viên; chỉ làm khi CHÍNH người dùng yêu cầu. Bước 1: gọi KHÔNG có confirmed_by_user ⇒ chưa làm gì, trả bản xem trước; đưa người dùng xem. Bước 2: người dùng đồng ý thì gọi lại y hệt, thêm confirmed_by_user = câu đồng ý chép nguyên văn. Cần scope crm.write. / Resends a pending invitation with a fresh 7-day link. Admins only. Call once without confirmed_by_user for a preview, then again with the user approval verbatim.",
       "inputSchema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -9808,7 +10125,12 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 2147483647,
-            "description": "Id lời mời (list_invitations) / Invitation id"
+            "description": "Id lời mời (list_org_invitations) / Invitation id"
+          },
+          "confirmed_by_user": {
+            "description": "Lời người dùng đồng ý, chép nguyên văn; bỏ trống ở lần gọi đầu / User approval verbatim; omit for preview",
+            "type": "string",
+            "maxLength": 300
           }
         },
         "required": [
@@ -9816,7 +10138,7 @@
         ]
       },
       "annotations": {
-        "title": "Huỷ lời mời nhân viên / Cancel a staff invitation",
+        "title": "Gửi lại lời mời / Resend an invitation",
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,

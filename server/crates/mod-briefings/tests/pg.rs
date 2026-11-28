@@ -87,7 +87,7 @@ async fn setup() -> (Db, TenantDb) {
     let mut c = t.acquire().await.unwrap();
     exec(
         &mut trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL")).await.unwrap(),
-        "TRUNCATE users, briefings, settings, contacts, deals, activities, kanban_boards, notification_logs, roles RESTART IDENTITY CASCADE",
+        "TRUNCATE users, briefings, settings, contacts, deals, activities, kanban_boards, notification_logs RESTART IDENTITY CASCADE",
     )
     .await;
     for (id, status) in [(1, "active"), (2, "active"), (3, "active"), (4, "inactive")] {
@@ -611,73 +611,6 @@ async fn run_now_va_preview_can_co_tinh_nang() {
     // Chiều theo giờ VN: 17:00 ⇒ evening.
     assert_eq!(mod_briefings::now_slot(at("2026-11-27T10:00:00Z")), Slot::Evening);
     assert_eq!(mod_briefings::now_slot(at("2026-11-27T04:59:00Z")), Slot::Morning);
-}
-
-#[tokio::test]
-#[ignore = "cần TEST_DATABASE_URL"]
-async fn danh_sach_nguoi_nhan_theo_quyen() {
-    let (_db, t) = setup().await;
-    let mut c = t.acquire().await.unwrap();
-    exec(&mut c, "INSERT INTO roles (id, name, is_system) VALUES (1, 'Quản trị', true), (2, 'Xem báo cáo', false), (3, 'Khác', false)").await;
-    exec(
-        &mut c,
-        "INSERT INTO role_permissions (role_id, permission) VALUES (2, 'reports.overview'), (3, 'contacts.view')",
-    )
-    .await;
-    exec(
-        &mut c,
-        "INSERT INTO user_roles (user_id, role_id) VALUES (1, 1), (2, 2), (3, 3), (4, 2), (2, 3)",
-    )
-    .await;
-    let ids = mod_briefings::roster_with_permission(&mut c, "reports.overview")
-        .await
-        .unwrap();
-    assert_eq!(
-        ids,
-        [1, 2],
-        "quản trị luôn có; vai trò có quyền; không có quyền thì không; người bị khoá thì không"
-    );
-}
-
-#[tokio::test]
-#[ignore = "cần TEST_DATABASE_URL"]
-async fn rbac_ports_pham_vi_theo_vai_tro_tren_mot_ket_noi() {
-    use mod_briefings::ports::RbacPorts;
-    let (_db, t) = setup().await;
-    let mut c = t.acquire().await.unwrap();
-    exec(&mut c, "INSERT INTO roles (id, name, is_system) VALUES (1, 'Quản trị', true), (2, 'Nhóm', false), (3, 'Cây', false), (4, 'Khác', false)").await;
-    exec(
-        &mut c,
-        "INSERT INTO role_permissions (role_id, permission, scope) VALUES (2, 'reports.overview', 'team'), (3, 'reports.overview', 'subtree'), (4, 'contacts.view', 'all')",
-    )
-    .await;
-    // 2 quản lý 3; 3 quản lý 4. Người 1 quản trị, 2 vai Nhóm, 3 vai Cây, 4 không có quyền xem báo cáo.
-    exec(&mut c, "UPDATE users SET manager_id = 2 WHERE id = 3").await;
-    exec(&mut c, "UPDATE users SET manager_id = 3 WHERE id = 4").await;
-    exec(
-        &mut c,
-        "INSERT INTO user_roles (user_id, role_id) VALUES (1, 1), (2, 2), (3, 3), (4, 4)",
-    )
-    .await;
-    let ports = RbacPorts::new(CompanyRef::new(1).unwrap());
-    let sorted = |o: Option<Owners>| match o {
-        Some(Owners::Users(mut v)) => {
-            v.sort_unstable();
-            Some(Owners::Users(v))
-        }
-        other => other,
-    };
-    assert_eq!(ports.owners_for(&mut c, 1, "u1@example.com").await, Some(Owners::All));
-    assert_eq!(
-        sorted(ports.owners_for(&mut c, 2, "u2@example.com").await),
-        Some(Owners::Users(vec![2, 3]))
-    );
-    assert_eq!(
-        sorted(ports.owners_for(&mut c, 3, "u3@example.com").await),
-        Some(Owners::Users(vec![3, 4]))
-    );
-    assert_eq!(ports.owners_for(&mut c, 4, "u4@example.com").await, None);
-    assert_eq!(ports.recipients(&mut c).await, [1, 2, 3]);
 }
 
 async fn small_pool_db() -> (Db, TenantDb) {

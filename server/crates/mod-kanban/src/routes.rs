@@ -11,8 +11,8 @@ const BOARD_ID: &[&str] = &["param.boardId:ParseIntPipe"];
 
 /// 18 route của `KanbanBoardsController`, `KanbanColumnsController` và `KanbanFieldDefsController`.
 pub fn board_routes() -> Vec<RouteSpec> {
-    let view = Access::Can(&["kanban.view"]);
-    let boards = Access::Can(&["kanban.boards"]);
+    let view = Access::Member;
+    let boards = Access::Member;
     vec![
         RouteSpec::new(Method::GET, "/api/v1/kanban/boards", view).status_ok(200),
         RouteSpec::new(Method::POST, "/api/v1/kanban/boards", boards).status_ok(201),
@@ -69,8 +69,8 @@ pub fn board_routes() -> Vec<RouteSpec> {
 
 /// 17 route của `KanbanCardsController`, `KanbanChecklistController` và `KanbanAttachmentsController`.
 pub fn routes() -> Vec<RouteSpec> {
-    let view = Access::Can(&["kanban.view"]);
-    let manage = Access::Can(&["kanban.manage"]);
+    let view = Access::Member;
+    let manage = Access::Member;
     vec![
         RouteSpec::new(Method::GET, "/api/v1/kanban/cards", view).status_ok(200),
         RouteSpec::new(Method::POST, "/api/v1/kanban/cards", manage).status_ok(201),

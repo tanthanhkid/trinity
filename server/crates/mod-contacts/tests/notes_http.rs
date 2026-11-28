@@ -1,6 +1,6 @@
-//! «Ghi nhanh cuộc gọi» qua HTTP (`POST /api/v1/contacts/:id/notes`, router K14 thật, quyền thật, Postgres thật).
+//! «Ghi nhanh cuộc gọi» qua HTTP (`POST /api/v1/contacts/:id/notes`, router K14 thật, Postgres thật).
 //! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_<tên> cargo test -p mod-contacts --test notes_http -- --ignored --test-threads=1`
-//! Test tự tạo và xoá user/vai trò 9861..9869 và khách SĐT `0906861…`.
+//! Test tự tạo và xoá user/thành viên 9861..9869 và khách SĐT `0906861…`.
 
 use std::sync::{Arc, Mutex};
 
@@ -18,14 +18,13 @@ use trinity_db::outbox::CreatedNotification;
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_http::router::{AccessDeps, CurrentUser};
-use trinity_rbac::{OwnerIds, PermissionService, RbacCache, ScopeService};
 
 const JWT: &str = "notes-jwt-secret-0123456789abcdef0123456789abcdef";
-const ALL: i32 = 9861; // contacts.view + contacts.update phạm vi all
-const OWN: i32 = 9862; // contacts.view + contacts.update phạm vi own
-const VIEW: i32 = 9863; // chỉ contacts.view (all) — không được ghi chú
-const SALE: i32 = 9864; // chủ khách, không quyền gì
-const ALL2: i32 = 9865; // quản lý thứ hai (cùng vai trò ALL) — không phải người ghi ⇒ không hoàn tác được
+const ALL: i32 = 9861; // quản trị tổ chức
+const OWN: i32 = 9862; // thành viên
+const VIEW: i32 = 9863; // thành viên
+const SALE: i32 = 9864; // thành viên, chủ khách
+const ALL2: i32 = 9865; // quản trị thứ hai — không phải người ghi ⇒ không hoàn tác được
 
 fn url() -> String {
     std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
@@ -98,17 +97,13 @@ async fn app(rec: Arc<Rec>) -> Router {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform, false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
     let ctx = Arc::new(Ctx {
         db: db.clone(),
-        scopes: ScopeService::new(db, cache),
         cache: CountCache::disabled(),
         hooks: rec,
     });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });
@@ -173,9 +168,7 @@ async fn teardown() {
     exec(
         "DELETE FROM activities WHERE contact_id IN (SELECT id FROM contacts WHERE phone LIKE '0906861%');
           DELETE FROM contacts WHERE phone LIKE '0906861%';
-          DELETE FROM user_roles WHERE user_id BETWEEN 9861 AND 9869;
-          DELETE FROM role_permissions WHERE role_id BETWEEN 9861 AND 9869;
-          DELETE FROM roles WHERE id BETWEEN 9861 AND 9869;
+          DELETE FROM org_members WHERE user_id BETWEEN 9861 AND 9869;
           DELETE FROM users WHERE id BETWEEN 9861 AND 9869",
     )
     .await;
@@ -197,13 +190,10 @@ async fn setup() {
         .await;
     }
     exec(
-        "INSERT INTO roles (id, name, is_system, updated_at) VALUES
-            (9861, 'notes-all', false, now()), (9862, 'notes-own', false, now()), (9863, 'notes-view', false, now());
-          INSERT INTO role_permissions (role_id, permission, scope) VALUES
-            (9861, 'contacts.view', 'all'), (9861, 'contacts.update', 'all'),
-            (9862, 'contacts.view', 'own'), (9862, 'contacts.update', 'own'),
-            (9863, 'contacts.view', 'all');
-          INSERT INTO user_roles (user_id, role_id) VALUES (9861, 9861), (9862, 9862), (9863, 9863), (9865, 9861)",
+        "INSERT INTO org_members (org_id, user_id, role) VALUES
+            (trinity_org_id(), 9861, 'admin'), (trinity_org_id(), 9862, 'member'), (trinity_org_id(), 9863, 'member'),
+            (trinity_org_id(), 9864, 'member'), (trinity_org_id(), 9865, 'admin')
+          ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role",
     )
     .await;
 }
@@ -225,7 +215,7 @@ async fn note_count(id: i32) -> i64 {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "cần Postgres"]
-async fn ghi_chu_khach_qua_http_dung_quyen_va_pham_vi() {
+async fn ghi_chu_khach_qua_http_moi_thanh_vien_ghi_duoc() {
     setup().await;
     let rec = Arc::new(Rec::default());
     let a = app(rec.clone()).await;
@@ -234,10 +224,8 @@ async fn ghi_chu_khach_qua_http_dung_quyen_va_pham_vi() {
     let path = |id: i32| format!("/api/v1/contacts/{id}/notes");
     let ok_body = json!({ "note": "  Khách hỏi giá bộ ga gối, hẹn @KH999 chiều mai  " });
 
-    // Không đăng nhập 401; thiếu contacts.update 403.
+    // Không đăng nhập 401.
     assert_eq!(post(&a, &path(theirs), None, ok_body.clone()).await.status, 401);
-    assert_eq!(post(&a, &path(theirs), Some(VIEW), ok_body.clone()).await.status, 403);
-    assert_eq!(post(&a, &path(theirs), Some(SALE), ok_body.clone()).await.status, 403);
 
     // Body sai ⇒ 400, không ghi gì.
     for bad in [
@@ -275,12 +263,12 @@ async fn ghi_chu_khach_qua_http_dung_quyen_va_pham_vi() {
         )]
     );
 
-    // Phạm vi `own`: khách người khác ⇒ 404 (không lộ tồn tại); khách của mình ⇒ 201.
+    // Thành viên ghi được cả khách của người khác lẫn của mình.
     assert_eq!(
         post(&a, &path(theirs), Some(OWN), json!({ "note": "x" })).await.status,
-        404
+        201
     );
-    assert_eq!(note_count(theirs).await, 1);
+    assert_eq!(note_count(theirs).await, 2);
     let r = post(&a, &path(mine), Some(OWN), json!({ "note": "Gọi lần 2" })).await;
     assert_eq!(r.status, 201, "{:?}", r.body);
     assert_eq!(note_count(mine).await, 1);
@@ -330,11 +318,9 @@ async fn hoan_tac_ghi_chu_chi_nguoi_ghi_trong_10_giay() {
     assert_eq!(r.status, 201, "{:?}", r.body);
     let n = r.body["id"].as_i64().unwrap();
 
-    // Không đăng nhập 401; thiếu contacts.update 403.
+    // Không đăng nhập 401; người khác không phải người ghi ⇒ 403.
     assert_eq!(delete(&a, &undo(theirs, n), None).await.status, 401);
     assert_eq!(delete(&a, &undo(theirs, n), Some(VIEW)).await.status, 403);
-    // Phạm vi own, khách người khác ⇒ 404 (không lộ tồn tại).
-    assert_eq!(delete(&a, &undo(theirs, n), Some(OWN)).await.status, 404);
     // Ghi chú không thuộc khách này / id lạ ⇒ 404.
     assert_eq!(delete(&a, &undo(other, n), Some(ALL)).await.status, 404);
     assert_eq!(delete(&a, &undo(theirs, 2_000_000_000), Some(ALL)).await.status, 404);
@@ -377,7 +363,7 @@ async fn hoan_tac_ghi_chu_chi_nguoi_ghi_trong_10_giay() {
     teardown().await;
 }
 
-/// Lõi dùng chung với tool MCP `add_contact_note`: ghi thêm khoá `details` và `metadata` của AI, phạm vi giống HTTP.
+/// Lõi dùng chung với tool MCP `add_contact_note`: ghi thêm khoá `details` và `metadata` của AI, .
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "cần Postgres"]
 async fn loi_add_note_dung_chung_voi_tool_ai() {
@@ -389,7 +375,6 @@ async fn loi_add_note_dung_chung_voi_tool_ai() {
     extra.insert("source".into(), json!("ai_action"));
     let row = add_note(
         &mut c,
-        Some(&OwnerIds::All),
         ALL,
         id,
         "Ghi chú từ AI",
@@ -406,12 +391,8 @@ async fn loi_add_note_dung_chung_voi_tool_ai() {
     );
     let meta: Value = scalar(&format!("SELECT metadata FROM activities WHERE id = {}", row.id)).await;
     assert_eq!(meta, json!({ "ai_action_draft_id": 42 }));
-    // Ngoài phạm vi / không có quyền ⇒ 404 và không ghi.
-    let e = add_note(&mut c, Some(&OwnerIds::Ids(vec![OWN])), OWN, id, "x", Map::new(), None)
-        .await
-        .unwrap_err();
-    assert_eq!(e.response(true).0, 404);
-    let e = add_note(&mut c, None, OWN, id, "x", Map::new(), None)
+    // Khách không có ⇒ 404 và không ghi.
+    let e = add_note(&mut c, OWN, 2_000_000_000, "x", Map::new(), None)
         .await
         .unwrap_err();
     assert_eq!(e.response(true).0, 404);

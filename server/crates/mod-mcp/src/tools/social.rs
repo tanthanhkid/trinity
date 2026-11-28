@@ -122,7 +122,7 @@ pub fn register_social(r: &mut ToolRegistry, deps: Arc<SocialDeps>) {
             r.register(ToolSpec {
                 name,
                 scope,
-                permissions,
+                admin_only: crate::exec::admin_only(permissions),
                 runner: Arc::new(SocialTool {
                     deps: deps.clone(),
                     run,
@@ -148,7 +148,7 @@ pub fn register_social(r: &mut ToolRegistry, deps: Arc<SocialDeps>) {
         r.register(ToolSpec {
             name: def.name,
             scope: Some("crm.write"),
-            permissions: def.permissions,
+            admin_only: crate::exec::admin_only(def.permissions),
             runner: Arc::new(ActionTool(def)),
         });
     }

@@ -189,10 +189,10 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(Method::GET, "/api/v1/ready", Access::Public).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/live", Access::Public).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/telemetry/config", Access::Public).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/telemetry/identity", Access::AuthOnly).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/telemetry/identity", Access::Member).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/site-config", Access::Public).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/bootstrap", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/kanban/overview", Access::AuthOnly).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/bootstrap", Access::Member).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/kanban/overview", Access::Member).status_ok(200),
         RouteSpec::new(Method::POST, "/api/fe-logging", Access::Public).status_ok(204),
     ]
 }

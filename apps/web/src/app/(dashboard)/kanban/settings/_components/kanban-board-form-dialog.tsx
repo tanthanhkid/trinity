@@ -1,12 +1,7 @@
 "use client"
 
-/**
- * Tạo/Sửa board (RBAC quyền+phạm vi — `kanban.boards`). `visibility_role_ids`
- * rỗng = mọi người có `kanban.view` đều thấy — danh sách vai trò để tick lấy
- * ĐỘNG từ `GET /roles` (tên vai trò do admin tự đặt, không còn 11 mã cố định).
- */
+/** Tạo/Sửa board (Admin/Owner). Mọi thành viên thấy mọi board của tổ chức — không còn chọn vai trò được thấy. */
 import { useEffect, useState } from "react"
-import { useQuery } from "@tanstack/react-query"
 import { toast } from "sonner"
 import {
   Dialog,
@@ -18,25 +13,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { Checkbox } from "@/components/ui/checkbox"
-import apiClient, { getApiErrorMessage } from "@/lib/api-client"
+import { getApiErrorMessage } from "@/lib/api-client"
 import { useCreateKanbanBoard, useUpdateKanbanBoard } from "@/hooks/kanban/use-kanban-boards"
 import type { KanbanBoard } from "@/types/kanban"
-
-interface RoleOption {
-  id: number
-  name: string
-  is_system: boolean
-  member_count: number
-}
-
-function useRoleOptions() {
-  return useQuery<RoleOption[]>({
-    queryKey: ["roles", "list"],
-    queryFn: () => apiClient.get("/roles").then((r) => r.data),
-    staleTime: 5 * 60 * 1000,
-  })
-}
 
 interface KanbanBoardFormDialogProps {
   open: boolean
@@ -48,26 +27,17 @@ export function KanbanBoardFormDialog({ open, onOpenChange, board }: KanbanBoard
   const isEdit = board != null
   const create = useCreateKanbanBoard()
   const update = useUpdateKanbanBoard()
-  const { data: roleOptions = [] } = useRoleOptions()
   const [name, setName] = useState("")
   const [description, setDescription] = useState("")
   const [cardPrefix, setCardPrefix] = useState("")
-  const [visibilityRoleIds, setVisibilityRoleIds] = useState<number[]>([])
 
   useEffect(() => {
     if (open) {
       setName(board?.name ?? "")
       setDescription(board?.description ?? "")
       setCardPrefix(board?.card_prefix ?? "")
-      setVisibilityRoleIds(board?.visibility_role_ids ?? [])
     }
   }, [open, board])
-
-  const toggleRole = (roleId: number) => {
-    setVisibilityRoleIds((prev) =>
-      prev.includes(roleId) ? prev.filter((id) => id !== roleId) : [...prev, roleId],
-    )
-  }
 
   const submit = () => {
     const trimmed = name.trim()
@@ -79,7 +49,6 @@ export function KanbanBoardFormDialog({ open, onOpenChange, board }: KanbanBoard
       name: trimmed,
       description: description.trim() || null,
       card_prefix: cardPrefix.trim() || null,
-      visibility_role_ids: visibilityRoleIds,
     }
     const mutation = isEdit
       ? update.mutateAsync({ id: board!.id, payload })
@@ -112,27 +81,6 @@ export function KanbanBoardFormDialog({ open, onOpenChange, board }: KanbanBoard
               Tiền tố mã card (vd "CV-")
             </label>
             <Input value={cardPrefix} onChange={(e) => setCardPrefix(e.target.value)} />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">
-              Vai trò được thấy bảng này (bỏ trống = mọi người có quyền xem công việc)
-            </label>
-            <div className="grid grid-cols-2 gap-1.5 rounded-md border p-2">
-              {roleOptions.length === 0 && (
-                <p className="col-span-2 text-xs text-muted-foreground">
-                  Chưa có vai trò nào để chọn.
-                </p>
-              )}
-              {roleOptions.map((r) => (
-                <label key={r.id} className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={visibilityRoleIds.includes(r.id)}
-                    onCheckedChange={() => toggleRole(r.id)}
-                  />
-                  {r.name}
-                </label>
-              ))}
-            </div>
           </div>
         </div>
         <DialogFooter>

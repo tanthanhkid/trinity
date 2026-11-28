@@ -3,16 +3,26 @@
 -- CASCADE chỉ để gỡ khoá ngoại giữa chính các bảng bị xoá. Dữ liệu lương/nhân sự/chấm công BỊ XOÁ: sao lưu (pg_dump) trước khi chạy
 -- trên môi trường có dữ liệu thật.
 
--- Thành viên team trước đây nằm ở employees.team_id; nay là users.team_id. Giữ lại phép gán của người chưa có team.
+-- Thành viên team trước đây nằm ở employees.team_id (màn Team chỉ sửa cột này); nay là users.team_id. Hồ sơ nhân viên còn hiệu lực
+-- thì employees.team_id thắng, kể cả khi đã bị gỡ khỏi team (NULL) hoặc team không còn.
 DO $$
 BEGIN
     IF to_regclass('employees') IS NOT NULL THEN
-        UPDATE users u SET team_id = e.team_id
+        UPDATE users u
+        SET team_id = CASE WHEN EXISTS (SELECT 1 FROM teams t WHERE t.id = e.team_id) THEN e.team_id ELSE NULL END
         FROM employees e
-        WHERE e.user_id = u.id AND e.team_id IS NOT NULL AND e.deleted_at IS NULL AND u.team_id IS NULL
-          AND EXISTS (SELECT 1 FROM teams t WHERE t.id = e.team_id);
+        WHERE e.user_id = u.id AND e.deleted_at IS NULL;
     END IF;
 END $$;
+
+-- Mục ghim menu của các trang đã gỡ: bỏ khỏi danh sách để lần ghim/bỏ ghim sau không bị từ chối 400.
+UPDATE users SET pinned_menu_keys = ARRAY(
+    SELECT k FROM unnest(pinned_menu_keys) AS k
+    WHERE k NOT IN ('attendance', 'payroll', 'management', 'management_employees', 'management_contracts',
+                    'management_job_titles', 'management_recruitment', 'management_workdays')
+)
+WHERE pinned_menu_keys && ARRAY['attendance', 'payroll', 'management', 'management_employees', 'management_contracts',
+                                'management_job_titles', 'management_recruitment', 'management_workdays']::text[];
 
 -- Chấm công
 DROP TABLE IF EXISTS "attendance_edits" CASCADE;

@@ -447,6 +447,19 @@
   html {
     @apply font-sans;
   }
+  /* Ô nhập luôn có màu chữ riêng, KHÔNG thừa hưởng màu của khối cha. Khối nhấn Ánh xanh (HeroCard,
+     .ax-grad-hero) đặt chữ trắng cho cả cây con; ô nền trắng đặt trong đó mà không khai màu thì gõ ra
+     chữ trắng trên nền trắng (lỗi ô SĐT ở hồ sơ khách 28/11). Lớp base có độ ưu tiên thấp hơn mọi
+     utility, nên ô nào cố ý dùng chữ sáng (class text-*) vẫn giữ nguyên. */
+  input,
+  textarea,
+  select {
+    color: var(--foreground);
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--muted-foreground);
+  }
   h1, h2, h3 {
     letter-spacing: -0.02em;
   }

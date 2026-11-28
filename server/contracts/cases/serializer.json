@@ -209,13 +209,6 @@
  ],
  "model": [
   {
-   "model": "LoginWifiCheckTarget",
-   "delegate": "loginWifiCheckTarget",
-   "table": "login_wifi_check_targets",
-   "insert": "INSERT INTO login_wifi_check_targets (id, scope_type, target_user_id, created_at, created_by) VALUES (1, 'team', 7, '2026-03-05 07:30:09.123456', NULL)",
-   "out": "{\"id\":1,\"scope_type\":\"team\",\"target_user_id\":7,\"created_at\":\"2026-03-05T07:30:09.123Z\",\"created_by\":null}"
-  },
-  {
    "model": "Contact",
    "delegate": "contact",
    "table": "contacts",

@@ -73,7 +73,7 @@ describe('Gói dịch vụ', () => {
     expect(f.lead_scoring).toBe(false)
     expect(f).not.toHaveProperty('google_sheets') // khoá cũ trong JSON bị bỏ qua
     expect(f.zalo_oa).toBe(true)
-    expect(f.payroll).toBe(true)
+    expect(f.pos).toBe(true)
   })
 })
 

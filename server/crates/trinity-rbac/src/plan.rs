@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 /// `(khoá, nhãn, nhóm)` theo thứ tự của `ORG_FEATURES`.
-pub const ORG_FEATURES: [(&str, &str, &str); 19] = [
+pub const ORG_FEATURES: [(&str, &str, &str); 16] = [
     ("dashboard", "Tổng quan", "core"),
     ("contacts", "Khách hàng", "core"),
     ("kanban", "Công việc", "core"),
@@ -21,9 +21,6 @@ pub const ORG_FEATURES: [(&str, &str, &str); 19] = [
     ("products", "Sản phẩm", "sales"),
     ("pos", "Bán hàng (POS)", "sales"),
     ("online_store", "Trang bán hàng", "sales"),
-    ("management", "Quản lý nhân sự", "people"),
-    ("attendance", "Chấm công", "people"),
-    ("payroll", "Lương", "people"),
     ("newsfeed", "Bảng tin", "people"),
     ("integrations", "Kết nối & AI", "advanced"),
     ("ai_briefing", "Bản tin sáng/chiều", "advanced"),
@@ -44,7 +41,14 @@ pub const PLAN_GATED_FEATURES: [&str; 5] = [
 ];
 
 /// Khoá công tắc của tính năng đã gỡ: nhận rồi bỏ qua.
-pub const RETIRED_ORG_FEATURE_KEYS: [&str; 3] = ["google_sheets", "commerce_connectors", "payments"];
+pub const RETIRED_ORG_FEATURE_KEYS: [&str; 6] = [
+    "google_sheets",
+    "commerce_connectors",
+    "payments",
+    "management",
+    "attendance",
+    "payroll",
+];
 
 pub fn is_org_feature_key(k: &str) -> bool {
     ORG_FEATURES.iter().any(|(key, _, _)| *key == k)

@@ -137,8 +137,6 @@ const HI: i32 = 9406; // quyền cao hơn MGR (đủ để kiểm leo thang)
 
 async fn teardown() {
     exec("DELETE FROM user_invitations WHERE created_by BETWEEN 9401 AND 9499;
-          DELETE FROM employment_periods WHERE employee_id IN (SELECT id FROM employees WHERE user_id BETWEEN 9401 AND 9499 OR user_id IN (SELECT id FROM users WHERE email LIKE '%@m03.test'));
-          DELETE FROM employees WHERE user_id IN (SELECT id FROM users WHERE id BETWEEN 9401 AND 9499 OR email LIKE '%@m03.test' OR email LIKE 'deleted\\_%@removed.invalid');
           DELETE FROM audit_logs WHERE resource_id BETWEEN 9401 AND 9499 OR user_id BETWEEN 9401 AND 9499 OR resource = 'users';
           DELETE FROM rbac_audit_log WHERE actor_id BETWEEN 9401 AND 9499;
           DELETE FROM token_blacklist WHERE user_id BETWEEN 9401 AND 9499;
@@ -173,7 +171,7 @@ async fn setup() {
           INSERT INTO role_permissions (role_id, permission, scope) VALUES
             (9402, 'users.view', 'subtree'), (9402, 'users.manage', 'subtree'), (9402, 'users.phone_full', 'own'), (9402, 'users.export', 'subtree'), (9402, 'contacts.view', 'team'),
             (9403, 'contacts.view', 'own'),
-            (9404, 'users.view', 'all'), (9404, 'users.manage', 'all'), (9404, 'contacts.create', NULL), (9404, 'payroll.view', 'all');
+            (9404, 'users.view', 'all'), (9404, 'users.manage', 'all'), (9404, 'contacts.create', NULL);
           INSERT INTO user_roles (user_id, role_id) VALUES (9401, 9401), (9402, 9402), (9403, 9403), (9404, 9403), (9405, 9403), (9406, 9404)").await;
 }
 
@@ -344,14 +342,7 @@ async fn tao_nguoi_dung() {
         )
     );
     assert_eq!(r.body.as_object().unwrap().len(), 6);
-    // Hồ sơ nhân viên tối thiểu, nhật ký người tạo, mật khẩu băm dùng được.
-    assert_eq!(
-        scalar::<String>(&format!(
-            "SELECT position || '/' || status FROM employees WHERE user_id = {id}"
-        ))
-        .await,
-        "Chưa phân loại/active"
-    );
+    // Nhật ký người tạo, mật khẩu băm dùng được.
     assert_eq!(scalar::<String>(&format!("SELECT metadata->>'method' || '/' || user_id FROM audit_logs WHERE action = 'password_change' AND resource_id = {id}")).await, "user_create/9401");
     assert!(
         trinity_auth::password::verify(
@@ -516,8 +507,7 @@ async fn sua_khoa_va_xoa() {
     );
     patch(S1, ADMIN, json!({ "manager_id": MGR })).await;
 
-    // Khoá bằng PATCH: thu hồi token cũ, giải phóng cấp dưới theo reassign_to, nhân viên thành resigned, không đổi email.
-    exec("INSERT INTO employees (user_id, position) SELECT 9402, 'sales'").await;
+    // Khoá bằng PATCH: thu hồi token cũ, giải phóng cấp dưới theo reassign_to, không đổi email.
     let lock = patch(MGR, ADMIN, json!({ "status": "locked", "reassign_to": OUT })).await;
     assert_eq!(lock.status, 200, "{:?}", lock.body);
     assert_eq!(
@@ -533,22 +523,10 @@ async fn sua_khoa_va_xoa() {
         2
     );
     assert!(scalar::<bool>("SELECT tokens_valid_after IS NOT NULL FROM users WHERE id = 9402").await);
-    assert_eq!(
-        scalar::<String>("SELECT status || '/' || (resigned_at IS NOT NULL)::text FROM employees WHERE user_id = 9402")
-            .await,
-        "resigned/true"
-    );
-    assert_eq!(scalar::<i64>("SELECT count(*) FROM employment_periods p JOIN employees e ON e.id = p.employee_id WHERE e.user_id = 9402 AND p.ended_on IS NOT NULL").await, 1);
     assert!(a.security.is_blacklisted(1, 9402));
-    // Mở khoá: active lại, mốc nghỉ việc xoá, giai đoạn mới mở; người khoá không đăng nhập qua guard.
+    // Mở khoá: active lại; người khoá không đăng nhập qua guard.
     let unlock = patch(MGR, ADMIN, json!({ "status": "active" })).await;
     assert_eq!(unlock.body["status"], json!("active"));
-    assert_eq!(
-        scalar::<String>("SELECT status || '/' || (resigned_at IS NULL)::text FROM employees WHERE user_id = 9402")
-            .await,
-        "active/true"
-    );
-    assert_eq!(scalar::<i64>("SELECT count(*) FROM employment_periods p JOIN employees e ON e.id = p.employee_id WHERE e.user_id = 9402 AND p.ended_on IS NULL").await, 1);
 
     // Người thường không thao tác được Quản trị (403, kể cả quyền rộng); chặn "Quản trị cuối cùng" (409) kiểm trực tiếp vì
     // người gọi đủ quyền để chạm Quản trị luôn là một Quản trị đang hoạt động khác.

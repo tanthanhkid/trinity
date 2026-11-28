@@ -43,7 +43,7 @@ import {
   type Team,
 } from "@/hooks/use-teams"
 import { useDepartments } from "@/hooks/use-departments"
-import { useAllEmployees } from "@/hooks/use-employees"
+import { useActiveUsers } from "@/hooks/use-filter-users"
 import { usePermissions } from "@/lib/rbac"
 import { SettingsSectionActions } from "./settings-section-header"
 import { TeamMembersDialog } from "./team-members-dialog"
@@ -58,11 +58,11 @@ export function SettingsTeams(): React.ReactElement {
 
   const { data: teams = [], isLoading } = useTeams()
   const departments = useDepartments()
-  const { data: allEmployees = [] } = useAllEmployees()
-  // Người phụ trách = vai trò BẤT KỲ (nhãn tổ chức). Nguồn: toàn bộ nhân viên.
-  const headOptions = allEmployees.map((e) => ({
-    id: e.user_id,
-    full_name: e.full_name ?? e.email,
+  const { data: allUsers = [] } = useActiveUsers()
+  // Người phụ trách = vai trò BẤT KỲ (nhãn tổ chức). Nguồn: người dùng đang hoạt động.
+  const headOptions = allUsers.map((u) => ({
+    id: u.id,
+    full_name: u.full_name ?? u.email,
   }))
   const create = useCreateTeam()
   const update = useUpdateTeam()
@@ -135,7 +135,7 @@ export function SettingsTeams(): React.ReactElement {
           </CardTitle>
           <CardDescription className="max-sm:hidden">
             Mỗi Team thuộc 1 Phòng ban; người phụ trách là vai trò bất kỳ. Bấm
-            &quot;Thành viên&quot; để gán nhân viên (MỌI vai trò) vào team — chỉ để
+            &quot;Thành viên&quot; để gán thành viên (MỌI vai trò) vào team — chỉ để
             tổ chức/hiển thị, KHÔNG đổi phân quyền. Một phòng ban có nhiều Team.
           </CardDescription>
         </div>
@@ -255,7 +255,7 @@ export function SettingsTeams(): React.ReactElement {
                 options={headOptions.map((u) => ({ id: u.id, label: u.full_name }))}
                 value={form.team_lead_id || null}
                 onChange={(v) => setForm((f) => ({ ...f, team_lead_id: v ?? "" }))}
-                placeholder="Tìm theo tên nhân viên…"
+                placeholder="Tìm theo tên thành viên…"
               />
               <p className="text-sm text-muted-foreground">
                 Vai trò bất kỳ — chỉ là nhãn tổ chức, không đổi phân quyền.
@@ -278,7 +278,7 @@ export function SettingsTeams(): React.ReactElement {
         open={toDelete !== null}
         onOpenChange={(o) => !o && setToDelete(null)}
         title="Xoá Team"
-        description={`Xoá team "${toDelete?.name ?? ""}"? Nhân viên thuộc team sẽ được gỡ khỏi team (giữ nguyên trưởng nhóm).`}
+        description={`Xoá team "${toDelete?.name ?? ""}"? Thành viên thuộc team sẽ được gỡ khỏi team (giữ nguyên trưởng nhóm).`}
         confirmLabel="Xoá Team"
         pending={del.isPending}
         onConfirm={handleDelete}

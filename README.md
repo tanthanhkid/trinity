@@ -44,7 +44,7 @@ Trinity ships a built-in **[Model Context Protocol (MCP)](https://modelcontextpr
 Your AI assistant (ChatGPT · Claude · Gemini · Cursor · OpenClaw …)
         │  MCP + OAuth
         ▼
-Trinity  ──  CRM · Sales · Zalo · HR · Reports
+Trinity  ──  CRM · Sales · Zalo · Reports
 ```
 
 ## Features
@@ -62,7 +62,6 @@ Trinity  ──  CRM · Sales · Zalo · HR · Reports
 | **Online store** | A storefront at `/s/<name>` (or a subdomain) with three themes, a cart, cash on delivery or a static VietQR bank-transfer code (no payment gateway; staff confirm the transfer); orders and buyers land in the CRM. Off by default |
 | **CRM** | Contacts with your own sources, stages and statuses, Kanban pipelines, shared record codes and `@` linking across screens, newsfeed |
 | **Sales** | Products, POS |
-| **People** | HR, attendance, payroll |
 | **Insights** | Dashboards and reports |
 | **Access control** | Roles and data scopes |
 
@@ -70,7 +69,7 @@ Trinity  ──  CRM · Sales · Zalo · HR · Reports
 
 - **Tested end to end on a fresh deploy** (a new Postgres database; done before the move to Docker Compose only, not yet repeated): first sign-in, connecting an AI assistant, building tables by chat, importing records, the AI tools.
 - **Tested with real accounts**: publishing and scheduling posts to Facebook Pages, Messenger messages, Facebook comment rules (auto-replies, hiding phone numbers), the Interactions timeline, incoming Zalo OA messages.
-- **Tested with sample data only**: the posting queue, recurring posts and CSV import, dashboards and reports, the AI-native overview, feature switches, POS, HR, attendance and payroll, the online store (sample shop).
+- **Tested with sample data only**: the posting queue, recurring posts and CSV import, dashboards and reports, the AI-native overview, feature switches, POS, the online store (sample shop).
 - These areas have automated tests; connectors are listed below.
 
 ### Connectors and how far each is tested

@@ -21,9 +21,8 @@ mod-facebook = { workspace = true }
 mod-social = { workspace = true }
 mod-kanban = { workspace = true }
 mod-zalo = { workspace = true }
-mod-payroll = { workspace = true }
 mod-pos = { workspace = true }
-mod-hr = { workspace = true }
+mod-teams = { workspace = true }
 mod-system = { workspace = true }
 mod-settings = { workspace = true }
 mod-rbac-admin = { workspace = true }
@@ -63,7 +62,6 @@ serde_json = { workspace = true }
 chrono = { workspace = true }
 axum = { workspace = true }
 tracing = { workspace = true }
-mod-attendance = { workspace = true }
 trinity-jobs = { workspace = true }
 rustls = { workspace = true }
 trinity-obs = { workspace = true }

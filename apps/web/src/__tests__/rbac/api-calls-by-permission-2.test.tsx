@@ -21,11 +21,7 @@ vi.mock("next/navigation", () => ({
 
 import { useAuthStore } from "@/store/auth"
 import { useActiveProjects } from "@/hooks/use-projects"
-import { useAttendanceList, useOffices } from "@/hooks/use-attendance"
-import { useBirthdayList, useHrStats } from "@/hooks/use-employees"
-import { useContracts } from "@/hooks/use-contracts"
 import ProjectsPage from "../../app/(dashboard)/projects/page"
-import RecruitmentPage from "../../app/(dashboard)/management/recruitment/page"
 
 const INITIAL = useAuthStore.getState()
 const qcWrap = () => {
@@ -46,11 +42,6 @@ const NONE = { "contacts.view": "own" } as never
 
 const HOOKS: Array<[string, () => unknown, string]> = [
   ["useActiveProjects", () => useActiveProjects(), "products.view"],
-  ["useAttendanceList", () => useAttendanceList({} as never), "attendance.view"],
-  ["useOffices", () => useOffices(), "attendance.view"],
-  ["useHrStats", () => useHrStats({} as never), "employees.view"],
-  ["useBirthdayList", () => useBirthdayList({ month: 1 } as never), "employees.view"],
-  ["useContracts", () => useContracts({} as never), "contracts.view"],
 ]
 
 describe("hook chỉ gọi khi có quyền BE", () => {
@@ -69,7 +60,6 @@ describe("hook chỉ gọi khi có quyền BE", () => {
 
 const PAGES: Array<[string, () => ReactNode]> = [
   ["/projects", () => <ProjectsPage />],
-  ["/management/recruitment", () => <RecruitmentPage />],
 ]
 
 describe("trang thiếu quyền → Forbidden + 0 request", () => {

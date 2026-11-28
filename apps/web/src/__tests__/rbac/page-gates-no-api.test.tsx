@@ -66,31 +66,3 @@ describe("trang thiếu quyền → Forbidden + 0 request", () => {
     expect(screen.queryByText(/Bạn không có quyền truy cập trang này/i)).toBeNull()
   })
 })
-
-describe("/payroll theo quyền", () => {
-  it("thiếu payroll.view → Forbidden, không gọi API", async () => {
-    const { default: PayrollPage } = await import("../../app/(dashboard)/payroll/page")
-    useAuthStore.setState({ permissions: { "users.view": "all" } as never })
-    renderPage(<PayrollPage />)
-    expect(screen.getByText(/không có quyền/i)).toBeTruthy()
-    await new Promise((r) => setTimeout(r, 40))
-    expect(get).not.toHaveBeenCalled()
-  })
-
-  it("payroll.view không có payroll.manage → ẩn tab cấu hình/báo cáo", async () => {
-    const { default: PayrollPage } = await import("../../app/(dashboard)/payroll/page")
-    useAuthStore.setState({ permissions: { "payroll.view": "all" } as never })
-    renderPage(<PayrollPage />)
-    expect(screen.getByText("Phiếu lương")).toBeTruthy()
-    expect(screen.queryByText("Báo cáo")).toBeNull()
-    expect(screen.queryByText("Thuế TNCN")).toBeNull()
-  })
-
-  it("payroll.view phạm vi own (Thành viên) → chỉ «Phiếu của tôi», không có tab quản lý «Phiếu lương»", async () => {
-    const { default: PayrollPage } = await import("../../app/(dashboard)/payroll/page")
-    useAuthStore.setState({ permissions: { "payroll.view": "own" } as never })
-    renderPage(<PayrollPage />)
-    expect(screen.getByRole("tab", { name: "Phiếu của tôi" })).toBeTruthy()
-    expect(screen.queryByRole("tab", { name: "Phiếu lương" })).toBeNull()
-  })
-})

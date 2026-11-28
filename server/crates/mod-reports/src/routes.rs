@@ -16,10 +16,9 @@ use trinity_kernel::error::{AppError, HttpError};
 
 use crate::customers::Uncontacted;
 use crate::filter::Filter;
-use crate::recruitment::Query as RecruitmentQuery;
 use crate::{
-    Actor, Ctx, channels, command_center, custom, customers, dashboard, overview, performance, recruitment, roster,
-    stats_today, tasks, trend,
+    Actor, Ctx, channels, command_center, custom, customers, dashboard, overview, performance, roster, stats_today,
+    tasks, trend,
 };
 
 const OVERVIEW: Access = Access::Can(&["reports.overview"]);
@@ -47,10 +46,6 @@ pub fn specs() -> Vec<RouteSpec> {
             Method::GET,
             "/api/v1/reports/employee-performance/export",
             Access::Can(&["reports.staff", "reports.export"]),
-        ),
-        s(
-            "/api/v1/reports/marketing/recruitment-overview",
-            Access::Can(&["reports.channels"]),
         ),
         custom(Method::GET, "/api/v1/reports/custom", Access::AuthOnly, 200),
         custom(Method::PUT, "/api/v1/reports/custom", CONFIG, 200),
@@ -250,14 +245,6 @@ async fn employee_performance_export(
     }
 }
 
-async fn marketing_recruitment(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>, uri: Uri) -> Response {
-    let a = ac!(u);
-    match query("QueryMarketingAccountReportDto", &uri) {
-        Ok(v) => ok(recruitment::overview(&c, &a, &RecruitmentQuery::from_validated(&v)).await),
-        Err(e) => fail(e),
-    }
-}
-
 async fn custom_list(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>) -> Response {
     ok(custom::list(&c, &ac!(u)).await)
 }
@@ -332,10 +319,6 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<Ctx>> {
         .route(
             get("/api/v1/reports/employee-performance/export"),
             employee_performance_export,
-        )
-        .route(
-            get("/api/v1/reports/marketing/recruitment-overview"),
-            marketing_recruitment,
         )
         .route(get("/api/v1/reports/custom"), custom_list)
         .route(spec(Method::PUT, "/api/v1/reports/custom"), custom_save)

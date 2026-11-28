@@ -79,7 +79,7 @@ async fn setup() {
     exec("INSERT INTO roles (id, name, is_system, updated_at) VALUES (9201, 'k12-a', false, now()), (9202, 'k12-b', false, now()), (9203, 'k12-admin', true, now())").await;
     exec("INSERT INTO role_permissions (role_id, permission, scope) VALUES
           (9201, 'contacts.view', 'own'), (9201, 'contacts.create', 'all'), (9201, 'contacts.export', NULL), (9201, 'khong.co', 'all'),
-          (9202, 'contacts.view', 'subtree'), (9202, 'payroll.view', 'team')").await;
+          (9202, 'contacts.view', 'subtree'), (9202, 'reports.staff', 'team')").await;
     exec("INSERT INTO user_roles (user_id, role_id) VALUES (9201, 9201), (9201, 9202), (9203, 9203), (9202, 9201)")
         .await;
 }
@@ -112,13 +112,13 @@ async fn quyen_gop_admin_va_khong_vai_tro() {
         Some(&Grant::Scope(Scope::Own)),
         "thiếu scope ⇒ own"
     );
-    assert_eq!(g.grants.get("payroll.view"), Some(&Grant::Scope(Scope::Team)));
+    assert_eq!(g.grants.get("reports.staff"), Some(&Grant::Scope(Scope::Team)));
     assert!(!g.grants.contains_key("khong.co"), "khoá lạ bị bỏ");
     assert!(can(&g.grants, "contacts.view", Some(Scope::Team)) && !can(&g.grants, "contacts.view", Some(Scope::All)));
 
     let admin = p.perms.grants_for(CO, 9203).await.unwrap();
     assert!(admin.is_admin);
-    assert_eq!(admin.grants.len(), 61);
+    assert_eq!(admin.grants.len(), 45);
     assert_eq!(admin.grants.get("contacts.view"), Some(&Grant::Scope(Scope::All)));
     assert_eq!(admin.grants.get("roles.manage"), Some(&Grant::Full));
 

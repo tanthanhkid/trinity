@@ -27,22 +27,21 @@ describe("nhóm menu theo nghiệp vụ", () => {
     }
   })
 
-  it("quản trị: Tổng quan đứng đầu, 5 nhóm đúng thứ tự, nhóm giữ thứ tự mục", () => {
+  it("quản trị: Tổng quan đứng đầu, 4 nhóm đúng thứ tự, nhóm giữ thứ tự mục", () => {
     const { ungrouped, sections } = groupMenuItems(visible(fullGrants()).filter((i) => i.key !== "settings"))
     expect(keys(ungrouped)).toEqual(["dashboard"])
-    expect(sections.map((s) => s.title)).toEqual(["Bán hàng", "Chăm sóc", "Vận hành", "Nhân sự", "Hệ thống"])
+    expect(sections.map((s) => s.title)).toEqual(["Bán hàng", "Chăm sóc", "Vận hành", "Hệ thống"])
     expect(Object.fromEntries(sections.map((s) => [s.key, keys(s.items)]))).toEqual({
       ban_hang: ["contacts", "products", "pos"],
       cham_soc: ["inbox", "social", "newsfeed"],
       van_hanh: ["kanban", "reports"],
-      nhan_su: ["attendance", "payroll", "management"],
       he_thong: ["ai_actions", "connections"],
     })
   })
 
   it("RBAC: nhóm không còn mục nào được thấy thì ẩn cả tiêu đề", () => {
     const { sections } = groupMenuItems(visible({ "contacts.view": "own" }))
-    expect(sections.map((s) => s.key)).toEqual(["ban_hang", "cham_soc", "nhan_su"])
+    expect(sections.map((s) => s.key)).toEqual(["ban_hang", "cham_soc"])
     expect(sections.find((s) => s.key === "ban_hang")!.items.map((i) => i.key)).toEqual(["contacts"])
     expect(sections.find((s) => s.key === "he_thong")).toBeUndefined()
     expect(sections.find((s) => s.key === "van_hanh")).toBeUndefined()

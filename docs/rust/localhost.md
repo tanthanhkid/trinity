@@ -35,7 +35,7 @@ Chạy tay từng bước: `cargo run -p trinity-bin -- migrate`, `-- seed --sam
 | `sale1@demo.local` | Sale (phạm vi của mình) | `Demo@12345` |
 | `sale2@demo.local` | Sale (phạm vi của mình) | `Demo@12345` |
 
-Dữ liệu mẫu: 2 nhóm, nhân sự tương ứng, 8 khách hàng, 4 cơ hội, 5 thẻ việc trên bảng "Việc của tôi", 2 sản phẩm.
+Dữ liệu mẫu: 2 nhóm, 3 tài khoản mẫu, 8 khách hàng, 4 cơ hội, 5 thẻ việc trên bảng "Việc của tôi", 2 sản phẩm.
 `seed --sample` chạy lặp lại không nhân đôi và không đổi mật khẩu tài khoản đã có.
 
 ## Đặt lại DB

@@ -11,10 +11,7 @@ describe("resolveBreadcrumb", () => {
   })
 
   it("mục con trả về kèm tiêu đề cha", () => {
-    expect(resolveBreadcrumb("/management/employees")).toEqual({
-      title: "Quản lý nhân viên",
-      parentTitle: "Quản lý",
-    })
+    expect(resolveBreadcrumb("/settings")).toEqual({ title: "Cài đặt" })
   })
 
   it("đường dẫn không khớp → fallback Tổng quan", () => {
@@ -24,11 +21,6 @@ describe("resolveBreadcrumb", () => {
 
   it("KHÔNG khớp nhầm tiền tố một phần (/dashboardx)", () => {
     expect(resolveBreadcrumb("/dashboardx")).toEqual({ title: "Tổng quan" })
-  })
-
-  it("trang con của menu cha (Quản lý) trả về tiêu đề cha", () => {
-    const crumb = resolveBreadcrumb("/management/employees")
-    expect(crumb.parentTitle).toBe("Quản lý")
   })
 
   // Mục chỉ có trong `menu-extra.ts` (không có trong `nav-config.ts`) không được

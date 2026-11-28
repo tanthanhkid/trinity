@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{FromRow, Row};
-use trinity_db::models::{Contact, LoginWifiCheckTarget, MODELS, Model, NewsfeedMediaType, Product};
+use trinity_db::models::{Contact, MODELS, Model, NewsfeedMediaType, Product};
 use trinity_db::types::{DbDate, DecimalJs, JsBigInt, JsNumber, JsonValue, NaiveTimestamp, PgList, Timestamp};
 
 async fn pool() -> PgPool {
@@ -110,7 +110,6 @@ async fn serializer_khop_ban_node() {
             .await
             .expect("insert");
         let got = match c["model"].as_str().expect("model") {
-            "LoginWifiCheckTarget" => read_model::<LoginWifiCheckTarget>(&db).await,
             "Contact" => read_model::<Contact>(&db).await,
             "Product" => read_model::<Product>(&db).await,
             other => panic!("model lạ: {other}"),
@@ -134,7 +133,7 @@ async fn serializer_khop_ban_node() {
 #[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
 async fn models_khop_information_schema() {
     let db = pool().await;
-    assert_eq!(MODELS.len(), 107);
+    assert_eq!(MODELS.len(), 90);
     let mut bad = Vec::new();
     for m in MODELS {
         let rows = sqlx::query(

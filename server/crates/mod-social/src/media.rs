@@ -210,7 +210,7 @@ pub(crate) fn new_key(user_id: i32, ext: &str, now_ms: i64) -> String {
 
 // ───────────────────────────── kho tệp ─────────────────────────────
 
-/// Kho tệp: đĩa cục bộ hoặc S3/MinIO (cùng khoá), như `ContractStore` của mod-hr.
+/// Kho tệp: đĩa cục bộ hoặc S3/MinIO (cùng khoá).
 pub enum MediaStore {
     Local(LocalDiskDriver),
     S3(S3Driver),

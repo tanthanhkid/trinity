@@ -46,14 +46,6 @@ export async function takeSnapshot(api: Api): Promise<Snapshot> {
   tally('user', (await loud(() => api.get<{ data: Row[] }>('/users?limit=200'))).data, (r) => `${str(r.full_name)} ${str(r.email)}`)
   tally('newsfeed', (await loud(() => api.get<{ data: Row[] }>('/newsfeed?limit=50'))).data, (r) => str(r.content))
   tally('kanban-board', await loud(() => api.get<Row[]>('/kanban/boards')), (r) => str(r.name))
-  // Hồ sơ nhân viên: danh sách /management/employees ẨN nhân viên đã nghỉ, còn /management/contracts liệt kê MỌI hồ sơ
-  // chưa xoá mềm (kể cả đã nghỉ, chưa có hợp đồng) ⇒ lấy nhân viên từ danh sách hợp đồng để không sót.
-  const contractRows = (await loud(() => api.get<{ data: Row[] }>('/management/contracts?page_size=100'))).data
-  tally('employee', contractRows.map((r) => r.employee as Row), (r) => `${str(r.full_name)} ${str(r.email)}`)
-  tally('job-title', await loud(() => api.get<Row[]>('/management/job-titles')), (r) => `${str(r.name)} ${str(r.rank_code)}`)
-  tally('contract', contractRows.filter((r) => r.id !== null), (r) => `${str((r.employee as Row | undefined)?.full_name)} ${str(r.notes)}`)
-  tally('candidate', (await loud(() => api.get<{ data: Row[] }>('/management/recruitment/candidates?page_size=100'))).data, (r) => str(r.full_name))
-  tally('position', (await loud(() => api.get<{ data: Row[] }>('/management/recruitment/positions?page_size=100'))).data, (r) => `${str(r.position_title)} ${str(r.job_code)}`)
   tally('deal', (await loud(() => api.get<{ data: Row[] }>('/deals?limit=100'))).data, (r) => str(r.title))
   tally('webhook-out', (await safe(() => api.get<{ data: Row[] }>('/integrations/webhooks/endpoints'), { data: [] })).data, (r) => str(r.name))
   tally('webhook-in', (await safe(() => api.get<{ data: Row[] }>('/integrations/webhooks/inbound-sources'), { data: [] })).data, (r) => str(r.name))

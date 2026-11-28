@@ -11,8 +11,6 @@
     "Báo cáo",
     "Công việc",
     "Bảng tin",
-    "Nhân sự",
-    "Lương",
     "Sản phẩm",
     "Bán hàng (POS)",
     "Tính năng tuỳ biến",
@@ -156,108 +154,6 @@
       "group": "Bảng tin",
       "label": "Kiểm duyệt bài, ghim",
       "scoped": false
-    },
-    {
-      "key": "employees.view",
-      "group": "Nhân sự",
-      "label": "Xem hồ sơ nhân viên",
-      "scoped": true
-    },
-    {
-      "key": "employees.manage",
-      "group": "Nhân sự",
-      "label": "Thêm/sửa nhân viên",
-      "scoped": false
-    },
-    {
-      "key": "employees.export",
-      "group": "Nhân sự",
-      "label": "Xuất Excel nhân viên",
-      "scoped": true,
-      "sensitive": true
-    },
-    {
-      "key": "contracts.view",
-      "group": "Nhân sự",
-      "label": "Xem hợp đồng",
-      "scoped": true
-    },
-    {
-      "key": "contracts.manage",
-      "group": "Nhân sự",
-      "label": "Quản lý hợp đồng",
-      "scoped": false
-    },
-    {
-      "key": "recruitment.view",
-      "group": "Nhân sự",
-      "label": "Xem tuyển dụng",
-      "scoped": false
-    },
-    {
-      "key": "recruitment.manage",
-      "group": "Nhân sự",
-      "label": "Quản lý tuyển dụng",
-      "scoped": false
-    },
-    {
-      "key": "attendance.view",
-      "group": "Nhân sự",
-      "label": "Xem chấm công",
-      "scoped": true
-    },
-    {
-      "key": "attendance.manage",
-      "group": "Nhân sự",
-      "label": "Duyệt/sửa chấm công",
-      "scoped": true
-    },
-    {
-      "key": "attendance.export",
-      "group": "Nhân sự",
-      "label": "Xuất chấm công",
-      "scoped": true,
-      "sensitive": true
-    },
-    {
-      "key": "attendance.config",
-      "group": "Nhân sự",
-      "label": "Cấu hình chấm công, ngày công",
-      "scoped": false
-    },
-    {
-      "key": "payroll.view",
-      "group": "Lương",
-      "label": "Xem phiếu lương",
-      "scoped": true,
-      "sensitive": true
-    },
-    {
-      "key": "payroll.manage",
-      "group": "Lương",
-      "label": "Lập bảng lương, công thức, KPI, thuế, BH",
-      "scoped": false,
-      "sensitive": true
-    },
-    {
-      "key": "payroll.approve_team",
-      "group": "Lương",
-      "label": "Duyệt lương bước 1",
-      "scoped": true
-    },
-    {
-      "key": "payroll.approve_final",
-      "group": "Lương",
-      "label": "Duyệt lương bước 2",
-      "scoped": false,
-      "sensitive": true
-    },
-    {
-      "key": "payroll.export",
-      "group": "Lương",
-      "label": "Xuất bảng lương",
-      "scoped": true,
-      "sensitive": true
     },
     {
       "key": "products.view",
@@ -506,24 +402,6 @@
       "description": "Trang bán hàng online: khách đặt COD hoặc chuyển khoản QR, đơn vào thẳng CRM."
     },
     {
-      "key": "management",
-      "label": "Quản lý nhân sự",
-      "group": "people",
-      "description": "Nhân viên, phòng ban, team, chức danh, hợp đồng, tuyển dụng."
-    },
-    {
-      "key": "attendance",
-      "label": "Chấm công",
-      "group": "people",
-      "description": "Nhân viên tự chấm công, quản lý ngày công."
-    },
-    {
-      "key": "payroll",
-      "label": "Lương",
-      "group": "people",
-      "description": "Bảng lương và phiếu lương."
-    },
-    {
       "key": "newsfeed",
       "label": "Bảng tin",
       "group": "people",
@@ -577,9 +455,6 @@
     "products": false,
     "pos": false,
     "online_store": false,
-    "management": false,
-    "attendance": false,
-    "payroll": false,
     "newsfeed": false,
     "integrations": true,
     "ai_briefing": false,
@@ -589,7 +464,10 @@
   "retired_org_feature_keys": [
     "google_sheets",
     "commerce_connectors",
-    "payments"
+    "payments",
+    "management",
+    "attendance",
+    "payroll"
   ],
   "setup_statuses": [
     "chua_dung",
@@ -727,7 +605,7 @@
     "kanban",
     "reports"
   ],
-  "max_build_features": 19,
+  "max_build_features": 16,
   "industry_presets": {
     "education_center": {
       "label": "Trung tâm giáo dục",

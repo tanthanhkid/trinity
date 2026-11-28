@@ -20,10 +20,10 @@ fn schema_nap_duoc_moi_luat_dieu_kien_transform() {
 }
 
 #[test]
-fn golden_73_dto_khop_validation_pipe() {
+fn golden_54_dto_khop_validation_pipe() {
     let cases: Vec<Value> = serde_json::from_str(VALIDATION).unwrap();
     let dtos: std::collections::BTreeSet<&str> = cases.iter().filter_map(|c| c["dto"].as_str()).collect();
-    assert_eq!(dtos.len(), 73, "{dtos:?}");
+    assert_eq!(dtos.len(), 54, "{dtos:?}");
     let mut fails = Vec::new();
     for c in &cases {
         let mode = if c["mode"] == "strict" {
@@ -106,8 +106,7 @@ fn golden_parse_int_pipe() {
 #[test]
 fn che_do_theo_duong_dan() {
     assert_eq!(mode_for_path("/api/v1/users/5"), Mode::Lenient);
-    assert_eq!(mode_for_path("/api/v1/employees"), Mode::Lenient);
-    assert_eq!(mode_for_path("/api/v1/management/employees"), Mode::Strict);
+    assert_eq!(mode_for_path("/api/v1/teams"), Mode::Lenient);
     assert_eq!(mode_for_path("/api/v1/contacts"), Mode::Strict);
     // Như bản TS: so tiền tố thô, không theo ranh giới "/".
     assert_eq!(mode_for_path("/api/v1/users-x"), Mode::Lenient);

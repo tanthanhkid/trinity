@@ -98,7 +98,7 @@ export function DashboardHome() {
   const aiNoticeUnread = allNotices.filter(isAiNotice).length
   for (const n of allNotices.filter((n) => !isAiNotice(n)).slice(0, 3)) {
     // Cùng luật dẫn link với chuông thông báo (chỉ đường nội bộ, fallback theo event_type).
-    const href = resolveNotificationHref(can('payroll.manage'), n)
+    const href = resolveNotificationHref(n)
     reviewItems.push({ key: `n-${n.id}`, dot: 'unread', title: n.title, sub: n.body, href, cta: 'Mở' })
   }
   const settled = (q: { isSuccess: boolean; isError: boolean }) => q.isSuccess || q.isError

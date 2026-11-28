@@ -80,7 +80,7 @@ async fn bat_du_nam_kieu_hong() {
     let (report, base) = run(&db, &Snapshot::default(), &only()).await.unwrap();
     assert!(report.ok(), "dữ liệu sạch phải xanh: {:?}", report.violations);
     assert!(t.elapsed() < Duration::from_secs(300));
-    assert!(report.tables_checked > 100 && report.json_columns_checked > 40);
+    assert!(report.tables_checked > 80 && report.json_columns_checked > 40);
     assert_eq!(
         report.orphan_rules_checked,
         SOFT_FKS.len(),

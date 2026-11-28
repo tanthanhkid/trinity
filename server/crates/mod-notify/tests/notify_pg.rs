@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use mod_notify::delivery::{BoxFuture, Deliverer, InAppSink, WebhookPoster};
-use mod_notify::events::{PayslipApproved, WsEmitItem, emit_ws_notifications, on_payslip_approved};
+use mod_notify::events::{WsEmitItem, emit_ws_notifications};
 use mod_notify::notifications::{
     Category, Channel, SendNotification, find_by_user, mark_as_read, process_scheduled, reap_stuck_processing, send,
     unread_count,
@@ -441,7 +441,7 @@ async fn danh_sach_dem_va_doc() {
         "INSERT INTO notification_logs (recipient_id, event_type, channel, title, body, status, is_read, created_at) VALUES \
          ($1, NULL,               'in_app', 't1', 'b', 'sent', false, '2026-11-26 01:00:00+00'), \
          ($1, 'chat.tag',         'in_app', 't2', 'b', 'sent', false, '2026-11-26 02:00:00+00'), \
-         ($1, 'payslip.approved', 'in_app', 't3', 'b', 'sent', true,  '2026-11-26 03:00:00+00'), \
+         ($1, 'task.assigned', 'in_app', 't3', 'b', 'sent', true,  '2026-11-26 03:00:00+00'), \
          ($1, 'internal.message', 'in_app', 't4', 'b', 'sent', false, '2026-11-26 04:00:00+00'), \
          ($1, 'x',                'in_app', 't5', 'b', 'sent', false, '2026-11-26 05:00:00+00'), \
          ($2, 'x',                'in_app', 'u2', 'b', 'sent', false, '2026-11-26 05:00:00+00')",
@@ -673,74 +673,6 @@ async fn job_hen_gio_va_reaper() {
 #[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
 async fn su_kien_noi_bo() {
     let (_g, t, d, sink, _) = setup().await;
-    let p = PayslipApproved {
-        payslip_id: 42,
-        user_id: U1,
-        month: "2026-11".into(),
-        total_amount: 12_345_678.0,
-    };
-    on_payslip_approved(&t, &d, &p, at(BUSY)).await;
-    let mut c = t.acquire().await.unwrap();
-    let (title, body, ev): (String, String, String) =
-        sqlx::query_as("SELECT title, body, event_type FROM notification_logs WHERE recipient_id = $1")
-            .bind(U1)
-            .fetch_one(&mut *c)
-            .await
-            .unwrap();
-    assert_eq!(
-        (title.as_str(), body.as_str(), ev.as_str()),
-        (
-            "Phiếu lương đã duyệt",
-            "Phiếu lương tháng 2026-11: 12.345.678 VNĐ",
-            "payslip.approved"
-        )
-    );
-    assert_eq!(sink.sent.lock().unwrap().len(), 1);
-    // Gọi lặp: dedup, vẫn một dòng.
-    on_payslip_approved(&t, &d, &p, at(BUSY)).await;
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM notification_logs WHERE recipient_id = $1")
-        .bind(U1)
-        .fetch_one(&mut *c)
-        .await
-        .unwrap();
-    assert_eq!(n, 1);
-    // Mẫu đang bật được dùng thay nội dung mặc định; mẫu hỏng (lưu từ trước) rơi về mặc định.
-    sqlx::query("INSERT INTO notification_templates (name, event_type, channel, subject, body, updated_at) VALUES ('m32_p', 'payslip.approved', 'in_app', 'Lương {{month}}', 'Tổng {{totalAmount}}', now())").execute(&mut *c).await.unwrap();
-    drop(c);
-    let p2 = PayslipApproved {
-        payslip_id: 43,
-        ..p.clone()
-    };
-    on_payslip_approved(&t, &d, &p2, at(BUSY)).await;
-    let mut c = t.acquire().await.unwrap();
-    let (title, body): (String, String) =
-        sqlx::query_as("SELECT title, body FROM notification_logs WHERE recipient_id = $1 ORDER BY id DESC LIMIT 1")
-            .bind(U1)
-            .fetch_one(&mut *c)
-            .await
-            .unwrap();
-    assert_eq!((title.as_str(), body.as_str()), ("Lương 2026-11", "Tổng 12345678"));
-    sqlx::query("UPDATE notification_templates SET body = '{{#if x}}hỏng' WHERE name = 'm32_p'")
-        .execute(&mut *c)
-        .await
-        .unwrap();
-    drop(c);
-    let p3 = PayslipApproved {
-        payslip_id: 44,
-        total_amount: 5.0,
-        ..p.clone()
-    };
-    on_payslip_approved(&t, &d, &p3, at(BUSY)).await;
-    let mut c = t.acquire().await.unwrap();
-    let body: String =
-        sqlx::query_scalar("SELECT body FROM notification_logs WHERE recipient_id = $1 ORDER BY id DESC LIMIT 1")
-            .bind(U1)
-            .fetch_one(&mut *c)
-            .await
-            .unwrap();
-    assert_eq!(body, "Phiếu lương tháng 2026-11: 5 VNĐ");
-    drop(c);
-
     // notify-ws-emit: phát từng dòng rồi làm mới số đếm một lần mỗi người.
     let before = sink.sent.lock().unwrap().len();
     let items = vec![

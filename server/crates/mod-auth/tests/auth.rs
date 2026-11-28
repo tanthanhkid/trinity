@@ -114,9 +114,7 @@ async fn reset() {
          DELETE FROM token_blacklist WHERE user_id BETWEEN 9000 AND 9100;
          DELETE FROM active_sessions WHERE user_id BETWEEN 9000 AND 9100;
          DELETE FROM user_roles WHERE user_id BETWEEN 9000 AND 9100;
-         DELETE FROM login_wifi_check_targets WHERE target_user_id BETWEEN 9000 AND 9100;
-         DELETE FROM attendance_offices WHERE name IN ('Văn phòng', 'Demo');
-         DELETE FROM settings WHERE key IN ('login_wifi_check_enabled', 'single_session_enabled');
+         DELETE FROM settings WHERE key = 'single_session_enabled';
          DELETE FROM users WHERE id BETWEEN 9000 AND 9100;",
     )
     .await;
@@ -593,17 +591,6 @@ async fn ho_so_va_avatar() {
 async fn cau_hinh_va_mot_phien() {
     let _g = SERIAL.lock().await;
     let e = setup().await;
-    assert_eq!(
-        e.svc.login_wifi_config(CO).await,
-        json!({ "enabled": false, "envForced": false })
-    );
-    e.svc.update_login_wifi_config(CO, true, 9003).await.unwrap();
-    assert_eq!(e.svc.login_wifi_config(CO).await["enabled"], json!(true));
-    e.svc.update_login_wifi_config(CO, false, 9003).await.unwrap();
-    assert_eq!(
-        e.svc.update_login_wifi_config(CO, false, 9003).await.unwrap(),
-        json!({ "enabled": false })
-    );
     assert!(!e.svc.signup_enabled(), "bản một công ty không mở đăng ký");
 
     // Một phiên một tài khoản: bật ⇒ token có sid; đăng nhập lần hai làm phiên đầu bị đăng xuất.
@@ -634,84 +621,4 @@ async fn cau_hinh_va_mot_phien() {
     let c = e.svc.refresh(&s(&b, "refresh_token")).await.unwrap();
     assert_eq!(jwt::verify(&s(&c, "access_token"), SECRET).unwrap().sid, Some(sid_b));
     std::fs::remove_dir_all(&e.dir).ok();
-}
-
-#[tokio::test]
-#[ignore = "cần Postgres: TEST_DATABASE_URL"]
-async fn kiem_wifi_van_phong_fail_open() {
-    let _g = SERIAL.lock().await;
-    reset().await;
-    let (svc, _a, _s, dir) = setup_with(StaticGrants(admin_grants()), |_| {}).await;
-    let office = "203.0.113.5";
-    exec(&format!(
-        "UPDATE settings SET value = value WHERE false;
-         INSERT INTO settings (key, value, updated_at) VALUES ('login_wifi_check_enabled', 'true', now());
-         INSERT INTO attendance_offices (name, ips, is_active, is_demo, updated_at) VALUES
-           ('Văn phòng', ARRAY['{office}'], true, false, now()),
-           ('Demo', ARRAY['198.51.100.99'], true, true, now());"
-    ))
-    .await;
-    let login = |ip: Option<&'static str>, trusted: bool| svc.login("nodeuser@example.com", PASS, ip, trusted);
-    // Chưa có danh sách áp dụng (rỗng) ⇒ không ai bị kiểm.
-    login(Some("8.8.8.8"), true).await.unwrap();
-    // Người 9001 thuộc danh sách (theo nhân viên) ⇒ kiểm IP.
-    exec("INSERT INTO login_wifi_check_targets (scope_type, target_user_id) VALUES ('user', 9001)").await;
-    let blocked = login(Some("8.8.8.8"), true).await.unwrap_err();
-    assert_eq!(code(&blocked), 401);
-    assert!(msg(&blocked).starts_with("Bạn đang không kết nối wifi của văn phòng công ty."));
-    assert_eq!(
-        scalar::<i64>("SELECT count(*) FROM audit_logs WHERE metadata->>'email' LIKE '%@example.com' AND metadata->>'reason' = 'wifi_blocked'").await,
-        1
-    );
-    // Văn phòng demo không dùng để so IP; IP văn phòng thật (kể cả dạng ::ffff:) vào được.
-    assert_eq!(code(&login(Some("198.51.100.99"), true).await.unwrap_err()), 401);
-    login(Some("::ffff:203.0.113.5"), true).await.unwrap();
-    // Fail-open: IP không tin được, thiếu IP, loopback.
-    login(Some("8.8.8.8"), false).await.unwrap();
-    login(None, true).await.unwrap();
-    login(Some("127.0.0.1"), true).await.unwrap();
-    // Người không thuộc danh sách (9003, không phải mục tiêu) không bị kiểm.
-    svc.login("lead@example.com", PASS, Some("8.8.8.8"), true)
-        .await
-        .unwrap();
-    // Theo quản lý: 9001 có quản lý 9003 là trưởng nhóm được chọn.
-    exec("DELETE FROM login_wifi_check_targets WHERE target_user_id BETWEEN 9000 AND 9100; INSERT INTO login_wifi_check_targets (scope_type, target_user_id) VALUES ('team', 9003); UPDATE users SET manager_id = 9003 WHERE id = 9001").await;
-    assert_eq!(code(&login(Some("8.8.8.8"), true).await.unwrap_err()), 401);
-    // Không có văn phòng nào cấu hình IP ⇒ cho qua.
-    exec("UPDATE attendance_offices SET is_active = false").await;
-    login(Some("8.8.8.8"), true).await.unwrap();
-    exec("UPDATE attendance_offices SET is_active = true").await;
-    // Quyền `settings.integrations` luôn được bỏ qua (không tự khoá chân mình).
-    let mut g = admin_grants();
-    g.grants.insert("settings.integrations".to_owned(), json!(true));
-    let (svc2, ..) = setup_with(StaticGrants(g), |_| {}).await;
-    svc2.login("nodeuser@example.com", PASS, Some("8.8.8.8"), true)
-        .await
-        .unwrap();
-    // Bypass theo email hoặc id trong env.
-    let (svc3, ..) = setup_with(StaticGrants(admin_grants()), |c| {
-        c.login_wifi_bypass = "x@y.com, 9001".to_owned()
-    })
-    .await;
-    svc3.login("nodeuser@example.com", PASS, Some("8.8.8.8"), true)
-        .await
-        .unwrap();
-    // Công tắc env bật dù Settings tắt.
-    exec("UPDATE settings SET value = 'false' WHERE key = 'login_wifi_check_enabled'").await;
-    login(Some("8.8.8.8"), true).await.unwrap();
-    let (svc4, ..) = setup_with(StaticGrants(admin_grants()), |c| c.login_wifi_env = true).await;
-    assert_eq!(
-        code(
-            &svc4
-                .login("nodeuser@example.com", PASS, Some("8.8.8.8"), true)
-                .await
-                .unwrap_err()
-        ),
-        401
-    );
-    assert_eq!(
-        svc4.login_wifi_config(CO).await,
-        json!({ "enabled": false, "envForced": true })
-    );
-    std::fs::remove_dir_all(&dir).ok();
 }

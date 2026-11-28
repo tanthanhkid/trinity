@@ -143,36 +143,6 @@ fn tep_hong_bao_loi_ro() {
     assert!(err.to_string().contains("không phải xlsx"), "{err}");
 }
 
-/// Tệp mẫu hiện có của bản Node: mẫu nhập phiếu lương (`buildImportTemplate` của
-/// `services/payroll/src/payslips/payslip-import.helper.ts`, tháng 11/2026, 2 nhân viên) — chỗ nhập xlsx duy nhất.
-#[test]
-fn doc_mau_nhap_phieu_luong_cua_ban_node() {
-    let sheet = read_first_sheet(&std::fs::read(fixture("payslip-template.xlsx")).unwrap()).unwrap();
-    assert_eq!(sheet.name, "Nhập phiếu lương");
-    let title = sheet.cell(0, 0).as_trimmed_text().unwrap();
-    assert!(
-        title.starts_with("MẪU NHẬP PHIẾU LƯƠNG") && title.contains("11/2026"),
-        "{title}"
-    );
-    let header: Vec<String> = sheet.rows[1]
-        .iter()
-        .map(|c| c.as_trimmed_text().unwrap_or_default())
-        .collect();
-    assert_eq!(&header[..3], ["Mã NV", "Họ tên", "Ngày công"]);
-    let col = |name: &str| {
-        header
-            .iter()
-            .position(|h| h == name)
-            .unwrap_or_else(|| panic!("thiếu cột {name}"))
-    };
-    assert_eq!(sheet.cell(2, 0).as_trimmed_text().as_deref(), Some("NV001"));
-    assert_eq!(sheet.cell(2, 1).as_trimmed_text().as_deref(), Some("Nguyễn Văn Ánh"));
-    assert_eq!(sheet.cell(2, col("Lương cơ bản")), &ReadCell::Number(12_000_000.0));
-    assert_eq!(sheet.cell(2, col("Ngày công")), &ReadCell::Number(22.5));
-    assert_eq!(sheet.cell(3, 1).as_trimmed_text().as_deref(), Some("Lê Thị Đào"));
-    assert_eq!(sheet.cell(3, col("Lương cơ bản")), &ReadCell::Empty);
-}
-
 /// Gốc crate lúc CHẠY: cargo đặt `CARGO_MANIFEST_DIR` khi chạy test. Không nhúng lúc biên dịch, vì các worktree dùng chung
 /// `CARGO_TARGET_DIR` có thể dùng lại tệp thực thi do worktree khác biên dịch (đọc nhầm hợp đồng/migration của cây kia).
 fn manifest_dir() -> String {

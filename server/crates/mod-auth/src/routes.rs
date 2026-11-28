@@ -24,8 +24,6 @@ use crate::turnstile::{OnUnavailable, action};
 use crate::{Actor, AuthFail, AuthService, Patch, PermGrants, Upload, dto, invitable_roles, invitation_scope};
 
 const INVITATIONS: &str = "/api/v1/auth/invitations";
-const WIFI: &str = "/api/v1/auth/settings/login-wifi-check";
-const TARGETS: &str = "/api/v1/auth/settings/login-wifi-check-targets";
 const SINGLE: &str = "/api/v1/auth/settings/single-session";
 const ID_PIPE: &[&str] = &["param.id:ParseIntPipe"];
 const SETTINGS: Access = Access::Can(&["settings.integrations"]);
@@ -45,7 +43,7 @@ pub struct AuthCtx {
 type S = State<Arc<AuthCtx>>;
 type U = Extension<CurrentUser>;
 
-/// Bảng route của module (23 dòng), so với `routes.json` bởi `trinity check-routes`.
+/// Bảng route của module (18 dòng), so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
     let post = |p: &'static str, a: Access, code: u16| RouteSpec::new(Method::POST, p, a).status_ok(code);
     let get = |p: &'static str, a: Access| RouteSpec::new(Method::GET, p, a).status_ok(200);
@@ -60,11 +58,6 @@ pub fn specs() -> Vec<RouteSpec> {
         post("/api/v1/auth/reset-password", Access::AuthOnly, 200),
         RouteSpec::new(Method::PATCH, "/api/v1/auth/profile", Access::AuthOnly).status_ok(200),
         post("/api/v1/auth/profile/avatar", Access::AuthOnly, 201),
-        get(WIFI, Access::AuthOnly),
-        RouteSpec::new(Method::PATCH, WIFI, SETTINGS).status_ok(200),
-        get(TARGETS, SETTINGS),
-        RouteSpec::new(Method::PUT, TARGETS, SETTINGS).status_ok(200),
-        get("/api/v1/auth/settings/login-wifi-check-targets/roster", SETTINGS),
         get(SINGLE, Access::AuthOnly),
         RouteSpec::new(Method::PATCH, SINGLE, SETTINGS).status_ok(200),
         post(INVITATIONS, USERS_MANAGE, 201),
@@ -375,19 +368,6 @@ async fn upload_avatar(State(c): S, Extension(u): U, mp: Multipart) -> Response 
 
 // ---------------------------------------------------------------- cấu hình
 
-async fn wifi_get(State(c): S, Extension(u): U) -> Response {
-    Json(c.auth.login_wifi_config(company!(u)).await).into_response()
-}
-
-async fn wifi_update(State(c): S, Extension(u): U, req: Request) -> Response {
-    let co = company!(u);
-    let i = inp!(c, req);
-    match dto::enabled(&i.body) {
-        Ok(en) => res(c.auth.update_login_wifi_config(co, en, u.user.user_id).await),
-        Err(e) => fail(e),
-    }
-}
-
 async fn single_get(State(c): S, Extension(u): U) -> Response {
     Json(c.auth.single_session_config(company!(u)).await).into_response()
 }
@@ -397,23 +377,6 @@ async fn single_update(State(c): S, Extension(u): U, req: Request) -> Response {
     let i = inp!(c, req);
     match dto::enabled(&i.body) {
         Ok(en) => res(c.auth.update_single_session_config(co, en, u.user.user_id).await),
-        Err(e) => fail(e),
-    }
-}
-
-async fn targets_roster(State(c): S, Extension(u): U) -> Response {
-    res(c.auth.targets_roster(company!(u)).await)
-}
-
-async fn targets_list(State(c): S, Extension(u): U) -> Response {
-    res(c.auth.targets_list(company!(u)).await)
-}
-
-async fn targets_replace(State(c): S, Extension(u): U, req: Request) -> Response {
-    let co = company!(u);
-    let i = inp!(c, req);
-    match dto::replace_targets(&i.body) {
-        Ok(items) => res(c.auth.targets_replace(co, &items, u.user.user_id).await),
         Err(e) => fail(e),
     }
 }
@@ -690,14 +653,6 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<AuthCtx>> {
             spec(&Method::POST, "/api/v1/auth/profile/avatar"),
             upload_avatar.layer(limit()),
         )
-        .route(spec(&Method::GET, WIFI), wifi_get)
-        .route(spec(&Method::PATCH, WIFI), wifi_update)
-        .route(spec(&Method::GET, TARGETS), targets_list)
-        .route(spec(&Method::PUT, TARGETS), targets_replace)
-        .route(
-            spec(&Method::GET, "/api/v1/auth/settings/login-wifi-check-targets/roster"),
-            targets_roster,
-        )
         .route(spec(&Method::GET, SINGLE), single_get)
         .route(spec(&Method::PATCH, SINGLE), single_update)
         .route(spec(&Method::POST, INVITATIONS), invitation_create)
@@ -737,10 +692,10 @@ mod tests {
     #[test]
     fn khop_hop_dong_routes_json() {
         let table = specs();
-        assert_eq!(table.len(), 23);
+        assert_eq!(table.len(), 18);
         let rep = trinity_http::router::check::check_embedded(&table, false);
         assert!(rep.ok(), "{:#?}", rep.problems);
-        assert_eq!(rep.declared, 23);
+        assert_eq!(rep.declared, 18);
         assert!(table.iter().all(|r| r.path.starts_with("/api/v1/auth/")));
     }
 

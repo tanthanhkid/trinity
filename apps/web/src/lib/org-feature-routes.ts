@@ -13,12 +13,9 @@ export const FEATURE_ROUTES: readonly { route: string; feature: OrgFeatureKey }[
   { route: "/reports", feature: "reports" },
   { route: "/newsfeed", feature: "newsfeed" },
   { route: "/kanban", feature: "kanban" },
-  { route: "/attendance", feature: "attendance" },
-  { route: "/payroll", feature: "payroll" },
   { route: "/products", feature: "products" },
   { route: "/projects", feature: "products" },
   { route: "/pos", feature: "pos" },
-  { route: "/management", feature: "management" },
   // Hộp thư (Zalo OA + Messenger) có công tắc riêng.
   { route: "/inbox", feature: "inbox" },
   // Trang Kết nối (trợ lý AI, kênh, thanh toán…) theo công tắc "Kết nối & AI".

@@ -26,13 +26,6 @@ const GRANT_FIXTURES: Record<string, Grants> = {
   "Quản trị (mọi quyền)": fullGrants(),
   "Không có quyền gì": {},
   "Chỉ Khách hàng + Deal": { "contacts.view": "own", "deals.view": "own" },
-  "Nhân sự + Lương": {
-    "employees.view": "own",
-    "contracts.view": "own",
-    "recruitment.view": "own",
-    "attendance.config": "own",
-    "payroll.view": "own",
-  },
   "Chỉ Báo cáo": {
     "reports.overview": "own",
   },

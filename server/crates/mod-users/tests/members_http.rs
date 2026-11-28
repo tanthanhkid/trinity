@@ -115,12 +115,11 @@ const MEMBER: i32 = 9503;
 const MEMBER2: i32 = 9504;
 
 async fn teardown() {
-    exec("DELETE FROM kanban_card_assignees WHERE user_id BETWEEN 9501 AND 9599;
+    exec(
+        "DELETE FROM kanban_card_assignees WHERE user_id BETWEEN 9501 AND 9599;
           DELETE FROM deals WHERE id BETWEEN 950100 AND 950199;
           DELETE FROM contacts WHERE id BETWEEN 950100 AND 950199;
           DELETE FROM user_invitations WHERE created_by BETWEEN 9501 AND 9599;
-          DELETE FROM employment_periods WHERE employee_id IN (SELECT id FROM employees WHERE user_id BETWEEN 9501 AND 9599);
-          DELETE FROM employees WHERE user_id BETWEEN 9501 AND 9599;
           DELETE FROM audit_logs WHERE user_id BETWEEN 9501 AND 9599 OR resource_id BETWEEN 9501 AND 9599;
           DELETE FROM rbac_audit_log WHERE actor_id BETWEEN 9501 AND 9599;
           DELETE FROM token_blacklist WHERE user_id BETWEEN 9501 AND 9599;
@@ -129,7 +128,9 @@ async fn teardown() {
           DELETE FROM roles WHERE id BETWEEN 9501 AND 9599;
           DELETE FROM settings WHERE key IN ('owner_user_id', 'org_plan');
           UPDATE users SET manager_id = NULL WHERE id BETWEEN 9501 AND 9599;
-          DELETE FROM users WHERE id BETWEEN 9501 AND 9599 OR email LIKE 'deleted\\_%@removed.invalid';").await;
+          DELETE FROM users WHERE id BETWEEN 9501 AND 9599 OR email LIKE 'deleted\\_%@removed.invalid';",
+    )
+    .await;
 }
 
 /// Hai Quản trị (OWNER là chủ), hai Thành viên. Vai trò hệ thống riêng của test (id 9501) và Thành viên cố định (9502).

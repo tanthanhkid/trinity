@@ -17,10 +17,10 @@ describe("thông báo ai_action.created (whitelist FE)", () => {
   it("có icon/màu riêng (không rơi về mặc định) và dẫn tới /ai-actions", () => {
     expect(EVENT_CONFIG["ai_action.created"]).toBeDefined()
     expect(EVENT_CONFIG["ai_action.created"]).not.toBe(DEFAULT_EVENT_CONFIG)
-    expect(resolveNotificationHref(false, { event_type: "ai_action.created", action_url: "/ai-actions?id=5" })).toBe("/ai-actions?id=5")
-    expect(resolveNotificationHref(false, { event_type: "ai_action.created", action_url: null })).toBe("/ai-actions")
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "/ai-actions?id=5" })).toBe("/ai-actions?id=5")
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: null })).toBe("/ai-actions")
     // action_url lạ (open redirect) bị bỏ, vẫn dẫn về trang đề xuất theo event_type
-    expect(resolveNotificationHref(false, { event_type: "ai_action.created", action_url: "//evil.com" })).toBe("/ai-actions")
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "//evil.com" })).toBe("/ai-actions")
   })
 })
 
@@ -72,10 +72,10 @@ describe("<AiActionsNavBadge>", () => {
 
 describe("thông báo cũ của chương trình con đã gỡ", () => {
   it("không dẫn tới trang đã gỡ (404) mà về Hoạt động AI; vẫn có kiểu hiển thị riêng", () => {
-    expect(resolveNotificationHref(false, { event_type: "extension.pending", action_url: "/extensions?id=3" })).toBe("/ai-actions")
-    expect(resolveNotificationHref(false, { event_type: "extension.auto_disabled", action_url: null })).toBe("/ai-actions")
-    expect(resolveNotificationHref(false, { event_type: "khac", action_url: "/extensions/3" })).toBe("/ai-actions")
-    expect(resolveNotificationHref(false, { event_type: "khac", action_url: "/extensions-moi" })).toBe("/extensions-moi")
+    expect(resolveNotificationHref({ event_type: "extension.pending", action_url: "/extensions?id=3" })).toBe("/ai-actions")
+    expect(resolveNotificationHref({ event_type: "extension.auto_disabled", action_url: null })).toBe("/ai-actions")
+    expect(resolveNotificationHref({ event_type: "khac", action_url: "/extensions/3" })).toBe("/ai-actions")
+    expect(resolveNotificationHref({ event_type: "khac", action_url: "/extensions-moi" })).toBe("/extensions-moi")
     expect(EVENT_CONFIG["extension.pending"]).toBeDefined()
     expect(EVENT_CONFIG["extension.auto_disabled"]).toBeDefined()
   })

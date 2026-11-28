@@ -14,7 +14,6 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 http = { workspace = true }
 jsonschema = { workspace = true }
-mod-attendance = { workspace = true }
 mod-auth = { workspace = true }
 mod-briefings = { workspace = true }
 mod-channel-guard = { workspace = true }
@@ -25,7 +24,6 @@ mod-facebook = { workspace = true }
 mod-kanban = { workspace = true }
 mod-leads = { workspace = true }
 mod-oauth = { workspace = true }
-mod-payroll = { workspace = true }
 mod-reports = { workspace = true }
 mod-settings = { workspace = true }
 mod-setup = { workspace = true }

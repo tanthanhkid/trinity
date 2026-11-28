@@ -150,16 +150,16 @@ async fn assert_option(conn: &mut PgConnection, id: i32, group: &str) -> Result<
     }
 }
 
-/// Nhân viên đã nghỉ việc (`employees.status`/`deleted_at`) không nhận được thương vụ, dù `users.status` còn `active`.
+/// Người dùng đã bị khoá hoặc xoá (nghỉ việc) không nhận được thương vụ.
 async fn assert_not_resigned(conn: &mut PgConnection, user_id: i32) -> Result<(), AppError> {
     let row: Option<(String, Option<NaiveTimestamp>)> =
-        sqlx::query_as("SELECT status, deleted_at::timestamp FROM employees WHERE user_id = $1")
+        sqlx::query_as("SELECT status, deleted_at::timestamp FROM users WHERE id = $1")
             .bind(user_id)
             .fetch_optional(conn)
             .await
             .map_err(db)?;
     match row {
-        Some((status, deleted)) if status == "resigned" || deleted.is_some() => {
+        Some((status, deleted)) if status == "locked" || deleted.is_some() => {
             Err(bad("Nhân viên đã nghỉ việc, không thể gán thương vụ"))
         }
         _ => Ok(()),

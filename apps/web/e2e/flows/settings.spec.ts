@@ -37,11 +37,11 @@ test('vai trò hẹp: user chỉ thấy theo quyền; sửa quyền có hiệu l
   expect(Object.keys(me.permissions)).toEqual(['contacts.view'])
   expect(me.permissions['contacts.view']).toBe('own')
   expect((await get('/contacts?limit=5')).status()).toBe(200)
-  for (const url of ['/deals?limit=1', '/management/employees?page_size=1', '/payslips?month=2026-10', '/roles', '/api-keys']) {
+  for (const url of ['/deals?limit=1', '/roles', '/api-keys']) {
     expect((await get(url)).status(), `${url} không thuộc vai trò hẹp → 403`).toBe(403)
   }
 
-  // UI: đăng nhập thật bằng trình duyệt riêng — menu chỉ còn mục theo quyền, vào thẳng /payroll bị chặn
+  // UI: đăng nhập thật bằng trình duyệt riêng — menu chỉ còn mục theo quyền, vào thẳng /kanban bị chặn
   const ctx = await browser.newContext({ locale: 'vi-VN' })
   const page = await ctx.newPage()
   await page.goto('/login')
@@ -52,8 +52,8 @@ test('vai trò hẹp: user chỉ thấy theo quyền; sửa quyền có hiệu l
   await page.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 45_000 })
   await page.goto('/dashboard')
   await expect(page.locator('a[href="/contacts"]').first()).toBeVisible({ timeout: 20_000 })
-  for (const href of ['/payroll?tab=reports', '/management/employees', '/kanban', '/reports']) await expect(page.locator(`a[href="${href}"]`)).toHaveCount(0)
-  await page.goto('/payroll')
+  for (const href of ['/kanban', '/reports']) await expect(page.locator(`a[href="${href}"]`)).toHaveCount(0)
+  await page.goto('/kanban')
   await expect(page.getByText(/Bạn không có quyền truy cập trang này/)).toBeVisible({ timeout: 20_000 })
   await ctx.close()
 

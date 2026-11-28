@@ -49,12 +49,10 @@ mod-setup = { path = "crates/mod-setup" }
 trinity-integrations = { path = "crates/trinity-integrations" }
 mod-commerce = { path = "crates/mod-commerce" }
 mod-kanban = { path = "crates/mod-kanban" }
-mod-payroll = { path = "crates/mod-payroll" }
 mod-pos = { path = "crates/mod-pos" }
 mod-notify = { path = "crates/mod-notify" }
 mod-newsfeed = { path = "crates/mod-newsfeed" }
-mod-hr = { path = "crates/mod-hr" }
-mod-attendance = { path = "crates/mod-attendance" }
+mod-teams = { path = "crates/mod-teams" }
 mod-briefings = { path = "crates/mod-briefings" }
 mod-leads = { path = "crates/mod-leads" }
 mod-settings = { path = "crates/mod-settings" }

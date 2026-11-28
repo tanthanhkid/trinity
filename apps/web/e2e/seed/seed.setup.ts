@@ -68,21 +68,6 @@ setup('seed bộ dữ liệu thử E2E-', async () => {
   const proj = await admin.post<{ id: number }>('/projects', { name: projName, code: `e2e_${Date.now()}` })
   record({ kind: 'project', id: proj.id, label: projName, del: `/projects/${proj.id}`, soft: { table: 'projects', note: 'xoá mềm (is_active=false)' } })
 
-  // ── Nhân sự: chức danh, nhân viên, hợp đồng, tuyển dụng ──
-  const jtName = prefix('chucdanh')
-  const jt = await admin.post<{ id: number }>('/management/job-titles', { category: 'E2E', rank_code: `E${String(Date.now()).slice(-9)}`, name: jtName, symbol: 'E2E', review_cycle_months: 6 })
-  record({ kind: 'job-title', id: jt.id, label: jtName, del: `/management/job-titles/${jt.id}` })
-  const empEmail = `e2e-${Date.now()}-nv@trinity.local`
-  const empName = prefix('nhanvien')
-  const emp = await admin.post<{ id: number; user_id: number }>('/management/employees', { email: empEmail, full_name: empName, password: throwawayPassword(empEmail), job_title_id: jt.id, position: 'E2E', joined_at: '2026-01-05' })
-  record({ kind: 'user', id: emp.user_id, label: empEmail, del: `/users/${emp.user_id}/permanent`, soft: { table: 'users', note: 'tài khoản của nhân viên E2E- (xoá mềm)' } })
-  record({ kind: 'employee', id: emp.id, label: empName, del: `/management/employees/${emp.id}`, soft: { table: 'employees', note: 'xoá mềm (deleted_at)' } })
-  const ct = await admin.post<{ id: number }>('/management/contracts', { employee_id: emp.id, signed_date: '2026-01-05', contract_type: 'thu_viec', notes: prefix('hopdong') })
-  record({ kind: 'contract', id: ct.id, label: `hợp đồng NV ${emp.id}`, del: `/management/contracts/${ct.id}` })
-  const candName = prefix('ungvien')
-  const cand = await admin.post<{ id: number }>('/management/recruitment/candidates', { full_name: candName, position: 'E2E', stage: 'applied' })
-  record({ kind: 'candidate', id: cand.id, label: candName, del: `/management/recruitment/candidates/${cand.id}` })
-
   // ── Bảng tin: bài + bình luận (SALE) + reaction (LEAD) ──
   const post = await admin.post<{ id: number }>('/newsfeed', { category: 'training', content: prefix('baitin') })
   record({ kind: 'newsfeed', id: post.id, label: 'bài bảng tin', del: `/newsfeed/${post.id}` })

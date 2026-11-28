@@ -219,7 +219,7 @@ pub fn update_profile(body: &Value) -> Result<Profile, HttpError> {
     })
 }
 
-/// `UpdateLoginWifiCheckDto` / `UpdateSingleSessionDto`.
+/// `UpdateSingleSessionDto`.
 pub fn enabled(body: &Value) -> Result<bool, HttpError> {
     body.get("enabled")
         .and_then(Value::as_bool)
@@ -393,68 +393,4 @@ pub fn remove_password(body: &Value) -> Result<String, HttpError> {
         Some((200, None)),
     ))?;
     Ok(text(body, "current_password"))
-}
-
-/// Một dòng của danh sách áp dụng Wi-Fi.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TargetItem {
-    pub scope_type: String,
-    pub target_user_id: i32,
-}
-
-const MAX_TARGET_ITEMS: usize = 1000;
-const NESTED_ITEMS: &str = "each value in nested property items must be either object or array";
-
-/// `ReplaceLoginWifiCheckTargetsDto`.
-pub fn replace_targets(body: &Value) -> Result<Vec<TargetItem>, HttpError> {
-    let mut e = Vec::new();
-    let mut out = Vec::new();
-    match body.get("items") {
-        Some(Value::Array(a)) => {
-            if a.len() > MAX_TARGET_ITEMS {
-                e.push(format!("Tối đa {MAX_TARGET_ITEMS} dòng cấu hình"));
-            }
-            for it in a {
-                if !it.is_object() {
-                    e.push(NESTED_ITEMS.to_owned());
-                    continue;
-                }
-                let scope = it
-                    .get("scope_type")
-                    .and_then(Value::as_str)
-                    .filter(|s| ["user", "team", "department"].contains(s));
-                if scope.is_none() {
-                    e.push("scope_type không hợp lệ".to_owned());
-                }
-                let (errs, id) = int_errs(
-                    it.get("target_user_id"),
-                    "target_user_id",
-                    Some((1.0, Some("target_user_id không hợp lệ"))),
-                    None,
-                    Some("target_user_id phải là số nguyên"),
-                );
-                e.extend(errs);
-                let id32 = id.and_then(|i| i32::try_from(i).ok());
-                if id.is_some() && id32.is_none() {
-                    // Ngoài khoảng int4: không có người dùng nào mang id này.
-                    e.push("target_user_id không hợp lệ".to_owned());
-                }
-                if let (Some(s), Some(id)) = (scope, id32) {
-                    out.push(TargetItem {
-                        scope_type: s.to_owned(),
-                        target_user_id: id,
-                    });
-                }
-            }
-        }
-        other => {
-            if other.is_some_and(|v| !v.is_null() && !v.is_object()) {
-                e.push("nested property items must be either object or array".to_owned());
-            }
-            e.push(format!("Tối đa {MAX_TARGET_ITEMS} dòng cấu hình"));
-            e.push("items phải là mảng".to_owned());
-        }
-    }
-    finish(e)?;
-    Ok(out)
 }

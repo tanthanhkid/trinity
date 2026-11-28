@@ -18,11 +18,11 @@ import {
   useRemoveTeamMember,
   type Team,
 } from "@/hooks/use-teams"
-import { useAllEmployees } from "@/hooks/use-employees"
+import { useActiveUsers } from "@/hooks/use-filter-users"
 
 /**
- * Quản lý thành viên 1 Team — gán/bỏ nhân viên (MỌI vai trò) trực tiếp vào team
- * (employees.team_id). Không đụng phân quyền (manager_id) — Team chỉ là lớp tổ chức.
+ * Quản lý thành viên 1 Team — gán/bỏ thành viên (MỌI vai trò) trực tiếp vào team
+ * (users.team_id). Không đụng phân quyền (manager_id) — Team chỉ là lớp tổ chức.
  */
 export function TeamMembersDialog({
   team,
@@ -35,7 +35,11 @@ export function TeamMembersDialog({
 }): React.ReactElement | null {
   const teamId = team?.id ?? null
   const { data: members = [], isLoading } = useTeamMembers(open ? teamId : null)
-  const { data: allEmployees = [] } = useAllEmployees()
+  const { data: allUsers = [] } = useActiveUsers()
+  const allEmployees = useMemo(
+    () => allUsers.map((u) => ({ user_id: u.id, full_name: u.full_name, email: u.email })),
+    [allUsers],
+  )
   const add = useAddTeamMembers()
   const remove = useRemoveTeamMember()
   const [search, setSearch] = useState("")
@@ -141,7 +145,7 @@ export function TeamMembersDialog({
             <ul className="mt-2 max-h-56 max-sm:max-h-none divide-y overflow-y-auto rounded-md border">
               {candidates.length === 0 ? (
                 <li className="px-3 py-2 text-sm text-muted-foreground">
-                  Không có nhân viên phù hợp.
+                  Không có thành viên phù hợp.
                 </li>
               ) : (
                 candidates.map((e) => (

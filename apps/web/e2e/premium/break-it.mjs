@@ -98,11 +98,10 @@ export const CASES = [
   },
   {
     name: "api-500-man-khac",
-    expect: "API chính của Sản phẩm, Nhân sự, POS (ca đang mở) trả 500 ⇒ khung lỗi + Thử lại; KHÔNG nói 'Chưa có…' và KHÔNG mời 'Mở ca' khi chưa biết có ca hay không",
+    expect: "API chính của Sản phẩm, POS (ca đang mở) trả 500 ⇒ khung lỗi + Thử lại; KHÔNG nói 'Chưa có…' và KHÔNG mời 'Mở ca' khi chưa biết có ca hay không",
     async run() {
       const cases = [
         ["/products", { "GET /products": json(500, {}) }, /Chưa có sản phẩm nào/],
-        ["/management/employees", { "GET /management/employees": json(500, {}) }, /Chưa có nhân viên nào/],
         ["/pos", { "GET /pos/shifts/current": json(500, {}) }, /Mở ca/],
       ]
       const parts = []

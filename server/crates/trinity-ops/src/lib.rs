@@ -40,7 +40,6 @@ pub const SOFT_FKS: &[(&str, &str, &str)] = &[
     ("pos_orders", "created_by", "users"),
     ("users", "manager_id", "users"),
     ("teams", "team_lead_id", "users"),
-    ("recruitment_candidates", "recruiter_id", "users"),
 ];
 
 #[derive(Debug, thiserror::Error)]

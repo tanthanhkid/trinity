@@ -39,13 +39,6 @@ run time, no separate migrate container. TLS is terminated by Cloudflare or a re
   See [multi-tenant.md](multi-tenant.md).
 - **Feature flags default to OFF** for anything that reaches outside the system: webhooks, MCP.
 - **Storage drivers**: local disk (default), S3/MinIO (`server/crates/trinity-storage`).
-- **Employment periods.** Attendance and payroll count an employee on a day only if that day lies inside one of
-  their `employment_periods`. Locking an employee or setting their status to `resigned` closes the open period, and
-  unlocking or moving them back out of `resigned` opens a new one from today, so a lock/unlock cycle keeps the locked
-  stretch out of past reports. Every path that changes this status goes through the shared logic in `server/crates/mod-hr/src/employees.rs`:
-  employees (lock, unlock, edit, re-create), users (lock, unlock, permanent delete) and payroll employees.
-  An employee with no rows yet uses the older rule: `status` plus `resigned_at`. Their first row is built from that
-  rule on their first status change, so migration `0018` only adds the table.
 
 ## Databases
 
@@ -65,7 +58,7 @@ crates so that they compile in parallel and each change touches few of them.
 | `trinity-bin` | The `trinity` binary: `serve`, `migrate`, `seed`, `check-config`, `check-routes`, `check-invariants`, `channel-lock`, `healthcheck`. `serve.rs` assembles the server. |
 | `trinity-kernel`, `trinity-db`, `trinity-auth`, `trinity-rbac` | Configuration, errors, Vietnam-time helpers; pool and per-company `search_path` routing, embedded migrations; JWT, sessions, API keys; permission catalog, scopes and cache. |
 | `trinity-http`, `trinity-realtime`, `trinity-jobs`, `trinity-storage`, `trinity-docgen`, `trinity-obs`, `trinity-ops` | Router and edge layer (client IP by `TRUSTED_PROXY`, CORS, body limits, TLS, static web); `/notif-ws`; scheduler and queue worker on Postgres only; local disk or S3 storage; xlsx/pdf/image generation; logs, Sentry, product events; operational checks. |
-| `mod-*` (one per domain) | Routes and logic of one module (`mod-users`, `mod-contacts`, `mod-hr`, `mod-pos`, `mod-mcp`, …). Each declares its routes (`RouteSpec`). |
+| `mod-*` (one per domain) | Routes and logic of one module (`mod-users`, `mod-contacts`, `mod-teams`, `mod-pos`, `mod-mcp`, …). Each declares its routes (`RouteSpec`). |
 
 What this design gives:
 

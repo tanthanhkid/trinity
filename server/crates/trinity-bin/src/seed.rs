@@ -365,7 +365,7 @@ async fn demo_data(tx: &mut TenantTx, admin_id: i32) -> Result<String, String> {
 /// (quyền, phạm vi) của vai trò mẫu; `None` = quyền không có phạm vi.
 type Grant = (&'static str, Option<&'static str>);
 
-const LEAD_GRANTS: [Grant; 11] = [
+const LEAD_GRANTS: [Grant; 10] = [
     ("contacts.view", Some("team")),
     ("contacts.create", None),
     ("contacts.update", Some("team")),
@@ -375,11 +375,10 @@ const LEAD_GRANTS: [Grant; 11] = [
     ("kanban.view", Some("team")),
     ("kanban.manage", Some("team")),
     ("reports.overview", Some("team")),
-    ("employees.view", Some("team")),
     ("users.view", Some("team")),
 ];
 
-const SALE_GRANTS: [Grant; 8] = [
+const SALE_GRANTS: [Grant; 7] = [
     ("contacts.view", Some("own")),
     ("contacts.create", None),
     ("contacts.update", Some("own")),
@@ -387,7 +386,6 @@ const SALE_GRANTS: [Grant; 8] = [
     ("deals.manage", Some("own")),
     ("kanban.view", Some("own")),
     ("kanban.manage", Some("own")),
-    ("payroll.view", Some("own")),
 ];
 
 /// Tạo vai trò (nếu chưa có) và bổ sung quyền còn thiếu; không xoá quyền người dùng đã chỉnh. Trả về id vai trò.
@@ -514,24 +512,6 @@ async fn sample_data(tx: &mut TenantTx, admin_id: i32, password: &str) -> Result
         .await
         .map_err(sql)?;
     let new_users = [c1, c2, c3].iter().filter(|c| **c).count();
-
-    // Nhân sự (một hồ sơ cho mỗi tài khoản; `employees.user_id` duy nhất).
-    for (user_id, position, team) in [
-        (lead_id, "Trưởng nhóm kinh doanh", team1),
-        (sale1_id, "Nhân viên kinh doanh", team1),
-        (sale2_id, "Nhân viên kinh doanh", team2),
-    ] {
-        sqlx::query(
-            r#"INSERT INTO employees (user_id, "position", department, team_id, status) VALUES ($1, $2, 'Kinh doanh', $3, 'active')
-               ON CONFLICT (user_id) DO NOTHING"#,
-        )
-        .bind(user_id)
-        .bind(position)
-        .bind(team)
-        .execute(&mut **tx)
-        .await
-        .map_err(sql)?;
-    }
 
     // Khách hàng: (SĐT, tên, nguồn, giai đoạn, người phụ trách). SĐT là khoá tự nhiên.
     let customers: [(&str, &str, &str, &str, i32); 8] = [

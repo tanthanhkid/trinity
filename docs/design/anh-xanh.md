@@ -168,10 +168,6 @@ Thiết kế: `cohoi-desktop`, `cohoi-mobile`, `cohoi-mobile2`. Hai bố cục t
 - Chức năng không có trong thiết kế vẫn giữ ở hộp đầy đủ `KanbanCardDialog` (nút «Mở đầy đủ»): nhãn, khách hàng, trường tuỳ biến, checklist, đính kèm, hoạt động/bình luận, xoá.
 - Trên điện thoại ô chọn board, ô tìm và «Cấu hình board» đặt dưới khối nhấn (thiết kế chỉ có tiêu đề); chế độ «Bảng» chỉ có trên desktop.
 
-## Màn Nhân viên (`/management/employees`)
-
-Danh sách + hồ sơ: desktop (≥1024px) danh sách 380px | hồ sơ (cột chính: HeroCard + nhóm Công việc / Liên hệ và cá nhân / Giấy tờ và ngân hàng, lưới 2 cột; cột phải 300px: «Vai trò» + «Hệ thống»); điện thoại hai màn riêng (danh sách → hồ sơ có nút «‹ Nhân viên», ẩn đầu trang danh sách và nút nổi «Mời nhân viên»; hồ sơ: HeroCard căn giữa, Gọi/Nhắn/Email luôn đủ ba ô — thiếu số thì mờ, Vai trò, các nhóm, Hệ thống). Thành phần ở `management/employees/_components/`: `employee-detail.tsx` (`EmployeeListItem`, `EmployeeDetail`, `EmployeeStatusChip` — StageChip: active=won, probation=consult, waiting=care, on_leave=quote, resigned/unclassified=neutral; CCCD/số tài khoản che mặc định, nút «Hiện số…»), `employee-roles.tsx` (`EmployeeRolesCard`: đọc `GET /users/:id` cần `users.view`, danh sách `GET /roles` + gán `PUT /users/:id/roles` cần `users.manage`; PUT thay cả tập nên gửi tập đang giữ ± một vai trò, chưa ánh xạ được tên ⇒ khoá chip; vai trò hệ thống chỉ Quản trị; «Được phép…» lấy mô tả vai trò; Hoàn tác gửi lại tập cũ; vai trò vẫn cấu hình ở Cài đặt → Vai trò), `work-editor.tsx` (khay «Sửa công việc»: Sheet phải 480px desktop, toàn màn điện thoại; trạng thái 4 ô, chức danh, team, phòng ban, văn phòng chấm công, ngày vào làm, quản lý trực tiếp; chỉ PATCH trường đã đổi; đổi team ⇒ khoá quản lý/phòng ban vì máy chủ suy theo trưởng nhóm). Sửa nhóm Liên hệ/Giấy tờ vẫn mở hộp thoại sửa hồ sơ đầy đủ.
-
 ## Màn Kết nối › Fanpage Facebook
 
 - **Kết nối › Fanpage Facebook** (`/connections?muc=facebook`, `ketnoi-desktop/mobile/mobile2`): `facebook-page-view.tsx` (hai bố cục
@@ -187,11 +183,3 @@ Danh sách + hồ sơ: desktop (≥1024px) danh sách 380px | hồ sơ (cột ch
   chung bản nháp `product-draft.ts` + `use-product-editor.ts`. Lưu = `PATCH /products/:id` chỉ với các trường đã đổi, Hoàn tác trả lại đúng các trường đó (từ chối nếu trường đã được lưu lại sau đó). Bản nháp giữ ở trang nên đổi khổ qua 1024px không mất.
 - Lệch có chủ đích: mã sản phẩm hiện nhưng KHOÁ (BE không cho đổi); thuộc tính động thay hai ô «Chất liệu/Kích thước» mẫu;
   thêm ô Dự án (chỉ đọc); thương hiệu/màu/thẻ/nổi bật giữ ở cuối màn sửa điện thoại; không có quyền sửa ⇒ chỉ đọc.
-
-## Màn «Lương» (`/payroll`)
-
-- Chi tiết phiếu (desktop, `payroll-payslip-detail.tsx`): bấm một phiếu ở tab «Phiếu lương» → đường dẫn, trạng thái, nhóm khoản sửa tại chỗ (Hoàn tác bằng `showUndoToast`), khối nhấn «Thực nhận» (`HeroCard`) kèm Lưu/Duyệt. Thay hai hộp thoại Sửa phiếu / Chi tiết cũ; vẫn gọi `PATCH /payslips/:id`, duyệt, xuất PDF/Excel, loại khỏi kỳ như trước. Phép tính thuần ở `payroll-payslip-form.ts`.
-- «Phiếu của tôi» (mobile, `payroll-mine.tsx`): tab mới, dữ liệu `GET /payslips/me`. Có thêm:
-  - «Ẩn số» (`role=switch`, `payroll-mine-hide.ts`): che số bằng `••••••` (thực nhận, tổng nhóm, từng dòng, cách tính; bỏ đơn vị ₫), nhớ theo thiết bị (`localStorage`, lỗi lưu trữ vẫn đổi trong phiên). Chỉ che hiển thị, KHÔNG phải bảo mật dữ liệu nên không có API.
-  - «Tải phiếu PDF»: `GET /payslips/me/:id/pdf` (chỉ cần đăng nhập, chỉ phiếu của chính mình, người khác/đã loại ⇒ 404; khác `GET /payslips/:id/pdf` cần `payroll.export`), tệp `phieu-luong-<tháng>.pdf`. Tool MCP tương ứng `export_my_payslip_pdf` (tuỳ chọn `month`, mặc định phiếu mới nhất; không có tool xoá). Thiết kế báo «Đã lưu vào Tệp» (iOS); bản web báo «Đã tải phiếu tháng N» bằng toast.
-- Lệch có chủ đích: thiết kế có «Chốt kỳ» và «Hoàn tác duyệt» nhưng API chưa có; trạng thái dùng luồng thật (nháp → chờ duyệt → đã duyệt → đã trả).

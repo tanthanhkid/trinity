@@ -26,8 +26,8 @@ describe('industry-presets', () => {
 
   it('resolveBuildFeatures: vắng = bộ gợi ý; có chọn = chọn + bộ cơ bản; bỏ khoá lạ; thứ tự ổn định', () => {
     expect(resolveBuildFeatures('other')).toEqual(ORG_FEATURE_KEYS.filter((k) => INDUSTRY_PRESETS.other.features.includes(k)))
-    const r = resolveBuildFeatures('clinic', ['payroll', 'khong_co', 'pos'])
-    expect(r).toEqual(ORG_FEATURE_KEYS.filter((k) => [...LOCKED_FEATURES, 'pos', 'payroll'].includes(k)))
+    const r = resolveBuildFeatures('clinic', ['products', 'khong_co', 'pos'])
+    expect(r).toEqual(ORG_FEATURE_KEYS.filter((k) => [...LOCKED_FEATURES, 'pos', 'products'].includes(k)))
     expect(resolveBuildFeatures('clinic', [])).toEqual(ORG_FEATURE_KEYS.filter((k) => LOCKED_FEATURES.includes(k)))
   })
 })

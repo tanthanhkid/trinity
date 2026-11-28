@@ -30,7 +30,7 @@ pub const SYNC_MAX_BYTES: usize = 7_500;
 pub const BELL_CHUNK: usize = 200;
 
 /// Các loại tin (`k`).
-pub const KINDS: [&str; 7] = ["rbac", "token", "session", "cache", "bell", "payslip", "graph"];
+pub const KINDS: [&str; 6] = ["rbac", "token", "session", "cache", "bell", "graph"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {

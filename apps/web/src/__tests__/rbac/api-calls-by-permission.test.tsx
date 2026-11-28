@@ -1,6 +1,6 @@
 /**
  * FE gọi API mà user không có quyền ⇒ 4xx.
- * Khoá: mỗi query chạm `/users`, `/management/employees`, `/kanban/cards` chỉ
+ * Khoá: mỗi query chạm `/users`, `/kanban/cards` chỉ
  * chạy khi đủ điều kiện (quyền BE yêu cầu / board hợp lệ).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -17,7 +17,6 @@ vi.mock("@/lib/api-client", () => ({
 import { useAuthStore } from "@/store/auth"
 import { useActiveUsers, useUsersByManager } from "@/hooks/use-filter-users"
 import { useKanbanUserRoster } from "@/hooks/kanban/use-kanban-user-roster"
-import { useAllEmployees, useEmployees } from "@/hooks/use-employees"
 import { useKanbanCardsByBoard, useKanbanCardsByColumn } from "@/hooks/kanban/use-kanban-cards"
 
 const INITIAL = useAuthStore.getState()
@@ -58,22 +57,6 @@ describe("/users chỉ gọi khi có users.view", () => {
     renderHook(hook, { wrapper: wrapper() })
     await waitFor(() => expect(get).toHaveBeenCalled())
     expect(String(get.mock.calls[0][0])).toContain("/users")
-  })
-})
-
-describe("/management/employees chỉ gọi khi có employees.view", () => {
-  it("Sale → useAllEmployees / useEmployees KHÔNG gọi", async () => {
-    useAuthStore.setState({ permissions: SALE })
-    renderHook(() => useAllEmployees(), { wrapper: wrapper() })
-    renderHook(() => useEmployees({} as never), { wrapper: wrapper() })
-    await new Promise((r) => setTimeout(r, 30))
-    expect(get).not.toHaveBeenCalled()
-  })
-
-  it("có employees.view → gọi", async () => {
-    useAuthStore.setState({ permissions: { "employees.view": "all" } as never })
-    renderHook(() => useAllEmployees(), { wrapper: wrapper() })
-    await waitFor(() => expect(get).toHaveBeenCalled())
   })
 })
 

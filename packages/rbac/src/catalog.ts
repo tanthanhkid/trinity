@@ -1,6 +1,6 @@
 export const PERMISSION_GROUPS = [
   'Khách hàng', 'Deal', 'Báo cáo', 'Công việc',
-  'Bảng tin', 'Nhân sự', 'Lương', 'Sản phẩm', 'Bán hàng (POS)', 'Tính năng tuỳ biến', 'Người dùng & tổ chức', 'Hệ thống', 'Kết nối & AI',
+  'Bảng tin', 'Sản phẩm', 'Bán hàng (POS)', 'Tính năng tuỳ biến', 'Người dùng & tổ chức', 'Hệ thống', 'Kết nối & AI',
 ] as const
 type Group = (typeof PERMISSION_GROUPS)[number]
 interface PermissionDef { group: Group; label: string; scoped: boolean; sensitive?: boolean }
@@ -33,22 +33,6 @@ export const PERMISSIONS = {
   'kanban.boards':       { group: 'Công việc', label: 'Tạo/cấu hình bảng', scoped: false },
   'newsfeed.post':       { group: 'Bảng tin', label: 'Đăng bài', scoped: false },
   'newsfeed.moderate':   { group: 'Bảng tin', label: 'Kiểm duyệt bài, ghim', scoped: false },
-  'employees.view':      { group: 'Nhân sự', label: 'Xem hồ sơ nhân viên', scoped: true },
-  'employees.manage':    { group: 'Nhân sự', label: 'Thêm/sửa nhân viên', scoped: false },
-  'employees.export':    { group: 'Nhân sự', label: 'Xuất Excel nhân viên', scoped: true, sensitive: true },
-  'contracts.view':      { group: 'Nhân sự', label: 'Xem hợp đồng', scoped: true },
-  'contracts.manage':    { group: 'Nhân sự', label: 'Quản lý hợp đồng', scoped: false },
-  'recruitment.view':    { group: 'Nhân sự', label: 'Xem tuyển dụng', scoped: false },
-  'recruitment.manage':  { group: 'Nhân sự', label: 'Quản lý tuyển dụng', scoped: false },
-  'attendance.view':     { group: 'Nhân sự', label: 'Xem chấm công', scoped: true },
-  'attendance.manage':   { group: 'Nhân sự', label: 'Duyệt/sửa chấm công', scoped: true },
-  'attendance.export':   { group: 'Nhân sự', label: 'Xuất chấm công', scoped: true, sensitive: true },
-  'attendance.config':   { group: 'Nhân sự', label: 'Cấu hình chấm công, ngày công', scoped: false },
-  'payroll.view':        { group: 'Lương', label: 'Xem phiếu lương', scoped: true, sensitive: true },
-  'payroll.manage':      { group: 'Lương', label: 'Lập bảng lương, công thức, KPI, thuế, BH', scoped: false, sensitive: true },
-  'payroll.approve_team':{ group: 'Lương', label: 'Duyệt lương bước 1', scoped: true },
-  'payroll.approve_final':{ group: 'Lương', label: 'Duyệt lương bước 2', scoped: false, sensitive: true },
-  'payroll.export':      { group: 'Lương', label: 'Xuất bảng lương', scoped: true, sensitive: true },
   'products.view':       { group: 'Sản phẩm', label: 'Xem sản phẩm/dự án', scoped: false },
   'products.manage':     { group: 'Sản phẩm', label: 'Quản lý sản phẩm/dự án, tài liệu', scoped: false },
   'pos.sell':            { group: 'Bán hàng (POS)', label: 'Bán hàng: mở/đóng ca, tạo/sửa/thu/huỷ đơn (phạm vi = xem ca & đơn đã thu của ai)', scoped: true },

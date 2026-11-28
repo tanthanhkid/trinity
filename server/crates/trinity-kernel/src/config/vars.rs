@@ -58,6 +58,7 @@ const R_ELASTIC: &str = "log ra stdout dạng JSON, không đẩy Elasticsearch"
 const R_GOOGLE: &str = "đồng bộ Google Sheets đã gỡ";
 const R_SOCIAL: &str = "đăng bài YouTube, TikTok, Google Business, Instagram đã gỡ (chỉ còn Fanpage)";
 const R_CONNECTOR: &str = "kết nối sàn và phần mềm bán hàng đã gỡ";
+const R_HR: &str = "lương, nhân sự, chấm công và kiểm đăng nhập theo wifi đã gỡ";
 const R_EXT: &str = "chương trình con (extensions) đã gỡ";
 
 /// Mọi biến đã biết tên. Thứ tự theo nhóm của `.env.example`; biến mới của bản Rust ở cuối.
@@ -99,7 +100,7 @@ pub const ENV_VARS: &[EnvVar] = &[
     server("STORAGE_DRIVER"),
     server("STORAGE_LOCAL_ROOT"),
     server("UPLOADS_LOCAL_ROOT"),
-    server("EMPLOYEE_AVATAR_DIR"),
+    retired("EMPLOYEE_AVATAR_DIR", R_HR),
     server("MINIO_ENDPOINT"),
     server("MINIO_ACCESS_KEY"),
     server("MINIO_SECRET_KEY"),
@@ -155,11 +156,11 @@ pub const ENV_VARS: &[EnvVar] = &[
     retired("LAZADA_APP_KEY", R_CONNECTOR),
     retired("LAZADA_APP_SECRET", R_CONNECTOR),
     retired("EXTENSIONS_ENABLED", R_EXT),
-    // 6. Lương
-    server("PAYROLL_COMPANY_NAME"),
-    // 7. Đăng nhập, chấm công
-    server("LOGIN_WIFI_CHECK_ENABLED"),
-    server("LOGIN_WIFI_CHECK_BYPASS_EMAILS"),
+    // 6. Lương (đã gỡ)
+    retired("PAYROLL_COMPANY_NAME", R_HR),
+    // 7. Đăng nhập (cờ tin cậy proxy của bản cũ vẫn nhận để cảnh báo khi khởi động)
+    retired("LOGIN_WIFI_CHECK_ENABLED", R_HR),
+    retired("LOGIN_WIFI_CHECK_BYPASS_EMAILS", R_HR),
     server("LOGIN_WIFI_TRUST_CF_IP"),
     server("ATTENDANCE_TRUST_CF_IP"),
     server("ATTENDANCE_TRUST_PROXY_HEADERS"),

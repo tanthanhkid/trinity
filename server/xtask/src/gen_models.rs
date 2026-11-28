@@ -237,6 +237,7 @@ pub fn render(schema: &str) -> Result<String, String> {
          //!\n\
          //! Struct model ứng với model Prisma còn dùng (thứ tự trường như schema = thứ tự khoá JSON của bản Node); kiểu\n\
          //! cột theo [`crate::types`]. Model đã thành bảng lưu trữ không có ở đây.\n\n\
+         #[allow(unused_imports)]\n\
          use crate::types::{DbDate, DecimalJs, JsBigInt, JsNumber, JsonValue, NaiveTimestamp, PgList, Timestamp};\n\n\
          /// Một cột: tên, kiểu Postgres (`udt_name`), có nhận NULL.\n\
          #[derive(Debug, Clone, Copy, PartialEq, Eq)]\n\

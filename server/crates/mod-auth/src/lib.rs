@@ -14,9 +14,7 @@ mod invitations;
 pub mod login;
 mod rate_limit;
 pub mod routes;
-mod targets;
 pub mod turnstile;
-mod wifi;
 
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -42,12 +40,6 @@ pub use invitations::{
 pub use login::{LoginOptions, LoginState, has_usable_password, mask_email, safe_next};
 pub use rate_limit::{RateLimiter, untrusted_delay_ms};
 pub use routes::{AuthCtx, api_router, login_specs, specs};
-pub use wifi::{
-    TargetSets, bypass_listed, group_targets, is_targeted, is_unusable_login_ip, login_ip_matches_office,
-    normalize_login_ip,
-};
-
-const LOGIN_WIFI_KEY: &str = "login_wifi_check_enabled";
 const SINGLE_SESSION_KEY: &str = "single_session_enabled";
 /// Băm bcrypt cost 10 của một chuỗi bỏ đi, chỉ để `verify` tốn thời gian như thật khi email không tồn tại.
 const DUMMY_HASH: &str = "$2b$10$O0xObAkclwADUt.dHEZ00eCbkdekqwI5MRIF7q9nhNwS8i46abtp2";
@@ -105,10 +97,6 @@ pub struct AuthConfig {
     pub jwt_secret: String,
     /// `SIGNUP_ENABLED !== 'false'` (còn phải bật nhiều công ty).
     pub signup_env_on: bool,
-    /// `LOGIN_WIFI_CHECK_ENABLED=true`.
-    pub login_wifi_env: bool,
-    /// `LOGIN_WIFI_CHECK_BYPASS_EMAILS`.
-    pub login_wifi_bypass: String,
     /// `SINGLE_SESSION_ENABLED=true`.
     pub single_session_env: bool,
 }
@@ -118,8 +106,6 @@ impl AuthConfig {
         Some(Self {
             jwt_secret: get("JWT_SECRET").filter(|s| !s.is_empty())?,
             signup_env_on: get("SIGNUP_ENABLED").as_deref() != Some("false"),
-            login_wifi_env: get("LOGIN_WIFI_CHECK_ENABLED").as_deref() == Some("true"),
-            login_wifi_bypass: get("LOGIN_WIFI_CHECK_BYPASS_EMAILS").unwrap_or_default(),
             single_session_env: get("SINGLE_SESSION_ENABLED").as_deref() == Some("true"),
         })
     }
@@ -209,7 +195,6 @@ pub enum LoginReason {
     BadPassword,
     AccountLocked,
     RateLimited,
-    WifiBlocked,
     OwnerMismatch,
     RoleNotAllowed,
     /// Mã email sai / không còn lượt mã nào dùng được.
@@ -234,7 +219,6 @@ impl LoginReason {
             Self::BadPassword => "bad_password",
             Self::AccountLocked => "account_locked",
             Self::RateLimited => "rate_limited",
-            Self::WifiBlocked => "wifi_blocked",
             Self::OwnerMismatch => "owner_mismatch",
             Self::RoleNotAllowed => "role_not_allowed",
             Self::BadCode => "bad_code",
@@ -505,28 +489,10 @@ impl<G: GrantsSource> AuthService<G> {
             tracing::error!("[auth] {what} (user={user}): {e}");
             AuthFail::http(HttpError::nest(
                 500,
-                Some(
-                    match key {
-                        LOGIN_WIFI_KEY => "Không cập nhật được cấu hình đăng nhập theo wifi văn phòng",
-                        _ => "Không cập nhật được cấu hình giới hạn 1 phiên đăng nhập",
-                    }
-                    .into(),
-                ),
+                Some("Không cập nhật được cấu hình giới hạn 1 phiên đăng nhập".into()),
             ))
         })?;
         Ok(())
-    }
-
-    /// `GET /auth/settings/login-wifi-check`.
-    pub async fn login_wifi_config(&self, company: CompanyRef) -> Value {
-        json!({ "enabled": self.setting_on(company, LOGIN_WIFI_KEY).await, "envForced": self.cfg.login_wifi_env })
-    }
-
-    /// `PATCH /auth/settings/login-wifi-check` (quyền `settings.integrations` kiểm ở route).
-    pub async fn update_login_wifi_config(&self, company: CompanyRef, enabled: bool, user: i32) -> Res<Value> {
-        self.set_setting(company, LOGIN_WIFI_KEY, enabled, user, "updateLoginWifiCheckConfig")
-            .await?;
-        Ok(json!({ "enabled": enabled }))
     }
 
     /// `GET /auth/settings/single-session`.
@@ -541,87 +507,8 @@ impl<G: GrantsSource> AuthService<G> {
         Ok(json!({ "enabled": enabled }))
     }
 
-    async fn login_wifi_active(&self, company: CompanyRef) -> bool {
-        self.cfg.login_wifi_env || self.setting_on(company, LOGIN_WIFI_KEY).await
-    }
-
     async fn single_session_active(&self, company: CompanyRef) -> bool {
         self.cfg.single_session_env || self.setting_on(company, SINGLE_SESSION_KEY).await
-    }
-
-    // ---------------------------------------------------------------- kiểm Wi-Fi
-
-    /// Fail-open tuyệt đối: trả `(cho_qua, lý_do)`.
-    async fn check_login_wifi(
-        &self,
-        company: CompanyRef,
-        user: &UserRow,
-        grants: &UserGrants,
-        ip: Option<&str>,
-        ip_trusted: bool,
-    ) -> (bool, String) {
-        if grants.can("settings.integrations") || bypass_listed(&self.cfg.login_wifi_bypass, user.id, &user.email) {
-            return (true, "bypassed".to_owned());
-        }
-        if !self.targeted(company, user.id).await {
-            return (true, "not_targeted".to_owned());
-        }
-        if !ip_trusted {
-            return (true, "fail_open_untrusted_ip".to_owned());
-        }
-        let Some(ip) = ip.filter(|i| !is_unusable_login_ip(Some(i))) else {
-            return (true, "fail_open_no_usable_ip".to_owned());
-        };
-        let res = async {
-            let mut c = self.conn(company).await?;
-            // Văn phòng demo không dùng để so IP.
-            sqlx::query_scalar::<_, Option<Vec<String>>>(
-                "SELECT ips FROM attendance_offices WHERE is_active = true AND is_demo = false",
-            )
-            .fetch_all(&mut *c)
-            .await
-            .map_err(|e| internal("văn phòng", e))
-        }
-        .await;
-        let Ok(rows) = res else {
-            return (true, "fail_open_error".to_owned());
-        };
-        let all: Vec<String> = rows.into_iter().flatten().flatten().collect();
-        if all.is_empty() {
-            return (true, "fail_open_no_offices_configured".to_owned());
-        }
-        if login_ip_matches_office(ip, &all) {
-            (true, "matched".to_owned())
-        } else {
-            (false, "ip_mismatch:any_office".to_owned())
-        }
-    }
-
-    /// Lỗi DB ⇒ không thuộc danh sách (cho qua).
-    async fn targeted(&self, company: CompanyRef, user: i32) -> bool {
-        let res = async {
-            let mut c = self.conn(company).await?;
-            let rows: Vec<(String, i32)> =
-                sqlx::query_as("SELECT scope_type, target_user_id FROM login_wifi_check_targets")
-                    .fetch_all(&mut *c)
-                    .await
-                    .map_err(|e| internal("danh sách áp dụng", e))?;
-            if rows.is_empty() {
-                return Ok(false);
-            }
-            let chain: Option<(Option<i32>, Option<i32>)> = sqlx::query_as(
-                "SELECT u.manager_id, m.manager_id FROM users u LEFT JOIN users m ON m.id = u.manager_id WHERE u.id = $1",
-            )
-            .bind(user)
-            .fetch_optional(&mut *c)
-            .await
-            .map_err(|e| internal("chuỗi quản lý", e))?;
-            Ok::<bool, AuthFail>(
-                chain.is_some_and(|(m, g)| is_targeted(user, m, g, &group_targets(&rows))),
-            )
-        }
-        .await;
-        res.unwrap_or(false)
     }
 
     // ---------------------------------------------------------------- đăng nhập
@@ -724,28 +611,6 @@ impl<G: GrantsSource> AuthService<G> {
             self.log_login(company, Some(user.id), email, false, ip, LoginReason::AccountLocked)
                 .await;
             return Err(unauthorized("Tài khoản đã bị khoá"));
-        }
-        if self.login_wifi_active(company).await {
-            let grants = self.grants_of(company, user.id).await?;
-            let (allowed, reason) = self.check_login_wifi(company, &user, &grants, ip, ip_trusted).await;
-            if !allowed {
-                tracing::warn!(
-                    "[login-wifi-check] BLOCKED user={} email={email} ip={} reason={reason}",
-                    user.id,
-                    ip.unwrap_or("unknown")
-                );
-                self.log_login(company, Some(user.id), email, false, ip, LoginReason::WifiBlocked)
-                    .await;
-                return Err(unauthorized(
-                    "Bạn đang không kết nối wifi của văn phòng công ty. Vui lòng kết nối wifi tại một trong các văn phòng rồi đăng nhập lại.",
-                ));
-            }
-            if reason.starts_with("fail_open") {
-                tracing::debug!(
-                    "[login-wifi-check] fail-open user={} email={email} reason={reason}",
-                    user.id
-                );
-            }
         }
         {
             let mut l = self.limiter();
@@ -1201,11 +1066,10 @@ mod tests {
         let env = |k: &str| match k {
             "JWT_SECRET" => Some("s".to_owned()),
             "SIGNUP_ENABLED" => Some("false".to_owned()),
-            "LOGIN_WIFI_CHECK_ENABLED" => Some("true".to_owned()),
             _ => None,
         };
         let c = AuthConfig::from_lookup(env).unwrap();
-        assert!(!c.signup_env_on && c.login_wifi_env && !c.single_session_env);
+        assert!(!c.signup_env_on && !c.single_session_env);
         assert!(AuthConfig::from_lookup(|_| None).is_none());
     }
 }

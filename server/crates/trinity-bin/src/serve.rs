@@ -230,19 +230,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     if let Err(e) = LocalUploadsStore::new(uploads_root.clone()).init().await {
         tracing::warn!("thư mục uploads: {e}");
     }
-    let contract_store = LocalDiskDriver::new(uploads_root.join("contracts"));
-    contract_store
-        .init()
-        .await
-        .map_err(|e| format!("thư mục hợp đồng: {e}"))?;
-    let hr_ctx = || mod_hr::employees::Ctx {
-        db: db.clone(),
-        platform: platform.clone(),
-        scopes: ScopeService::new(db.clone(), cache.clone()),
-        perms: perms.clone(),
-        cache: cache.clone(),
-        uploads: LocalUploadsStore::new(uploads_root.clone()),
-    };
+    let teams_ctx = || mod_teams::Ctx { db: db.clone() };
 
     // ── Router các module
     let mut app = Router::new().fallback(not_found);
@@ -306,45 +294,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     }
     let setup_ctx = Arc::new(setup_inner);
     app = mount(app, mod_setup::api_router(deps.clone()), setup_ctx.clone());
-    app = mount(app, mod_hr::routes::employee_router(deps.clone()), Arc::new(hr_ctx()));
-    app = mount(
-        app,
-        mod_hr::routes::contract_router(deps.clone()),
-        Arc::new(mod_hr::contracts::ContractsCtx {
-            ctx: Arc::new(hr_ctx()),
-            store: mod_hr::contracts::ContractStore::Local(contract_store),
-        }),
-    );
-    // Team, chức danh (M09) và tuyển dụng (M12): chung `Ctx` của nhân sự.
-    app = mount(app, mod_hr::org_routes::team_router(deps.clone()), Arc::new(hr_ctx()));
-    app = mount(
-        app,
-        mod_hr::org_routes::job_title_router(deps.clone()),
-        Arc::new(hr_ctx()),
-    );
-    app = mount(
-        app,
-        mod_hr::org_routes::recruitment_router(deps.clone()),
-        Arc::new(hr_ctx()),
-    );
-    app = mount(app, mod_attendance::routes::router(deps.clone()), Arc::new(hr_ctx()));
-    // Chấm công vào/ra (M13b) và ảnh selfie của sổ chấm công (M14a) dùng chung `CheckCtx`: kho tệp là thư mục `contracts` như
-    // hợp đồng (bộ ghi `LocalDiskDriver` không giữ trạng thái, thư mục đã `init` ở trên), IP khách qua `ClientIpResolver` chung.
-    let attendance_check = Arc::new(mod_attendance::check::CheckCtx {
-        ctx: Arc::new(hr_ctx()),
-        store: mod_hr::contracts::ContractStore::Local(LocalDiskDriver::new(uploads_root.join("contracts"))),
-        ip: ip.clone(),
-    });
-    app = mount(
-        app,
-        mod_attendance::routes::check_router(deps.clone()),
-        attendance_check.clone(),
-    );
-    app = mount(
-        app,
-        mod_attendance::routes::proof_router(deps.clone()),
-        attendance_check,
-    );
+    app = mount(app, mod_teams::routes::team_router(deps.clone()), Arc::new(teams_ctx()));
     // Facebook (M46, webhook M47a, tin nhắn/Lead Ads M47b) và Zalo OA (M52) dùng chung `ChannelGuard` với router kênh; URL Graph/Zalo
     // và khoá đọc từ env (G15). Chưa có `refreshMissingNames` (M48) sau `check`.
     let guard = mod_channel_guard::ChannelGuard::with_config(
@@ -553,8 +503,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
             }),
         )),
     );
-    mod_mcp::register_payroll(&mut registry);
-    mod_mcp::register_attendance(&mut registry);
     mod_mcp::register_channels(
         &mut registry,
         Arc::new(mod_mcp::ChannelsDeps {
@@ -657,17 +605,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         app,
         mod_briefings::routes::api_router(deps.clone()),
         Arc::new(mod_briefings::routes::Ctx { db: db.clone() }),
-    );
-    // Payroll: socket `/notif-ws` dựng sau cùng nên điền vào `payroll_socket` ở bước realtime bên dưới.
-    let payroll_socket = socket_slot.clone();
-    app = mount(
-        app,
-        mod_payroll::api_router(deps.clone()),
-        Arc::new(mod_payroll::Ctx {
-            db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
-            socket: payroll_socket.clone(),
-        }),
     );
     app = mount(
         app,
@@ -784,7 +721,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         multi_tenant: config.multi_tenant,
         security: Some(security.clone()),
     });
-    let _ = payroll_socket.set(socket.clone());
     if sync_on {
         match trinity_db::sync::listen_from_env() {
             Ok(Some(rx)) => {

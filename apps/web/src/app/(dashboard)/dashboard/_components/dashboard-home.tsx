@@ -192,8 +192,8 @@ export function DashboardHome() {
             {hour === null ? 'Xin chào' : greetingForHour(hour)}{name ? `, ${name}` : ''}. {summary}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {hour !== null && <span className="text-[14px] text-muted-foreground max-lg:hidden">{formatLongDateVn(new Date())}</span>}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
+          {hour !== null && <span className="whitespace-nowrap text-[14px] text-muted-foreground max-xl:hidden">{formatLongDateVn(new Date())}</span>}
           {canOverview && (
             <div role="group" aria-label="Kỳ xem" className="inline-flex rounded-[9px] border border-[var(--border)] bg-[var(--card)] p-0.5">
               {PERIODS.map((p) => (

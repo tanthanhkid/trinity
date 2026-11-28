@@ -14,17 +14,15 @@ use crate::types::Owners;
 /// Khoá cờ tổ chức của bản tin.
 pub const FEATURE: &str = "ai_briefing";
 
-/// [`Ports`] của MỘT công ty (cờ gói phụ thuộc công ty khi nhiều công ty).
+/// [`Ports`] của MỘT tổ chức (cờ gói theo tổ chức).
 #[derive(Debug, Clone, Copy)]
 pub struct RbacPorts {
     pub company: CompanyRef,
-    /// `Db::multi_tenant()`: chỉ khi nhiều công ty mới đọc gói theo công ty.
-    pub multi_tenant: bool,
 }
 
 impl RbacPorts {
-    pub fn new(company: CompanyRef, multi_tenant: bool) -> Self {
-        Self { company, multi_tenant }
+    pub fn new(company: CompanyRef) -> Self {
+        Self { company }
     }
 }
 
@@ -91,7 +89,7 @@ async fn scope_ids(conn: &mut PgConnection, user_id: i32, scope: Scope) -> Resul
 impl Ports for RbacPorts {
     async fn feature_on(&self, conn: &mut PgConnection) -> bool {
         let ctx = mod_settings::Ctx {
-            company_id: self.multi_tenant.then_some(self.company.id()),
+            company_id: Some(self.company.id()),
         };
         let feature = FEATURE;
         // Như `OrgFeaturesService.isEnabled`: lỗi đọc coi là bật (fail-open).

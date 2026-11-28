@@ -158,13 +158,15 @@ Download `trinity-<tag>-linux-<arch>` from the GitHub Release (or build it: `cd 
 
 ```bash
 trinity check-config   # exit 0 = the binary would start
-trinity migrate        # embedded migrations, schema public (company 1)
+trinity migrate        # embedded migrations (shared tables for every org) + app role DB_APP_ROLE (needs CREATEROLE)
 trinity seed           # first admin, roles, options (idempotent)
 trinity serve          # port TRINITY_HTTP_PORT (default 3000), LISTEN_HOST (default 0.0.0.0)
 ```
 
-Run `trinity serve` under a process manager of your choice (systemd: set `TimeoutStopSec=45`). `trinity serve` also applies any
-company schema that is still behind in the background.
+Run `trinity serve` under a process manager of your choice (systemd: set `TimeoutStopSec=45`). `trinity serve` connects with the
+same `DATABASE_URL` but runs every session as the app role (`DB_APP_ROLE`, default `trinity_app`: not the table owner, no
+`BYPASSRLS`) so Row Level Security isolates the organizations; it refuses to start when the role is missing (run `trinity migrate`
+first) or when the session would bypass RLS. See [multi-tenant.md](multi-tenant.md#database-roles-operations).
 
 **Multi-process state.** `trinity serve` is a single process; it keeps permission/role caches, the token blacklist and active
 sessions in memory (the blacklist and sessions are also stored in the database and reloaded on restart). The same

@@ -12,7 +12,7 @@ use mod_channel_guard::ChannelGuard;
 use mod_facebook::config::Env;
 use mod_facebook::routes::{FacebookState, api_router};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{Authenticator, Security};
@@ -40,7 +40,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -50,7 +50,7 @@ async fn exec(sql: &str) {
 async fn app(feature_on: bool) -> Router {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let cache = RbacCache::new(security.clone());
     let perms = PermissionService::new(db.clone(), cache.clone());
@@ -197,7 +197,7 @@ async fn huong_dan_quan_tri_page_chi_soan_khong_gui() {
     setup().await;
     let a = app(true).await;
     let id: i32 = {
-        let mut c = PgConnection::connect(&url()).await.unwrap();
+        let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
         sqlx::query_scalar("SELECT id FROM facebook_pages WHERE page_id = 'xrfp'")
             .fetch_one(&mut c)
             .await

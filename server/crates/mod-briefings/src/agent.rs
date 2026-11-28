@@ -231,7 +231,7 @@ pub async fn save_from_agent(
     // `xmax = 0` chỉ đúng với dòng vừa chèn (không phải dòng bị cập nhật do xung đột khoá).
     let row = sqlx::query(
         "INSERT INTO briefings (user_id, slot, day, title, text, data) VALUES ($1, $2, $3, $4, $5, $6::text::jsonb)
-         ON CONFLICT (user_id, slot, day) DO UPDATE SET title = EXCLUDED.title, text = EXCLUDED.text
+         ON CONFLICT (org_id, user_id, slot, day) DO UPDATE SET title = EXCLUDED.title, text = EXCLUDED.text
          RETURNING id, (xmax = 0) AS created, channels::text AS channels",
     )
     .bind(user_id)

@@ -1,17 +1,17 @@
-//! M35 trên Postgres thật (schema thật do `provision_company` migrate): nguồn webhook vào, nhận khách, trùng lặp không tạo hai khách,
+//! M35 trên Postgres thật (bảng chung, tổ chức tạo bằng `provision_company`): nguồn webhook vào, nhận khách, trùng lặp không tạo hai khách,
 //! chữ ký, hạn mức, nhật ký.
 //!
 //! Test tự tạo một DB trống (`<DB của TEST_DATABASE_URL>_m35_<pid>_<n>`), tạo một công ty (c_2) rồi xoá DB:
 //! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_<tên> cargo test -p trinity-integrations --test inbound_pg -- --ignored`
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{AssertSqlSafe, PgConnection};
 use trinity_db::platform::Platform;
 use trinity_db::provision::{ProvisionInput, provision_company};
-use trinity_db::{CompanyRef, Db, DbConfig, TenantDb, migrate};
+use trinity_db::testing::{self, TestDatabase};
+use trinity_db::{CompanyRef, TenantDb};
 use trinity_integrations::webhooks::inbound::receive::{InboundError, InboundRequest, InboundService, Outcome};
 use trinity_integrations::webhooks::inbound::sources::{
     self, Actor, CreateInboundSource, SourceError, Tenant, UpdateInboundSource,
@@ -22,63 +22,12 @@ use trinity_rbac::OwnerIds;
 
 const KEY: [u8; 32] = [7; 32];
 
-const SETUP: &str = "
-CREATE TABLE public.users (id serial PRIMARY KEY, email varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.facebook_pages (id serial PRIMARY KEY, page_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.zalo_oa_connections (id serial PRIMARY KEY, oa_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.settings (key varchar(255) PRIMARY KEY, value text NOT NULL);
-CREATE TABLE public.connector_accounts (id serial PRIMARY KEY, provider varchar(32) NOT NULL, status varchar(32) NOT NULL, settings jsonb NOT NULL DEFAULT '{}');
-";
-
-fn base_url() -> String {
-    std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
-}
-
-fn url_for(db: &str) -> String {
-    let base = base_url();
-    let (head, query) = base
-        .split_once('?')
-        .map_or((base.as_str(), None), |(h, q)| (h, Some(q)));
-    let (server, _) = head.rsplit_once('/').expect("URL có tên DB");
-    query.map_or_else(|| format!("{server}/{db}"), |q| format!("{server}/{db}?{q}"))
-}
-
 async fn exec(c: &mut PgConnection, sql: &str) {
-    sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
-        .execute(&mut *c)
-        .await
-        .unwrap_or_else(|e| panic!("{sql}: {e}"));
-}
-
-struct TestDb {
-    name: String,
-    url: String,
-}
-
-impl Drop for TestDb {
-    fn drop(&mut self) {
-        let name = self.name.clone();
-        let _ = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async {
-                if let Ok(mut admin) = PgConnection::connect(&base_url()).await {
-                    let _ = sqlx::raw_sql(AssertSqlSafe(format!(
-                        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
-                    )))
-                    .execute(&mut admin)
-                    .await;
-                }
-            });
-        })
-        .join();
-    }
+    testing::exec(c, sql).await;
 }
 
 struct Env {
-    t: TestDb,
+    t: TestDatabase,
     tdb: TenantDb,
     company: CompanyRef,
     admin: i32,
@@ -91,11 +40,9 @@ struct Env {
 }
 
 impl Env {
-    /// Kết nối thường, đã đặt `search_path` về schema công ty (trigger mã khách gọi hàm không kèm schema).
+    /// Kết nối như ứng dụng gắn tổ chức của ca thử (RLS).
     async fn conn(&self) -> PgConnection {
-        let mut c = PgConnection::connect(&self.t.url).await.unwrap();
-        exec(&mut c, "SET search_path TO c_2, public").await;
-        c
+        self.t.org_conn(self.company).await
     }
 
     async fn scalar(&self, sql: &str) -> i64 {
@@ -107,41 +54,12 @@ impl Env {
 }
 
 async fn env() -> Env {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let base = base_url();
-    let dbname = base
-        .split_once('?')
-        .map_or(base.as_str(), |(h, _)| h)
-        .rsplit_once('/')
-        .map(|(_, d)| d.to_owned())
-        .unwrap();
-    let name = format!(
-        "{dbname}_m35_{}_{}",
-        std::process::id(),
-        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
-    let mut admin_conn = PgConnection::connect(&base).await.unwrap();
-    exec(
-        &mut admin_conn,
-        &format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"),
-    )
-    .await;
-    exec(&mut admin_conn, &format!("CREATE DATABASE \"{name}\"")).await;
-    let url = url_for(&name);
-    let t = TestDb { name, url: url.clone() };
-    exec(&mut PgConnection::connect(&url).await.unwrap(), SETUP).await;
-    let mut cfg = DbConfig::new(url);
-    cfg.multi_tenant = true;
-    cfg.pool_size = 16;
-    cfg.acquire_timeout = Duration::from_secs(30);
-    cfg.statement_timeout = Duration::ZERO;
-    let db = Db::connect_lazy(&cfg).unwrap();
-    let platform = Platform::new(&db, None);
+    let t = TestDatabase::new("m35").await;
+    let db = t.db(16);
+    let platform = Platform::new(&db);
     let res = provision_company(
         &db,
         &platform,
-        &migrate::embedded_migrations(),
-        migrate::latest_embedded(),
         &ProvisionInput {
             company_name: "Công ty M35".into(),
             admin_email: "admin@m35.test".into(),
@@ -152,15 +70,15 @@ async fn env() -> Env {
     .await
     .unwrap();
     let company = res.company;
-    let mut c = PgConnection::connect(&t.url).await.unwrap();
+    let mut c = t.org_conn(company).await;
     exec(
         &mut c,
-        "INSERT INTO c_2.users (email, password_hash, full_name, status, updated_at) VALUES
+        "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES
            ('sale@m35.test', 'x', 'Sale', 'active', now()), ('other@m35.test', 'x', 'Người ngoài', 'active', now());
-         INSERT INTO c_2.users (email, password_hash, full_name, status, updated_at) VALUES ('off@m35.test', 'x', 'Nghỉ', 'locked', now())",
+         INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('off@m35.test', 'x', 'Nghỉ', 'locked', now())",
     )
     .await;
-    let id_of = |email: &str| format!("SELECT id FROM c_2.users WHERE email = '{email}'");
+    let id_of = |email: &str| format!("SELECT id FROM users WHERE email = '{email}'");
     let sale: i32 = sqlx::query_scalar(AssertSqlSafe(id_of("sale@m35.test")))
         .fetch_one(&mut c)
         .await
@@ -174,7 +92,7 @@ async fn env() -> Env {
         .await
         .unwrap();
     let src_opt: i32 = sqlx::query_scalar(
-        "SELECT id FROM c_2.setting_options WHERE group_key = 'contact_source' AND is_active ORDER BY id LIMIT 1",
+        "SELECT id FROM setting_options WHERE group_key = 'contact_source' AND is_active ORDER BY id LIMIT 1",
     )
     .fetch_one(&mut c)
     .await
@@ -202,7 +120,6 @@ fn service(enabled: bool) -> InboundService {
 fn tenant(e: &Env) -> Tenant {
     Tenant {
         company_id: e.company.id(),
-        multi_tenant: true,
     }
 }
 
@@ -309,7 +226,7 @@ async fn quan_tri_nguon_token_phan_quyen_va_xoa() {
         signed: false,
     };
     let off: i32 = e
-        .scalar("SELECT id::bigint FROM c_2.users WHERE email = 'off@m35.test'")
+        .scalar("SELECT id::bigint FROM users WHERE email = 'off@m35.test'")
         .await
         .try_into()
         .unwrap();
@@ -339,7 +256,7 @@ async fn quan_tri_nguon_token_phan_quyen_va_xoa() {
     );
     // Nguồn khách sai nhóm, dự án không có.
     let stage: i32 = e
-        .scalar("SELECT id::bigint FROM c_2.setting_options WHERE group_key = 'contact_stage' LIMIT 1")
+        .scalar("SELECT id::bigint FROM setting_options WHERE group_key = 'contact_stage' LIMIT 1")
         .await
         .try_into()
         .unwrap();
@@ -491,7 +408,7 @@ async fn quan_tri_nguon_token_phan_quyen_va_xoa() {
     .unwrap();
     assert_eq!(
         e.scalar(&format!(
-            "SELECT count(*) FROM c_2.webhook_inbound_receipts WHERE source_id = {id}"
+            "SELECT count(*) FROM webhook_inbound_receipts WHERE source_id = {id}"
         ))
         .await,
         1
@@ -503,7 +420,7 @@ async fn quan_tri_nguon_token_phan_quyen_va_xoa() {
     );
     assert_eq!(
         e.scalar(&format!(
-            "SELECT count(*) FROM c_2.webhook_inbound_receipts WHERE source_id = {id}"
+            "SELECT count(*) FROM webhook_inbound_receipts WHERE source_id = {id}"
         ))
         .await,
         0
@@ -525,7 +442,7 @@ async fn quan_tri_nguon_token_phan_quyen_va_xoa() {
     ] {
         assert!(
             e.scalar(&format!(
-                "SELECT count(*) FROM c_2.integration_audit_logs WHERE channel = 'webhook_in' AND action = '{action}'"
+                "SELECT count(*) FROM integration_audit_logs WHERE channel = 'webhook_in' AND action = '{action}'"
             ))
             .await
                 >= 1,
@@ -551,12 +468,12 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
     assert_eq!((r.http_status, &r.body, r.outcome), (200, &public, Outcome::Created));
     let cid = r.contact_id.unwrap();
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.contacts WHERE phone = '0912000010'")
+        e.scalar("SELECT count(*) FROM contacts WHERE phone = '0912000010'")
             .await,
         1
     );
     let (assigned, source, email): (i32, i32, Option<String>) = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT assigned_to, source_id, email FROM c_2.contacts WHERE id = {cid}"
+        "SELECT assigned_to, source_id, email FROM contacts WHERE id = {cid}"
     )))
     .fetch_one(&mut e.conn().await)
     .await
@@ -566,7 +483,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
         (e.sale, e.src_opt, Some("a@x.vn"))
     );
     let ev: Value = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT payload FROM c_2.integration_events WHERE event_type = 'contact.created' AND resource_id = '{cid}'"
+        "SELECT payload FROM integration_events WHERE event_type = 'contact.created' AND resource_id = '{cid}'"
     )))
     .fetch_one(&mut e.conn().await)
     .await
@@ -574,7 +491,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
     assert_eq!(ev["origin"], "webhook_in");
     assert_eq!(ev["contact"]["phone"], "0912000010");
     let act: (Value, Value) = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT details, metadata FROM c_2.activities WHERE contact_id = {cid}"
+        "SELECT details, metadata FROM activities WHERE contact_id = {cid}"
     )))
     .fetch_one(&mut e.conn().await)
     .await
@@ -598,7 +515,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
         (&public, Outcome::Replayed, Some(cid))
     );
     assert_eq!(
-        e.scalar(&format!("SELECT count(*) FROM c_2.activities WHERE contact_id = {cid}"))
+        e.scalar(&format!("SELECT count(*) FROM activities WHERE contact_id = {cid}"))
             .await,
         1
     );
@@ -614,7 +531,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
     .await
     .unwrap();
     let d: Value = sqlx::query_scalar(AssertSqlSafe(format!(
-        "SELECT details FROM c_2.activities WHERE contact_id = {}",
+        "SELECT details FROM activities WHERE contact_id = {}",
         r.contact_id.unwrap()
     )))
     .fetch_one(&mut e.conn().await)
@@ -624,7 +541,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
 
     // Số đã có của người KHÁC ⇒ không tạo khách thứ hai, chỉ ghi dấu vết ngắn (không `extra`, ghi chú cắt 500); phản hồi y hệt.
     let other_c: i32 = sqlx::query_scalar(AssertSqlSafe(format!(
-        "INSERT INTO c_2.contacts (phone, full_name, assigned_to, updated_at) VALUES ('0912000020', 'Của người khác', {}, now()) RETURNING id",
+        "INSERT INTO contacts (phone, full_name, assigned_to, updated_at) VALUES ('0912000020', 'Của người khác', {}, now()) RETURNING id",
         e.other
     )))
     .fetch_one(&mut e.conn().await)
@@ -645,12 +562,12 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
         (&public, Outcome::Duplicate, Some(other_c))
     );
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.contacts WHERE phone IN ('0912000020', '84912000020', '+84912000020')")
+        e.scalar("SELECT count(*) FROM contacts WHERE phone IN ('0912000020', '84912000020', '+84912000020')")
             .await,
         1
     );
     let a2: (Value, Value) = sqlx::query_as(AssertSqlSafe(format!(
-        "SELECT details, metadata FROM c_2.activities WHERE contact_id = {other_c}"
+        "SELECT details, metadata FROM activities WHERE contact_id = {other_c}"
     )))
     .fetch_one(&mut e.conn().await)
     .await
@@ -665,7 +582,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
     assert!(a2.1.get("extra").is_none());
     // Số lưu dạng +84 vẫn là trùng.
     sqlx::query(AssertSqlSafe(format!(
-        "INSERT INTO c_2.contacts (phone, assigned_to, updated_at) VALUES ('+84912000030', {}, now())",
+        "INSERT INTO contacts (phone, assigned_to, updated_at) VALUES ('+84912000030', {}, now())",
         e.sale
     )))
     .execute(&mut e.conn().await)
@@ -676,7 +593,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
         .unwrap();
     assert_eq!(r.outcome, Outcome::Duplicate);
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.contacts WHERE phone IN ('0912000030', '+84912000030')")
+        e.scalar("SELECT count(*) FROM contacts WHERE phone IN ('0912000030', '+84912000030')")
             .await,
         1
     );
@@ -706,7 +623,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
     }
     assert_eq!(outs.iter().filter(|o| **o == Outcome::Created).count(), 1, "{outs:?}");
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.contacts WHERE phone = '0912000040'")
+        e.scalar("SELECT count(*) FROM contacts WHERE phone = '0912000040'")
             .await,
         1
     );
@@ -733,13 +650,13 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
     }
     assert_eq!(outs.iter().filter(|o| **o == Outcome::Created).count(), 1, "{outs:?}");
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.contacts WHERE phone = '0912000050'")
+        e.scalar("SELECT count(*) FROM contacts WHERE phone = '0912000050'")
             .await,
         1
     );
     assert_eq!(
         e.scalar(&format!(
-            "SELECT count(*) FROM c_2.webhook_inbound_receipts WHERE source_id = {sid} AND external_id = 'SAME'"
+            "SELECT count(*) FROM webhook_inbound_receipts WHERE source_id = {sid} AND external_id = 'SAME'"
         ))
         .await,
         1
@@ -747,7 +664,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
 
     // Nhật ký nội bộ ghi kết quả thật, không có SĐT/body, tác nhân không phải sale nhận.
     let rows: Vec<(String, Option<i32>, Value, Option<String>)> = sqlx::query_as(
-        "SELECT status, user_id, metadata, client_id FROM c_2.integration_audit_logs WHERE channel = 'webhook_in' AND action = 'receive'",
+        "SELECT status, user_id, metadata, client_id FROM integration_audit_logs WHERE channel = 'webhook_in' AND action = 'receive'",
     )
     .fetch_all(&mut e.conn().await)
     .await
@@ -764,7 +681,7 @@ async fn nhan_khach_trung_lap_khong_tao_hai_khach() {
     }
     assert!(
         e.scalar(&format!(
-            "SELECT count(*) FROM c_2.webhook_inbound_sources WHERE id = {sid} AND last_received_at IS NOT NULL"
+            "SELECT count(*) FROM webhook_inbound_sources WHERE id = {sid} AND last_received_at IS NOT NULL"
         ))
         .await
             == 1
@@ -811,7 +728,7 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
         );
     }
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.contacts WHERE phone = '0912000100'")
+        e.scalar("SELECT count(*) FROM contacts WHERE phone = '0912000100'")
             .await,
         0
     );
@@ -831,9 +748,9 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
     }
     assert!(matches!(last, Some(InboundError::RateLimited { .. })));
     // Nhật ký: 401 là `denied`; 429 chỉ ghi lần ĐẦU mỗi cửa sổ.
-    assert!(e.scalar("SELECT count(*) FROM c_2.integration_audit_logs WHERE channel = 'webhook_in' AND status = 'denied' AND http_status = 401").await >= 4);
+    assert!(e.scalar("SELECT count(*) FROM integration_audit_logs WHERE channel = 'webhook_in' AND status = 'denied' AND http_status = 401").await >= 4);
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.integration_audit_logs WHERE channel = 'webhook_in' AND http_status = 429")
+        e.scalar("SELECT count(*) FROM integration_audit_logs WHERE channel = 'webhook_in' AND http_status = 429")
             .await,
         1
     );
@@ -868,12 +785,12 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
     let err = post(&svc, &e, &pt, &json!([1]), None).await.unwrap_err();
     assert!(matches!(&err, InboundError::BadRequest(m) if m.contains("object")));
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.contacts WHERE phone = '0912000101'")
+        e.scalar("SELECT count(*) FROM contacts WHERE phone = '0912000101'")
             .await,
         0
     );
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE c_2.users SET status = 'locked' WHERE id = {}",
+        "UPDATE users SET status = 'locked' WHERE id = {}",
         e.sale
     )))
     .execute(&mut e.conn().await)
@@ -884,14 +801,14 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
         .unwrap_err();
     assert!(matches!(&err, InboundError::Unprocessable(m) if m.contains("Người nhận mặc định")));
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE c_2.users SET status = 'active' WHERE id = {}",
+        "UPDATE users SET status = 'active' WHERE id = {}",
         e.sale
     )))
     .execute(&mut e.conn().await)
     .await
     .unwrap();
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE c_2.setting_options SET is_active = false WHERE id = {}",
+        "UPDATE setting_options SET is_active = false WHERE id = {}",
         e.src_opt
     )))
     .execute(&mut e.conn().await)
@@ -902,20 +819,20 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
         .unwrap_err();
     assert_eq!(err.http_status(), 422);
     assert_eq!(
-        e.scalar("SELECT count(*) FROM c_2.contacts WHERE phone = '0912000102'")
+        e.scalar("SELECT count(*) FROM contacts WHERE phone = '0912000102'")
             .await,
         0
     );
     // Nguồn tắt ⇒ 404.
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE c_2.setting_options SET is_active = true WHERE id = {}",
+        "UPDATE setting_options SET is_active = true WHERE id = {}",
         e.src_opt
     )))
     .execute(&mut e.conn().await)
     .await
     .unwrap();
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE c_2.webhook_inbound_sources SET is_active = false WHERE id = {pid}"
+        "UPDATE webhook_inbound_sources SET is_active = false WHERE id = {pid}"
     )))
     .execute(&mut e.conn().await)
     .await
@@ -925,7 +842,7 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
         Err(InboundError::NotFound)
     ));
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE c_2.webhook_inbound_sources SET is_active = true WHERE id = {pid}"
+        "UPDATE webhook_inbound_sources SET is_active = true WHERE id = {pid}"
     )))
     .execute(&mut e.conn().await)
     .await
@@ -964,7 +881,7 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
     ));
     assert_eq!(
         e.scalar(&format!(
-            "SELECT count(*) FROM c_2.integration_audit_logs WHERE client_id = 'source:{lid}' AND http_status = 429"
+            "SELECT count(*) FROM integration_audit_logs WHERE client_id = 'source:{lid}' AND http_status = 429"
         ))
         .await,
         1
@@ -978,7 +895,7 @@ async fn tran_50_nguon_khong_vuot_khi_tao_song_song() {
     let e = Arc::new(env().await);
     // 48 nguồn có sẵn; 6 lời tạo song song chỉ vừa thêm 2 (trần 50).
     sqlx::query(AssertSqlSafe(format!(
-        "INSERT INTO c_2.webhook_inbound_sources (name, token_hash, token_prefix, default_assignee_id, contact_source_id, created_by, updated_at)
+        "INSERT INTO webhook_inbound_sources (name, token_hash, token_prefix, default_assignee_id, contact_source_id, created_by, updated_at)
          SELECT 'S' || g, md5(g::text) || md5(g::text), 'whk_xxxxxxxx', {}, {}, {}, now() FROM generate_series(1, 48) g",
         e.sale, e.src_opt, e.admin
     )))
@@ -1012,5 +929,5 @@ async fn tran_50_nguon_khong_vuot_khi_tao_song_song() {
         ok += usize::from(h.await.unwrap());
     }
     assert_eq!(ok, 2);
-    assert_eq!(e.scalar("SELECT count(*) FROM c_2.webhook_inbound_sources").await, 50);
+    assert_eq!(e.scalar("SELECT count(*) FROM webhook_inbound_sources").await, 50);
 }

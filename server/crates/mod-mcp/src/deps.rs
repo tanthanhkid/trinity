@@ -143,7 +143,7 @@ impl ToolDeps {
     /// Ngữ cảnh công ty của `mod-settings` (gói mặc định theo công ty chỉ có nghĩa ở chế độ nhiều công ty).
     pub fn settings_ctx(&self, p: &Principal) -> mod_settings::Ctx {
         mod_settings::Ctx {
-            company_id: self.db.multi_tenant().then(|| p.company.id()),
+            company_id: Some(p.company.id()),
         }
     }
 }

@@ -121,7 +121,7 @@ async fn chin_kich_ban_giong_ban_node() {
     let db = db().await;
     let scenarios: Value = serde_json::from_str(include_str!("fixtures/k36/scenarios.json")).unwrap();
     let expected: Value = serde_json::from_str(include_str!("fixtures/k36/expected.json")).unwrap();
-    let mut admin = PgConnection::connect(&url()).await.unwrap();
+    let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
     reset(&mut admin).await;
     ensure_users(&mut admin).await;
     let tenant = db.tenant(CompanyRef::DEFAULT).await.unwrap();
@@ -196,7 +196,7 @@ async fn loai_la_bi_tu_choi_rollback_khong_de_lai_dong_va_dong_nam_trong_hang_do
     let _serial = serial().lock().await;
     let db = db().await;
     let tenant = db.tenant(CompanyRef::DEFAULT).await.unwrap();
-    let mut admin = PgConnection::connect(&url()).await.unwrap();
+    let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
     reset(&mut admin).await;
     let mut tx = tenant.begin().await.unwrap();
     let err = publish_integration_event(&mut tx, "khong.co", &Value::Null, 1, None)
@@ -243,7 +243,7 @@ async fn bell_chi_phat_khi_commit_dung_khuon_va_listener_loc_tin_cua_minh() {
     let _serial = serial().lock().await;
     let db = db().await;
     let tenant = db.tenant(CompanyRef::DEFAULT).await.unwrap();
-    let mut admin = PgConnection::connect(&url()).await.unwrap();
+    let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
     reset(&mut admin).await;
     ensure_users(&mut admin).await;
     // Người nghe thô (thấy cả tin của chính tiến trình này) + `sync::listen` (đã lọc tin của mình)
@@ -331,7 +331,7 @@ async fn bell_nhieu_nguoi_chia_lo_duoi_gioi_han() {
     raw.listen(sync::SYNC_CHANNEL).await.unwrap();
     let users: Vec<i32> = (1..=450).collect();
     let ids: Vec<i32> = (100_000..100_450).collect();
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let mut tx = c.begin().await.unwrap();
     sync::publish_bell_in_tx(&mut tx, 3, &users, &ids).await.unwrap();
     tx.commit().await.unwrap();
@@ -354,7 +354,7 @@ async fn bell_nhieu_nguoi_chia_lo_duoi_gioi_han() {
 #[ignore = "cần TEST_DATABASE_URL"]
 async fn mat_ket_noi_nghe_thi_gui_resync_va_van_nhan_tin_sau_do() {
     let _serial = serial().lock().await;
-    let mut admin = PgConnection::connect(&url()).await.unwrap();
+    let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let mut rx = sync::listen(DbConfig::new(url()).connect_options().unwrap());
     tokio::time::sleep(Duration::from_millis(500)).await;
     // cắt kết nối nghe (kết nối riêng của listener, application_name mặc định của sqlx)
@@ -403,7 +403,7 @@ async fn mat_ket_noi_nghe_thi_gui_resync_va_van_nhan_tin_sau_do() {
 #[ignore = "cần TEST_DATABASE_URL"]
 async fn bo_receiver_thi_ket_noi_nghe_dong_lai() {
     let _serial = serial().lock().await;
-    let mut admin = PgConnection::connect(&url()).await.unwrap();
+    let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let before = listeners(&mut admin).await;
     let rx = sync::listen(DbConfig::new(url()).connect_options().unwrap());
     tokio::time::sleep(Duration::from_millis(600)).await;

@@ -12,7 +12,7 @@ let stageB = 0
 
 beforeAll(async () => {
   const opt = async (group: string, value: string): Promise<number> =>
-    (await q<{ id: number }>(`INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ($1, $2, $2, now()) ON CONFLICT (group_key, value) DO UPDATE SET is_active = true RETURNING id`, [group, value]))[0].id
+    (await q<{ id: number }>(`INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ($1, $2, $2, now()) ON CONFLICT (org_id, group_key, value) DO UPDATE SET is_active = true RETURNING id`, [group, value]))[0].id
   srcId = await opt('contact_source', 'e2e_int_src')
   stageA = await opt('contact_stage', 'e2e_int_a')
   stageB = await opt('contact_stage', 'e2e_int_b')

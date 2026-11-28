@@ -1,6 +1,7 @@
 //! Pool Postgres, `TenantDb`/`PlatformDb`, migrator tương thích Prisma, platform, provision, model sinh tự động.
 //!
-//! Định tuyến công ty bằng `search_path` (K06): xem [`Db`], [`TenantDb`] và tài liệu đầu `tenant.rs`.
+//! Mọi tổ chức dùng chung bảng; cô lập bằng `org_id` + Row Level Security, phiên đặt `app.org_id`: xem [`Db`],
+//! [`TenantDb`] và tài liệu đầu `tenant.rs`.
 //!
 //! Cổng sự kiện tích hợp + thông báo ([`outbox`]) và kênh đồng bộ `trinity_sync` ([`sync`]) (K36).
 //!
@@ -21,19 +22,20 @@ pub mod prisma_migrate;
 pub mod provision;
 pub mod sync;
 mod tenant;
+pub mod testing;
 pub mod types;
 
 pub use tenant::{
-    CompanyRef, Db, DbConfig, DbError, LATEST_MIGRATION, PlatformConn, PlatformDb, PlatformTx, TenantConn, TenantDb,
-    TenantTx,
+    CompanyRef, DEFAULT_APP_ROLE, Db, DbConfig, DbError, LATEST_MIGRATION, OrgRef, PlatformConn, PlatformDb,
+    PlatformTx, TenantConn, TenantDb, TenantTx, is_pooler_url, valid_role,
 };
 
 use sqlx::PgExecutor;
 
 /// Truy vấn tĩnh mẫu: kiểm kết nối DB còn sống. Cũng là truy vấn giữ cho `cargo sqlx prepare --check` có dữ liệu
 /// để so ngay từ K01.
-/// `SELECT <cột> FROM <bảng> <phần sau>` với danh sách cột lấy từ model (luật `sql-star`: không dùng `SELECT *`, vì khi hai
-/// schema công ty khác cột thì statement cache gặp `cached plan must not change result type`). `tail` bắt đầu bằng
+/// `SELECT <cột> FROM <bảng> <phần sau>` với danh sách cột lấy từ model (luật `sql-star`: không dùng `SELECT *`, vì khi thêm
+/// cột thì statement cache gặp `cached plan must not change result type`). `tail` bắt đầu bằng
 /// khoảng trắng hoặc rỗng, ví dụ `" WHERE id = $1"`.
 #[must_use]
 pub fn select_from<M: models::Model>(tail: &'static str) -> sqlx::AssertSqlSafe<String> {

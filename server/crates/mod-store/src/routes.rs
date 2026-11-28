@@ -69,7 +69,7 @@ impl Ctx {
     /// Cờ tính năng `online_store` đã tính gói (đọc lỗi thì `get` tự fail-open như bản TS).
     async fn feature_enabled(&self, company: CompanyRef) -> Result<bool, AppError> {
         let ctx = mod_settings::Ctx {
-            company_id: self.platform.multi_tenant().then_some(company.id()),
+            company_id: Some(company.id()),
         };
         let mut conn = self.conn(company).await?;
         let features = mod_settings::features::get(&mut conn, ctx).await?;
@@ -178,7 +178,7 @@ async fn settings_get(State(c): State<Arc<Ctx>>, Extension(u): Extension<Current
         settings::load(&mut conn).await
     }
     .await;
-    ok(r.map(|s| settings::view(s, c.platform.multi_tenant(), co.id())))
+    ok(r.map(|s| settings::view(s, co.id())))
 }
 
 async fn settings_put(
@@ -189,7 +189,7 @@ async fn settings_put(
     let co = company!(u);
     let input = if let Value::Object(m) = body { m } else { Map::new() };
     let r = async { settings::save(&c.db, &c.platform, co, &input, u.user.user_id).await }.await;
-    ok(r.map(|s| settings::view(s, c.platform.multi_tenant(), co.id())))
+    ok(r.map(|s| settings::view(s, co.id())))
 }
 
 async fn orders_list(
@@ -247,9 +247,6 @@ async fn public_company(
     q: &HashMap<String, String>,
     slug: &str,
 ) -> Result<CompanyRef, AppError> {
-    if !c.platform.multi_tenant() {
-        return CompanyRef::new(1).map_err(AppError::internal);
-    }
     let raw = q
         .get("cid")
         .map(String::as_str)

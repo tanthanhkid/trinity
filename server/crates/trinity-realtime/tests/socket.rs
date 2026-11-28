@@ -17,17 +17,13 @@ use trinity_realtime::{NAMESPACE, NotifSocket, NotificationPayload, RealtimeConf
 const SECRET: &str = "k33-test-secret-k33-test-secret-0123";
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-async fn serve(multi_tenant: bool) -> (String, NotifSocket) {
-    serve_with(multi_tenant, None).await
+async fn serve() -> (String, NotifSocket) {
+    serve_with(None).await
 }
 
-async fn serve_with(
-    multi_tenant: bool,
-    security: Option<std::sync::Arc<trinity_auth::Security>>,
-) -> (String, NotifSocket) {
+async fn serve_with(security: Option<std::sync::Arc<trinity_auth::Security>>) -> (String, NotifSocket) {
     let (layer, socket) = NotifSocket::new(RealtimeConfig {
         jwt_secret: SECRET,
-        multi_tenant,
         security,
     });
     let app = axum::Router::new().layer(layer);
@@ -95,7 +91,7 @@ fn payload(id: i32) -> NotificationPayload {
 
 #[tokio::test]
 async fn nhan_thong_bao_trong_mot_giay_dung_payload() {
-    let (url, socket) = serve(true).await;
+    let (url, socket) = serve().await;
     let (mut ws, ack) = connect(&url, json!({"token": token(7, Some(1))})).await;
     assert!(ack.starts_with(&format!("40{NAMESPACE},{{\"sid\"")), "{ack}");
 
@@ -135,7 +131,7 @@ async fn nhan_thong_bao_trong_mot_giay_dung_payload() {
 
 #[tokio::test]
 async fn cong_ty_a_khong_nhan_su_kien_cua_b() {
-    let (url, socket) = serve(true).await;
+    let (url, socket) = serve().await;
     // Cùng user id 7 ở hai công ty; token không có `cid` = công ty 1.
     let (mut a, _) = connect(&url, json!({"token": token(7, None)})).await;
     let (mut b, _) = connect(&url, json!({"token": token(7, Some(2))})).await;
@@ -162,16 +158,8 @@ async fn cong_ty_a_khong_nhan_su_kien_cua_b() {
 }
 
 #[tokio::test]
-async fn mot_cong_ty_thi_moi_phien_vao_cong_ty_1() {
-    let (url, socket) = serve(false).await;
-    let (mut ws, _) = connect(&url, json!({"token": token(7, Some(5))})).await;
-    socket.send_to_user(1, 7, &payload(1)).await;
-    assert!(next_text(&mut ws, Duration::from_secs(1)).await.is_some());
-}
-
-#[tokio::test]
 async fn khong_token_hoac_token_sai_bi_ngat() {
-    let (url, _s) = serve(true).await;
+    let (url, _s) = serve().await;
     for auth in [
         json!({}),
         json!({"token": ""}),
@@ -198,7 +186,7 @@ async fn khong_token_hoac_token_sai_bi_ngat() {
 
 #[tokio::test]
 async fn token_het_han_bi_ngat() {
-    let (url, _s) = serve(true).await;
+    let (url, _s) = serve().await;
     let old = Claims {
         exp: Some(1_000.0),
         iat: Some(0.0),
@@ -222,7 +210,7 @@ async fn token_het_han_bi_ngat() {
 
 #[tokio::test]
 async fn khong_mat_su_kien_ngay_sau_xac_nhan() {
-    let (url, socket) = serve(true).await;
+    let (url, socket) = serve().await;
     for i in 0..30 {
         let (mut ws, _) = connect(&url, json!({"token": token(7, Some(1))})).await;
         // Phát NGAY khi vừa nhận xác nhận kết nối: room đã join trước xác nhận nên không được mất.
@@ -234,7 +222,7 @@ async fn khong_mat_su_kien_ngay_sau_xac_nhan() {
 
 #[tokio::test]
 async fn refresh_token_bi_ngat() {
-    let (url, _s) = serve(true).await;
+    let (url, _s) = serve().await;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -265,7 +253,7 @@ async fn sid_da_bi_phien_khac_thay_bi_ngat() {
     use trinity_db::{Db, DbConfig};
     // Db lười: không cần Postgres vì chỉ dùng trạng thái RAM của `Security` (tin `session` áp trực tiếp).
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/none")).unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let sec = trinity_auth::Security::new(db, platform, true);
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -274,7 +262,7 @@ async fn sid_da_bi_phien_khac_thay_bi_ngat() {
     sec.handle_payload(
         &json!({"v": 1, "o": "x", "k": "session", "c": 1, "op": "start", "u": 7, "s": "moi", "t": now_ms}).to_string(),
     );
-    let (url, socket) = serve_with(true, Some(sec)).await;
+    let (url, socket) = serve_with(Some(sec)).await;
     let mk = |sid: &str| {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -301,8 +289,8 @@ async fn sid_da_bi_phien_khac_thay_bi_ngat() {
 
 mod pg {
     use super::*;
+    use sqlx::PgConnection;
     use sqlx::postgres::PgListener;
-    use sqlx::{Connection, PgConnection};
     use trinity_db::outbox::{NewNotification, create_notification};
     use trinity_db::sync::{self, SyncEvent};
     use trinity_db::{CompanyRef, Db, DbConfig};
@@ -338,10 +326,10 @@ mod pg {
     #[tokio::test]
     #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
     async fn node_tao_thong_bao_client_noi_o_rust_nhan() {
-        let mut admin = PgConnection::connect(&url()).await.unwrap();
+        let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
         reset(&mut admin).await;
         let db = db().await;
-        let (wsurl, socket) = serve(false).await;
+        let (wsurl, socket) = serve().await;
         let rx = sync::listen(DbConfig::new(url()).connect_options().unwrap());
         let _task = spawn_bell_listener(socket.clone(), db.clone(), rx, None);
         tokio::time::sleep(Duration::from_millis(500)).await; // chờ LISTEN
@@ -396,19 +384,19 @@ mod pg {
         );
     }
 
-    /// Đa công ty: tin `bell` có `c` ≤ 0 bị bỏ (không quy về công ty 1); một công ty thì `c` = 0 vẫn phát vào công ty 1.
+    /// Tin `bell` có `c` ≤ 0 bị bỏ (không quy về tổ chức 1).
     #[tokio::test]
     #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
     async fn bell_khong_co_cong_ty() {
-        let mut admin = PgConnection::connect(&url()).await.unwrap();
+        let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
         reset(&mut admin).await;
         let id: i32 = sqlx::query_scalar("INSERT INTO notification_logs (recipient_id, event_type, channel, title, body, status, is_read, retry_count) VALUES (4, 'deal.assigned', 'in_app', 'T', 'B', 'sent', false, 0) RETURNING id")
             .fetch_one(&mut admin)
             .await
             .unwrap();
-        for (multi, expect) in [(true, false), (false, true)] {
+        for expect in [false] {
             let db = db().await;
-            let (wsurl, socket) = serve(multi).await;
+            let (wsurl, socket) = serve().await;
             let (mut ws, _) = connect(&wsurl, json!({"token": token(4, None)})).await;
             let (tx, rx) = tokio::sync::mpsc::channel(4);
             let _task = spawn_bell_listener(socket.clone(), db, rx, None);
@@ -417,7 +405,7 @@ mod pg {
                 .await
                 .unwrap();
             let got = next_text(&mut ws, Duration::from_millis(800)).await.is_some();
-            assert_eq!(got, expect, "multi_tenant={multi}");
+            assert_eq!(got, expect);
         }
     }
 
@@ -425,14 +413,14 @@ mod pg {
     #[tokio::test]
     #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
     async fn khong_nuot_tin_khac_va_resync_phat_lai_so_dem() {
-        let mut admin = PgConnection::connect(&url()).await.unwrap();
+        let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
         reset(&mut admin).await;
         sqlx::query("INSERT INTO notification_logs (recipient_id, event_type, channel, title, body, status, is_read, retry_count) VALUES (4, 'deal.assigned', 'in_app', 'T', 'B', 'sent', false, 0)")
             .execute(&mut admin)
             .await
             .unwrap();
         let db = db().await;
-        let (wsurl, socket) = serve(false).await;
+        let (wsurl, socket) = serve().await;
         let (mut ws, _) = connect(&wsurl, json!({"token": token(4, None)})).await;
         let (tx, rx) = tokio::sync::mpsc::channel(4);
         let (ftx, mut frx) = tokio::sync::mpsc::channel(4);
@@ -457,10 +445,10 @@ mod pg {
     #[tokio::test]
     #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
     async fn rust_tao_thong_bao_client_rust_va_kenh_cho_node() {
-        let mut admin = PgConnection::connect(&url()).await.unwrap();
+        let mut admin = trinity_db::testing::connect_org1(&url()).await.unwrap();
         reset(&mut admin).await;
         let db = db().await;
-        let (wsurl, socket) = serve(false).await;
+        let (wsurl, socket) = serve().await;
         let (mut ws, _) = connect(&wsurl, json!({"token": token(4, None)})).await;
 
         let mut node_side = PgListener::connect(&url()).await.unwrap(); // đóng vai Node nghe kênh

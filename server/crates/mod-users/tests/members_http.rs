@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use mod_users::{Ctx, api_router};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{Authenticator, Security};
@@ -25,7 +25,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -35,7 +35,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -48,7 +48,7 @@ struct App {
 
 async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let cache = RbacCache::new(security.clone());
     let perms = PermissionService::new(db.clone(), cache.clone());
@@ -119,7 +119,7 @@ async fn teardown() {
         "DELETE FROM kanban_card_assignees WHERE user_id BETWEEN 9501 AND 9599;
           DELETE FROM deals WHERE id BETWEEN 950100 AND 950199;
           DELETE FROM contacts WHERE id BETWEEN 950100 AND 950199;
-          DELETE FROM user_invitations WHERE created_by BETWEEN 9501 AND 9599;
+          DELETE FROM org_invitations WHERE invited_by BETWEEN 9501 AND 9599;
           DELETE FROM audit_logs WHERE user_id BETWEEN 9501 AND 9599 OR resource_id BETWEEN 9501 AND 9599;
           DELETE FROM rbac_audit_log WHERE actor_id BETWEEN 9501 AND 9599;
           DELETE FROM token_blacklist WHERE user_id BETWEEN 9501 AND 9599;
@@ -162,7 +162,7 @@ async fn setup() {
     }
     exec(&format!(
         "INSERT INTO user_roles (user_id, role_id) VALUES ({OWNER}, 9501), ({ADMIN2}, 9501), ({MEMBER}, 9502), ({MEMBER2}, 9502);
-         INSERT INTO settings (key, value, updated_at) VALUES ('owner_user_id', '{OWNER}', now()) ON CONFLICT (key) DO UPDATE SET value = '{OWNER}';"
+         INSERT INTO settings (key, value, updated_at) VALUES ('owner_user_id', '{OWNER}', now()) ON CONFLICT (org_id, key) DO UPDATE SET value = '{OWNER}';"
     ))
     .await;
 }

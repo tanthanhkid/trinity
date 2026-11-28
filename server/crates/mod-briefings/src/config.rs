@@ -176,7 +176,7 @@ pub async fn update(conn: &mut PgConnection, patch: &Patch, user_id: i32) -> Res
     let next = normalize(Some(&config_json(&c)));
     sqlx::query(
         "INSERT INTO settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, now())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
     )
     .bind(KEY)
     .bind(trinity_kernel::json::js_json(&config_json(&next)))

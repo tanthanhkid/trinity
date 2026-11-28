@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use mod_auth::{AuthConfig, AuthFail, AuthService, GrantsSource, Patch, StaticGrants, Upload, UserGrants};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{AuthError, Authenticator, Security, password};
 use trinity_db::platform::Platform;
@@ -37,7 +37,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -47,7 +47,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -68,7 +68,7 @@ async fn setup_with<G: GrantsSource>(
     let mut dbc = DbConfig::new(url());
     dbc.pool_size = 4;
     let db = Db::connect(&dbc).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let dir = std::env::temp_dir().join(format!("m01-uploads-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -170,14 +170,14 @@ async fn dang_nhap_lam_moi_dang_xuat() {
     assert_eq!(r["isAdmin"], json!(false));
     assert_eq!(
         r["company"],
-        json!({ "id": 1, "name": "Công ty mặc định", "multi_tenant": false })
+        json!({ "id": 1, "name": "Công ty mặc định", "multi_tenant": true })
     );
     let access = s(&r, "access_token");
     let refresh = s(&r, "refresh_token");
     let a = jwt::verify(&access, SECRET).unwrap();
     assert_eq!(
-        (a.sub, a.email.as_str(), a.sid, a.cid, a.kind),
-        (9001, "NodeUser@Example.com", None, None, None)
+        (a.sub, a.email.as_str(), a.sid, a.org_id, a.cid, a.kind),
+        (9001, "NodeUser@Example.com", None, Some(1), None, None)
     );
     assert_eq!(a.exp.unwrap() - a.iat.unwrap(), 900.0);
     let rc = jwt::verify(&refresh, SECRET).unwrap();
@@ -186,7 +186,7 @@ async fn dang_nhap_lam_moi_dang_xuat() {
     // Chữ ký và payload khớp Node: refresh của Rust KHÔNG có trường email (như Node), nên đọc lại JSON thô.
     let payload = String::from_utf8(base64_payload(&refresh)).unwrap();
     assert!(
-        payload.starts_with(r#"{"sub":9001,"type":"refresh","jti":""#),
+        payload.starts_with(r#"{"sub":9001,"type":"refresh","org_id":1,"jti":""#),
         "{payload}"
     );
     // access dùng được với guard.
@@ -542,7 +542,7 @@ async fn ho_so_va_avatar() {
         .unwrap();
     let url = s(&r, "avatar_url");
     assert!(
-        url.starts_with("/uploads/avatars/9001_") && url.ends_with(".jpg"),
+        url.starts_with("/uploads/org_1/avatars/9001_") && url.ends_with(".jpg"),
         "{url}"
     );
     let path = e.dir.join(url.trim_start_matches("/uploads/"));
@@ -560,7 +560,7 @@ async fn ho_so_va_avatar() {
     let current = scalar::<String>("SELECT avatar_url FROM users WHERE id = 9001").await;
     assert!(current == x || current == y);
     assert!(e.dir.join(current.trim_start_matches("/uploads/")).exists());
-    let files = std::fs::read_dir(e.dir.join("avatars")).unwrap().count();
+    let files = std::fs::read_dir(e.dir.join("org_1/avatars")).unwrap().count();
     assert!(files <= 2, "còn {files} tệp avatar");
     // Ảnh mới thay ảnh cũ: ảnh cũ bị xoá; URL trỏ ra ngoài thư mục avatar của công ty thì không đụng tới.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;

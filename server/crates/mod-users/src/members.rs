@@ -93,7 +93,7 @@ pub async fn list(ctx: &Ctx, actor: &Actor) -> R<Value> {
         .fetch_optional(&mut *conn)
         .await
         .map_err(db)?;
-    let max_users = crate::guards::max_users(plan.as_deref(), actor.company, ctx.multi_tenant());
+    let max_users = crate::guards::max_users(plan.as_deref(), actor.company);
     Ok(json!({
         "members": members,
         "me": { "id": actor.user_id, "role": me },

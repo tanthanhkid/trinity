@@ -16,113 +16,47 @@ use mod_channel_guard::{
     api_router,
 };
 use serde_json::{Map, Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{AssertSqlSafe, PgConnection};
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::provision::{ProvisionInput, provision_company};
 use trinity_db::sync::{self, SyncEvent};
-use trinity_db::{CompanyRef, Db, DbConfig, migrate};
+use trinity_db::testing::{self, TestDatabase};
+use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_http::router::AccessDeps;
 use trinity_rbac::{PermissionService, RbacCache};
 
-const SETUP: &str = "
-CREATE TABLE public.users (id serial PRIMARY KEY, email varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.facebook_pages (id serial PRIMARY KEY, page_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.zalo_oa_connections (id serial PRIMARY KEY, oa_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.settings (key varchar(255) PRIMARY KEY, value text NOT NULL);
-CREATE TABLE public.connector_accounts (id serial PRIMARY KEY, provider varchar(32) NOT NULL, status varchar(32) NOT NULL, settings jsonb NOT NULL DEFAULT '{}');
-";
-
 const JWT: &str = "m45-jwt-secret-0123456789abcdef0123456789abcdef";
 
-fn base_url() -> String {
-    std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
-}
-
-fn url_for(db: &str) -> String {
-    let base = base_url();
-    let (head, query) = base
-        .split_once('?')
-        .map_or((base.as_str(), None), |(h, q)| (h, Some(q)));
-    let (server, _) = head.rsplit_once('/').expect("URL có tên DB");
-    match query {
-        Some(q) => format!("{server}/{db}?{q}"),
-        None => format!("{server}/{db}"),
-    }
-}
-
 async fn exec(c: &mut PgConnection, sql: &str) {
-    sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
-        .execute(&mut *c)
-        .await
-        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    testing::exec(c, sql).await;
 }
 
-struct TestDb {
-    name: String,
-    url: String,
-}
+/// DB thử: [`TestDatabase`] cộng cấu hình pool và kết nối gắn tổ chức.
+struct TestDb(TestDatabase);
 
 impl TestDb {
     async fn new() -> Self {
-        let base = base_url();
-        let dbname = base
-            .split_once('?')
-            .map_or(base.as_str(), |(h, _)| h)
-            .rsplit_once('/')
-            .map(|(_, d)| d.to_owned())
-            .unwrap();
-        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let name = format!(
-            "{dbname}_m45_{}_{}",
-            std::process::id(),
-            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        let mut admin = PgConnection::connect(&base).await.unwrap();
-        exec(&mut admin, &format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)")).await;
-        exec(&mut admin, &format!("CREATE DATABASE \"{name}\"")).await;
-        let url = url_for(&name);
-        let mut c = PgConnection::connect(&url).await.unwrap();
-        exec(&mut c, SETUP).await;
-        Self { name, url }
+        Self(TestDatabase::new("m45").await)
     }
 
-    fn cfg(&self, multi_tenant: bool) -> DbConfig {
-        let mut cfg = DbConfig::new(self.url.clone());
-        cfg.multi_tenant = multi_tenant;
+    fn cfg(&self) -> DbConfig {
+        let mut cfg = DbConfig::new(self.0.url.clone());
         cfg.pool_size = 16;
         cfg.acquire_timeout = Duration::from_secs(30);
         cfg.statement_timeout = Duration::ZERO;
         cfg
     }
 
+    /// Kết nối như ứng dụng gắn tổ chức 2 (tổ chức A của mọi ca).
     async fn conn(&self) -> PgConnection {
-        PgConnection::connect(&self.url).await.unwrap()
+        self.conn_for(CompanyRef::new(2).unwrap()).await
     }
-}
 
-impl Drop for TestDb {
-    fn drop(&mut self) {
-        let name = self.name.clone();
-        let base = base_url();
-        let _ = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async {
-                if let Ok(mut admin) = PgConnection::connect(&base).await {
-                    let _ = sqlx::raw_sql(AssertSqlSafe(format!(
-                        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
-                    )))
-                    .execute(&mut admin)
-                    .await;
-                }
-            });
-        })
-        .join();
+    async fn conn_for(&self, c: CompanyRef) -> PgConnection {
+        self.0.org_conn(c).await
     }
 }
 
@@ -170,23 +104,21 @@ impl Env {
     }
 
     async fn set_plan(&self, c: CompanyRef, plan: &str) {
-        let mut conn = self.t.conn().await;
+        let mut conn = self.t.conn_for(c).await;
         exec(
             &mut conn,
             &format!(
-                "INSERT INTO c_{id}.settings (key, value, updated_at) VALUES ('org_plan', '{plan}', now())
-                 ON CONFLICT (key) DO UPDATE SET value = '{plan}'",
-                id = c.id()
+                "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', '{plan}', now())
+                 ON CONFLICT (org_id, key) DO UPDATE SET value = '{plan}'"
             ),
         )
         .await;
     }
 
     async fn events(&self, c: CompanyRef, kind: &str) -> i64 {
-        let mut conn = self.t.conn().await;
+        let mut conn = self.t.conn_for(c).await;
         sqlx::query_scalar(AssertSqlSafe(format!(
-            "SELECT count(*) FROM c_{}.channel_events WHERE kind = '{kind}'",
-            c.id()
+            "SELECT count(*) FROM channel_events WHERE kind = '{kind}'"
         )))
         .fetch_one(&mut conn)
         .await
@@ -196,21 +128,19 @@ impl Env {
 
 async fn env() -> Env {
     let t = TestDb::new().await;
-    let db = Db::connect_lazy(&t.cfg(true)).unwrap();
-    let platform = Platform::new(&db, None);
-    let migrations = migrate::embedded_migrations();
-    let latest = migrate::latest_embedded();
+    let db = Db::connect_lazy(&t.cfg()).unwrap();
+    let platform = Platform::new(&db);
     let mk = |email: &str, name: &str| ProvisionInput {
         company_name: name.to_owned(),
         admin_email: email.to_owned(),
         admin_password: "mat-khau-thu-123".to_owned(),
         admin_name: format!("Chủ {name}"),
     };
-    let a = provision_company(&db, &platform, &migrations, latest, &mk("a@m45.test", "Công ty A"))
+    let a = provision_company(&db, &platform, &mk("a@m45.test", "Công ty A"))
         .await
         .unwrap()
         .company;
-    let b = provision_company(&db, &platform, &migrations, latest, &mk("b@m45.test", "Công ty B"))
+    let b = provision_company(&db, &platform, &mk("b@m45.test", "Công ty B"))
         .await
         .unwrap()
         .company;
@@ -320,12 +250,8 @@ async fn hanmuc_khoa_tamdung_va_http() {
     assert!(g2.assert_recipients(a, 2001).await.is_err());
     // Công ty ≥ 2 thiếu dòng org_plan ⇒ gói đăng ký mặc định (không rơi về custom).
     {
-        let mut c = e.t.conn().await;
-        exec(
-            &mut c,
-            &format!("DELETE FROM c_{}.settings WHERE key = 'org_plan'", b.id()),
-        )
-        .await;
+        let mut c = e.t.conn_for(b).await;
+        exec(&mut c, "DELETE FROM settings WHERE key = 'org_plan'").await;
     }
     let lim = e.guard().limits(b).await;
     assert!(lim.bulk_messages_per_day < 5000, "{lim:?}");
@@ -357,7 +283,7 @@ async fn hanmuc_khoa_tamdung_va_http() {
     g3.assert_outbound(b, OutboundMode::Manual, meta).await.unwrap();
     assert!(e.platform.set_channel_lock(a.id(), false, None).await.unwrap());
     // Cache khoá 10 giây: dùng guard/platform mới để thấy ngay.
-    let p2 = Platform::new(&e.db, None);
+    let p2 = Platform::new(&e.db);
     assert!(!p2.channel_lock(a.id()).await.unwrap().locked);
     assert!(!e.platform.set_channel_lock(9999, true, None).await.unwrap());
 
@@ -476,7 +402,7 @@ async fn hanmuc_khoa_tamdung_va_http() {
     assert!(e.platform.set_channel_lock(a.id(), false, None).await.unwrap());
 
     // ───── NOTIFY graph do tiến trình khác phát vào cửa sổ lỗi của guard này
-    let listen_opts = e.t.cfg(true).connect_options().unwrap();
+    let listen_opts = e.t.cfg().owner_connect_options().unwrap();
     let mut rx = sync::listen(listen_opts);
     tokio::time::sleep(Duration::from_millis(500)).await;
     let g8 = e.guard();
@@ -521,7 +447,7 @@ async fn hanmuc_khoa_tamdung_va_http() {
     g8.on_sync_event(&SyncEvent::Resync);
 
     // ───── tin của chính mình lan sang tiến trình khác (record_graph phát NOTIFY với origin của tiến trình này)
-    let mut rx2 = sync::listen(e.t.cfg(true).connect_options().unwrap());
+    let mut rx2 = sync::listen(e.t.cfg().owner_connect_options().unwrap());
     tokio::time::sleep(Duration::from_millis(500)).await;
     g8.record_graph(b, send(Some(551), 400));
     // Cùng tiến trình ⇒ bị lọc ở bên nghe: không có Message nào về.
@@ -620,17 +546,17 @@ async fn hanmuc_khoa_tamdung_va_http() {
     assert_eq!(table.len(), 2);
     let app: Router = router.with_state(Arc::new(e.guard()));
     let mut c = e.t.conn().await;
-    let admin_a: i32 = sqlx::query_scalar("SELECT id FROM c_2.users ORDER BY id LIMIT 1")
+    let admin_a: i32 = sqlx::query_scalar("SELECT id FROM users ORDER BY id LIMIT 1")
         .fetch_one(&mut c)
         .await
         .unwrap();
     exec(
         &mut c,
-        "INSERT INTO c_2.users (email, password_hash, full_name, status, updated_at)
+        "INSERT INTO users (email, password_hash, full_name, status, updated_at)
          VALUES ('nv@m45.test', 'x', 'Nhân viên', 'active', now())",
     )
     .await;
-    let staff_a: i32 = sqlx::query_scalar("SELECT id FROM c_2.users WHERE email = 'nv@m45.test'")
+    let staff_a: i32 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'nv@m45.test'")
         .fetch_one(&mut c)
         .await
         .unwrap();
@@ -677,43 +603,4 @@ async fn hanmuc_khoa_tamdung_va_http() {
     assert!(body["recent_events"].is_array());
     assert!(body["locked"]["locked"] == false);
     let _ = g;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "cần Postgres (TEST_DATABASE_URL)"]
-async fn ban_cai_mot_cong_ty_khong_bi_han_muc() {
-    let t = TestDb::new().await;
-    let db = Db::connect_lazy(&t.cfg(false)).unwrap();
-    let platform = Platform::new(&db, None);
-    let g = ChannelGuard::with_config(db, platform, GraphGuardConfig::from_lookup(|_| None));
-    let c = CompanyRef::new(1).unwrap();
-    assert!(!g.enforced());
-    assert!(
-        g.reserve(c, QuotaKind::BulkMessage, 1_000_000, OutboundScope::Meta)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        g.prepare_reserve(c, QuotaKind::Post, OutboundScope::Meta)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    g.assert_recipients(c, u32::MAX).await.unwrap();
-    assert_eq!(g.recipient_cap(c).await, u32::MAX);
-    for _ in 0..50 {
-        g.record_graph(c, send(Some(368), 400));
-    }
-    assert!(
-        g.block_reason(c, OutboundMode::Auto, OutboundScope::Meta)
-            .await
-            .unwrap()
-            .is_none()
-    );
-    assert!(!g.resume(c, "x").await);
-    let al = g.alerts(c).await.unwrap();
-    assert!(!al.enforced && !al.locked && !al.paused && al.warnings.is_empty());
-    let st = g.status(c).await.unwrap();
-    assert!(!st.enforced && st.recent_events.is_empty());
 }

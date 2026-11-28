@@ -22,7 +22,7 @@ let stageB = 0
 const mkContact = (name: string, o: { assigned_to?: number; created_by_id?: number } = {}) => mk(P, name, { ...o, stage_id: stageA })
 const setApproval = (on: boolean) =>
   on
-    ? q(`INSERT INTO settings (key, value, updated_at) VALUES ($1, 'true', now()) ON CONFLICT (key) DO UPDATE SET value = 'true'`, [APPROVAL_KEY])
+    ? q(`INSERT INTO settings (key, value, updated_at) VALUES ($1, 'true', now()) ON CONFLICT (org_id, key) DO UPDATE SET value = 'true'`, [APPROVAL_KEY])
     : q(`DELETE FROM settings WHERE key = $1`, [APPROVAL_KEY])
 const count = async (sql: string, params: unknown[] = []): Promise<number> => Number((await q<{ n: string }>(`SELECT count(*) AS n FROM ${sql}`, params))[0].n)
 

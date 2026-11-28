@@ -39,12 +39,12 @@ export async function seedInboundFixtures(): Promise<InboundFixtures> {
     (
       await q<{ id: number }>(
         `INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', $1, $1, now())
-         ON CONFLICT (group_key, value) DO UPDATE SET is_active = true RETURNING id`,
+         ON CONFLICT (org_id, group_key, value) DO UPDATE SET is_active = true RETURNING id`,
         [value],
       )
     )[0].id
   const projectId = (
-    await q<{ id: number }>(`INSERT INTO projects (name, code, updated_at) VALUES ('E2E in', 'E2E_IN', now()) ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name RETURNING id`)
+    await q<{ id: number }>(`INSERT INTO projects (name, code, updated_at) VALUES ('E2E in', 'E2E_IN', now()) ON CONFLICT (org_id, code) DO UPDATE SET name = EXCLUDED.name RETURNING id`)
   )[0].id
   return { srcOpt: await opt('e2e_in_src'), srcOpt2: await opt('e2e_in_src2'), projectId }
 }

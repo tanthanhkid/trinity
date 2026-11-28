@@ -126,7 +126,7 @@ pub async fn owner_id(conn: &mut PgConnection) -> Result<Option<i32>, sqlx::Erro
 pub async fn set_owner(conn: &mut PgConnection, user: i32) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
     )
     .bind(OWNER_KEY)
     .bind(user.to_string())

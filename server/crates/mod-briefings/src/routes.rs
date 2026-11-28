@@ -82,7 +82,7 @@ async fn tenant(c: &Ctx, u: &CurrentUser) -> Result<(TenantDb, RbacPorts), AppEr
         return Err(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn").into());
     };
     let t = c.db.tenant(company).await.map_err(AppError::internal)?;
-    Ok((t, RbacPorts::new(company, c.db.multi_tenant())))
+    Ok((t, RbacPorts::new(company)))
 }
 
 /// `ParseIntPipe` đã chạy ở router: số ngoài khoảng int4 thì không có bản tin nào.

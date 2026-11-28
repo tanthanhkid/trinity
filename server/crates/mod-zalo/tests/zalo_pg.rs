@@ -97,7 +97,7 @@ impl World {
         cfg.pool_size = 4;
         cfg.acquire_timeout = Duration::from_secs(5);
         let db = Db::connect(&cfg).await.expect("nối DB");
-        let platform = Platform::new(&db, None);
+        let platform = Platform::new(&db);
         let server = MockServer::start().await;
         let env = env_for(&server.uri());
         let client = ZaloClient::new(env.clone());

@@ -86,7 +86,7 @@ async fn setup() -> (Db, TenantDb) {
     let t = db.tenant(CompanyRef::new(1).unwrap()).await.unwrap();
     let mut c = t.acquire().await.unwrap();
     exec(
-        &mut c,
+        &mut trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL")).await.unwrap(),
         "TRUNCATE users, briefings, settings, contacts, deals, activities, kanban_boards, notification_logs, roles RESTART IDENTITY CASCADE",
     )
     .await;
@@ -659,7 +659,7 @@ async fn rbac_ports_pham_vi_theo_vai_tro_tren_mot_ket_noi() {
         "INSERT INTO user_roles (user_id, role_id) VALUES (1, 1), (2, 2), (3, 3), (4, 4)",
     )
     .await;
-    let ports = RbacPorts::new(CompanyRef::new(1).unwrap(), false);
+    let ports = RbacPorts::new(CompanyRef::new(1).unwrap());
     let sorted = |o: Option<Owners>| match o {
         Some(Owners::Users(mut v)) => {
             v.sort_unstable();

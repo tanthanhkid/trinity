@@ -21,7 +21,11 @@ async fn setup() -> (TenantDb, LocalDiskDriver) {
     let t = db.tenant(CompanyRef::new(1).unwrap()).await.unwrap();
     let mut conn = t.acquire().await.unwrap();
     sqlx::query("TRUNCATE newsfeed_posts, notification_logs, users RESTART IDENTITY CASCADE")
-        .execute(&mut *conn)
+        .execute(
+            &mut trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL"))
+                .await
+                .unwrap(),
+        )
         .await
         .unwrap();
     for (id, status) in [(1, "active"), (2, "active"), (3, "inactive"), (4, "active")] {

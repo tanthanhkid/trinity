@@ -514,35 +514,37 @@ impl Model for RevokedSession {
     };
 }
 
-/// Model `UserInvitation`, bảng `user_invitations`.
+/// Model `UserInvitation`, bảng `org_invitations`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
 pub struct UserInvitation {
     pub id: i32,
     pub email: String,
     pub role_id: Option<i32>,
+    pub role: String,
     pub token_hash: String,
     pub expires_at: Timestamp,
     pub accepted_at: Option<Timestamp>,
     pub accepted_user_id: Option<i32>,
     pub revoked_at: Option<Timestamp>,
-    pub created_by: Option<i32>,
+    pub invited_by: Option<i32>,
     pub created_at: Timestamp,
 }
 
 impl Model for UserInvitation {
     const INFO: ModelInfo = ModelInfo {
         name: "UserInvitation",
-        table: "user_invitations",
+        table: "org_invitations",
         columns: &[
             Column { name: "id", pg_type: "int4", nullable: false },
             Column { name: "email", pg_type: "varchar", nullable: false },
             Column { name: "role_id", pg_type: "int4", nullable: true },
+            Column { name: "role", pg_type: "varchar", nullable: false },
             Column { name: "token_hash", pg_type: "varchar", nullable: false },
             Column { name: "expires_at", pg_type: "timestamptz", nullable: false },
             Column { name: "accepted_at", pg_type: "timestamptz", nullable: true },
             Column { name: "accepted_user_id", pg_type: "int4", nullable: true },
             Column { name: "revoked_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "created_by", pg_type: "int4", nullable: true },
+            Column { name: "invited_by", pg_type: "int4", nullable: true },
             Column { name: "created_at", pg_type: "timestamptz", nullable: false },
         ],
     };

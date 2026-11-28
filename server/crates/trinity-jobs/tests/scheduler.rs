@@ -7,118 +7,46 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::PgConnection;
+use trinity_db::Db;
 use trinity_db::platform::Platform;
-use trinity_db::{Db, DbConfig};
+use trinity_db::testing::TestDatabase;
 use trinity_jobs::{JobSpec, Scheduler, TickStatus, ensure_job_tables};
 use trinity_kernel::ownership::Ownership;
 
-const SETUP: &str = "
-CREATE TABLE public.users (id serial PRIMARY KEY, email varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.facebook_pages (id serial PRIMARY KEY, page_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.zalo_oa_connections (id serial PRIMARY KEY, oa_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.settings (key varchar(255) PRIMARY KEY, value text NOT NULL);
-CREATE TABLE public.connector_accounts (id serial PRIMARY KEY, provider varchar(32) NOT NULL, status varchar(32) NOT NULL, settings jsonb NOT NULL DEFAULT '{}');
-";
-
 const JOB: &str = "test.job";
 
-fn base_url() -> String {
-    std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
-}
-
-fn url_for(db: &str) -> String {
-    let base = base_url();
-    let (head, query) = base
-        .split_once('?')
-        .map_or((base.as_str(), None), |(h, q)| (h, Some(q)));
-    let (server, _) = head.rsplit_once('/').expect("URL có tên DB");
-    match query {
-        Some(q) => format!("{server}/{db}?{q}"),
-        None => format!("{server}/{db}"),
-    }
-}
-
 async fn exec(c: &mut PgConnection, sql: &str) {
-    sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
-        .execute(&mut *c)
-        .await
-        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    trinity_db::testing::exec(c, sql).await;
 }
 
-struct TestDb {
-    name: String,
-    url: String,
-}
+/// DB thử đã migrate đủ (bảng chung), có tổ chức 1 và các tổ chức `companies`.
+struct TestDb(TestDatabase);
 
 impl TestDb {
-    /// `companies`: id các công ty đang hoạt động ngoài công ty 1 (chỉ khi `multi`).
-    async fn new(case: &str, companies: &[i32], multi: bool) -> Self {
-        let base = base_url();
-        let dbname = base
-            .split_once('?')
-            .map_or(base.as_str(), |(h, _)| h)
-            .rsplit_once('/')
-            .map(|(_, d)| d.to_owned())
-            .unwrap();
-        let name = format!("{dbname}_k20_{case}_{}", std::process::id());
-        let mut admin = PgConnection::connect(&base).await.unwrap();
-        exec(&mut admin, &format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)")).await;
-        exec(&mut admin, &format!("CREATE DATABASE \"{name}\"")).await;
-        let url = url_for(&name);
-        let mut c = PgConnection::connect(&url).await.unwrap();
-        exec(&mut c, SETUP).await;
-        let t = Self { name, url };
-        if multi {
-            let (db, platform) = t.db(true, 4);
-            platform.ensure().await.unwrap();
-            for id in companies {
-                exec(
-                    &mut c,
-                    &format!("INSERT INTO platform.companies (id, name, schema_name) VALUES ({id}, 'c{id}', 'c_{id}')"),
-                )
-                .await;
-            }
-            ensure_job_tables(&db).await.unwrap();
-            db.close().await;
+    /// `companies`: id các tổ chức đang hoạt động ngoài tổ chức 1.
+    async fn new(_case: &str, companies: &[i32], _multi: bool) -> Self {
+        let t = TestDatabase::new("k20").await;
+        let mut c = t.owner().await;
+        for id in companies {
+            exec(&mut c, &format!("INSERT INTO orgs (id, name) VALUES ({id}, 'c{id}')")).await;
         }
+        let t = Self(t);
+        let (db, _) = t.db(true, 4);
+        ensure_job_tables(&db).await.unwrap();
+        db.close().await;
         t
     }
 
-    fn db(&self, multi: bool, pool: u32) -> (Db, Platform) {
-        let mut cfg = DbConfig::new(self.url.clone());
-        cfg.multi_tenant = multi;
-        cfg.pool_size = pool;
-        cfg.acquire_timeout = Duration::from_secs(10);
-        let db = Db::connect_lazy(&cfg).unwrap();
-        let platform = Platform::new(&db, None);
+    fn db(&self, _multi: bool, pool: u32) -> (Db, Platform) {
+        let db = self.0.db(pool);
+        let platform = Platform::new(&db);
         (db, platform)
     }
 
+    /// Kết nối chủ (đọc bảng hạ tầng `platform.*`, sửa `orgs`).
     async fn conn(&self) -> PgConnection {
-        PgConnection::connect(&self.url).await.unwrap()
-    }
-}
-
-impl Drop for TestDb {
-    fn drop(&mut self) {
-        let name = self.name.clone();
-        let _ = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async {
-                if let Ok(mut admin) = PgConnection::connect(&base_url()).await {
-                    let _ = sqlx::raw_sql(AssertSqlSafe(format!(
-                        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
-                    )))
-                    .execute(&mut admin)
-                    .await;
-                }
-            });
-        })
-        .join();
+        self.0.owner().await
     }
 }
 
@@ -136,11 +64,7 @@ fn scheduler(t: &TestDb, multi: bool, node: &str, own: Ownership) -> (Scheduler,
 async fn a_hai_tien_trinh_khong_chay_trung_mot_job_cho_mot_cong_ty() {
     let t = TestDb::new("a", &[2], true).await;
     // Công ty 1 luôn có trong danh sách: khoá nó lại để chỉ còn công ty 2.
-    exec(
-        &mut t.conn().await,
-        "UPDATE platform.companies SET status = 'suspended' WHERE id = 1",
-    )
-    .await;
+    exec(&mut t.conn().await, "UPDATE orgs SET status = 'suspended' WHERE id = 1").await;
     let runs = Arc::new(AtomicUsize::new(0));
     let (s1, db1) = scheduler(&t, true, "node-1", owned());
     let (s2, db2) = scheduler(&t, true, "node-2", owned());
@@ -333,7 +257,7 @@ async fn f_chu_cua_job_doc_tu_tep_so_huu_va_tep_hong_giu_bang_cu() {
 
 #[tokio::test]
 #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
-async fn g_ban_mot_cong_ty_co_job_runs_va_chi_chay_cong_ty_1() {
+async fn g_chi_co_to_chuc_1_thi_chi_chay_to_chuc_1() {
     let t = TestDb::new("g", &[], false).await;
     let (db, platform) = t.db(false, 4);
     ensure_job_tables(&db).await.unwrap();
@@ -351,11 +275,6 @@ async fn g_ban_mot_cong_ty_co_job_runs_va_chi_chay_cong_ty_1() {
         .await
         .unwrap();
     assert_eq!(n, 1);
-    let has_companies: bool = sqlx::query_scalar("SELECT to_regclass('platform.companies') IS NOT NULL")
-        .fetch_one(&mut t.conn().await)
-        .await
-        .unwrap();
-    assert!(!has_companies, "bản một công ty không có bảng công ty");
     db.close().await;
 }
 

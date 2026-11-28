@@ -188,8 +188,12 @@ pub fn ext_for(content_type: &str, name_or_path: Option<&str>) -> Option<String>
     (image_content_type(&e).is_some() || video_content_type(&e).is_some()).then_some(e)
 }
 
-/// `^social/u(\d+)_\d+_[a-z0-9]+(\.[a-z0-9]+)$`: trả id người tải.
+/// `^(org_\d+/)?social/u(\d+)_\d+_[a-z0-9]+(\.[a-z0-9]+)$`: trả id người tải. Khoá cũ không có tiền tố tổ chức.
 pub fn parse_key(key: &str) -> Option<u64> {
+    let key = match key.strip_prefix("org_").and_then(|r| r.split_once('/')) {
+        Some((id, rest)) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => rest,
+        _ => key,
+    };
     let rest = key.strip_prefix("social/u")?;
     let mut parts = rest.splitn(3, '_');
     let (user, ts, tail) = (parts.next()?, parts.next()?, parts.next()?);
@@ -203,9 +207,10 @@ pub fn parse_key(key: &str) -> Option<u64> {
     }
 }
 
-pub(crate) fn new_key(user_id: i32, ext: &str, now_ms: i64) -> String {
+/// Khoá tệp mới: `org_<id>/social/u<người tải>_<ms>_<ngẫu nhiên><đuôi>`.
+pub(crate) fn new_key(company: CompanyRef, user_id: i32, ext: &str, now_ms: i64) -> String {
     let rand = uuid::Uuid::new_v4().simple().to_string();
-    format!("social/u{user_id}_{now_ms}_{}{ext}", &rand[..6])
+    format!("org_{}/social/u{user_id}_{now_ms}_{}{ext}", company.id(), &rand[..6])
 }
 
 // ───────────────────────────── kho tệp ─────────────────────────────
@@ -610,7 +615,7 @@ where
         }
         read.map_err(AppError::internal)?;
         let (data, ext, content_type) = compress_social_image(raw, &k.ext, k.content_type).await;
-        let key = new_key(c.user_id, &ext, c.now_ms);
+        let key = new_key(c.company, c.user_id, &ext, c.now_ms);
         c.store
             .put_bytes(&key, &data, content_type)
             .await
@@ -625,7 +630,7 @@ where
         record_new(c, &m, &name, "web").await?;
         return Ok(m);
     }
-    let key = new_key(c.user_id, &k.ext, c.now_ms);
+    let key = new_key(c.company, c.user_id, &k.ext, c.now_ms);
     let (mut limited, count, exceeded) = LimitReader::new(reader, k.max);
     let put = c.store.put_reader(&key, &mut limited, k.content_type).await;
     if exceeded.load(Ordering::Relaxed) {
@@ -777,7 +782,7 @@ async fn store_bytes(c: &MediaCtx<'_>, body: &[u8], ext: &str, name: &str) -> Re
     } else {
         (body.to_vec(), k.ext.clone(), k.content_type)
     };
-    let key = new_key(c.user_id, &ext, c.now_ms);
+    let key = new_key(c.company, c.user_id, &ext, c.now_ms);
     c.store
         .put_bytes(&key, &data, content_type)
         .await
@@ -886,7 +891,7 @@ mod tests {
         ] {
             assert_eq!(parse_key(bad), None, "{bad}");
         }
-        let k = new_key(7, ".png", 5);
+        let k = new_key(CompanyRef::new(3).unwrap(), 7, ".png", 5);
         assert_eq!(parse_key(&k), Some(7), "{k}");
     }
 

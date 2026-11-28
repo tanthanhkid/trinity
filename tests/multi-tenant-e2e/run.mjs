@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 /**
- * Multi-tenant end-to-end check against a running Trinity API (MULTI_TENANT=true, local database only).
+ * Multi-organization end-to-end check against a running Trinity API (shared tables + RLS, local database only).
  *
  *   BASE=http://localhost:4000 node tests/multi-tenant-e2e/run.mjs
- *   (optional) LEGACY_EMAIL / LEGACY_PASSWORD = an existing company-1 account
+ *   (optional) LEGACY_EMAIL / LEGACY_PASSWORD = an existing org-1 account
  *
  * Signs up two companies through the public API, then checks over HTTP that company B cannot list, open, edit,
  * delete or restore company A's contact by guessing its id, that tokens carry their own company, that the owner can invite staff by link
  * (preview, accept, single use, right company, foreign email refused) and reset their password, and that the same email cannot sign up twice. Prints one line per step;
  * exit code 1 when any step fails.
  */
+/** Org of a token: `org_id` (tokens before shared tables carry `cid`). */
+const orgOf = (claims) => claims.org_id ?? claims.cid;
+
 const BASE = (process.env.BASE || 'http://localhost:4000').replace(/\/+$/, '') + '/api/v1';
 const stamp = Date.now();
 let failed = 0;
@@ -74,8 +77,8 @@ await step('sign-up is open', async () => {
 await step('company A and company B sign up', async () => {
   Object.assign(A, await signUp('a'));
   Object.assign(B, await signUp('b'));
-  A.cid = decode(A.token).cid;
-  B.cid = decode(B.token).cid;
+  A.cid = orgOf(decode(A.token));
+  B.cid = orgOf(decode(B.token));
   expect(A.cid && B.cid && A.cid !== B.cid, `cid A=${A.cid} B=${B.cid}`);
   expect(A.me.company?.multi_tenant === true && A.me.company?.id === A.cid, 'company info should carry id and multi_tenant');
   return `cid A=${A.cid}, B=${B.cid}`;
@@ -88,7 +91,7 @@ await step('a ?cid= hint on the public sign-up route does not break it', async (
     headers: { 'x-trinity-company': '1' },
   });
   expect(r.status === 201, `HTTP ${r.status} ${JSON.stringify(r.data)}`);
-  expect(decode(r.data.access_token).cid > 1, 'token should carry the new company');
+  expect(orgOf(decode(r.data.access_token)) > 1, 'token should carry the new company');
 });
 
 await step('same email cannot sign up twice', async () => {
@@ -101,7 +104,7 @@ await step('same email cannot sign up twice', async () => {
 await step('each owner logs in to their own company', async () => {
   const r = await call('POST', '/auth/login', { body: { email: A.email.toUpperCase(), password: 'MatKhau-a-123' } });
   expect(r.status === 200, `HTTP ${r.status}`);
-  expect(decode(r.data.access_token).cid === A.cid, 'login token cid mismatch');
+  expect(orgOf(decode(r.data.access_token)) === A.cid, 'login token cid mismatch');
   const me = await call('GET', '/auth/me', { token: r.data.access_token });
   expect(me.data.user.email === A.email && me.data.company.id === A.cid, JSON.stringify(me.data.company));
 });
@@ -143,7 +146,7 @@ await step('company B cannot open, edit, delete or restore it by guessing the id
 
 await step('a forged token claiming company A is rejected', async () => {
   const [h, , s] = B.token.split('.');
-  const p = Buffer.from(JSON.stringify({ ...decode(B.token), cid: A.cid })).toString('base64url');
+  const p = Buffer.from(JSON.stringify({ ...decode(B.token), org_id: A.cid })).toString('base64url');
   const r = await call('GET', '/contacts', { token: `${h}.${p}.${s}` });
   expect(r.status === 401, `HTTP ${r.status}`);
 });
@@ -160,7 +163,7 @@ await step('the owner invites staff by link (no email is sent); a foreign compan
   expect(roles.status === 200 && roles.data.length, `roles HTTP ${roles.status}`);
   invite.role = roles.data.find((r) => !r.is_system) ?? roles.data[0];
   const r = await call('POST', '/auth/invitations', { token: A.token, body: { email: staffEmail, role_id: invite.role.id } });
-  expect(r.status === 201 && r.data.token?.startsWith(`c${A.cid}.`) && r.data.path === `/invite/${r.data.token}`, `HTTP ${r.status} ${JSON.stringify(r.data)}`);
+  expect(r.status === 201 && !r.data.token?.includes('.') && r.data.path === `/invite/${r.data.token}`, `HTTP ${r.status} ${JSON.stringify(r.data)}`);
   invite.token = r.data.token;
   const taken = await call('POST', '/auth/invitations', { token: A.token, body: { email: B.email, role_id: invite.role.id } });
   expect(taken.status === 409 && /công ty khác/.test(taken.data?.message ?? ''), `foreign email: HTTP ${taken.status} ${JSON.stringify(taken.data)}`);
@@ -176,12 +179,12 @@ await step('the public invite page works without a session; accepting creates th
   const p = await call('POST', '/auth/invitations/preview', { body: { token: invite.token } });
   expect(p.status === 200 && p.data.email === staffEmail, `preview HTTP ${p.status} ${JSON.stringify(p.data)}`);
   const a = await call('POST', '/auth/invitations/accept', { body: { token: invite.token, full_name: 'Nhân viên mới', password: 'MatKhau-staff-1' } });
-  expect(a.status === 201 && decode(a.data.access_token).cid === A.cid, `accept HTTP ${a.status} ${JSON.stringify(a.data)}`);
+  expect(a.status === 201 && orgOf(decode(a.data.access_token)) === A.cid, `accept HTTP ${a.status} ${JSON.stringify(a.data)}`);
   invite.staff = a.data.access_token;
   const again = await call('POST', '/auth/invitations/accept', { body: { token: invite.token, full_name: 'Nhận lại', password: 'MatKhau-staff-1' } });
   expect(again.status === 410, `second use HTTP ${again.status}`);
   const login = await call('POST', '/auth/login', { body: { email: staffEmail, password: 'MatKhau-staff-1' } });
-  expect(login.status === 200 && decode(login.data.access_token).cid === A.cid, `login HTTP ${login.status}`);
+  expect(login.status === 200 && orgOf(decode(login.data.access_token)) === A.cid, `login HTTP ${login.status}`);
 });
 
 await step('the new staff member sees company A data only, and company B still cannot see A', async () => {
@@ -205,7 +208,7 @@ await step('the owner resets a staff password; the old one stops working, the ne
 
 await step('refresh keeps the company', async () => {
   const r = await call('POST', '/auth/refresh', { body: { refresh_token: B.refresh } });
-  expect(r.status === 200 && decode(r.data.access_token).cid === B.cid, `HTTP ${r.status}`);
+  expect(r.status === 200 && orgOf(decode(r.data.access_token)) === B.cid, `HTTP ${r.status}`);
 });
 
 // ---- X09: ca biên đa công ty (PLAN 10.2), chạy được trên bản Node lẫn bản Rust ----
@@ -234,8 +237,8 @@ await step('company A and B both hold a contact with the same number; each sees 
   return `ids A=${idA} B=${idB}`;
 });
 
-await step('a company-A prefix on a company-B invitation / API key token is rejected', async () => {
-  const fake = `c${A.cid}.${(invite.token ?? 'x').split('.').pop()}`;
+await step('an old-style org prefix on a real invitation / API key token is rejected', async () => {
+  const fake = `c${A.cid}.${invite.token ?? 'x'}`;
   const p = await call('POST', '/auth/invitations/preview', { body: { token: fake } });
   expect([400, 404, 410].includes(p.status), `forged invite prefix: HTTP ${p.status}`);
   const noPrefix = await call('POST', '/auth/invitations/preview', { body: { token: 'khong-co-tien-to' } });
@@ -300,7 +303,7 @@ if (process.env.LEGACY_EMAIL) {
   await step('company 1 (existing data) still logs in and keeps its own data', async () => {
     const r = await call('POST', '/auth/login', { body: { email: process.env.LEGACY_EMAIL, password: process.env.LEGACY_PASSWORD } });
     expect(r.status === 200, `HTTP ${r.status}`);
-    const cid = decode(r.data.access_token).cid;
+    const cid = orgOf(decode(r.data.access_token));
     expect(cid === 1 || cid === undefined, `cid ${cid}`);
     const list = await call('GET', '/contacts', { token: r.data.access_token });
     expect(!JSON.stringify(list.data).includes('Khách bí mật của A'), 'A contact leaked into company 1');

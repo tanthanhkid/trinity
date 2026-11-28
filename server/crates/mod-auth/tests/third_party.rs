@@ -4,7 +4,7 @@
 
 use mod_auth::{AuthConfig, AuthFail, AuthService, StaticGrants, UserGrants};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use trinity_auth::jwt;
 use trinity_auth::{Security, password};
 use trinity_db::platform::Platform;
@@ -20,7 +20,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -30,7 +30,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -41,7 +41,7 @@ async fn svc(grants: UserGrants) -> AuthService<StaticGrants> {
     let mut dbc = DbConfig::new(url());
     dbc.pool_size = 4;
     let db = Db::connect(&dbc).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let dir = std::env::temp_dir().join(format!("m05-uploads-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -191,7 +191,7 @@ async fn tu_choi_dung_cau_va_ghi_nhat_ky() {
         (401, "Tài khoản này không được phép đăng nhập qua public API")
     );
     let reasons: Vec<String> = {
-        let mut c = PgConnection::connect(&url()).await.unwrap();
+        let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
         sqlx::query_scalar(
             "SELECT metadata->>'reason' FROM audit_logs WHERE metadata->>'email' LIKE '%@m05.example.com' ORDER BY id",
         )

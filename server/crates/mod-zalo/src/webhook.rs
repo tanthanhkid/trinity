@@ -84,9 +84,6 @@ pub async fn receive(
     }
     // Chữ ký đã kiểm trên đúng chuỗi byte này nên đọc lại được; thân không phải object thì không có gì để xử lý.
     let ev = obj(serde_json::from_slice::<Value>(raw.unwrap_or_default()).ok().as_ref());
-    if !ctx.platform.multi_tenant() {
-        return handle(ctx, &ev, now_ms).await;
-    }
     let Some(oa_id) = zalo_event_oa_id(&ev) else {
         return Ok(IGNORED);
     };

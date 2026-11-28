@@ -152,7 +152,7 @@ pub fn get_briefing_data<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture
         // Phạm vi lấy TRƯỚC khi giữ kết nối; sau đó một kết nối duy nhất cho cờ tính năng và số liệu.
         let owners = briefing_owners(ctx).await?;
         let mut conn = deps.conn(p.company).await?;
-        let ports = RbacPorts::new(p.company, deps.db.multi_tenant());
+        let ports = RbacPorts::new(p.company);
         if !ports.feature_on(&mut conn).await {
             return Err(feature_off());
         }
@@ -180,7 +180,7 @@ pub fn save_briefing<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a,
         let owners = briefing_owners(ctx).await?;
         {
             let mut conn = deps.conn(p.company).await?;
-            let ports = RbacPorts::new(p.company, deps.db.multi_tenant());
+            let ports = RbacPorts::new(p.company);
             if !ports.feature_on(&mut conn).await {
                 return Err(feature_off());
             }

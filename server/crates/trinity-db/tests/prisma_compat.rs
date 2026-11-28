@@ -87,7 +87,7 @@ fn text(o: &Output) -> String {
 }
 
 async fn conn() -> PgConnection {
-    PgConnection::connect(&url()).await.expect("nối được DB")
+    trinity_db::testing::connect_org1(&url()).await.expect("nối được DB")
 }
 
 async fn drop_schema(c: &mut PgConnection, schema: &str) {

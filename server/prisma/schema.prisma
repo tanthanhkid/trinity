@@ -14,6 +14,11 @@ datasource db {
   // khi migrate thì chạy với DATABASE_URL = URL direct.
 }
 
+// ==================== TỔ CHỨC (bảng chung, docs/multi-tenant.md) ====================
+// Mọi bảng nghiệp vụ có thêm cột `org_id bigint NOT NULL` (mặc định `current_setting('app.org_id')`) và Row Level Security
+// do migration 0035 tạo. Cột này KHÔNG khai trong các model dưới đây: struct sinh từ đây là hình dạng JSON trả cho web, org
+// đã nằm ở kết nối. Bảng `orgs`, `org_members`, `org_routes`, `org_counters` dùng SQL thô (trinity-db/platform.rs).
+
 // ==================== AUTH (4 tables) ====================
 
 model User {
@@ -372,16 +377,18 @@ model UserInvitation {
   id               Int       @id @default(autoincrement())
   email            String    @db.VarChar(255)
   role_id          Int?
+  // Vai trò trong tổ chức khi nhận lời mời: admin | member (`org_members.role`).
+  role             String    @default("member") @db.VarChar(16)
   token_hash       String    @unique @db.VarChar(64)
   expires_at       DateTime  @db.Timestamptz(3)
   accepted_at      DateTime? @db.Timestamptz(3)
   accepted_user_id Int?
   revoked_at       DateTime? @db.Timestamptz(3)
-  created_by       Int?
+  invited_by       Int?
   created_at       DateTime  @default(now()) @db.Timestamptz(3)
 
   @@index([email])
-  @@map("user_invitations")
+  @@map("org_invitations")
 }
 
 /// Một lượt gửi mã đăng nhập qua email (#675): mã 6 số + link một lần, chỉ lưu HMAC. purpose: login | invite.

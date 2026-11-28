@@ -100,9 +100,6 @@ pub fn run(args: &SeedArgs) -> ExitCode {
 async fn run_async(args: &SeedArgs) -> Result<(), String> {
     let mut cfg = DbConfig::from_env().map_err(|e| e.to_string())?;
     cfg.pool_size = 2;
-    if args.company != 1 && !cfg.multi_tenant {
-        return Err("--company khác 1 chỉ dùng khi MULTI_TENANT=true".to_owned());
-    }
     let company = CompanyRef::new(args.company).map_err(|e| e.to_string())?;
     let db = Db::connect(&cfg).await.map_err(|e| e.to_string())?;
     let sample = args.sample;
@@ -153,7 +150,7 @@ pub async fn seed(db: &Db, company: CompanyRef, get: &dyn Fn(&str) -> Option<Str
     let mut log: Vec<String> = Vec::new();
 
     // 1. Vai trò hệ thống duy nhất: mọi quyền phạm vi `all` do PermissionService suy ra, không cần dòng role_permissions.
-    sqlx::query("INSERT INTO roles (name, description, is_system, updated_at) VALUES ($1, $2, true, now()) ON CONFLICT (name) DO NOTHING")
+    sqlx::query("INSERT INTO roles (name, description, is_system, updated_at) VALUES ($1, $2, true, now()) ON CONFLICT (org_id, name) DO NOTHING")
         .bind(ADMIN_ROLE_NAME)
         .bind("Toàn quyền hệ thống — không sửa/xoá được")
         .execute(&mut *tx)
@@ -176,7 +173,7 @@ pub async fn seed(db: &Db, company: CompanyRef, get: &dyn Fn(&str) -> Option<Str
         sqlx::query(
             "INSERT INTO setting_options (group_key, value, label, sort_order, is_active, is_system, metadata, updated_at)
              VALUES ($1, $2, $3, $4, true, $5, 'null'::jsonb, now())
-             ON CONFLICT (group_key, value) DO UPDATE
+             ON CONFLICT (org_id, group_key, value) DO UPDATE
                 SET label = EXCLUDED.label, sort_order = EXCLUDED.sort_order, is_system = EXCLUDED.is_system,
                     metadata = EXCLUDED.metadata, updated_at = now()
               WHERE (setting_options.label, setting_options.sort_order, setting_options.is_system, setting_options.metadata)
@@ -252,6 +249,17 @@ pub async fn seed(db: &Db, company: CompanyRef, get: &dyn Fn(&str) -> Option<Str
         .await
         .map_err(sql)?;
     log.push(format!("Seeded user: {email} ({ADMIN_ROLE_NAME})"));
+    // Tổ chức chưa có chủ sở hữu (cài mới) ⇒ quản trị viên đầu tiên là chủ; có rồi thì ít nhất là admin.
+    sqlx::query(
+        "UPDATE org_members SET role = CASE
+             WHEN NOT EXISTS (SELECT 1 FROM org_members o WHERE o.org_id = org_members.org_id AND o.role = 'owner') THEN 'owner'
+             ELSE 'admin' END
+          WHERE org_id = current_setting('app.org_id')::bigint AND user_id = $1 AND role = 'member'",
+    )
+    .bind(admin_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(sql)?;
 
     // 4. Bảng công việc mặc định: chỉ khi chưa từng có bảng nào (đếm cả bảng đã xoá mềm).
     if default_board(&mut tx, admin_id).await? {
@@ -314,7 +322,7 @@ async fn default_board(tx: &mut TenantTx, admin_id: i32) -> Result<bool, String>
 async fn demo_data(tx: &mut TenantTx, admin_id: i32) -> Result<String, String> {
     let teams = ["Team A", "Team B"];
     for name in teams {
-        sqlx::query("INSERT INTO teams (name) VALUES ($1) ON CONFLICT (name) DO NOTHING")
+        sqlx::query("INSERT INTO teams (name) VALUES ($1) ON CONFLICT (org_id, name) DO NOTHING")
             .bind(name)
             .execute(&mut **tx)
             .await
@@ -354,7 +362,7 @@ async fn demo_data(tx: &mut TenantTx, admin_id: i32) -> Result<String, String> {
     // Có dữ liệu mẫu ⇒ coi như đã dựng quy trình (menu đầy đủ).
     sqlx::query(
         "INSERT INTO settings (key, value, updated_at) VALUES ('setup_status', 'da_dung', now())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value",
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value",
     )
     .execute(&mut **tx)
     .await
@@ -390,7 +398,7 @@ const SALE_GRANTS: [Grant; 7] = [
 
 /// Tạo vai trò (nếu chưa có) và bổ sung quyền còn thiếu; không xoá quyền người dùng đã chỉnh. Trả về id vai trò.
 async fn ensure_role(tx: &mut TenantTx, name: &str, description: &str, grants: &[Grant]) -> Result<i32, String> {
-    sqlx::query("INSERT INTO roles (name, description, is_system, updated_at) VALUES ($1, $2, false, now()) ON CONFLICT (name) DO NOTHING")
+    sqlx::query("INSERT INTO roles (name, description, is_system, updated_at) VALUES ($1, $2, false, now()) ON CONFLICT (org_id, name) DO NOTHING")
         .bind(name)
         .bind(description)
         .execute(&mut **tx)
@@ -463,7 +471,7 @@ async fn sample_data(tx: &mut TenantTx, admin_id: i32, password: &str) -> Result
 
     // Nhóm.
     for (name, department) in [("Kinh doanh 1", "Kinh doanh"), ("Kinh doanh 2", "Kinh doanh")] {
-        sqlx::query("INSERT INTO teams (name, department) VALUES ($1, $2) ON CONFLICT (name) DO NOTHING")
+        sqlx::query("INSERT INTO teams (name, department) VALUES ($1, $2) ON CONFLICT (org_id, name) DO NOTHING")
             .bind(name)
             .bind(department)
             .execute(&mut **tx)
@@ -653,7 +661,7 @@ async fn sample_data(tx: &mut TenantTx, admin_id: i32, password: &str) -> Result
         ("SP-DEMO-01", "Gói CRM Cơ bản", 5_000_000_i64),
         ("SP-DEMO-02", "Gói CRM Nâng cao", 12_000_000_i64),
     ] {
-        sqlx::query("INSERT INTO products (code, name, price, created_by) VALUES ($1, $2, $3, $4) ON CONFLICT (code) DO NOTHING")
+        sqlx::query("INSERT INTO products (code, name, price, created_by) VALUES ($1, $2, $3, $4) ON CONFLICT (org_id, code) DO NOTHING")
             .bind(code)
             .bind(name)
             .bind(price)
@@ -666,7 +674,7 @@ async fn sample_data(tx: &mut TenantTx, admin_id: i32, password: &str) -> Result
     // Có dữ liệu mẫu ⇒ coi như đã dựng quy trình (menu đầy đủ), như `SEED_DEMO_DATA`.
     sqlx::query(
         "INSERT INTO settings (key, value, updated_at) VALUES ('setup_status', 'da_dung', now())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value",
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value",
     )
     .execute(&mut **tx)
     .await

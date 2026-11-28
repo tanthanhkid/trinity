@@ -51,21 +51,13 @@ pub struct PostsDeps {
 }
 
 /// Dựng sẵn mọi port đã có dịch vụ thật. `ingest` là bản dùng chung của `serve` (cùng DB, env, Graph, `ChannelGuard`);
-/// `multi_tenant` quyết định link chat có kèm gợi ý công ty; `kick` đánh thức job gửi hàng loạt; `posts` vắng ⇒ tool huỷ bài
+/// `kick` đánh thức job gửi hàng loạt; `posts` vắng ⇒ tool huỷ bài
 /// hẹn giờ báo chưa có tính năng. `flows` cài bằng dịch vụ kịch bản của `FacebookIngest` (M50b).
-pub fn fanpage_deps(
-    ingest: Arc<FacebookIngest>,
-    multi_tenant: bool,
-    kick: Option<Kick>,
-    posts: Option<PostsDeps>,
-) -> FanpageDeps {
+pub fn fanpage_deps(ingest: Arc<FacebookIngest>, kick: Option<Kick>, posts: Option<PostsDeps>) -> FanpageDeps {
     FanpagePorts {
         pages: Some(Arc::new(PagesAdapter { ingest: ingest.clone() })),
         comments: Some(Arc::new(CommentsAdapter { ingest: ingest.clone() })),
-        chat_links: Some(Arc::new(ChatLinksAdapter {
-            ingest: ingest.clone(),
-            multi_tenant,
-        })),
+        chat_links: Some(Arc::new(ChatLinksAdapter { ingest: ingest.clone() })),
         flows: Some(Arc::new(FlowsAdapter { ingest: ingest.clone() })),
         admin_guide: Some(Arc::new(AdminGuideAdapter { ingest: ingest.clone() })),
         broadcasts: Some(Arc::new(BroadcastsAdapter {
@@ -244,12 +236,11 @@ impl CommentsPort for CommentsAdapter {
 
 struct ChatLinksAdapter {
     ingest: Arc<FacebookIngest>,
-    multi_tenant: bool,
 }
 
 impl ChatLinksAdapter {
     fn urls(&self, company: CompanyRef) -> LinkUrls {
-        LinkUrls::from_env(&self.ingest.env, self.multi_tenant, company)
+        LinkUrls::from_env(&self.ingest.env, company)
     }
 }
 

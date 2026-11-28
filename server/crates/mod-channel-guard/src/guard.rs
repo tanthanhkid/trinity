@@ -269,9 +269,9 @@ impl ChannelGuard {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Có áp hạn mức/khoá không (chỉ khi chạy nhiều công ty).
+    /// Có áp hạn mức/khoá không: mọi tổ chức đều áp (tổ chức 1 không đặt gói thì theo gói `custom`, trần rộng).
     pub fn enforced(&self) -> bool {
-        self.inner.platform.multi_tenant()
+        true
     }
 
     async fn conn(&self, company: CompanyRef) -> Result<trinity_db::TenantConn, AppError> {
@@ -435,7 +435,7 @@ impl ChannelGuard {
         }
         let row: Option<(i32,)> = sqlx::query_as(
             "INSERT INTO channel_usage (kind, bucket, count) VALUES ($1, $2, $3)
-             ON CONFLICT (kind, bucket) DO UPDATE SET count = channel_usage.count + EXCLUDED.count
+             ON CONFLICT (org_id, kind, bucket) DO UPDATE SET count = channel_usage.count + EXCLUDED.count
                WHERE channel_usage.count + EXCLUDED.count <= $4
              RETURNING count",
         )

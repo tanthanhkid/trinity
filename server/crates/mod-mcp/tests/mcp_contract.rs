@@ -96,7 +96,7 @@ fn registry_all(run: Arc<Run>) -> ToolRegistry {
 /// Phụ thuộc tool giả: DB lười (không bao giờ nối vì các tool giả không đụng DB).
 fn lazy_deps() -> Arc<ToolDeps> {
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/x")).unwrap();
-    let security = Security::new(db.clone(), Platform::new(&db, None), false);
+    let security = Security::new(db.clone(), Platform::new(&db), false);
     let scopes = ScopeService::new(db.clone(), RbacCache::new(security));
     let reports = Arc::new(mod_reports::Ctx {
         db: db.clone(),

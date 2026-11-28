@@ -249,9 +249,6 @@ async fn disconnect_account(State(s): St, Extension(u): Usr, Path(id): Path<Stri
 
 /// Công ty đã mở luồng OAuth theo `state` (nhiều công ty); một công ty thì luôn công ty mặc định.
 async fn oauth_company(platform: &Platform, state: &str) -> Option<CompanyRef> {
-    if !platform.multi_tenant() {
-        return Some(CompanyRef::DEFAULT);
-    }
     let id = platform.company_for_oauth_state(state).await.ok()??;
     CompanyRef::new(i64::from(id)).ok()
 }
@@ -378,9 +375,6 @@ async fn link_company(
     token: &str,
 ) -> Result<CompanyRef, AppError> {
     let not_found = || AppError::from(HttpError::not_found("Not Found"));
-    if !s.platform.multi_tenant() {
-        return CompanyRef::new(1).map_err(AppError::internal);
-    }
     let raw = q
         .get("cid")
         .map(String::as_str)

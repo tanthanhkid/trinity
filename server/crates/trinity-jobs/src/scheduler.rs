@@ -19,9 +19,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use sqlx::AssertSqlSafe;
 use tokio::time::{Instant, MissedTickBehavior};
-use trinity_db::platform::{PLATFORM_LOCK, Platform};
+use trinity_db::platform::{Platform, ensure_platform_tables};
 use trinity_db::{CompanyRef, Db, DbError};
 use trinity_kernel::ownership::{Owner, Ownership};
 
@@ -40,7 +39,6 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(30);
 pub const BUDGET_START_FRACTION: f64 = 0.6;
 
 const JOB_RUNS_DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS platform",
     "CREATE TABLE IF NOT EXISTS platform.job_runs (
        job varchar(100) NOT NULL,
        company_id int NOT NULL,
@@ -75,21 +73,9 @@ const JOB_RUNS_DDL: &[&str] = &[
        WHERE dedupe_key IS NOT NULL AND status <> 'failed'",
 ];
 
-/// Tạo `platform.job_runs` (K20) và `platform.jobs` (K21) — idempotent, cả ở chế độ một công ty. Nhiều tiến trình boot cùng lúc xếp hàng trên
-/// [`PLATFORM_LOCK`], cùng khoá với `Platform::ensure`.
+/// Tạo `platform.job_runs` (K20) và `platform.jobs` (K21) — idempotent, bằng pool chủ (role ứng dụng không có quyền DDL).
 pub async fn ensure_job_tables(db: &Db) -> Result<(), DbError> {
-    let mut tx = db.platform().begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(PLATFORM_LOCK)
-        .execute(&mut *tx)
-        .await?;
-    for stmt in JOB_RUNS_DDL {
-        sqlx::raw_sql(AssertSqlSafe((*stmt).to_owned()))
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
-    Ok(())
+    ensure_platform_tables(db, JOB_RUNS_DDL).await
 }
 
 /// Lỗi của scheduler (lỗi của job nằm trong [`CompanyOutcome`], không phải ở đây).

@@ -26,6 +26,9 @@ CREATE TABLE oauth_clients (id serial PRIMARY KEY, kind varchar(8) NOT NULL, cre
 CREATE TABLE oauth_authorization_codes (id serial PRIMARY KEY, expires_at timestamptz(3) NOT NULL, created_at timestamptz(3) NOT NULL DEFAULT now());
 CREATE TABLE _prisma_migrations (id serial PRIMARY KEY, migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
 INSERT INTO _prisma_migrations (migration_name, finished_at) VALUES ('9998_gia', now());
+-- Bảng tổ chức tối thiểu cho cổng `Db::tenant`; bảng thử không có RLS nên pool chạy bằng chính người dùng của URL.
+CREATE TABLE orgs (id bigint PRIMARY KEY, status varchar(20) NOT NULL DEFAULT 'active');
+INSERT INTO orgs (id) VALUES (1);
 CREATE TABLE oauth_tokens (id serial PRIMARY KEY, refresh_expires_at timestamptz(3) NOT NULL, revoked_at timestamptz(3), created_at timestamptz(3) NOT NULL DEFAULT now());
 ";
 
@@ -76,6 +79,7 @@ impl TestDb {
     }
     fn db(&self) -> Db {
         let mut cfg = DbConfig::new(self.url.clone());
+        cfg.app_role = None;
         cfg.pool_size = 2;
         cfg.required_migration = "9998_gia".to_owned();
         cfg.acquire_timeout = Duration::from_secs(10);

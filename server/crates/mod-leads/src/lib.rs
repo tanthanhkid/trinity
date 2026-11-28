@@ -72,7 +72,7 @@ pub(crate) async fn put_setting(
 ) -> Result<(), AppError> {
     sqlx::query(
         "INSERT INTO settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, now())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value,
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value,
            updated_by = COALESCE(EXCLUDED.updated_by, settings.updated_by), updated_at = now()",
     )
     .bind(key)

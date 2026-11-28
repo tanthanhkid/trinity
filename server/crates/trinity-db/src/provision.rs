@@ -1,27 +1,14 @@
-//! Tạo công ty mới (K09, PLAN 4.5): `provisionCompany` và dọn đăng ký bỏ dở của `packages/prisma/src/tenant/provision.ts`.
+//! Tạo tổ chức mới khi đăng ký (`SIGNUP_ENABLED`): một giao dịch trên bảng chung tạo dòng `orgs`, người dùng chủ, tư cách
+//! thành viên `owner` và dữ liệu đầu (vai trò hệ thống "Quản trị", tuỳ chọn mặc định, bảng việc mặc định, `company_name`,
+//! `org_plan`). Không còn tạo schema: lỗi giữa chừng thì giao dịch huỷ hết, không có gì để dọn.
 //!
-//! Chuyển nguyên SQL và giữ nguyên số advisory lock ([`SIGNUP_LOCK`], khoá theo email như bản Node):
-//! 1. giữ chỗ id + email trong một giao dịch ngắn (khoá `SIGNUP_LOCK` + `hashtext(email)`: hai đăng ký cùng email
-//!    đồng thời thì bên sau chờ rồi thấy dòng của bên trước và nhận [`ProvisionError::EmailTaken`]), tạo schema trống;
-//! 2. migrate schema mới bằng migrator K07 (ghi `_prisma_migrations` và `platform.companies.migrated_to`);
-//! 3. cài trigger đồng bộ (K08);
-//! 4. một giao dịch dựng dữ liệu đầu: vai trò hệ thống "Quản trị", tuỳ chọn mặc định, quản trị viên, bảng việc mặc
-//!    định, `company_name`, `org_plan` (bản Node làm từng lệnh rời; một giao dịch thì lỗi giữa chừng không để lại
-//!    nửa dữ liệu);
-//! 5. `status = 'active'`.
-//!
-//! Lỗi ở bước 2–5 thì xoá sạch (schema, dòng định tuyến, dòng công ty) để id và email trống lại. Tiến trình chết
-//! giữa chừng thì [`reap_stale_provisioning`] dọn sau [`STALE_PROVISIONING_MINUTES`] phút (chạy ở đầu mỗi lần tạo).
+//! Hai đăng ký cùng email đồng thời nối tiếp nhau trên khoá advisory ([`SIGNUP_LOCK`] + `hashtext(email)`): bên sau thấy
+//! người dùng của bên trước và nhận [`ProvisionError::EmailTaken`].
 
-use sqlx::{AssertSqlSafe, PgConnection, PgPool};
+use sqlx::PgConnection;
 
-use crate::migrate;
-use crate::platform::{Platform, SIGNUP_LOCK, install_sync_triggers};
-use crate::prisma_migrate::{MigrateError, Migration};
-use crate::{CompanyRef, Db, DbError};
-
-/// Đăng ký bỏ dở (tiến trình chết lúc migrate) cũ hơn mức này bị xoá, nhả email.
-pub const STALE_PROVISIONING_MINUTES: i64 = 15;
+use crate::platform::{Platform, SIGNUP_LOCK};
+use crate::{Db, DbError, OrgRef};
 
 /// Tên vai trò hệ thống của quản trị viên đầu tiên.
 pub const ADMIN_ROLE_NAME: &str = "Quản trị";
@@ -53,18 +40,14 @@ const SETTING_OPTIONS: &[(&str, &str, &str, i32, bool)] = &[
 /// Cột bảng việc mặc định (tên, is_done).
 const KANBAN_COLUMNS: &[(&str, bool)] = &[("Cần làm", false), ("Đang làm", false), ("Xong", true)];
 
-/// Lỗi tạo công ty.
+/// Lỗi tạo tổ chức.
 #[derive(Debug, thiserror::Error)]
 pub enum ProvisionError {
-    /// Email đã dùng ở công ty khác (409 như `EmailTakenError` của bản Node).
+    /// Email đã là tài khoản (409).
     #[error("Email này đã được dùng trên Trinity")]
     EmailTaken,
-    #[error("provision_company cần MULTI_TENANT=true")]
-    SingleTenant,
     #[error(transparent)]
     Db(#[from] DbError),
-    #[error(transparent)]
-    Migrate(#[from] MigrateError),
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
     #[error("băm mật khẩu lỗi: {0}")]
@@ -82,7 +65,7 @@ pub struct ProvisionInput {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProvisionResult {
-    pub company: CompanyRef,
+    pub company: OrgRef,
     pub admin_user_id: i32,
 }
 
@@ -108,220 +91,90 @@ fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
 }
 
-/// Xoá đăng ký bỏ dở quá [`STALE_PROVISIONING_MINUTES`] phút (`reapStaleProvisioning`). Trả số công ty đã dọn.
-pub async fn reap_stale_provisioning(pool: &PgPool) -> Result<usize, ProvisionError> {
-    let stale: Vec<(i32, String)> = sqlx::query_as(
-        "SELECT id, schema_name FROM platform.companies
-          WHERE status = 'provisioning' AND created_at < now() - ($1 || ' minutes')::interval",
-    )
-    .bind(STALE_PROVISIONING_MINUTES.to_string())
-    .fetch_all(pool)
-    .await?;
-    let mut n = 0;
-    for (id, schema) in stale {
-        // Chỉ schema đúng dạng `c_<id>`: không tin tên trong bảng.
-        if migrate::check_company_schema(id, &schema).is_err() {
-            continue;
-        }
-        match remove_company(pool, id, &schema).await {
-            Ok(()) => n += 1,
-            Err(e) => tracing::warn!("provision: dọn đăng ký bỏ dở của công ty {id} lỗi: {e}"),
-        }
-    }
-    Ok(n)
-}
-
-/// Xoá dòng định tuyến, schema và dòng công ty còn `provisioning`, trong một giao dịch.
-/// Khoá dòng công ty và kiểm lại `status = 'provisioning'`; không còn như vậy (đã active hoặc đã bị dọn) thì không
-/// làm gì: không bao giờ xoá công ty đang hoạt động.
-async fn remove_company(pool: &PgPool, id: i32, schema: &str) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    let still: Option<(i32,)> =
-        sqlx::query_as("SELECT id FROM platform.companies WHERE id = $1 AND status = 'provisioning' FOR UPDATE")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if still.is_none() {
-        return tx.rollback().await;
-    }
-    sqlx::query("DELETE FROM platform.company_logins WHERE company_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM platform.company_routes WHERE company_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    // `schema` đã qua `check_company_schema` (c_<số>).
-    sqlx::raw_sql(AssertSqlSafe(format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE")))
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query("DELETE FROM platform.companies WHERE id = $1 AND status = 'provisioning'")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tx.commit().await
-}
-
-/// Tạo công ty mới. `migrations` là bộ migration (thường [`migrate::embedded_migrations`]), `latest` là tên bản mới
-/// nhất của nó.
-///
-/// Phần việc chạy trong một task riêng (`tokio::spawn`) và được chờ ở đây: handler HTTP bị huỷ giữa chừng (khách
-/// ngắt kết nối) thì việc dựng và dọn dẹp vẫn chạy tới cùng, email không bị khoá tới lúc dọn bỏ dở (15 phút).
+/// Tạo tổ chức mới với chủ sở hữu là người đăng ký. Chạy trong task riêng (`tokio::spawn`) và được chờ ở đây: handler
+/// HTTP bị huỷ giữa chừng thì giao dịch vẫn chạy tới cùng (commit hoặc rollback).
 pub async fn provision_company(
     db: &Db,
     platform: &Platform,
-    migrations: &[Migration],
-    latest: &str,
     input: &ProvisionInput,
 ) -> Result<ProvisionResult, ProvisionError> {
-    if !db.multi_tenant() {
-        return Err(ProvisionError::SingleTenant);
-    }
-    let (db, platform, migrations, latest, input) = (
-        db.clone(),
-        platform.clone(),
-        migrations.to_vec(),
-        latest.to_owned(),
-        input.clone(),
-    );
-    tokio::spawn(async move { provision_inner(&db, &platform, &migrations, &latest, &input).await })
+    let (db, platform, input) = (db.clone(), platform.clone(), input.clone());
+    tokio::spawn(async move { provision_inner(&db, &platform, &input).await })
         .await
-        .map_err(|e| ProvisionError::Hash(format!("tác vụ tạo công ty dừng bất thường: {e}")))?
+        .map_err(|e| ProvisionError::Hash(format!("tác vụ tạo tổ chức dừng bất thường: {e}")))?
 }
 
 async fn provision_inner(
     db: &Db,
     platform: &Platform,
-    migrations: &[Migration],
-    latest: &str,
     input: &ProvisionInput,
 ) -> Result<ProvisionResult, ProvisionError> {
-    platform.ensure().await?;
-    let pool = db.raw_pool();
     let email = js_trim(&input.admin_email).to_lowercase();
     let company_name = js_slice(js_trim(&input.company_name), 200).to_owned();
     let admin_name = {
         let n = js_slice(js_trim(&input.admin_name), 200);
         if n.is_empty() { "Quản trị viên" } else { n }.to_owned()
     };
-    // Dọn lỗi không được chặn đăng ký.
-    if let Err(e) = reap_stale_provisioning(pool).await {
-        tracing::warn!("provision: dọn đăng ký bỏ dở lỗi: {e}");
+    // Kiểm trước khi băm (chậm, CPU): email đã có thì khỏi tốn băm. Kiểm lại dưới khoá bên dưới.
+    if platform.user_id_by_email(&email).await?.is_some() {
+        return Err(ProvisionError::EmailTaken);
     }
-
-    // Giữ id và email trước, để hai đăng ký cùng email không cùng qua được.
-    let company = {
-        let mut tx = pool.begin().await?;
-        // Nối tiếp đăng ký cùng email (bấm đúp, hai tab): bên sau chờ rồi thấy dòng của bên trước.
-        sqlx::query("SELECT pg_advisory_xact_lock($1::int, hashtext($2))")
-            .bind(SIGNUP_LOCK)
-            .bind(&email)
-            .execute(&mut *tx)
-            .await?;
-        let taken: Option<(i32,)> = sqlx::query_as("SELECT company_id FROM platform.company_logins WHERE email = $1")
-            .bind(&email)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if taken.is_some() {
-            return Err(ProvisionError::EmailTaken);
-        }
-        let (id,): (i32,) = sqlx::query_as("SELECT nextval(pg_get_serial_sequence('platform.companies', 'id'))::int")
-            .fetch_one(&mut *tx)
-            .await?;
-        let company = CompanyRef::new(i64::from(id))?;
-        let schema = company.schema();
-        sqlx::query(
-            "INSERT INTO platform.companies (id, name, schema_name, status) VALUES ($1, $2, $3, 'provisioning')",
-        )
-        .bind(id)
-        .bind(&company_name)
-        .bind(&schema)
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query("INSERT INTO platform.company_logins (email, company_id) VALUES ($1, $2)")
-            .bind(&email)
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::raw_sql(AssertSqlSafe(format!("CREATE SCHEMA \"{schema}\"")))
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        company
-    };
-
-    let built = build(
-        pool,
-        migrations,
-        latest,
-        company,
-        &email,
-        &input.admin_password,
-        &company_name,
-        &admin_name,
-    )
-    .await;
-    match built {
-        Ok(admin_user_id) => {
-            platform.forget_company(Some(company.id()));
-            Ok(ProvisionResult { company, admin_user_id })
-        }
-        Err(e) => {
-            // Không để lại nửa chừng: email và id trống lại.
-            if let Err(clean) = remove_company(pool, company.id(), &company.schema()).await {
-                tracing::warn!("provision: dọn công ty {} lỗi: {clean}", company.id());
-            }
-            platform.forget_company(Some(company.id()));
-            Err(e)
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn build(
-    pool: &PgPool,
-    migrations: &[Migration],
-    latest: &str,
-    company: CompanyRef,
-    email: &str,
-    password: &str,
-    company_name: &str,
-    admin_name: &str,
-) -> Result<i32, ProvisionError> {
-    // Đã giữ chỗ rồi mới băm (chậm, CPU): ca bỏ ngang vì email trùng không tốn băm.
-    let pw = password.to_owned();
+    let pw = input.admin_password.clone();
     let password_hash = tokio::task::spawn_blocking(move || bcrypt::hash(pw, 10))
         .await
         .map_err(|e| ProvisionError::Hash(e.to_string()))?
         .map_err(|e| ProvisionError::Hash(e.to_string()))?;
-    let schema = company.schema();
-    migrate::migrate_company(pool, company.id(), &schema, migrations, latest).await?;
 
-    let mut tx = pool.begin().await?;
-    install_sync_triggers(&mut tx, company).await?;
-    // Chỉ trong giao dịch này (is_local): kết nối trả về pool không mang search_path của công ty.
-    sqlx::query("SELECT set_config('search_path', $1, true)")
-        .bind(format!("\"{schema}\""))
+    let mut tx = db.platform().begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1::int, hashtext($2))")
+        .bind(SIGNUP_LOCK)
+        .bind(&email)
         .execute(&mut *tx)
         .await?;
-    let admin_id = seed(&mut tx, email, &password_hash, company_name, admin_name).await?;
-    sqlx::query("UPDATE platform.companies SET status = 'active' WHERE id = $1")
-        .bind(company.id())
+    let taken: Option<i32> = sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = $1")
+        .bind(&email)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if taken.is_some() {
+        return Err(ProvisionError::EmailTaken);
+    }
+    let org_id: i64 = sqlx::query_scalar("INSERT INTO orgs (name, plan) VALUES ($1, $2) RETURNING id")
+        .bind(&company_name)
+        .bind(DEFAULT_SIGNUP_PLAN)
+        .fetch_one(&mut *tx)
+        .await?;
+    let company = OrgRef::new(org_id)?;
+    // Người dùng tạo trên kết nối platform (chưa gắn tổ chức: trigger không tự thêm thành viên), rồi gắn tổ chức mới
+    // cho phần còn lại của giao dịch (`is_local`).
+    let user_id: i32 = sqlx::query_scalar(
+        "INSERT INTO users (email, password_hash, password_updated_at, full_name, status, updated_at)
+         VALUES ($1, $2, now(), $3, 'active', now()) RETURNING id",
+    )
+    .bind(&email)
+    .bind(&password_hash)
+    .bind(&admin_name)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query("INSERT INTO org_members (org_id, user_id, role, last_used_at) VALUES ($1, $2, 'owner', now())")
+        .bind(org_id)
+        .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("SELECT set_config('app.org_id', $1, true)")
+        .bind(org_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    seed(&mut tx, user_id, &company_name).await?;
     tx.commit().await?;
-    Ok(admin_id)
+    platform.forget_company(Some(company.id()));
+    Ok(ProvisionResult {
+        company,
+        admin_user_id: user_id,
+    })
 }
 
-/// Dữ liệu đầu của công ty mới, trên kết nối đã đặt `search_path`.
-async fn seed(
-    conn: &mut PgConnection,
-    email: &str,
-    password_hash: &str,
-    company_name: &str,
-    admin_name: &str,
-) -> Result<i32, sqlx::Error> {
+/// Dữ liệu đầu của tổ chức mới, trên giao dịch đã đặt `app.org_id`.
+async fn seed(conn: &mut PgConnection, user_id: i32, company_name: &str) -> Result<(), sqlx::Error> {
     let (role_id,): (i32,) =
         sqlx::query_as("INSERT INTO roles (name, description, is_system) VALUES ($1, $2, true) RETURNING id")
             .bind(ADMIN_ROLE_NAME)
@@ -341,21 +194,12 @@ async fn seed(
         .execute(&mut *conn)
         .await?;
     }
-    let (user_id,): (i32,) = sqlx::query_as(
-        "INSERT INTO users (email, password_hash, password_updated_at, full_name, status, updated_at)
-         VALUES ($1, $2, now(), $3, 'active', now()) RETURNING id",
-    )
-    .bind(email)
-    .bind(password_hash)
-    .bind(admin_name)
-    .fetch_one(&mut *conn)
-    .await?;
     sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)")
         .bind(user_id)
         .bind(role_id)
         .execute(&mut *conn)
         .await?;
-    // Bảng việc mặc định (`seedDefaultKanbanBoard`: schema mới chưa từng có bảng nào).
+    // Bảng việc mặc định (`seedDefaultKanbanBoard`: tổ chức mới chưa có bảng nào).
     let (board_id,): (i32,) = sqlx::query_as(
         "INSERT INTO kanban_boards (name, description, created_by, updated_at) VALUES ($1, $2, $3, now()) RETURNING id",
     )
@@ -378,14 +222,14 @@ async fn seed(
     for (key, value) in [("company_name", company_name), ("org_plan", DEFAULT_SIGNUP_PLAN)] {
         sqlx::query(
             "INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
         )
         .bind(key)
         .bind(value)
         .execute(&mut *conn)
         .await?;
     }
-    Ok(user_id)
+    Ok(())
 }
 
 #[cfg(test)]

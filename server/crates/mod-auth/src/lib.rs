@@ -32,10 +32,9 @@ use trinity_storage::{LocalUploadsStore, UPLOADS_URL_PREFIX, uploads_rel_path_fr
 
 pub use invitations::{
     Actor, INVITATION_GONE_MESSAGE, INVITE_TTL_DAYS, InvitationStatus, InviteProof, USABLE_INVITATION_SQL,
-    USER_SLOT_LOCK, assert_user_slot_available, company_id_of_token, company_token_prefix, hash_invite_token,
-    invitable_roles, invitation_scope, invitation_status, invite_path, lock_user_slots, new_invite_token,
-    revoke_pending_invitations_by, revoke_pending_invitations_for_email, revoke_pending_invitations_for_role,
-    user_limit_message,
+    USER_SLOT_LOCK, assert_user_slot_available, hash_invite_token, invitable_roles, invitation_scope,
+    invitation_status, invite_path, lock_user_slots, new_invite_token, revoke_pending_invitations_by,
+    revoke_pending_invitations_for_email, revoke_pending_invitations_for_role, user_limit_message,
 };
 pub use login::{LoginOptions, LoginState, has_usable_password, mask_email, safe_next};
 pub use rate_limit::{RateLimiter, untrusted_delay_ms};
@@ -95,7 +94,8 @@ impl GrantsSource for PermGrants {
 #[derive(Debug, Clone)]
 pub struct AuthConfig {
     pub jwt_secret: String,
-    /// `SIGNUP_ENABLED !== 'false'` (còn phải bật nhiều công ty).
+    /// `SIGNUP_ENABLED=true`: tự đăng ký tạo tổ chức mới. Mặc định tắt (mọi bản cài giờ là nhiều tổ chức, bản tự cài không mở
+    /// đăng ký công khai trừ khi chủ bật).
     pub signup_env_on: bool,
     /// `SINGLE_SESSION_ENABLED=true`.
     pub single_session_env: bool,
@@ -105,7 +105,7 @@ impl AuthConfig {
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
         Some(Self {
             jwt_secret: get("JWT_SECRET").filter(|s| !s.is_empty())?,
-            signup_env_on: get("SIGNUP_ENABLED").as_deref() != Some("false"),
+            signup_env_on: get("SIGNUP_ENABLED").as_deref() == Some("true"),
             single_session_env: get("SINGLE_SESSION_ENABLED").as_deref() == Some("true"),
         })
     }
@@ -273,7 +273,7 @@ impl<G: GrantsSource> AuthService<G> {
     }
 
     pub fn signup_enabled(&self) -> bool {
-        self.platform.multi_tenant() && self.cfg.signup_env_on
+        self.cfg.signup_env_on
     }
 
     async fn conn(&self, company: CompanyRef) -> Res<trinity_db::TenantConn> {
@@ -336,7 +336,8 @@ impl<G: GrantsSource> AuthService<G> {
         Ok(json!({
             "id": company.id(),
             "name": row.map(|r| r.name).unwrap_or_default(),
-            "multi_tenant": self.platform.multi_tenant(),
+            // Luôn nhiều tổ chức (bảng chung); giữ khoá cho web cũ.
+            "multi_tenant": true,
         }))
     }
 
@@ -374,7 +375,11 @@ impl<G: GrantsSource> AuthService<G> {
         sid: Option<String>,
         session_id: String,
     ) -> Res<Value> {
-        let cid = self.platform.multi_tenant().then(|| i64::from(company.id()));
+        let cid = Some(i64::from(company.id()));
+        // Tổ chức vừa vào thành mặc định của lần đăng nhập sau; lỗi không chặn đăng nhập.
+        if let Err(e) = self.platform.touch_membership(company, user.id).await {
+            tracing::warn!("không ghi được lần dùng tổ chức {}: {e}", company.id());
+        }
         let now = Self::now() / 1000;
         let access = Claims::access(i64::from(user.id), &user.email, sid.clone(), cid, now);
         let refresh = Claims::refresh(i64::from(user.id), sid, cid, Some(session_id), now);
@@ -478,7 +483,7 @@ impl<G: GrantsSource> AuthService<G> {
         let mut c = self.conn(company).await?;
         sqlx::query(
             "INSERT INTO settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, now()) \
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
         )
         .bind(key)
         .bind(if on { "true" } else { "false" })
@@ -517,12 +522,9 @@ impl<G: GrantsSource> AuthService<G> {
         email.trim().to_lowercase()
     }
 
-    /// Đa công ty: email quyết định công ty; email lạ hoặc công ty ngưng hoạt động ở lại công ty 1 (không câu trả lời
-    /// riêng để không dò được email).
+    /// Tổ chức đăng nhập theo email: tổ chức dùng gần nhất của người dùng (một người thuộc được nhiều tổ chức); email lạ
+    /// hoặc không còn tổ chức hoạt động nào ở lại tổ chức 1 (không câu trả lời riêng để không dò được email).
     async fn company_of_email(&self, email: &str) -> Res<CompanyRef> {
-        if !self.platform.multi_tenant() {
-            return Ok(CompanyRef::DEFAULT);
-        }
         let id = self
             .platform
             .company_for_email(email)
@@ -725,7 +727,7 @@ impl<G: GrantsSource> AuthService<G> {
         self.log_login(company, Some(user.id), email, true, ip, LoginReason::Ok)
             .await;
         self.security.remove_user(company.id(), user.id).await;
-        let cid = self.platform.multi_tenant().then(|| i64::from(company.id()));
+        let cid = Some(i64::from(company.id()));
         let access = Claims::access(i64::from(user.id), &user.email, None, cid, Self::now() / 1000);
         let token = jwt::sign(&access, &self.cfg.jwt_secret).map_err(|e| internal("ký token", e))?;
         let (team_id, roles) = {
@@ -774,18 +776,13 @@ impl<G: GrantsSource> AuthService<G> {
     pub async fn refresh(&self, refresh_token: &str) -> Res<Value> {
         let claims = self.verify_refresh(refresh_token)?;
         let cid = claims.company_id();
-        let company = if self.platform.multi_tenant() {
-            // Token quyết định công ty, bất kể gợi ý nào ở route công khai.
-            self.platform
-                .active_company(cid)
-                .await
-                .map_err(|e| internal("công ty", e))?
-                .ok_or_else(|| unauthorized("Công ty của tài khoản này không còn hoạt động"))?
-        } else if cid != 1 {
-            return Err(unauthorized("Refresh token không hợp lệ hoặc đã hết hạn"));
-        } else {
-            CompanyRef::DEFAULT
-        };
+        // Token quyết định tổ chức, bất kể gợi ý nào ở route công khai.
+        let company = self
+            .platform
+            .active_company(cid)
+            .await
+            .map_err(|e| internal("công ty", e))?
+            .ok_or_else(|| unauthorized("Công ty của tài khoản này không còn hoạt động"))?;
         let expired = || unauthorized("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại");
         let user = i32::try_from(claims.sub).ok();
         let user = match user {
@@ -958,13 +955,9 @@ impl<G: GrantsSource> AuthService<G> {
 
     // ---------------------------------------------------------------- avatar
 
-    /// Công ty 1 giữ `avatars/`; công ty khác `c<id>/avatars/`.
+    /// Ảnh đại diện mới: `org_<id>/avatars/` (ảnh cũ `avatars/`, `c<id>/avatars/` vẫn đọc được).
     fn avatar_subdir(company: CompanyRef) -> String {
-        if company.id() == 1 {
-            "avatars/".to_owned()
-        } else {
-            format!("c{}/avatars/", company.id())
-        }
+        format!("org_{}/avatars/", company.id())
     }
 
     /// `POST /auth/profile/avatar`: JPEG 200x200 `cover`, ảnh cũ chỉ xoá sau khi ảnh mới đã lưu và DB đã trỏ sang.

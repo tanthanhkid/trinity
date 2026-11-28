@@ -13,7 +13,7 @@ use mod_social::jobs::{JobDeps, Runner};
 use mod_social::media::MediaStore;
 use mod_social::router::{SocialState, api_router};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{Authenticator, Security};
@@ -43,7 +43,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -56,7 +56,7 @@ fn root() -> std::path::PathBuf {
 
 async fn app(feature_on: bool) -> Router {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let cache = RbacCache::new(security.clone());
     let perms = PermissionService::new(db.clone(), cache);

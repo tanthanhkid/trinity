@@ -54,13 +54,10 @@ pub fn detect_image_kind(buf: &[u8]) -> Option<ImageKind> {
     None
 }
 
-/// Thư mục ảnh của công ty: công ty 1 giữ `products/` cũ, công ty khác `c<id>/products/`.
+/// Thư mục ảnh mới của tổ chức: `org_<id>/products/`. Ảnh cũ (`products/` của tổ chức 1, `c<id>/products/` của bản theo
+/// schema) vẫn đọc và xoá được.
 fn image_dir(company: CompanyRef) -> String {
-    if company.id() == 1 {
-        PRODUCT_IMAGE_SUBDIR.to_owned()
-    } else {
-        format!("c{}/{PRODUCT_IMAGE_SUBDIR}", company.id())
-    }
+    format!("org_{}/{PRODUCT_IMAGE_SUBDIR}", company.id())
 }
 
 /// `(bytes / 1024 / 1024).toFixed(1)` của JS (hoà thì làm tròn lên).
@@ -110,12 +107,15 @@ pub async fn save_product_image(
     Ok(format!("/uploads/{dir}/{name}"))
 }
 
-/// Tách `/uploads/(c<id>/)?products/<tên>.(jpg|png|webp|gif)` → (tiền tố công ty, tên). Chỉ nhận đúng dạng
+/// Tách `/uploads/(org_<id>/|c<id>/)?products/<tên>.(jpg|png|webp|gif)` → (tiền tố tổ chức, tên). Chỉ nhận đúng dạng
 /// [`save_product_image`] sinh ra: chặn `..`, đường dẫn tuyệt đối, URL ngoài.
 fn own_image_url(url: &str) -> Option<(Option<&str>, &str)> {
     let rest = url.strip_prefix("/uploads/")?;
     let (company, rest) = match rest.split_once('/') {
         Some((c, r)) if c.len() > 1 && c.starts_with('c') && c[1..].bytes().all(|b| b.is_ascii_digit()) => (Some(c), r),
+        Some((c, r)) if c.len() > 4 && c.starts_with("org_") && c[4..].bytes().all(|b| b.is_ascii_digit()) => {
+            (Some(c), r)
+        }
         _ => (None, rest),
     };
     let name = rest.strip_prefix("products/")?;
@@ -137,15 +137,19 @@ pub async fn delete_product_image_file(
     let Some((owner, name)) = image_url.and_then(own_image_url) else {
         return false;
     };
-    let dir = image_dir(company);
+    // Thư mục của tổ chức này: `org_<id>/` (mới), `c<id>/` (bản theo schema), không tiền tố (tổ chức 1 trước đây).
+    let mine = match owner {
+        None => company.id() == 1,
+        Some(c) => c == format!("org_{}", company.id()) || c == format!("c{}", company.id()),
+    };
+    if !mine {
+        return false;
+    }
     let url_dir = owner.map_or_else(
         || PRODUCT_IMAGE_SUBDIR.to_owned(),
         |c| format!("{c}/{PRODUCT_IMAGE_SUBDIR}"),
     );
-    if url_dir != dir {
-        return false;
-    }
-    store.remove(&format!("{dir}/{name}")).await
+    store.remove(&format!("{url_dir}/{name}")).await
 }
 
 #[cfg(test)]

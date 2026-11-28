@@ -356,8 +356,8 @@ fn cong_pool_tls_video() {
         );
     }
 
-    let c = load(&with(good(), &[("SWAGGER_ENABLED", "true"), ("MULTI_TENANT", "true")])).config;
-    assert!(c.swagger_enabled && c.multi_tenant);
+    let c = load(&with(good(), &[("SWAGGER_ENABLED", "true")])).config;
+    assert!(c.swagger_enabled);
     let c = load(&with(good(), &[("NODE_ENV", "development")])).config;
     assert!(c.swagger_enabled && !c.is_production());
 }

@@ -16,8 +16,17 @@ use trinity_db::types::{DbDate, DecimalJs, JsBigInt, JsNumber, JsonValue, NaiveT
 async fn pool() -> PgPool {
     let url = std::env::var("TEST_DATABASE_URL")
         .expect("test pg cần TEST_DATABASE_URL (Postgres 16 đã migrate bằng Prisma, xem server/README.md)");
+    // Dữ liệu thử thuộc tổ chức 1 (`org_id` mặc định theo `app.org_id` của phiên).
     PgPoolOptions::new()
         .max_connections(2)
+        .after_connect(|c, _| {
+            Box::pin(async move {
+                sqlx::query("SELECT set_config('app.org_id', '1', false)")
+                    .execute(c)
+                    .await?;
+                Ok(())
+            })
+        })
         .connect(&url)
         .await
         .expect("nối TEST_DATABASE_URL")
@@ -163,10 +172,11 @@ async fn models_khop_information_schema() {
                 }
             }
         }
-        // Cột DB không có trong model thì `SELECT` theo INFO vẫn đúng; chỉ báo để biết schema.prisma có thiếu.
+        // Cột DB không có trong model thì `SELECT` theo INFO vẫn đúng; chỉ báo để biết schema.prisma có thiếu. `org_id` (bảng
+        // chung, docs/multi-tenant.md) cố ý không có trong model: JSON trả web không mang tổ chức.
         for r in &rows {
             let name: String = r.get("name");
-            if !m.columns.iter().any(|c| c.name == name) {
+            if name != "org_id" && !m.columns.iter().any(|c| c.name == name) {
                 bad.push(format!("{}.{name}: có trong DB, không có trong model", m.table));
             }
         }

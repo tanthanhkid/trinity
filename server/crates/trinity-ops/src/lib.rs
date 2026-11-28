@@ -1,7 +1,7 @@
 //! Bộ kiểm bất biến dữ liệu (X11, docs/rust/PLAN.md mục 6.5 và 6.6).
 //!
-//! Trong giai đoạn lai Node và Rust cùng ghi một DB; bộ này chạy chỉ-đọc trên mọi schema công ty (`public`, `c_<id>`)
-//! để bắt dữ liệu sai sớm. Năm kiểu kiểm:
+//! Trong giai đoạn lai Node và Rust cùng ghi một DB; bộ này chạy chỉ-đọc (kết nối chủ, thấy mọi tổ chức trên bảng chung, và
+//! schema `c_<id>` cũ nếu còn) để bắt dữ liệu sai sớm. Năm kiểu kiểm:
 //! 1. **Đếm theo bảng**: số dòng không giảm bất thường so với lần chạy sạch trước (cần tệp trạng thái);
 //! 2. **`updated_at` không lùi**: `max(updated_at)` mỗi bảng không nhỏ hơn lần trước, và không dòng nào có
 //!    `updated_at < created_at` (Prisma đặt `@updatedAt` ở client nên Rust phải tự gán);
@@ -166,9 +166,9 @@ impl Snapshot {
     }
 }
 
-/// Kết nối từ pool, phiên đặt chỉ đọc: mọi ghi đều bị Postgres từ chối.
+/// Kết nối chủ (đọc mọi tổ chức, không qua RLS của role ứng dụng), phiên đặt chỉ đọc: mọi ghi đều bị Postgres từ chối.
 pub async fn read_only_conn(db: &Db) -> Result<sqlx::pool::PoolConnection<sqlx::Postgres>, OpsError> {
-    let mut conn = db.raw_pool().acquire().await?;
+    let mut conn = db.owner_pool().acquire().await?;
     sqlx::raw_sql("SET default_transaction_read_only = on")
         .execute(&mut *conn)
         .await?;
@@ -380,10 +380,19 @@ async fn duplicate_codes(
     schema: &str,
     table: &str,
 ) -> Result<(), OpsError> {
-    // `count(*) OVER ()` là tổng số mã trùng thật; LIMIT chỉ cắt phần mã mẫu hiển thị.
+    // `count(*) OVER ()` là tổng số mã trùng thật; LIMIT chỉ cắt phần mã mẫu hiển thị. Bảng chung: mã duy nhất trong một tổ
+    // chức (`org_id`), hai tổ chức cùng có KH001 là đúng.
+    let has_org: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = 'org_id')",
+    )
+    .bind(schema)
+    .bind(table)
+    .fetch_one(&mut *conn)
+    .await?;
+    let by = if has_org { "org_id, code" } else { "code" };
     let sql = format!(
         "SELECT code, count(*) OVER () FROM (
-           SELECT code FROM {s}.{t} WHERE code IS NOT NULL GROUP BY code HAVING count(*) > 1) d
+           SELECT code FROM {s}.{t} WHERE code IS NOT NULL GROUP BY {by} HAVING count(*) > 1) d
          ORDER BY code LIMIT 5",
         s = q(schema),
         t = q(table)

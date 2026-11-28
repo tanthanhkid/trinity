@@ -57,7 +57,6 @@ pub struct Actor {
 #[derive(Debug, Clone, Copy)]
 pub struct Tenant {
     pub company_id: i32,
-    pub multi_tenant: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,7 +333,6 @@ pub async fn create(
         "path".into(),
         json!(with_company_hint(
             &format!("{INBOUND_PATH_PREFIX}{token}"),
-            tenant.multi_tenant,
             tenant.company_id
         )),
     );
@@ -461,7 +459,6 @@ pub async fn rotate_token(
         "path".into(),
         json!(with_company_hint(
             &format!("{INBOUND_PATH_PREFIX}{token}"),
-            tenant.multi_tenant,
             tenant.company_id
         )),
     );

@@ -404,9 +404,8 @@ impl OauthCtx {
         family_id: &str,
         burn_siblings: bool,
     ) -> R<Value> {
-        let prefix = crate::company_token_prefix(company.id());
-        let access = format!("{prefix}trn_at_{}", self.random(32)?);
-        let refresh = format!("{prefix}trn_rt_{}", self.random(32)?);
+        let access = format!("trn_at_{}", self.random(32)?);
+        let refresh = format!("trn_rt_{}", self.random(32)?);
         let now = Utc::now();
         let mut c = self.conn(company).await?;
         let created: i64 = sqlx::query_scalar(

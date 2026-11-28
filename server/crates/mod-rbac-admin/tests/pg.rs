@@ -35,7 +35,7 @@ async fn setup() -> Env {
     let mut cfg = DbConfig::new(std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL"));
     cfg.pool_size = 8;
     let db = Db::connect(&cfg).await.expect("kết nối DB");
-    let security = Security::new(db.clone(), Platform::new(&db, None), false);
+    let security = Security::new(db.clone(), Platform::new(&db), false);
     let cache = RbacCache::new(security);
     let ctx = Ctx {
         company: CO,
@@ -45,7 +45,13 @@ async fn setup() -> Env {
     };
     let t = db.tenant(CO).await.unwrap();
     let mut c = t.acquire().await.unwrap();
-    exec(&mut c, "TRUNCATE rbac_audit_log, user_invitations, role_permissions, user_roles, roles, users RESTART IDENTITY CASCADE").await;
+    exec(
+        &mut trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL"))
+            .await
+            .unwrap(),
+        "TRUNCATE rbac_audit_log, org_invitations, role_permissions, user_roles, roles, users RESTART IDENTITY CASCADE",
+    )
+    .await;
     for (id, deleted) in [
         (1, false),
         (2, false),
@@ -250,13 +256,13 @@ async fn vong_doi_vai_tro_va_nhat_ky() {
         409,
         "Không thể xoá vai trò đang có 2 người giữ",
     );
-    exec(&mut c, &format!("INSERT INTO user_invitations (email, role_id, token_hash, expires_at, created_by) VALUES ('m@x.vn', {id}, 'h', now() + interval '1 day', 1)")).await;
+    exec(&mut c, &format!("INSERT INTO org_invitations (email, role_id, token_hash, expires_at, invited_by) VALUES ('m@x.vn', {id}, 'h', now() + interval '1 day', 1)")).await;
     let m = roles::remove(&mut c, &env.ctx, &a, id).await.unwrap();
     assert_eq!(jv(&m), json!({"message": "Đã xoá vai trò"}));
     assert_eq!(
         count(
             &env,
-            &format!("SELECT count(*) FROM user_invitations WHERE role_id = {id} AND revoked_at IS NOT NULL")
+            &format!("SELECT count(*) FROM org_invitations WHERE role_id = {id} AND revoked_at IS NOT NULL")
         )
         .await,
         1

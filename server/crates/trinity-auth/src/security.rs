@@ -316,7 +316,7 @@ impl Security {
             "ghi blacklist",
             sqlx::query(
                 "INSERT INTO token_blacklist (user_id, expires_at, updated_at) VALUES ($1, $2, now())
-                 ON CONFLICT (user_id) DO UPDATE SET expires_at = EXCLUDED.expires_at, updated_at = now()",
+                 ON CONFLICT (org_id, user_id) DO UPDATE SET expires_at = EXCLUDED.expires_at, updated_at = now()",
             )
             .bind(user)
             .bind(ts(at + TOKEN_TTL_MS)),
@@ -349,7 +349,7 @@ impl Security {
             "ghi phiên",
             sqlx::query(
                 "INSERT INTO active_sessions (user_id, session_id, started_at) VALUES ($1, $2, now())
-                 ON CONFLICT (user_id) DO UPDATE SET session_id = EXCLUDED.session_id, started_at = now()",
+                 ON CONFLICT (org_id, user_id) DO UPDATE SET session_id = EXCLUDED.session_id, started_at = now()",
             )
             .bind(user)
             .bind(sid.clone()),

@@ -10,7 +10,7 @@ use axum::http::{Method, Request, StatusCode};
 use mod_contacts::list::CountCache;
 use mod_contacts::routes::{Ctx, HookFuture, Hooks, api_router};
 use serde_json::{Map, Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{Authenticator, Security};
@@ -32,7 +32,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -42,7 +42,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -96,7 +96,7 @@ impl Hooks for Rec {
 
 async fn app(rec: Arc<Rec>) -> Router {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform, false);
     let cache = RbacCache::new(security.clone());
     let perms = PermissionService::new(db.clone(), cache.clone());
@@ -183,15 +183,6 @@ async fn teardown() {
 
 async fn setup() {
     teardown().await;
-    // Trigger của `users` ghi `platform.company_logins` (khoá ngoại tới công ty 1) — chỉ có khi DB đã dựng schema `platform`.
-    exec(
-        "DO $$ BEGIN
-           IF to_regclass('platform.companies') IS NOT NULL THEN
-             INSERT INTO platform.companies (id, name, schema_name) VALUES (1, 'c1', 'public') ON CONFLICT DO NOTHING;
-           END IF;
-         END $$",
-    )
-    .await;
     for (id, name) in [
         (ALL, "Quản lý"),
         (OWN, "Sale hẹp"),
@@ -393,7 +384,7 @@ async fn loi_add_note_dung_chung_voi_tool_ai() {
     use mod_contacts::notes::add_note;
     setup().await;
     let id = contact("0906861003", SALE).await;
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let mut extra = Map::new();
     extra.insert("source".into(), json!("ai_action"));
     let row = add_note(

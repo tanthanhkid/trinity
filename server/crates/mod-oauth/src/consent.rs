@@ -189,8 +189,8 @@ impl OauthCtx {
             )?;
             return Ok(json!({ "redirect_to": to }));
         }
-        // Nhiều công ty: mã mang công ty (`c<id>.`, công ty 1 không có) để /oauth/token biết tra ở schema nào.
-        let code = format!("{}{}", crate::company_token_prefix(company.id()), self.random(32)?);
+        // Mã không mang tổ chức: /oauth/token tra tổ chức theo mã băm (`oauth_authorization_codes.org_id`).
+        let code = self.random(32)?;
         {
             let mut c = self.conn(company).await?;
             sqlx::query(

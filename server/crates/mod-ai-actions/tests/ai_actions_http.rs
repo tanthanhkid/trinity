@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use mod_ai_actions::{ActionExecutor, ActionUser, AiActionsCtx, BoxFut, ToolInfo, api_router, expiry_job};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{Authenticator, Security};
@@ -29,7 +29,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -39,7 +39,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -113,7 +113,7 @@ async fn app(enabled: bool) -> App {
 
 async fn app_t(enabled: bool, exec_timeout: std::time::Duration) -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform, false);
     let cache = RbacCache::new(security.clone());
     let perms = PermissionService::new(db.clone(), cache);
@@ -651,7 +651,7 @@ async fn job_het_han_ket_qua_khong_ro_va_don() {
         "executing"
     );
 
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let r = mod_ai_actions::service::expire_overdue(&mut c, chrono::Utc::now())
         .await
         .unwrap();
@@ -758,7 +758,7 @@ async fn thuc_thi_qua_han_bi_dung_va_ghi_failed_con_job_khong_dung_vao_dang_chay
     );
     // Đang chạy (approved, chưa có kết quả, dưới 5 phút): job bỏ qua; kết quả ghi muộn sau khi đã failed không đè.
     let running = draft(A, "ok_tool", "approved", ", decided_at|, now() - interval '4 minutes'").await;
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let r = mod_ai_actions::service::expire_overdue(&mut c, chrono::Utc::now())
         .await
         .unwrap();

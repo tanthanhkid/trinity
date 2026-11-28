@@ -84,10 +84,9 @@ fn db(e: sqlx::Error) -> AppError {
 /// Lỗi xin kết nối: công ty không xác định/không hoạt động ⇒ 401, đang nâng cấp ⇒ 503, còn lại ⇒ 500.
 fn platform_db(d: DbError) -> AppError {
     match d {
-        DbError::InvalidCompany(_)
-        | DbError::SingleTenant(_)
-        | DbError::UnknownCompany(_)
-        | DbError::CompanyInactive { .. } => HttpError::unauthorized("Unauthorized").into(),
+        DbError::InvalidCompany(_) | DbError::UnknownCompany(_) | DbError::CompanyInactive { .. } => {
+            HttpError::unauthorized("Unauthorized").into()
+        }
         DbError::CompanyNotMigrated { .. } => HttpError::service_unavailable(d.to_string()).into(),
         other => HttpError::new(500, other.to_string()).into(),
     }

@@ -1,169 +1,192 @@
-# Multi-tenant hosting (one company per sign-up)
+# Organizations on shared tables (multi-tenant)
 
-Trinity can run as a hosted service where every sign-up creates its own company. Companies never see each
-other's data or connected channels. Self-hosted installs keep the default single-company mode and need none of this.
+Every Trinity install is multi-organization. All organizations (orgs) live in the same tables in the `public` schema;
+each business row carries an `org_id`, and PostgreSQL Row Level Security (RLS) makes a connection see and write only the
+rows of the org it is bound to. A self-hosted install simply has one org (org 1). There is no `MULTI_TENANT` switch any
+more and no schema per company.
 
-## Turning it on
+## Configuration
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MULTI_TENANT` | `false` | `true` = one company per sign-up. |
-| `SIGNUP_ENABLED` | `true` | With `MULTI_TENANT=true`, show `/register` and accept `POST /api/v1/auth/register`. `false` = only existing companies. |
-| `DEFAULT_COMPANY_NAME` | `Công ty mặc định` | Name of company 1 (the data that existed before multi-tenancy). |
-| `TENANT_MAX_CLIENTS` | `30` | Database clients kept open at once (one per active company, LRU). |
-| `TENANT_CONNECTION_LIMIT` | `2` | Connections per company client. Size Postgres `max_connections` ≥ `TENANT_MAX_CLIENTS × TENANT_CONNECTION_LIMIT` + the main pool. |
-| `CHANNEL_GUARD_WINDOW_MIN` / `_MIN_CALLS` / `_MIN_BLOCKS` / `_MAX_BLOCK_RATE` / `_POLICY_BLOCKS` / `_PAUSE_HOURS` / `_APP_BACKOFF_MIN` | `60` / `20` / `10` / `0.3` / `2` / `6` / `5` | Auto-pause thresholds, see [Channel abuse protection](#channel-abuse-protection). |
-| `TENANT_DATABASE_URL` | `DIRECT_DATABASE_URL`, then `DATABASE_URL` | URL used for company schemas and their migrations. It must be a direct or session-mode connection: company clients rely on a per-connection `search_path`, which a transaction-mode pooler (PgBouncer, Neon pooled) shares between clients, so a pooled URL is refused. |
+| `SIGNUP_ENABLED` | `false` | `true` = show `/register` and accept `POST /api/v1/auth/register`: a sign-up creates a new org with the person as its owner. Off = only invited users (the previous default, since sign-up used to need `MULTI_TENANT=true`). |
+| `DB_APP_ROLE` | `trinity_app` | Role the server switches to on every connection (`role` in the startup packet). Must not own the tables, must not be superuser or `BYPASSRLS`. Empty = use the user of `DATABASE_URL` as is (only when that user already is such a role). |
+| `DATABASE_URL` / `DIRECT_DATABASE_URL` | — | One URL as before. It must be a direct or session-mode connection (the org lives in a session setting), a transaction-mode pooler URL is refused. |
 
-The database role needs `CREATE` on the database (to create one schema per company).
+Retired and ignored with a warning: `MULTI_TENANT`, `DEFAULT_COMPANY_NAME` (org 1 takes its name from the `company_name`
+setting), `TENANT_DATABASE_URL`, `TENANT_MIGRATE_CONCURRENCY`, `TENANT_MAX_CLIENTS`, `TENANT_CONNECTION_LIMIT`.
 
-## How isolation works
+## Data model
 
-- **One Postgres schema per company.** Company 1 is `public` (existing data stays where it is, nothing is migrated);
-  company *N* is `c_N`, created at sign-up with every migration applied (the same embedded migrations, run against that schema).
-  Tables, raw SQL, triggers and code sequences (`KH-0001`…) are all per company, so a guessed id from another company
-  simply does not exist in yours.
-- **Every query is routed by company.** The database layer (`trinity-db`) sets the `search_path` of the connection to the
-  company of the current request. With no company in context it refuses (fail-closed) — a code path that forgot to
-  choose a company errors instead of reading someone else's rows. Background jobs run once per company
-  (`runForEachCompany`, wrapped by `tenantTimerTick` for timers): a round stops starting new companies when the job's
-  budget is spent and the next round resumes where it stopped, and a company that fails is logged and reported without stopping the others.
-- **Choosing the company of a request**
-  - Signed-in requests: the JWT carries `cid`; tokens without it belong to company 1.
-  - Login: `platform.company_logins` maps the email to its company (an email belongs to one company only).
-  - OAuth connect callbacks (Facebook, Zalo, Google, social networks, marketplaces): the `state` value is remembered
-    with its company when the flow starts.
-  - Facebook / Zalo webhooks: routed by Page id / OA id (`platform.company_routes`). A Page or OA can be connected by
-    one company only.
-  - API keys, MCP OAuth codes and tokens issued to company *N* start with `cN.`; unprefixed ones belong to company 1.
-  - Links Trinity hands out (webhook URLs, store links…) carry `?cid=N`. The hint
-    only picks the schema; the secret token, slug or gateway signature must still match there. Links without a hint
-    belong to company 1.
-  - Online-store addresses (slugs) are claimed in `platform.company_routes` (`store_slug`) — first company wins, a
-    second one is refused, a changed slug releases the claim. A route whose holder no longer has a store with that slug
-    (old "last company wins" routes) is an orphan: the real owner can take it over (routes younger than 2 minutes are
-    never taken, a claim precedes its row), and boot cleans orphans up. A store link without `?cid=` routes by its slug.
-    Claims that predate this rule are registered at boot; routes of kinds no longer used (the marketplace connections
-    removed in G06) are deleted at boot.
-- **State outside the database** — permission cache, token blacklist, sessions, rate limits, socket rooms, stored
-  files — is keyed by company as well (`tenantKey`), since ids repeat across companies.
-- **Shared tables** live in the `platform` schema (created at boot, outside the numbered migrations): `companies` (also holds
-  the channel-lock columns), `company_logins`, `company_routes`. Triggers in every company schema keep logins and Page/OA routes in sync, and
-  their primary keys make a second company claiming the same email or Page fail at the database.
-- **Staff of a company** (see below): a signed-up company starts with its owner and grows by invitation, up to the
-  `maxUsers` of its plan. Company 1 keeps its existing users and plan rules.
+Global tables (one row for the whole install):
+
+| Table | Content | RLS |
+|---|---|---|
+| `orgs` | id, name, logo_url, plan, features, status (`active`/`suspended`), channel lock (`channels_locked`, reason, time) | yes: an org connection sees its own row, a platform connection all |
+| `org_members` | (org_id, user_id) primary key, role `owner`/`admin`/`member`, joined_at, last_used_at; exactly one owner per org (partial unique index) | yes: own org / platform |
+| `org_invitations` | org_id, email, role (`admin`/`member`), token_hash, invited_by, expires_at, accepted_at, revoked_at (+ `role_id` of the current role system) | yes: own org / platform |
+| `org_routes` | (kind, external_id) → org_id: Facebook Page, Zalo OA, open OAuth `state`, store slug | yes: own org / platform |
+| `users` | one account per email for the whole install (email unique globally) | yes: a user is visible to an org only while a member of it; platform sees all |
+| `user_identities` | Google `sub` → user | no |
+| `login_challenges` | email login codes/links; `org_id` remembers which org the link opens | no |
+| `oauth_clients` | MCP client registry (registration happens before anyone signs in) | no |
+
+Every other table (contacts, deals, settings, roles, user_roles, teams, kanban, POS, Facebook/Zalo data, API keys, OAuth
+codes and tokens, sessions, …) is a per-org table:
+
+- `org_id bigint NOT NULL REFERENCES orgs(id) DEFAULT current_setting('app.org_id')::bigint` — existing `INSERT`s that do
+  not name `org_id` get the org of the session.
+- `ENABLE` + `FORCE ROW LEVEL SECURITY`, policy `org_id = current_setting('app.org_id')::bigint` for `USING` and
+  `WITH CHECK`. Without `app.org_id` the cast fails: a query that forgot to choose an org errors instead of reading or
+  writing another org's rows.
+- Business keys are unique per org: `settings (org_id, key)`, codes of contacts/deals/cards/custom records, roles and team
+  names, setting options, POS areas/orders, product codes, store orders, etc. The `KH001`/`DL001`/`CV001` numbering is per
+  org (`org_counters`).
+- List indexes lead with `org_id` (`<table>_org_id_idx (org_id, id)` on every table, `(org_id, created_at)` on the main
+  lists).
+- API keys, OAuth codes/tokens and invitations are looked up by hash on a platform connection to find their org, so their
+  policy also lets a platform connection see all rows; an org connection sees only its own.
+
+Roles and permissions (`roles`, `user_roles`, `role_permissions`, `users.status`, `users.team_id`, `users.manager_id`)
+still work as before inside each org. `org_members.role` is filled (owner from the `owner_user_id` setting or the first
+active administrator, admin for holders of an administrator role, member otherwise) and kept for new members, but
+permissions are not read from it yet: the next step replaces the permission matrix with these three roles and moves
+per-org user state (locked, deleted) onto the membership.
+
+## How a request reaches its org
+
+- `Db::tenant(org)` checks the org is active and the database is migrated, then every connection it hands out sets
+  `app.org_id` (session level). Returning a connection to the pool runs `ROLLBACK` (if needed), `RESET ALL`,
+  `DISCARD TEMP`, `UNLISTEN *` and `pg_advisory_unlock_all()`: `RESET ALL` clears `app.org_id`, the role and
+  `search_path=public` come from the startup packet and stay.
+- `Db::platform()` sets `app.platform = on` instead: login, webhook routing, invitation/API-key/OAuth-token lookups by hash,
+  jobs listing orgs. It reads the global tables of every org; per-org tables still fail because there is no org.
+- Signed-in requests: the JWT carries `org_id` (tokens issued before carry `cid`; neither = org 1, so existing sessions of
+  org 1 keep working). The guard also checks the user is still a member: the `users` row is invisible otherwise.
+- Login (password, email code, Google): the account is global; the user enters the org they used last
+  (`org_members.last_used_at`), updated at every login. Google first looks the identity up by `sub`, then by email.
+- API keys, MCP authorization codes and tokens, invitation links and email login links carry no org prefix any more: the
+  org is the `org_id` of the row found by the hash. Old `cN.`-prefixed secrets still work (the hash covers the whole
+  string).
+- Facebook / Zalo webhooks: routed through `org_routes`; a Page or OA belongs to one org (a trigger on `facebook_pages` /
+  `zalo_oa_connections` keeps the routes in sync and refuses a second org: `TRINITY_ROUTE_TAKEN`).
+- Public links Trinity hands out (inbound webhooks, store, chat links) keep the `?cid=<org>` hint for orgs other than 1. The
+  hint only picks the org; the token, slug or signature must still match inside it.
+- Background jobs (`trinity-jobs`) iterate the active orgs (`orgs.status = 'active'`) and run each org on its own tenant
+  connection; one failing org is logged and does not stop the others.
+- In-memory caches, rate limits and socket rooms are keyed by org (org 1 keeps its old keys). New uploaded files go under
+  `org_<id>/` (product images, avatars, social media); older paths (`products/…`, `c<id>/…`, `social/…`) stay readable.
+
+## Database roles (operations)
+
+`trinity migrate` runs as the user of `DATABASE_URL` (the table owner). After the migrations it:
+
+1. copies any old per-company schema `c_N` into the shared tables with `org_id = N` (see below);
+2. creates `DB_APP_ROLE` if missing (`NOLOGIN NOINHERIT`, not superuser, not `BYPASSRLS`), grants it to the migrating user
+   so that user may `SET ROLE` to it, and grants `SELECT, INSERT, UPDATE, DELETE` on every table plus sequence and function
+   use (no `TRUNCATE`: it bypasses RLS). It refuses an existing role that is superuser or `BYPASSRLS`.
+
+`trinity serve` (and `seed`, `channel-lock`) connect with the same URL but open every pooled session as `DB_APP_ROLE`, and
+refuse to start when the role is missing or the session would bypass RLS. Boot-time DDL (job queue and export tables in the
+`platform` schema) uses a small separate pool as the URL user. The migrating user therefore needs `CREATEROLE` (or be
+superuser, as in the default Docker setup). On a managed database without it, create the role once by hand:
+
+```sql
+CREATE ROLE trinity_app NOLOGIN NOINHERIT;
+GRANT trinity_app TO <user of DATABASE_URL>;
+```
+
+then run `trinity migrate` (it grants the privileges). A future data fix that must touch several orgs at once runs as the
+owner with `SET app.org_id` per org (or, for a superuser, without RLS).
+
+## Upgrading an existing install
+
+Back up the database first (`pg_dump`). Then deploy as usual (`trinity migrate` then `trinity serve`; the Docker compose file
+already does this). Migration `0035_org_bang_chung_rls` runs in one transaction:
+
+1. creates org 1 from the current company (`company_name`, `logo_url`, `org_plan`, `org_features` settings; companies of an
+   old `platform.companies` keep their id);
+2. adds `org_id` (= 1 for every existing row) to every business table, rewrites the business unique keys per org, adds RLS;
+3. makes every existing user a member of org 1 (owner / admin / member as above);
+4. renames `user_invitations` to `org_invitations` (pending invitations keep working) and fills `org_routes` from the
+   connected Pages/OAs and the store slug;
+5. drops the old `platform.companies`, `platform.company_logins`, `platform.company_routes` and their sync triggers.
+
+Old schemas `c_N` (installs that used `MULTI_TENANT=true`) are then copied by `trinity migrate`: users are matched by email
+(new ones created), ids of every table get an offset so they do not collide, declared foreign keys and user columns follow
+the new ids, codes/counters and Page/OA routes are carried over, and the schema is renamed `legacy_c_N` (nothing is deleted).
+Ids stored inside JSON values are not rewritten. This copy needs a superuser and requires the schema to be at migration
+`0034` (migrate it with the previous release first). Afterwards check the row counts per table.
+
+Signing in again is not required: tokens without `org_id` belong to org 1.
 
 ## Inviting staff
 
-There is no email service, so an invitation is a link the owner copies and sends through Zalo or Messenger.
-
-1. Settings › Users › *Mời bằng link* (needs `users.manage`): email + role. The role must not exceed the inviter's own
-   permissions, and the system *Quản trị* role is for administrators only. `POST /api/v1/auth/invitations` →
-   `{ token, path }`; the web builds the link `<site>/invite/<token>`. The token is `cN.` + 32 random bytes (the prefix
-   routes it to company *N*'s schema, like API keys), stored only as a SHA-256 hash, valid 7 days, single use.
-2. Checks at creation: the email must not belong to another company (`platform.company_logins`) or already have an
-   account here, and `active users + pending invitations` must stay below the plan's `maxUsers` (new companies get `DEFAULT_SIGNUP_PLAN`, `mac_dinh` = every plan-gated feature, 10 users; a company ≥ 2 with no plan row is treated the same everywhere (`resolvePlanForCompany`), only company 1 / single-company installs default to unlimited `custom`; every path that adds an active user takes one advisory lock per company)
-   ("Gói hiện tại tối đa N người, liên hệ để nâng gói."; plan `custom` = unlimited). Inviting the same email again
-   replaces the old link (only one inside your `users.manage` scope; another person's pending invitation answers 409; the database also allows one open invitation per email). Creating a user or employee directly for that email cancels the invitation first, and locking or deleting an inviter cancels theirs. An invitation whose inviter lost `users.manage` / was locked, or whose role was deleted, does not hold a seat and is listed as `unusable` (deleting a role cancels its invitations). Pending invitations are listed (`GET /auth/invitations`) and can be cancelled
-   (`POST /auth/invitations/:id/revoke`), following the `users.manage` scope (`all` sees every invitation, a narrow scope only those created by people in it); the link itself is never shown again.
-3. The invitee opens `/invite/<token>` (public): `POST /auth/invitations/preview` shows company, email and role;
-   `POST /auth/invitations/accept` takes a name and password, creates the user (and its employee record) in the
-   invitation's company with the chosen role, and returns tokens like a login. The plan limit is checked again then,
-   inside the same transaction that marks the invitation used (under the company advisory lock, taken first in every invitation path; the inviter must still be active with `users.manage` and the role must not exceed the inviter's permissions, else 410; a narrow-scope inviter becomes the new user's manager; the office Wi-Fi check and single-session start run as in login), so two clicks cannot both win. A used, cancelled,
-   expired or unknown token all answer 410 with the same sentence.
-4. Forgot password: the owner opens the user in Settings › Users › *Cài lại mật khẩu*; *Tạo mật khẩu tạm* fills a random
-   password that is shown once after saving, to copy and send. (`PATCH /users/:id/reset-password` revokes the old
-   sessions.)
-5. MCP: `create_invitation` (returns the link; needs a public base URL; never the *Quản trị* role through AI), `list_invitations` and `cancel_invitation`. No password tool: the AI never handles passwords.
-
-The old database trigger "one user per company" is gone: migration `0019_user_invitations` drops it in every schema
-(`migrate:companies`), and `installSyncTriggers` (version `trinity-sync-v3`) no longer creates it.
+Unchanged from the user's point of view (see `docs/dang-nhap-khong-mat-khau.md` and Settings › Users): an invitation is a
+link (32 random bytes, stored only as a SHA-256 hash, 7 days, single use) for an email and a role, within the plan's user
+limit. The invitation row records its org; accepting it creates the user inside that org (the user becomes a member with
+the invitation's role). An email that already has an account in another org cannot be invited yet (409); joining several
+orgs with one account comes with the organization API.
 
 ## Channel abuse protection
 
-Every company shares one Meta app (and Zalo / Google apps). A company that spams Messenger, comments or posts can get
-the **whole app** restricted, so outbound channels are limited per company. Everything below applies only when
-`MULTI_TENANT=true`; a single-company install has no limits, no lock and no pause.
+Every org shares one Meta app (and Zalo / Google apps). An org that spams can get the whole app restricted, so outbound
+channels are limited per org — every org, org 1 included (an org without a plan row uses `custom`, the widest limits).
 
-**Plan limits** (`PLANS[..].channelLimits` in `packages/rbac/src/org-features.ts`, counted on the server in the
-company's own `channel_usage` table, atomically — parallel requests cannot overshoot):
+**Plan limits** (`PLANS[..].channelLimits` in `packages/rbac/src/org-features.ts`, counted per org in `channel_usage`,
+atomically):
 
 | Plan | Bulk messages / day | Recipients / campaign | Posts / day | Auto comment replies / hour |
 |---|---|---|---|---|
-| `mac_dinh` (plan of a newly signed-up company) | 200 | 200 | 10 | 60 |
+| `mac_dinh` (plan of a newly signed-up org) | 200 | 200 | 10 | 60 |
 | `ket_noi` | 200 | 200 | 10 | 60 |
 | `tro_ly_giam_doc` | 300 | 300 | 15 | 60 |
 | `tro_ly_kinh_doanh` | 1000 | 1000 | 40 | 200 |
 | `tro_ly_van_hanh` | 3000 | 2000 | 100 | 500 |
-| `custom` (single-company installs and company 1 when no plan is set; wide, still capped) | 5000 | 2000 | 200 | 1000 |
+| `custom` (org 1 when no plan is set; wide, still capped) | 5000 | 2000 | 200 | 1000 |
 
-"Bulk messages" = Messenger broadcast recipients and Zalo ZNS sends; "posts" = post targets created or scheduled (one
-per channel); days are Vietnam days. Over a limit the action is refused with a plain Vietnamese message (HTTP 429, code
-`channel_quota`), a warning is logged and a `limit_exceeded` event recorded. A broadcast that runs out of quota midway
-stops: the rest is marked skipped with the reason. A campaign over the recipient cap is refused when you press send.
+"Bulk messages" = Messenger broadcast recipients and Zalo ZNS sends; "posts" = post targets created or scheduled (one per
+channel); days are Vietnam days. Over a limit the action is refused with a plain Vietnamese message (HTTP 429, code
+`channel_quota`), a warning is logged and a `limit_exceeded` event recorded.
 
-**Graph API error tracking.** Every *outgoing* Graph call (message, comment reply/hide, post) reports its outcome per company
-(in memory, last 60 minutes); read calls (insights, conversations, tokens) are ignored, so a Page missing `read_insights`
-never trips it. Counted as blocks: #368 (policy/spam), #551 (recipient unavailable), #17 and #32 (per-user / per-Page rate
-limits). Not counted: permission errors (#10, #200–#299 — the company's own setup), outside the 24-hour window
-(subcode 2018278), expired tokens (#190). Past the threshold — two #368, or at least 10 blocks and 30% of at least 20
-sends — **the company's bulk and automatic sending pauses** (broadcasts, flows, automatic comment replies, scheduled posts)
-for `CHANNEL_GUARD_PAUSE_HOURS` (default 6). A pause only **holds** work, it never cancels it: broadcast recipients stay
-queued and resume after the pause, flow steps and scheduled posts are re-scheduled to the end of the pause (a post does not
-use up a retry), and a comment that arrives during a pause stays "unanswered" for staff (hide-on-phone rules still run).
-Only a lock or an exhausted quota stops work for good. The pause covers Facebook/Instagram sending only; Zalo is not paused by Graph errors (a lock still blocks them). The pause is stored in the company's
-`channel_events` (an `auto_pause` event), so every instance sees it; staff replying by hand keep working. End a pause
-early with `channel:lock -- resume <companyId>`.
-App-wide limits (#4, #613, HTTP 429 on outgoing calls) are shared by all companies, so they are never charged to one
-company: when they repeat (3 times within a minute, `CHANNEL_GUARD_APP_BACKOFF_HITS`) the instance backs off automatic
-Facebook/Instagram sending for every company for `CHANNEL_GUARD_APP_BACKOFF_MIN` minutes (default 5); one-off hits and read
-calls never trigger it. Quota is returned when a message does not reach the network (send failure, no token).
+**Graph API error tracking.** Every outgoing Graph call reports its outcome per org (in memory, last 60 minutes). Counted
+as blocks: #368 (policy/spam), #551, #17 and #32. Past the threshold — two #368, or at least 10 blocks and 30% of at least
+20 sends — the org's bulk and automatic sending pauses for `CHANNEL_GUARD_PAUSE_HOURS` (default 6). A pause only holds work;
+it is stored in the org's `channel_events`. App-wide limits (#4, #613, HTTP 429) back off automatic sending for every org for
+`CHANNEL_GUARD_APP_BACKOFF_MIN` minutes.
 
-**Channel lock (platform owner).** `platform.companies.channels_locked` (+ reason, time) blocks every outbound send of a
-company — bulk, automatic and manual, comments, posts; receiving messages and webhooks keeps working. The state is read
-at most 10 seconds stale on any instance.
+**Channel lock (platform owner).** `orgs.channels_locked` (+ reason, time) blocks every outbound send of an org; receiving
+keeps working. Read at most 10 seconds stale.
 
 ```bash
-MULTI_TENANT=true DATABASE_URL=... trinity channel-lock list
-MULTI_TENANT=true DATABASE_URL=... trinity channel-lock lock 7 "reported spam"
-MULTI_TENANT=true DATABASE_URL=... trinity channel-lock unlock 7
-MULTI_TENANT=true DATABASE_URL=... trinity channel-lock resume 7
+DATABASE_URL=... trinity channel-lock list
+DATABASE_URL=... trinity channel-lock lock 7 "reported spam"
+DATABASE_URL=... trinity channel-lock unlock 7
+DATABASE_URL=... trinity channel-lock resume 7
 ```
 
-**Seeing it.** `GET /settings/channel-guard` (admins; limits, usage, events), `GET /settings/channel-guard/alerts` (every signed-in user; only the warning text, feeds the banner) and the MCP tool `get_channel_limits` return the plan limits, usage so far,
-lock/pause state, warnings and the latest events. The app shows a banner when a company is locked, paused or at 80% of a
-limit, and Settings › Features shows the meters. Owners cannot change limits or the lock; only the plan (set by Trinity)
-moves the limits.
-
-## Deploying an update
-
-1. `trinity migrate` for `public` (company 1).
-2. `MULTI_TENANT=true trinity migrate --companies` — every company schema, 4 at a time
-   (`TENANT_MIGRATE_CONCURRENCY`); exits non-zero if a company failed.
-3. Restart. Boot ensures the `platform` schema and, in the background, migrates any company still behind (a company
-   whose migration fails is logged; the others keep working). Sync triggers are reinstalled only when
-their version changes, so a restart takes no table locks. A sign-up abandoned mid-way (process killed while
-migrating) is cleaned up after 15 minutes, freeing its email. Back up the whole
-database (all schemas) before a migration.
+`GET /settings/channel-guard`, `GET /settings/channel-guard/alerts` and the MCP tool `get_channel_limits` show limits,
+usage, lock/pause state and recent events.
 
 ## Known limits
 
-- One database client per active company (LRU, `TENANT_MAX_CLIENTS`). Background jobs walk every company, so with
-  far more companies than the cap the pool keeps cycling; raise the cap (and Postgres `max_connections`) as the
-  number of active companies grows.
-- A job's per-company work keeps the job's own budget. A timer round (`runForEachCompany`) stops starting new
-  companies when its budget is spent and the next round resumes after the last company reached, so one busy company
-  delays the others by about one round per company ahead of them.
+- Foreign keys are checked by PostgreSQL without RLS, so a guessed id of another org in a foreign-key column would pass the
+  constraint (it stays invisible through RLS). Handlers read the referenced row through their own org before writing it.
+- `users.status`, `deleted_at`, `team_id`, `manager_id`, `pinned_menu_keys` are still per account, not per membership.
+  Deleting (hard) a user removes the account for every org; the app only soft-deletes. These move to `org_members` with the
+  role rework.
+- Superusers and the table owner without `FORCE` bypass RLS; the server never runs as them (see Database roles).
 
 ## Tests
 
-The Postgres tests of `server/crates/mod-channel-guard` (`tests/guard_pg.rs`) and the routing tests of `trinity-db` cover channel limits (per company, atomic), the channel lock, auto-pause,
-and routing: a second company cannot claim another's store slug, store links route by slug, retired route kinds are cleaned up,
-and store links only ever touch the right company.
-
-The tenant-isolation tests (`server/crates/trinity-db/tests/`) sign up two companies on a real Postgres and checks that one
-cannot read, count, update or delete the other's rows (models, raw SQL, transactions, guessed ids), that a Page and an
-email belong to one company only, and that a company can have several users.
-`server/crates/mod-auth/tests/invitations.rs` covers invitations on a real Postgres (create, preview, accept into the right
-company, single use, cancel, expiry, forged prefix, foreign email, `maxUsers`, the removed trigger).
-`tests/multi-tenant-e2e/run.mjs` runs the same flow over HTTP against a local server.
+- `server/crates/trinity-db/tests/org_isolation.rs` (real Postgres, a fresh database per case): two orgs with identical
+  data only see their own rows without any `WHERE org_id`; inserts get the session org; writing another org's `org_id` is
+  refused; guessed ids read/update/delete nothing; per-org codes; a connection without `app.org_id` errors (also after the
+  pooled connection served another org); the app role cannot `TRUNCATE`; users visible by membership, one account in two
+  orgs, last-used org; one Page per org and route release; jobs list active orgs and the gate refuses suspended/unknown
+  orgs; the server refuses a session that would bypass RLS; every table has RLS; copying an old `c_N` schema.
+- `server/crates/trinity-jobs/tests/scheduler.rs`: jobs run once per active org with cursors and budgets.
+- `server/crates/mod-channel-guard/tests/guard_pg.rs`, `mod-store/tests/store_pg.rs`, `mod-auth/tests/invitations.rs`,
+  `mod-mcp/tests/mcp_pg.rs`, `trinity-integrations/tests/inbound_pg.rs`: per-org limits, store slugs, invitations into the
+  right org, MCP tokens, inbound webhooks across two orgs.
+- `trinity_db::testing` builds these databases (`TestDatabase`) and gives tests an app-role connection bound to an org.

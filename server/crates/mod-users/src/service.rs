@@ -40,10 +40,6 @@ impl Ctx {
         t.begin().await.map_err(AppError::internal)
     }
 
-    pub(crate) fn multi_tenant(&self) -> bool {
-        self.platform.multi_tenant()
-    }
-
     /// Mọi cây quản lý/khoá đều có thể đổi tập phạm vi của tổ tiên: vô hiệu hết, rẻ (cache RAM, TTL ngắn).
     async fn invalidate_all(&self, company: CompanyRef) {
         self.cache
@@ -680,7 +676,7 @@ pub async fn create(ctx: &Ctx, actor: &Actor, input: &CreateUser) -> R<Value> {
             .map_err(wr)?;
     }
     revoke_pending_for_email(&mut tx, actor.company, &email, owners.as_deref()).await?;
-    assert_user_slot_available(&mut tx, actor.company, ctx.multi_tenant()).await?;
+    assert_user_slot_available(&mut tx, actor.company).await?;
     let row: (i32, String, String, Option<i32>, Option<i32>, String) = sqlx::query_as(
         "INSERT INTO users (email, full_name, password_hash, password_updated_at, team_id, manager_id, updated_at) \
          VALUES ($1, $2, $3, now(), $4, $5, now()) RETURNING id, email, full_name, team_id, manager_id, status",
@@ -811,7 +807,7 @@ pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Va
         }
     }
     if unlocking {
-        assert_user_slot_available(&mut tx, actor.company, ctx.multi_tenant()).await?;
+        assert_user_slot_available(&mut tx, actor.company).await?;
     }
     if locking {
         lock_admin_mutation(&mut tx).await?;

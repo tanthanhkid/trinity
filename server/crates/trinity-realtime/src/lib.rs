@@ -62,8 +62,6 @@ pub struct UnreadCounts {
 #[derive(Clone)]
 pub struct RealtimeConfig<'a> {
     pub jwt_secret: &'a str,
-    /// `MULTI_TENANT=true`; tắt ⇒ mọi phiên thuộc công ty 1 dù token mang `cid` (như Node).
-    pub multi_tenant: bool,
     /// Có ⇒ handshake từ chối `sid` đã bị phiên đăng nhập khác thay (cùng `isCurrentSession` của guard HTTP).
     pub security: Option<Arc<Security>>,
 }
@@ -72,7 +70,6 @@ pub struct RealtimeConfig<'a> {
 #[derive(Clone)]
 pub struct NotifSocket {
     io: SocketIo,
-    multi_tenant: bool,
 }
 
 impl NotifSocket {
@@ -80,17 +77,12 @@ impl NotifSocket {
     pub fn new(cfg: RealtimeConfig<'_>) -> (SocketIoLayer, Self) {
         let (layer, io) = SocketIo::builder().req_path(SOCKET_PATH).build_layer();
         let secret: Arc<str> = Arc::from(cfg.jwt_secret);
-        let multi = cfg.multi_tenant;
         let security = cfg.security.clone();
         // Socketioxide gửi gói xác nhận kết nối TRƯỚC khi chạy handler (handler được spawn), nên `join` trong handler để hở một khoảng
         // mà sự kiện phát ngay sau xác nhận bị mất. Vì vậy `join` nằm ở MIDDLEWARE (chạy xong mới gửi xác nhận). Middleware không từ
         // chối (từ chối ⇒ client nhận `connect_error`, khác `io server disconnect` của Nest); handler chạy sau xác nhận và
         // `disconnect()` khi xác thực hỏng, đúng hành vi cũ.
-        let v = Verifier {
-            secret,
-            multi,
-            security,
-        };
+        let v = Verifier { secret, security };
         let (check_mw, check_h) = (v.clone(), v);
         let join = move |s: SocketRef, TryData(auth): TryData<serde_json::Value>| {
             let verdict = check_mw.verdict(&auth);
@@ -114,13 +106,7 @@ impl NotifSocket {
             }
         };
         io.ns(NAMESPACE, on_connect.with(join));
-        (
-            layer,
-            Self {
-                io,
-                multi_tenant: multi,
-            },
-        )
+        (layer, Self { io })
     }
 
     /// Phát `notification:new` tới mọi socket của user trong công ty (rõ ràng, không có ngữ cảnh ngầm).
@@ -175,32 +161,26 @@ impl NotifSocket {
 #[derive(Clone)]
 struct Verifier {
     secret: Arc<str>,
-    multi: bool,
     security: Option<Arc<Security>>,
 }
 
 impl Verifier {
     /// Gói `auth` không đọc được (lỗi giải mã) ⇒ coi như không có token.
     fn verdict<E>(&self, auth: &Result<serde_json::Value, E>) -> Option<(i64, i64)> {
-        authenticate(auth.as_ref().ok()?, &self.secret, self.multi, self.security.as_deref())
+        authenticate(auth.as_ref().ok()?, &self.secret, self.security.as_deref())
     }
 }
 
 /// Kiểm JWT ở handshake: trả `(công ty, user)`; `None` ⇒ ngắt. Chữ ký + hạn như gateway Node, cộng hai luật của guard HTTP:
 /// từ chối refresh token và `sid` đã bị phiên khác thay.
-fn authenticate(
-    auth: &serde_json::Value,
-    secret: &str,
-    multi_tenant: bool,
-    security: Option<&Security>,
-) -> Option<(i64, i64)> {
+fn authenticate(auth: &serde_json::Value, secret: &str, security: Option<&Security>) -> Option<(i64, i64)> {
     let token = auth.get("token")?.as_str().filter(|t| !t.is_empty())?;
     let claims = trinity_auth::jwt::verify(token, secret).ok()?;
     if claims.is_refresh() {
         return None;
     }
-    // Node: `cid` phải là số nguyên > 0, ngược lại công ty 1; một công ty ⇒ luôn công ty 1.
-    let company = if multi_tenant && claims.company_id() > 0 {
+    // Tổ chức của token (`org_id`, token cũ `cid`) phải là số nguyên > 0, ngược lại tổ chức 1.
+    let company = if claims.company_id() > 0 {
         claims.company_id()
     } else {
         1
@@ -269,11 +249,8 @@ struct LogRow {
 pub async fn handle_bell(socket: &NotifSocket, db: &Db, env: &Envelope) {
     let ids = int_array(env.fields.get("n"));
     let mut users: Vec<i64> = int_array(env.fields.get("u"));
-    // Đa công ty: tin không có công ty (`c` ≤ 0) không biết phát vào room nào ⇒ bỏ, không quy về công ty 1 (sẽ gửi nhầm).
-    // Một công ty: luôn công ty 1 (room không mang `cid`).
-    let company = if !socket.multi_tenant {
-        1
-    } else if env.company > 0 {
+    // Tin không có tổ chức (`c` ≤ 0) không biết phát vào room nào ⇒ bỏ, không quy về tổ chức 1 (sẽ gửi nhầm).
+    let company = if env.company > 0 {
         env.company
     } else {
         tracing::warn!(
@@ -486,8 +463,8 @@ mod tests {
 
     #[test]
     fn auth_needs_valid_token() {
-        assert!(authenticate(&serde_json::json!({}), "s", true, None).is_none());
-        assert!(authenticate(&serde_json::json!({"token": ""}), "s", true, None).is_none());
-        assert!(authenticate(&serde_json::json!({"token": "bad"}), "s", true, None).is_none());
+        assert!(authenticate(&serde_json::json!({}), "s", None).is_none());
+        assert!(authenticate(&serde_json::json!({"token": ""}), "s", None).is_none());
+        assert!(authenticate(&serde_json::json!({"token": "bad"}), "s", None).is_none());
     }
 }

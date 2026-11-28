@@ -419,9 +419,6 @@ fn param<'a>(q: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
 
 /// Công ty đã mở luồng OAuth theo `state` (nhiều công ty); một công ty thì luôn công ty mặc định.
 async fn oauth_company(platform: &Platform, state: &str) -> Option<CompanyRef> {
-    if !platform.multi_tenant() {
-        return Some(CompanyRef::DEFAULT);
-    }
     let id = platform.company_for_oauth_state(state).await.ok()??;
     CompanyRef::new(i64::from(id)).ok()
 }
@@ -504,7 +501,7 @@ fn no_content(r: Result<(), AppError>) -> Response {
 }
 
 fn link_urls(s: &FacebookState, company: CompanyRef) -> LinkUrls {
-    LinkUrls::from_env(&s.env, s.platform.multi_tenant(), company)
+    LinkUrls::from_env(&s.env, company)
 }
 
 // ───────────────────────── hộp thư (M48)
@@ -766,9 +763,6 @@ async fn public_company(
     q: &HashMap<String, String>,
     headers: &HeaderMap,
 ) -> Result<CompanyRef, AppError> {
-    if !platform.multi_tenant() {
-        return Ok(CompanyRef::DEFAULT);
-    }
     let raw = param(q, "cid").or_else(|| headers.get("x-trinity-company").and_then(|v| v.to_str().ok()));
     let id = raw
         .and_then(|r| r.trim().parse::<f64>().ok())

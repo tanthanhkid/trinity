@@ -222,7 +222,7 @@ pub fn sync_enabled(get: impl Fn(&str) -> Option<String>) -> bool {
     low("TRINITY_SYNC").as_deref() != Some("off") && low("TRINITY_RUNTIME").as_deref() != Some("serverless")
 }
 
-/// Nghe theo biến môi trường: URL là `DIRECT_DATABASE_URL`, rồi `TENANT_DATABASE_URL`, rồi `DATABASE_URL` (cần nối trực tiếp,
+/// Nghe theo biến môi trường: URL là `DIRECT_DATABASE_URL`, rồi `DATABASE_URL` (cần nối trực tiếp,
 /// không qua pooler). `Ok(None)` khi đồng bộ bị tắt. Lỗi chỉ khi URL thiếu/là pooler/không đọc được: người gọi báo rõ lúc khởi động.
 pub fn listen_from_env() -> Result<Option<mpsc::Receiver<SyncEvent>>, DbError> {
     listen_with_lookup(|k| std::env::var(k).ok())
@@ -232,13 +232,12 @@ pub fn listen_with_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Option
     if !sync_enabled(&get) {
         return Ok(None);
     }
-    let url = ["DIRECT_DATABASE_URL", "TENANT_DATABASE_URL", "DATABASE_URL"]
+    let url = ["DIRECT_DATABASE_URL", "DATABASE_URL"]
         .iter()
         .find_map(|k| get(k).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()))
         .ok_or(DbError::MissingUrl)?;
-    let mut cfg = DbConfig::new(url);
-    cfg.multi_tenant = get("MULTI_TENANT").as_deref() == Some("true");
-    Ok(Some(listen(cfg.connect_options()?)))
+    // Kênh LISTEN không đụng bảng nào: dùng tuỳ chọn của pool chủ (không cần role ứng dụng).
+    Ok(Some(listen(DbConfig::new(url).owner_connect_options()?)))
 }
 
 /// Nghe kênh `trinity_sync` bằng kết nối RIÊNG (một pool một kết nối, không dùng chung pool của app). Tác vụ nền tự nối lại

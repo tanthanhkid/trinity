@@ -22,7 +22,6 @@ pub fn register(
     webhooks: Option<(Arc<Dispatcher>, bool)>,
     get: impl Fn(&str) -> Option<String>,
 ) -> Result<TestHooks, HooksError> {
-    let multi_tenant = db.multi_tenant();
     let _ = get;
     let (d_lead, d_ai, d_notify, d_brief, d_wh) = (db.clone(), db.clone(), db.clone(), db.clone(), db);
 
@@ -30,7 +29,7 @@ pub fn register(
         .plain_job("lead-scoring", move |company, _body| {
             let db = d_lead.clone();
             async move {
-                let features = crate::job_ports::CompanyFeatures { company, multi_tenant };
+                let features = crate::job_ports::CompanyFeatures { company };
                 let tenant = db.tenant(company).await.map_err(s)?;
                 let mut conn = tenant.acquire().await.map_err(s)?;
                 match mod_leads::lead::run_once(&mut conn, &features, chrono::Utc::now())

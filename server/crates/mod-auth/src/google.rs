@@ -287,11 +287,6 @@ fn login_error(msg: &str) -> GoogleOutcome {
 
 const IDENTITY_CONFLICT: &str = "Tài khoản Trinity của email này đã liên kết một tài khoản Google khác. Hãy đăng nhập bằng email, rồi đổi liên kết ở Cài đặt.";
 
-/// Nhiều công ty: Google phải cùng email với tài khoản (công ty được chọn theo email). Một công ty: email nào cũng được.
-pub fn link_email_allowed(multi_tenant: bool, user_email: &str, google_email: &str) -> bool {
-    !multi_tenant || user_email.trim().eq_ignore_ascii_case(google_email.trim())
-}
-
 /// Câu lỗi đưa lên URL cho web hiện (lỗi máy chủ thì câu chung).
 fn fail_text(e: &crate::AuthFail) -> String {
     if e.error().status() >= 500 {
@@ -493,7 +488,25 @@ impl<G: GrantsSource> AuthService<G> {
 
     async fn google_login(&self, claims: &IdClaims, next: Option<&str>, ip: Option<&str>) -> GoogleOutcome {
         let res = async {
-            let company = self.company_of_email(&claims.email).await?;
+            // Danh tính đã liên kết (bảng toàn cục) quyết định người dùng, rồi tổ chức dùng gần nhất của họ; chưa liên kết thì
+            // chọn theo email Google.
+            let linked: Option<i32> = {
+                let mut p = self.db.platform().acquire().await.map_err(|e| internal("platform", e))?;
+                sqlx::query_scalar("SELECT user_id FROM user_identities WHERE provider = 'google' AND subject = $1")
+                    .bind(&claims.sub)
+                    .fetch_optional(&mut *p)
+                    .await
+                    .map_err(|e| internal("danh tính Google", e))?
+            };
+            let company = match linked {
+                Some(uid) => self
+                    .platform
+                    .default_org_for_user(uid)
+                    .await
+                    .map_err(|e| internal("tổ chức", e))?
+                    .unwrap_or(CompanyRef::DEFAULT),
+                None => self.company_of_email(&claims.email).await?,
+            };
             let mut c = self.conn(company).await?;
             let by_identity: Option<i32> =
                 sqlx::query_scalar("SELECT user_id FROM user_identities WHERE provider = 'google' AND subject = $1")
@@ -585,18 +598,11 @@ impl<G: GrantsSource> AuthService<G> {
 
     /// Gắn Google vào tài khoản đang đăng nhập (thay danh tính Google cũ nếu có). Tài khoản Google đã gắn người khác ⇒ 409.
     async fn link_identity(&self, company: CompanyRef, user_id: i32, claims: &IdClaims) -> Res<()> {
-        // Nhiều công ty: danh tính nằm trong schema của công ty, mà công ty lúc đăng nhập Google được chọn theo EMAIL Google
-        // (chưa có chỉ mục `sub` cấp platform) ⇒ chỉ cho liên kết Google cùng email, nếu không liên kết xong cũng không vào được.
-        let user = self
-            .find_by_id(company, user_id)
+        // Danh tính Google nằm ở bảng toàn cục `user_identities` (đăng nhập tra theo `sub` trước khi chọn tổ chức), nên Google
+        // khác email với tài khoản vẫn liên kết được.
+        self.find_by_id(company, user_id)
             .await?
             .ok_or_else(|| trinity_kernel::error::HttpError::not_found("Không tìm thấy người dùng"))?;
-        if !link_email_allowed(self.platform.multi_tenant(), &user.email, &claims.email) {
-            return Err(trinity_kernel::error::HttpError::bad_request(
-                "Bản cài đặt nhiều công ty chỉ liên kết được tài khoản Google có cùng email với tài khoản Trinity.",
-            )
-            .into());
-        }
         let mut tx = self.tenant_tx(company).await?;
         let owner: Option<i32> = sqlx::query_scalar(
             "SELECT user_id FROM user_identities WHERE provider = 'google' AND subject = $1 FOR UPDATE",
@@ -738,13 +744,6 @@ mod tests {
             verify_id_token(&format!("{h}.{p}.x"), &[], "c", "n", 0),
             Err(VerifyError::UnknownKid(Some("k9".into())))
         );
-    }
-
-    #[test]
-    fn nhieu_cong_ty_chi_lien_ket_google_cung_email() {
-        assert!(link_email_allowed(false, "a@x.vn", "canhan@gmail.com"));
-        assert!(link_email_allowed(true, "A@X.vn", "a@x.vn"));
-        assert!(!link_email_allowed(true, "a@x.vn", "canhan@gmail.com"));
     }
 
     #[test]

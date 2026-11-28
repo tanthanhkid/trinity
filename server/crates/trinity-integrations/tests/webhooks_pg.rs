@@ -55,6 +55,9 @@ CREATE TABLE notification_logs (
   body text NOT NULL, status varchar(16) NOT NULL, sent_at timestamptz, action_url text);
 CREATE TABLE _prisma_migrations (id serial PRIMARY KEY, migration_name varchar(255) NOT NULL, finished_at timestamptz, rolled_back_at timestamptz);
 INSERT INTO _prisma_migrations (migration_name, finished_at) VALUES ('9998_gia', now());
+-- Bảng tổ chức tối thiểu cho cổng `Db::tenant`; bảng thử không có RLS nên pool chạy bằng chính người dùng của URL.
+CREATE TABLE orgs (id bigint PRIMARY KEY, status varchar(20) NOT NULL DEFAULT 'active');
+INSERT INTO orgs (id) VALUES (1);
 ";
 
 fn base_url() -> String {
@@ -99,6 +102,7 @@ impl TestDb {
         let url = url_for(&name);
         exec(&mut PgConnection::connect(&url).await.unwrap(), SETUP).await;
         let mut cfg = DbConfig::new(url.clone());
+        cfg.app_role = None;
         cfg.pool_size = 8;
         cfg.acquire_timeout = Duration::from_secs(10);
         cfg.required_migration = "9998_gia".to_owned();

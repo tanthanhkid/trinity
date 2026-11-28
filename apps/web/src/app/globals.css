@@ -632,9 +632,11 @@ html[data-ui="app"] [data-slot="sidebar-inset"] {
 .hide-placeholders [data-slot="select-value"][data-placeholder]::after {
   content: none !important;
 }
-.hide-placeholders input:not(:disabled),
-.hide-placeholders textarea:not(:disabled),
-.hide-placeholders [data-slot="select-trigger"]:not([disabled]):not([data-disabled]) {
+/* Bỏ qua ô nằm trong khối nhấn Ánh xanh (.ax-grad-hero): ô ở đó cố ý nền xanh mờ + chữ trắng; ép nền
+   --card (trắng) làm chữ trắng trên nền trắng (lỗi ô SĐT hồ sơ khách 28/11). */
+.hide-placeholders input:not(:disabled):not(.ax-grad-hero *),
+.hide-placeholders textarea:not(:disabled):not(.ax-grad-hero *),
+.hide-placeholders [data-slot="select-trigger"]:not([disabled]):not([data-disabled]):not(.ax-grad-hero *) {
   /* nền ô nhập = token thẻ (trắng ở bản sáng, tối ở bản tối) — trước viết cứng #ffffff */
   background-color: var(--card) !important;
 }

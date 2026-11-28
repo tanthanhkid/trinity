@@ -15,6 +15,7 @@ pub mod login;
 mod rate_limit;
 pub mod routes;
 mod targets;
+pub mod turnstile;
 mod wifi;
 
 use std::future::Future;

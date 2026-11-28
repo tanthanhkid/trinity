@@ -21,6 +21,8 @@ import {
   type LoginResult,
 } from "@/lib/auth-api"
 import { OtpInput, isCompleteCode } from "@/components/auth/otp-input"
+import { TurnstileSlot } from "@/components/auth/turnstile-slot"
+import { TURNSTILE_FAILED_MESSAGE, TurnstileError, useTurnstile } from "@/lib/turnstile"
 import { describeError, serverSentence } from "@/lib/error-messages"
 import { setAccessToken, setRefreshToken, clearTokens } from "@/lib/token-storage"
 import { useRouteParams } from "@/lib/route-params"
@@ -58,10 +60,15 @@ export default function InvitePage() {
   const [error, setError] = useState<string | null>(null)
   /** `undefined` = đang hỏi; bật email ⇒ luồng mã, trừ khi người dùng chọn "đặt mật khẩu". */
   const [emailMode, setEmailMode] = useState<boolean | undefined>(undefined)
+  const [siteKey, setSiteKey] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
-    void getLoginMethods().then((m) => alive && setEmailMode(m?.email_login_enabled === true))
+    void getLoginMethods().then((m) => {
+      if (!alive) return
+      setEmailMode(m?.email_login_enabled === true)
+      setSiteKey(m?.turnstile_site_key ?? null)
+    })
     return () => {
       alive = false
     }
@@ -146,6 +153,7 @@ export default function InvitePage() {
           {phase.kind === "ready" && emailMode === true && (
             <CodeJoin
               token={token}
+              siteKey={siteKey}
               invite={phase.invite}
               onDone={enter}
               onFail={onFail}
@@ -207,6 +215,7 @@ export default function InvitePage() {
 /** Nhận lời mời bằng mã gửi tới email được mời (#675). */
 function CodeJoin({
   token,
+  siteKey,
   invite,
   onDone,
   onFail,
@@ -215,6 +224,7 @@ function CodeJoin({
   onUsePassword,
 }: {
   token: string
+  siteKey: string | null
   invite: InvitationPreview
   onDone: (r: LoginResult) => void
   onFail: (err: unknown) => void
@@ -233,6 +243,8 @@ function CodeJoin({
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<NameValues>({ resolver: zodResolver(nameSchema) })
+  const turnstile = useTurnstile(siteKey)
+  const [resending, setResending] = useState(false)
 
   useEffect(() => {
     if (left <= 0) return
@@ -243,13 +255,23 @@ function CodeJoin({
   async function send(values: NameValues) {
     setError(null)
     try {
-      const r = await sendInvitationCode(token)
+      const r = await sendInvitationCode(token, await turnstile.getToken("invite_code"))
       setSent({ name: values.full_name.trim(), masked: r.email })
       setLeft(r.resend_after ?? 30)
       setCode("")
     } catch (err: unknown) {
-      onFail(err)
+      if (err instanceof TurnstileError) setError(TURNSTILE_FAILED_MESSAGE)
+      else onFail(err)
+    } finally {
+      turnstile.reset()
     }
+  }
+
+  async function resend() {
+    if (!sent || resending) return
+    setResending(true)
+    await send({ full_name: sent.name })
+    setResending(false)
   }
 
   async function join(value: string) {
@@ -286,6 +308,7 @@ function CodeJoin({
             <Input id="full_name" autoComplete="name" placeholder="Nguyễn Văn A" className="h-11 rounded-lg" {...register("full_name")} />
           </Field>
           {error && <InviteError message={error} />}
+          <TurnstileSlot turnstile={turnstile} />
           <Button type="submit" disabled={isSubmitting} className="h-11 w-full rounded-lg text-[15px]">
             {isSubmitting ? (
               <>
@@ -324,11 +347,17 @@ function CodeJoin({
                 Gửi lại sau {left} s
               </span>
             ) : (
-              <button type="button" className="min-h-11 font-medium text-primary hover:underline" onClick={() => void send({ full_name: sent.name })}>
-                Gửi lại mã
+              <button
+                type="button"
+                disabled={resending}
+                className="min-h-11 font-medium text-primary hover:underline disabled:opacity-60"
+                onClick={() => void resend()}
+              >
+                {resending ? "Đang gửi lại..." : "Gửi lại mã"}
               </button>
             )}
           </div>
+          <TurnstileSlot turnstile={turnstile} />
         </form>
       )}
 

@@ -20,6 +20,7 @@ use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, RouteSpec
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_rbac::ScopeService;
 
+use crate::turnstile::{OnUnavailable, action};
 use crate::{Actor, AuthFail, AuthService, Patch, PermGrants, Upload, dto, invitable_roles, invitation_scope};
 
 const INVITATIONS: &str = "/api/v1/auth/invitations";
@@ -153,10 +154,11 @@ pub async fn read_body(req: Request) -> Result<Value, Response> {
     }
 }
 
-/// IP khách (đã qua lớp K16) và thân JSON của request.
+/// IP khách (đã qua lớp K16), thân JSON và token Turnstile (header hoặc body) của request.
 struct Input {
     client: ClientIp,
     body: Value,
+    turnstile: Option<String>,
 }
 
 impl Input {
@@ -173,8 +175,30 @@ impl Input {
 
 async fn input(c: &AuthCtx, req: Request) -> Result<Input, Response> {
     let client = resolve_client_ip(&c.ip, &req);
+    let header_token = crate::turnstile::token_from(req.headers(), &Value::Null);
     let body = read_body(req).await?;
-    Ok(Input { client, body })
+    let turnstile = header_token.or_else(|| crate::turnstile::token_from(&axum::http::HeaderMap::new(), &body));
+    Ok(Input {
+        client,
+        body,
+        turnstile,
+    })
+}
+
+/// Cổng Turnstile của endpoint công khai (chưa cấu hình ⇒ cho qua). `remoteip` chỉ gửi IP khách tin được.
+async fn turnstile_gate(c: &AuthCtx, i: &Input, action: &str, on_unavailable: OnUnavailable) -> Result<(), Response> {
+    c.auth
+        .check_turnstile(i.turnstile.as_deref(), i.client.ip, action, on_unavailable)
+        .await
+        .map_err(auth_fail)
+}
+
+macro_rules! gate {
+    ($c:expr, $i:expr, $action:expr, $mode:expr) => {
+        if let Err(r) = turnstile_gate(&$c, &$i, $action, $mode).await {
+            return r;
+        }
+    };
 }
 
 macro_rules! inp {
@@ -195,6 +219,8 @@ fn id_of(raw: &str) -> Result<i32, AppError> {
 
 async fn login(State(c): S, req: Request) -> Response {
     let i = inp!(c, req);
+    // Cloudflare lỗi thì vẫn cho đăng nhập mật khẩu (đã có giới hạn tốc độ, không gửi thư ra ngoài).
+    gate!(c, i, action::PASSWORD_LOGIN, OnUnavailable::Allow);
     match dto::login(&i.body) {
         Ok(d) => res(c.auth.login(&d.email, &d.password, i.ip(), i.trusted()).await),
         Err(e) => fail(e),
@@ -518,6 +544,7 @@ async fn methods(State(c): S) -> Response {
 async fn email_start(State(c): S, req: Request) -> Response {
     let ua = user_agent(&req);
     let i = inp!(c, req);
+    gate!(c, i, action::EMAIL_START, OnUnavailable::Reject);
     match dto::email_start(&i.body) {
         Ok(email) => res(c.auth.email_start(&email, i.ip(), i.trusted(), ua.as_deref()).await),
         Err(e) => fail(e),
@@ -575,6 +602,7 @@ async fn ticket(State(c): S, req: Request) -> Response {
 async fn invitation_send_code(State(c): S, req: Request) -> Response {
     let ua = user_agent(&req);
     let i = inp!(c, req);
+    gate!(c, i, action::INVITE_CODE, OnUnavailable::Reject);
     match dto::invitation_token(&i.body) {
         Ok(token) => res(c
             .auth

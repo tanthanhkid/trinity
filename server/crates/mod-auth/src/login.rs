@@ -76,6 +76,8 @@ pub struct LoginOptions {
     pub google: Option<GoogleConfig>,
     /// `PASSWORD_LOGIN_ENABLED` khác `false`.
     pub password_login: bool,
+    /// Cloudflare Turnstile (`TURNSTILE_SECRET_KEY`); `None` ⇒ không kiểm.
+    pub turnstile: Option<crate::turnstile::Turnstile>,
 }
 
 impl Default for LoginOptions {
@@ -85,6 +87,7 @@ impl Default for LoginOptions {
             public_url: None,
             google: None,
             password_login: true,
+            turnstile: None,
         }
     }
 }
@@ -96,6 +99,7 @@ impl std::fmt::Debug for LoginOptions {
             .field("public_url", &self.public_url)
             .field("google", &self.google.is_some())
             .field("password_login", &self.password_login)
+            .field("turnstile", &self.turnstile)
             .finish()
     }
 }
@@ -116,6 +120,7 @@ impl LoginOptions {
             public_url,
             google: GoogleConfig::from_lookup(&get)?,
             password_login: val("PASSWORD_LOGIN_ENABLED").as_deref() != Some("false"),
+            turnstile: crate::turnstile::Turnstile::from_lookup(&get)?,
         })
     }
 }
@@ -323,7 +328,26 @@ impl<G: GrantsSource> AuthService<G> {
             "code_length": 6,
             "resend_after": RESEND_AFTER_SECS,
             "expires_in": CHALLENGE_TTL_MINUTES * 60,
+            // Web nạp widget Turnstile khi có khoá này (máy chủ đang bắt buộc token).
+            "turnstile_site_key": self.login.opts.turnstile.as_ref().and_then(|t| t.site_key.clone()),
         })
+    }
+
+    /// Kiểm token Turnstile của một endpoint công khai; chưa cấu hình ⇒ cho qua.
+    pub async fn check_turnstile(
+        &self,
+        token: Option<&str>,
+        remote_ip: Option<std::net::IpAddr>,
+        action: &str,
+        on_unavailable: crate::turnstile::OnUnavailable,
+    ) -> Res<()> {
+        match &self.login.opts.turnstile {
+            None => Ok(()),
+            Some(t) => t
+                .check(token, remote_ip, action, on_unavailable)
+                .await
+                .map_err(AuthFail::from),
+        }
     }
 
     /// Giới hạn theo cặp IP + email và theo IP (IP tin được); IP không tin được: theo email + trần chung.

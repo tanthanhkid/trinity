@@ -24,6 +24,8 @@ import {
 import { buttonVariants } from "@/components/ui/button-variants"
 import { OtpInput, isCompleteCode } from "@/components/auth/otp-input"
 import { GoogleMark } from "@/components/auth/google-mark"
+import { TurnstileSlot } from "@/components/auth/turnstile-slot"
+import { TURNSTILE_FAILED_MESSAGE, TurnstileError, useTurnstile } from "@/lib/turnstile"
 import { cn } from "@/lib/utils"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { resetLogoutState } from "@/lib/api-client"
@@ -179,6 +181,7 @@ export default function LoginPage() {
   const passwordEnabled = methods === null || methods?.password_login_enabled !== false
   const passwordPrimary = methods === null || (methods !== undefined && !emailEnabled)
   const showPassword = passwordEnabled && (passwordPrimary || step.kind === "password")
+  const siteKey = methods?.turnstile_site_key ?? null
 
   function finish(res: LoginResult) {
     setAccessToken(res.tokens.accessToken)
@@ -217,6 +220,7 @@ export default function LoginPage() {
               masked={step.masked}
               resendAfter={step.resendAfter}
               mounted={mounted}
+              siteKey={siteKey}
               onDone={finish}
               onBack={() => {
                 report(null)
@@ -249,6 +253,7 @@ export default function LoginPage() {
               {methods !== undefined && emailEnabled && !showPassword && (
                 <EmailStep
                   mounted={mounted}
+                  siteKey={siteKey}
                   onSent={(email, masked, resendAfter) => {
                     report(null)
                     setStep({ kind: "code", email, masked, resendAfter })
@@ -258,7 +263,7 @@ export default function LoginPage() {
               )}
 
               {showPassword && (
-                <PasswordForm mounted={mounted} onDone={finish} onError={report} />
+                <PasswordForm mounted={mounted} siteKey={siteKey} onDone={finish} onError={report} />
               )}
 
               {methods !== undefined && googleEnabled && (
@@ -335,10 +340,12 @@ function ErrorBox({ message }: { message: string }) {
 /** Bước 1: nhập email, máy chủ gửi mã + link. */
 function EmailStep({
   mounted,
+  siteKey,
   onSent,
   onError,
 }: {
   mounted: boolean
+  siteKey: string | null
   onSent: (email: string, masked: string, resendAfter: number) => void
   onError: (m: string | null) => void
 }) {
@@ -347,20 +354,24 @@ function EmailStep({
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<EmailFormValues>({ resolver: zodResolver(emailOnlySchema) })
+  const turnstile = useTurnstile(siteKey)
 
   async function onSubmit(values: EmailFormValues) {
     onError(null)
     const email = values.email.trim().toLowerCase()
     try {
-      const r = await startEmailLogin(email)
+      const r = await startEmailLogin(email, await turnstile.getToken("email_start"))
       onSent(email, r.email, r.resend_after ?? 30)
     } catch (err: unknown) {
+      if (err instanceof TurnstileError) return onError(TURNSTILE_FAILED_MESSAGE)
       const status = (err as { response?: { status?: number } })?.response?.status
       if (status === 429) onError(serverSentence(err) ?? "Bạn thử quá nhiều lần, vui lòng đợi một lát rồi thử lại")
       else {
         logFrontendError(err, { component: "login", context: "email-start", status })
         onError(describeError(err, "Chưa gửi được mã"))
       }
+    } finally {
+      turnstile.reset()
     }
   }
 
@@ -382,6 +393,7 @@ function EmailStep({
         />
         {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
       </div>
+      <TurnstileSlot turnstile={turnstile} />
       <Button
         type="submit"
         disabled={isSubmitting || !mounted}
@@ -409,6 +421,7 @@ function CodeStep({
   masked,
   resendAfter,
   mounted,
+  siteKey,
   onDone,
   onBack,
 }: {
@@ -416,6 +429,7 @@ function CodeStep({
   masked: string
   resendAfter: number
   mounted: boolean
+  siteKey: string | null
   onDone: (r: LoginResult) => void
   onBack: () => void
 }) {
@@ -427,6 +441,8 @@ function CodeStep({
   const [sentTo, setSentTo] = useState(masked)
   // Khoá đồng bộ: đủ 6 số tự gửi + bấm nút cùng lúc không gửi mã hai lần (state `busy` chỉ cập nhật ở lần render sau).
   const inFlight = useRef(false)
+  const turnstile = useTurnstile(siteKey)
+  const [resending, setResending] = useState(false)
 
   useEffect(() => {
     if (left <= 0) return
@@ -462,16 +478,21 @@ function CodeStep({
   }
 
   async function resend() {
+    if (resending) return
+    setResending(true)
     setError(null)
     setInfo(null)
     try {
-      const r = await startEmailLogin(email)
+      const r = await startEmailLogin(email, await turnstile.getToken("email_start"))
       setSentTo(r.email)
       setLeft(r.resend_after ?? 30)
       setCode("")
       setInfo("Đã gửi mã mới. Mã cũ không còn dùng được.")
     } catch (err: unknown) {
-      setError(describeError(err, "Chưa gửi lại được mã"))
+      setError(err instanceof TurnstileError ? TURNSTILE_FAILED_MESSAGE : describeError(err, "Chưa gửi lại được mã"))
+    } finally {
+      turnstile.reset()
+      setResending(false)
     }
   }
 
@@ -526,11 +547,17 @@ function CodeStep({
             Gửi lại sau {left} s
           </span>
         ) : (
-          <button type="button" onClick={() => void resend()} className="min-h-11 font-medium text-primary hover:underline">
-            Gửi lại mã
+          <button
+            type="button"
+            onClick={() => void resend()}
+            disabled={resending}
+            className="min-h-11 font-medium text-primary hover:underline disabled:opacity-60"
+          >
+            {resending ? "Đang gửi lại..." : "Gửi lại mã"}
           </button>
         )}
       </div>
+      <TurnstileSlot turnstile={turnstile} />
     </div>
   )
 }
@@ -538,10 +565,12 @@ function CodeStep({
 /** Đường phụ: email + mật khẩu (tài khoản cũ). */
 function PasswordForm({
   mounted,
+  siteKey,
   onDone,
   onError,
 }: {
   mounted: boolean
+  siteKey: string | null
   onDone: (r: LoginResult) => void
   onError: (m: string | null) => void
 }) {
@@ -553,6 +582,7 @@ function PasswordForm({
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
   })
+  const turnstile = useTurnstile(siteKey)
 
   async function onSubmit(values: LoginFormValues) {
     onError(null)
@@ -563,8 +593,9 @@ function PasswordForm({
       // ngay tại FE (trim + lowercase) để tránh lớp lỗi này phát sinh ngay từ đầu
       // — KHÔNG thay cho fix BE, chỉ là hàng rào bổ sung cho đường web.
       const normalizedEmail = values.email.trim().toLowerCase()
-      onDone(await login(normalizedEmail, values.password))
+      onDone(await login(normalizedEmail, values.password, await turnstile.getToken("password_login")))
     } catch (err: unknown) {
+      if (err instanceof TurnstileError) return onError(TURNSTILE_FAILED_MESSAGE)
       const status = (err as { response?: { status?: number } })?.response?.status
       // Chỉ dùng câu tiếng Việt máy chủ viết sẵn; chữ tiếng Anh ("Unauthorized") thay bằng câu của mình.
       const serverMsg = serverSentence(err) ?? undefined
@@ -582,6 +613,8 @@ function PasswordForm({
         // Mất mạng / máy chủ lỗi / bảo trì: mỗi loại một câu nói rõ + cách sửa (bảng thông điệp chung).
         onError(describeError(err, "Chưa đăng nhập được"))
       }
+    } finally {
+      turnstile.reset()
     }
   }
 
@@ -629,6 +662,8 @@ function PasswordForm({
         </div>
         {errors.password && <p className="text-sm text-destructive">{errors.password.message}</p>}
       </div>
+
+      <TurnstileSlot turnstile={turnstile} />
 
       <Button
         type="submit"

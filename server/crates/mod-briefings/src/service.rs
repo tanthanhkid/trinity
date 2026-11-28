@@ -411,7 +411,7 @@ async fn deliver(
     let mut tx = db.begin().await?;
     let id: Option<i32> = sqlx::query_scalar(
         "INSERT INTO briefings (user_id, slot, day, title, text, data) VALUES ($1, $2, $3, $4, $5, $6::text::jsonb)
-         ON CONFLICT (user_id, slot, day) DO NOTHING RETURNING id",
+         ON CONFLICT (org_id, user_id, slot, day) DO NOTHING RETURNING id",
     )
     .bind(p.user_id)
     .bind(slot.as_str())

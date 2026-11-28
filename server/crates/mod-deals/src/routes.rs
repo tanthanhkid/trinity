@@ -70,8 +70,6 @@ pub fn routes() -> Vec<RouteSpec> {
 pub struct Ctx {
     pub db: Db,
     pub scopes: ScopeService,
-    /// Có nhiều công ty trong một DB không (cờ gói của `mod_settings` đọc theo công ty).
-    pub multi_tenant: bool,
 }
 
 fn fail(e: impl Into<AppError>) -> Response {
@@ -145,9 +143,9 @@ async fn conn(c: &Ctx, company: CompanyRef) -> Result<TenantConn, AppError> {
 }
 
 /// `OrgFeaturesService.get()`: đủ khoá đã áp gói; lỗi đọc ⇒ bật hết (fail-open, như bản TS).
-async fn org_features(c: &Ctx, conn: &mut PgConnection, company: CompanyRef) -> OrgFeatures {
+async fn org_features(_c: &Ctx, conn: &mut PgConnection, company: CompanyRef) -> OrgFeatures {
     let ctx = mod_settings::Ctx {
-        company_id: c.multi_tenant.then_some(company.id()),
+        company_id: Some(company.id()),
     };
     let mut features = resolve_org_features(&Value::Null, None);
     if let Ok(flags) = mod_settings::features::get(conn, ctx).await {

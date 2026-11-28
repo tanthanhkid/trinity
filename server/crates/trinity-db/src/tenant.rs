@@ -1,18 +1,21 @@
-//! Pool dùng chung và kết nối gắn công ty bằng `search_path` (PLAN 4.3, issue K06; kết luận spike R005).
+//! Pool dùng chung và kết nối gắn tổ chức (org) bằng biến phiên `app.org_id` + Row Level Security (docs/multi-tenant.md).
 //!
-//! - Một pool cho mọi công ty. Mỗi phiên mở với `search_path` = schema không tồn tại, `TimeZone=UTC`,
-//!   `statement_timeout` (gửi trong gói khởi động, không tốn thêm vòng gọi): kết nối chưa gắn công ty chạy truy vấn
-//!   không định danh schema thì lỗi 42P01 (fail-closed, như `MissingCompanyContextError`).
+//! - Mọi tổ chức dùng chung bảng trong schema `public`; bảng nghiệp vụ có cột `org_id` và policy RLS
+//!   `org_id = current_setting('app.org_id')::bigint` (ENABLE + FORCE). Kết nối chưa đặt `app.org_id` mà đụng bảng nghiệp vụ
+//!   thì lỗi (fail-closed, như `MissingCompanyContextError` cũ).
+//! - Pool ứng dụng mở phiên với `role` = role ứng dụng ([`DbConfig::app_role`], mặc định `trinity_app`: không phải chủ
+//!   bảng, không BYPASSRLS; `trinity migrate` tạo và cấp quyền), `search_path=public`, `TimeZone=UTC`, `statement_timeout`
+//!   (gửi trong gói khởi động: `RESET ALL` trả về đúng các giá trị này). Pool chủ ([`Db::owner_pool`]) chỉ cho migrator/DDL.
 //! - [`TenantDb`] là **handle** (rẻ, clone được), không giữ kết nối: lấy [`TenantConn`]/[`TenantTx`] theo từng nhóm truy
 //!   vấn rồi trả ngay, không giữ qua lời gọi HTTP ra ngoài (lint `cargo xtask lint`).
 //! - [`TenantConn`]/[`TenantTx`] chỉ tạo được từ [`TenantDb`], mà [`TenantDb`] chỉ tạo được qua [`Db::tenant`] với một
-//!   [`CompanyRef`] đã qua cổng migrate: quên chọn công ty là lỗi biên dịch.
-//! - Lấy kết nối thì luôn đặt `search_path` (chỉ schema công ty, không thêm `public`). [`TenantTx`] đặt **trước**
-//!   `BEGIN` (đặt trong giao dịch rồi rollback thì bị hoàn tác).
-//! - Trả kết nối về pool: `ROLLBACK` phòng giao dịch sót, `RESET ALL` (về giá trị của gói khởi động: schema không tồn
-//!   tại, UTC, `statement_timeout`), `pg_advisory_unlock_all()`. Lỗi ở bước này ⇒ đóng kết nối thay vì trả về pool.
-//! - Statement cache của sqlx giữ bật; cấm `SELECT *`/`RETURNING *` (lint) và từ chối công ty có bản migration cũ hơn
-//!   [`LATEST_MIGRATION`] (R005: đổi kiểu cột giữa hai schema làm giao dịch lỗi 0A000).
+//!   [`OrgRef`] đã qua cổng (tổ chức đang hoạt động, DB đã migrate): quên chọn tổ chức là lỗi biên dịch.
+//! - Lấy kết nối thì luôn đặt `app.org_id` (mức phiên). [`TenantTx`] đặt **trước** `BEGIN`.
+//! - [`PlatformDb`] (đăng nhập, định tuyến webhook, job liệt kê tổ chức) đặt `app.platform = on`: chỉ mở được các bảng
+//!   toàn cục (`orgs`, `org_members`, `org_invitations`, `org_routes`, `users`, khoá API/token OAuth theo mã băm), bảng
+//!   nghiệp vụ vẫn lỗi vì thiếu `app.org_id`.
+//! - Trả kết nối về pool: `ROLLBACK` phòng giao dịch sót, `RESET ALL` (xoá `app.org_id`/`app.platform`, về giá trị gói khởi
+//!   động), `pg_advisory_unlock_all()`. Lỗi ở bước này ⇒ đóng kết nối thay vì trả về pool.
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
@@ -23,51 +26,51 @@ use sqlx::pool::PoolConnection;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 
-use crate::prisma_migrate::NO_COMPANY_SEARCH_PATH;
-
 /// Migration mới nhất trong thư mục Prisma lúc biên dịch binary này.
 pub const LATEST_MIGRATION: &str = env!("TRINITY_LATEST_MIGRATION");
+
+/// Role ứng dụng mặc định (`DB_APP_ROLE`).
+pub const DEFAULT_APP_ROLE: &str = "trinity_app";
 
 /// Lỗi tầng DB.
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
-    #[error("Invalid company id: {0}")]
+    #[error("Invalid organization id: {0}")]
     InvalidCompany(i64),
     #[error("Refusing to open unknown schema \"{0}\"")]
     InvalidSchema(String),
     #[error("DATABASE_URL is not set")]
     MissingUrl,
-    /// URL pooler transaction-mode: `search_path` theo phiên bị chia sẻ giữa các client.
-    #[error("{}", pooler_message(*multi_tenant))]
-    PoolerUrl { multi_tenant: bool },
+    /// URL pooler transaction-mode: biến phiên (`app.org_id`) bị chia sẻ giữa các client.
+    #[error(
+        "The Rust server keeps per-session state (app.org_id) and needs a direct or session-mode Postgres URL: set DIRECT_DATABASE_URL"
+    )]
+    PoolerUrl,
     #[error("cấu hình DB không hợp lệ: {0}")]
     Config(String),
-    /// `MULTI_TENANT` tắt mà xin công ty khác 1.
-    #[error("bản cài một công ty: không có công ty {0}")]
-    SingleTenant(i32),
-    #[error("không có công ty {0}")]
-    UnknownCompany(i32),
-    /// Công ty có trong `platform.companies` nhưng `status` khác `active` (đang tạo, bị khoá…).
-    #[error("công ty {company} không hoạt động (status = {status})")]
-    CompanyInactive { company: i32, status: String },
-    /// HTTP trả 503 kèm câu này cho tới khi migrate nền xong.
+    /// Role ứng dụng chưa có hoặc người dùng DB không chuyển sang được: chạy `trinity migrate` (tạo role, cấp quyền).
     #[error(
-        "Dữ liệu công ty {company} đang được nâng cấp (đã migrate tới {have}, cần {need}). Vui lòng thử lại sau ít phút."
+        "role ứng dụng \"{0}\" chưa có hoặc người dùng DB không SET ROLE sang được: chạy `trinity migrate` trước (docs/multi-tenant.md)"
     )]
+    AppRoleMissing(String),
+    /// Phiên ứng dụng sẽ bỏ qua RLS (superuser hoặc BYPASSRLS): từ chối chạy.
+    #[error(
+        "phiên DB của ứng dụng bỏ qua Row Level Security (role \"{0}\" là superuser hoặc BYPASSRLS): đặt DB_APP_ROLE"
+    )]
+    RlsBypassed(String),
+    #[error("không có tổ chức {0}")]
+    UnknownCompany(i32),
+    /// Tổ chức có trong `orgs` nhưng `status` khác `active` (đang tạo, bị khoá…).
+    #[error("tổ chức {company} không hoạt động (status = {status})")]
+    CompanyInactive { company: i32, status: String },
+    /// HTTP trả 503 kèm câu này cho tới khi migrate xong.
+    #[error("Dữ liệu đang được nâng cấp (đã migrate tới {have}, cần {need}). Vui lòng thử lại sau ít phút.")]
     CompanyNotMigrated { company: i32, have: String, need: String },
     #[error(transparent)]
     Sqlx(#[from] sqlx::Error),
 }
 
-fn pooler_message(multi_tenant: bool) -> &'static str {
-    if multi_tenant {
-        "Multi-tenant company schemas need a direct or session-mode Postgres URL: set TENANT_DATABASE_URL (or DIRECT_DATABASE_URL)"
-    } else {
-        "The Rust server keeps per-session state (search_path) and needs a direct or session-mode Postgres URL: set DIRECT_DATABASE_URL"
-    }
-}
-
-/// URL trỏ vào pooler transaction-mode (`pgbouncer=true` hoặc host `-pooler.`, như `clients.ts`).
+/// URL trỏ vào pooler transaction-mode (`pgbouncer=true` hoặc host `-pooler.`).
 pub fn is_pooler_url(url: &str) -> bool {
     let (base, query) = url.split_once('?').unwrap_or((url, ""));
     if query.split('&').any(|p| p == "pgbouncer=true") {
@@ -78,19 +81,22 @@ pub fn is_pooler_url(url: &str) -> bool {
     host.split(['/', ':']).next().unwrap_or("").contains("-pooler.")
 }
 
-/// Kết quả cổng của một công ty được nhớ trong khoảng này (chỉ nhớ kết quả đạt): đổi `status` hay `migrated_to`
-/// có hiệu lực sau tối đa chừng ấy, như cache khoá kênh 10 giây của bản Node.
+/// Kết quả cổng của một tổ chức được nhớ trong khoảng này (chỉ nhớ kết quả đạt): đổi `status` có hiệu lực sau tối đa
+/// chừng ấy.
 pub const GATE_CACHE_TTL: Duration = Duration::from_secs(10);
 
-/// Một công ty. Công ty 1 = schema `public`, công ty N = `c_N`.
+/// Một tổ chức (`orgs.id`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CompanyRef {
+pub struct OrgRef {
     id: i32,
 }
 
-impl CompanyRef {
-    /// Công ty mặc định (dữ liệu có trước khi đa công ty).
-    pub const DEFAULT: CompanyRef = CompanyRef { id: 1 };
+/// Tên cũ của [`OrgRef`] (thời mỗi công ty một schema); giữ để mô-đun chưa đổi tên vẫn dùng được.
+pub type CompanyRef = OrgRef;
+
+impl OrgRef {
+    /// Tổ chức 1: dữ liệu có trước khi đa tổ chức.
+    pub const DEFAULT: OrgRef = OrgRef { id: 1 };
 
     pub fn new(id: i64) -> Result<Self, DbError> {
         match i32::try_from(id) {
@@ -99,39 +105,8 @@ impl CompanyRef {
         }
     }
 
-    /// Ngược lại của [`Self::schema`]: chỉ nhận `public` hoặc `^c_[0-9]+$` (như `clients.ts`).
-    pub fn from_schema(schema: &str) -> Result<Self, DbError> {
-        if schema == "public" {
-            return Ok(Self::DEFAULT);
-        }
-        let bad = || DbError::InvalidSchema(schema.to_owned());
-        let digits = schema.strip_prefix("c_").ok_or_else(bad)?;
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(bad());
-        }
-        let id: i64 = digits.parse().map_err(|_| bad())?;
-        let c = Self::new(id).map_err(|_| bad())?;
-        // `c_1` hoặc `c_02` không phải tên do `schema()` sinh ra.
-        if c.schema() != schema {
-            return Err(bad());
-        }
-        Ok(c)
-    }
-
     pub fn id(&self) -> i32 {
         self.id
-    }
-
-    pub fn schema(&self) -> String {
-        if self.id == 1 {
-            "public".to_owned()
-        } else {
-            format!("c_{}", self.id)
-        }
-    }
-
-    fn search_path(&self) -> String {
-        format!("\"{}\"", self.schema())
     }
 }
 
@@ -145,9 +120,13 @@ pub struct DbConfig {
     pub acquire_timeout: Duration,
     /// `statement_timeout` của mọi phiên (mặc định 30 giây; 0 = không giới hạn).
     pub statement_timeout: Duration,
-    /// `MULTI_TENANT=true`.
-    pub multi_tenant: bool,
-    /// Bản migration tối thiểu một công ty phải có để được phục vụ (mặc định [`LATEST_MIGRATION`]).
+    /// Role mà phiên ứng dụng chuyển sang (`DB_APP_ROLE`, mặc định [`DEFAULT_APP_ROLE`]; rỗng = dùng chính người dùng
+    /// trong URL, khi URL đã là role ứng dụng).
+    pub app_role: Option<String>,
+    /// URL riêng của pool ứng dụng (`DATABASE_URL_APP`): một role LOGIN không phải chủ bảng, để SQL lọt vào cũng không
+    /// `RESET ROLE` về chủ được. Không đặt = pool ứng dụng dùng [`Self::url`] cộng `role` = [`Self::app_role`].
+    pub app_url: Option<String>,
+    /// Bản migration tối thiểu DB phải có để được phục vụ (mặc định [`LATEST_MIGRATION`]).
     pub required_migration: String,
 }
 
@@ -158,15 +137,15 @@ impl DbConfig {
             pool_size: 8,
             acquire_timeout: Duration::from_secs(10),
             statement_timeout: Duration::from_secs(30),
-            multi_tenant: false,
+            app_role: Some(DEFAULT_APP_ROLE.to_owned()),
+            app_url: None,
             required_migration: LATEST_MIGRATION.to_owned(),
         }
     }
 
-    /// Đọc env. URL: đa công ty theo thứ tự `TENANT_DATABASE_URL`, `DIRECT_DATABASE_URL`, `DATABASE_URL` (như
-    /// `clients.ts`); một công ty `DATABASE_URL` rồi `DIRECT_DATABASE_URL`; lấy URL đầu tiên không phải pooler, tất cả
-    /// đều là pooler thì lỗi. `DB_POOL_SIZE`, không có mới đọc `PRISMA_CONNECTION_LIMIT`; `DB_ACQUIRE_TIMEOUT_MS`
-    /// (phải > 0), `DB_STATEMENT_TIMEOUT_MS` (0 = không giới hạn); `MULTI_TENANT=true`.
+    /// Đọc env. URL: `DATABASE_URL` rồi `DIRECT_DATABASE_URL`, lấy URL đầu tiên không phải pooler (tất cả là pooler thì
+    /// lỗi). `DB_POOL_SIZE`, không có mới đọc `PRISMA_CONNECTION_LIMIT`; `DB_ACQUIRE_TIMEOUT_MS` (phải > 0),
+    /// `DB_STATEMENT_TIMEOUT_MS` (0 = không giới hạn); `DB_APP_ROLE`; `DATABASE_URL_APP`.
     pub fn from_env() -> Result<Self, DbError> {
         Self::from_lookup(|k| std::env::var(k).ok())
     }
@@ -174,22 +153,31 @@ impl DbConfig {
     /// Như [`Self::from_env`] với nguồn biến tuỳ ý (test).
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, DbError> {
         let var = |k: &str| get(k).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
-        let multi_tenant = get("MULTI_TENANT").as_deref() == Some("true");
-        let keys: &[&str] = if multi_tenant {
-            &["TENANT_DATABASE_URL", "DIRECT_DATABASE_URL", "DATABASE_URL"]
-        } else {
-            &["DATABASE_URL", "DIRECT_DATABASE_URL"]
-        };
-        let urls: Vec<String> = keys.iter().filter_map(|k| var(k)).collect();
+        let urls: Vec<String> = ["DATABASE_URL", "DIRECT_DATABASE_URL"]
+            .iter()
+            .filter_map(|k| var(k))
+            .collect();
         if urls.is_empty() {
             return Err(DbError::MissingUrl);
         }
-        let url = urls
-            .into_iter()
-            .find(|u| !is_pooler_url(u))
-            .ok_or(DbError::PoolerUrl { multi_tenant })?;
+        let url = urls.into_iter().find(|u| !is_pooler_url(u)).ok_or(DbError::PoolerUrl)?;
         let mut cfg = Self::new(url);
-        cfg.multi_tenant = multi_tenant;
+        if let Some(app) = var("DATABASE_URL_APP") {
+            if is_pooler_url(&app) {
+                return Err(DbError::PoolerUrl);
+            }
+            cfg.app_url = Some(app);
+            // Role LOGIN riêng: mặc định không SET ROLE thêm (DB_APP_ROLE đặt rõ thì vẫn theo).
+            cfg.app_role = None;
+        }
+        if let Some(raw) = get("DB_APP_ROLE") {
+            let role = raw.trim();
+            cfg.app_role = if role.is_empty() {
+                None
+            } else {
+                Some(valid_role(role)?.to_owned())
+            };
+        }
         let num = |k: &str| -> Result<Option<u64>, DbError> {
             var(k)
                 .map(|v| {
@@ -217,19 +205,19 @@ impl DbConfig {
         Ok(cfg)
     }
 
-    /// URL kiểu Prisma ⇒ tuỳ chọn kết nối sqlx: từ chối pooler transaction-mode (`pgbouncer=true`, host `-pooler.`)
-    /// vì `search_path` theo phiên sẽ bị chia sẻ giữa các client; bỏ tham số riêng của Prisma.
-    pub fn connect_options(&self) -> Result<PgConnectOptions, DbError> {
-        let (base, query) = self.url.split_once('?').unwrap_or((&self.url, ""));
+    /// Tuỳ chọn kết nối của pool chủ (migrator, DDL): không đổi role. Từ chối pooler transaction-mode
+    /// (`pgbouncer=true`, host `-pooler.`) vì biến phiên sẽ bị chia sẻ giữa các client; bỏ tham số riêng của Prisma.
+    pub fn owner_connect_options(&self) -> Result<PgConnectOptions, DbError> {
+        self.options_for(&self.url)
+    }
+
+    fn options_for(&self, raw: &str) -> Result<PgConnectOptions, DbError> {
+        let (base, query) = raw.split_once('?').unwrap_or((raw, ""));
         let mut kept = Vec::new();
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
             match k {
-                "pgbouncer" if v == "true" => {
-                    return Err(DbError::PoolerUrl {
-                        multi_tenant: self.multi_tenant,
-                    });
-                }
+                "pgbouncer" if v == "true" => return Err(DbError::PoolerUrl),
                 "schema"
                 | "connection_limit"
                 | "pool_timeout"
@@ -243,9 +231,7 @@ impl DbConfig {
         let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
         let host = host.split(['/', ':']).next().unwrap_or("");
         if host.contains("-pooler.") {
-            return Err(DbError::PoolerUrl {
-                multi_tenant: self.multi_tenant,
-            });
+            return Err(DbError::PoolerUrl);
         }
         let url = if kept.is_empty() {
             base.to_owned()
@@ -255,108 +241,184 @@ impl DbConfig {
         let opts: PgConnectOptions = url.parse().map_err(|e: sqlx::Error| DbError::Config(e.to_string()))?;
         let stmt = self.statement_timeout.as_millis().to_string();
         Ok(opts.options([
-            ("search_path", NO_COMPANY_SEARCH_PATH),
+            ("search_path", "public"),
             ("TimeZone", "UTC"),
             ("statement_timeout", stmt.as_str()),
         ]))
     }
+
+    /// Tuỳ chọn kết nối của pool ứng dụng: URL [`Self::app_url`] nếu có, không thì như [`Self::owner_connect_options`];
+    /// cộng `role` = [`Self::app_role`] trong gói khởi động (`RESET ALL` không bỏ được).
+    pub fn connect_options(&self) -> Result<PgConnectOptions, DbError> {
+        let opts = self.options_for(self.app_url.as_deref().unwrap_or(&self.url))?;
+        Ok(match &self.app_role {
+            Some(role) => opts.options([("role", valid_role(role)?)]),
+            None => opts,
+        })
+    }
+}
+
+impl DbConfig {
+    /// Role nhận quyền DML khi migrate: [`Self::app_role`], không có thì người dùng của [`Self::app_url`].
+    pub fn app_grantee(&self) -> Result<Option<String>, DbError> {
+        if let Some(r) = &self.app_role {
+            return Ok(Some(r.clone()));
+        }
+        match &self.app_url {
+            Some(u) => {
+                let o: PgConnectOptions = u.parse().map_err(|e: sqlx::Error| DbError::Config(e.to_string()))?;
+                Ok(Some(o.get_username().to_owned()).filter(|n| !n.is_empty()))
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+/// Tên role: chỉ `[a-z_][a-z0-9_]*` (đi vào gói khởi động và lệnh `CREATE ROLE`).
+pub fn valid_role(role: &str) -> Result<&str, DbError> {
+    let mut b = role.bytes();
+    let ok = role.len() <= 63
+        && matches!(b.next(), Some(b'a'..=b'z' | b'_'))
+        && b.all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_'));
+    if ok {
+        Ok(role)
+    } else {
+        Err(DbError::Config(format!("DB_APP_ROLE \"{role}\" không hợp lệ")))
+    }
 }
 
 struct Inner {
-    multi_tenant: bool,
     required_migration: String,
-    /// Công ty đã qua cổng và lúc qua (chỉ nhớ kết quả đạt, trong [`GATE_CACHE_TTL`]).
+    app_role: Option<String>,
+    /// Role nhận quyền trên bảng (role ứng dụng hoặc người dùng LOGIN của `DATABASE_URL_APP`).
+    grantee: Option<String>,
+    /// Tổ chức đã qua cổng và lúc qua (chỉ nhớ kết quả đạt, trong [`GATE_CACHE_TTL`]).
     passed: RwLock<HashMap<i32, Instant>>,
+    /// DB đã migrate tới bản cần (kiểm một lần mỗi [`GATE_CACHE_TTL`]).
+    migrated: RwLock<Option<Instant>>,
 }
 
 /// Pool dùng chung. Clone rẻ.
 #[derive(Clone)]
 pub struct Db {
     pool: PgPool,
+    owner: PgPool,
     inner: Arc<Inner>,
 }
 
 impl std::fmt::Debug for Db {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Db")
-            .field("multi_tenant", &self.inner.multi_tenant)
+            .field("app_role", &self.inner.app_role)
             .finish_non_exhaustive()
     }
 }
 
+/// Dọn kết nối trước khi về pool. ROLLBACK chỉ khi sqlx biết kết nối còn giao dịch mở (gửi khi không có giao dịch làm
+/// Postgres ghi cảnh báo mỗi lần trả kết nối, #572). RESET ALL: xoá `app.org_id`/`app.platform`, về giá trị của gói khởi
+/// động (role, `search_path`, UTC, `statement_timeout`). DISCARD TEMP: bảng tạm của tổ chức trước. UNLISTEN *: kênh
+/// LISTEN. Không DISCARD ALL: nó xoá cả prepared statement mà statement cache của sqlx đang giữ. Lỗi ⇒ đóng kết nối.
+fn pool_options(size: u32, acquire_timeout: Duration) -> PgPoolOptions {
+    PgPoolOptions::new()
+        .max_connections(size)
+        .acquire_timeout(acquire_timeout)
+        .after_release(|conn, _meta| {
+            Box::pin(async move {
+                let sql = if sqlx::Connection::is_in_transaction(&*conn) {
+                    "ROLLBACK; RESET ALL; DISCARD TEMP; UNLISTEN *; SELECT pg_advisory_unlock_all()"
+                } else {
+                    "RESET ALL; DISCARD TEMP; UNLISTEN *; SELECT pg_advisory_unlock_all()"
+                };
+                let ok = sqlx::raw_sql(sql).execute(&mut *conn).await.is_ok();
+                Ok(ok)
+            })
+        })
+}
+
 impl Db {
-    /// Mở pool (lười: kết nối tạo khi cần).
+    /// Mở pool (lười: kết nối tạo khi cần). Không kiểm role ứng dụng (xem [`Self::connect`]).
     pub fn connect_lazy(cfg: &DbConfig) -> Result<Self, DbError> {
         if cfg.acquire_timeout.is_zero() {
             return Err(DbError::Config("acquire_timeout phải lớn hơn 0".to_owned()));
         }
-        let pool = PgPoolOptions::new()
-            .max_connections(cfg.pool_size)
-            .acquire_timeout(cfg.acquire_timeout)
-            .after_release(|conn, _meta| {
-                Box::pin(async move {
-                    // ROLLBACK chỉ khi sqlx biết kết nối còn giao dịch mở: gửi khi không có giao dịch làm Postgres
-                    // ghi cảnh báo "there is no transaction in progress" mỗi lần trả kết nối (#572).
-                    // RESET ALL: về giá trị của gói khởi
-                    // động (schema không tồn tại, UTC, statement_timeout). DISCARD TEMP: bảng tạm của công ty trước
-                    // (pg_temp đứng đầu search_path, sẽ che bảng thật của công ty sau). UNLISTEN *: kênh LISTEN.
-                    // Không DISCARD ALL: nó xoá cả prepared statement mà statement cache của sqlx đang giữ.
-                    // Lỗi ⇒ đóng kết nối.
-                    let sql = if sqlx::Connection::is_in_transaction(&*conn) {
-                        "ROLLBACK; RESET ALL; DISCARD TEMP; UNLISTEN *; SELECT pg_advisory_unlock_all()"
-                    } else {
-                        "RESET ALL; DISCARD TEMP; UNLISTEN *; SELECT pg_advisory_unlock_all()"
-                    };
-                    let ok = sqlx::raw_sql(sql).execute(&mut *conn).await.is_ok();
-                    Ok(ok)
-                })
-            })
-            .connect_lazy_with(cfg.connect_options()?);
+        let pool = pool_options(cfg.pool_size, cfg.acquire_timeout).connect_lazy_with(cfg.connect_options()?);
+        let owner = pool_options(2, cfg.acquire_timeout).connect_lazy_with(cfg.owner_connect_options()?);
         Ok(Self {
             pool,
+            owner,
             inner: Arc::new(Inner {
-                multi_tenant: cfg.multi_tenant,
                 required_migration: cfg.required_migration.clone(),
+                app_role: cfg.app_role.clone(),
+                grantee: cfg.app_grantee()?,
                 passed: RwLock::new(HashMap::new()),
+                migrated: RwLock::new(None),
             }),
         })
     }
 
-    /// Mở pool và thử một kết nối ngay (lỗi cấu hình lộ ra lúc khởi động).
+    /// Mở pool, kiểm ngay một kết nối và kiểm phiên ứng dụng KHÔNG bỏ qua RLS (fail-closed): role ứng dụng phải có và
+    /// không superuser/BYPASSRLS; không đặt role ứng dụng thì chính người dùng trong URL cũng vậy.
     pub async fn connect(cfg: &DbConfig) -> Result<Self, DbError> {
         let db = Self::connect_lazy(cfg)?;
-        drop(db.pool.acquire().await?);
+        if let Some(role) = &cfg.app_role {
+            let mut owner = db.owner.acquire().await?;
+            let ok: Option<bool> =
+                sqlx::query_scalar("SELECT pg_has_role(session_user, oid, 'MEMBER') FROM pg_roles WHERE rolname = $1")
+                    .bind(role)
+                    .fetch_optional(&mut *owner)
+                    .await?;
+            if ok != Some(true) {
+                return Err(DbError::AppRoleMissing(role.clone()));
+            }
+        }
+        let mut conn = db.pool.acquire().await?;
+        let (who, bypass): (String, bool) = sqlx::query_as(
+            "SELECT current_user::text, rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user",
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        if bypass {
+            return Err(DbError::RlsBypassed(who));
+        }
         Ok(db)
     }
 
-    pub fn multi_tenant(&self) -> bool {
-        self.inner.multi_tenant
-    }
-
-    /// Bảng dùng chung (`platform.*`), không gắn công ty.
+    /// Bảng toàn cục (`orgs`, `org_members`, `org_routes`, `users`…), không gắn tổ chức.
     pub fn platform(&self) -> PlatformDb {
         PlatformDb {
             pool: self.pool.clone(),
         }
     }
 
-    /// Pool thô, **chỉ** cho migrator và provision (chạy trên kết nối riêng, tự đặt `search_path`).
+    /// Pool ứng dụng thô (role ứng dụng, không gắn tổ chức): `NOTIFY`/`LISTEN`, truy vấn không đụng bảng nghiệp vụ.
     pub fn raw_pool(&self) -> &PgPool {
         &self.pool
     }
 
-    pub async fn close(&self) {
-        self.pool.close().await;
+    /// Pool chủ (người dùng trong URL, không đổi role): **chỉ** migrator và DDL lúc khởi động.
+    pub fn owner_pool(&self) -> &PgPool {
+        &self.owner
     }
 
-    /// Handle cho một công ty, sau khi qua cổng: bản một công ty chỉ có công ty 1; công ty khác 1 phải có trong
-    /// `platform.companies` với `status = 'active'` (như `findActiveCompany`; công ty 1 không có dòng); công ty phải
-    /// migrate tới `required_migration` (công ty 1 đọc `public._prisma_migrations` vì `migrated_to` không ghi cho nó;
-    /// công ty khác đọc `platform.companies.migrated_to`).
-    pub async fn tenant(&self, company: CompanyRef) -> Result<TenantDb, DbError> {
-        if !self.inner.multi_tenant && company.id != 1 {
-            return Err(DbError::SingleTenant(company.id));
-        }
+    /// Role ứng dụng đang dùng (`None` = chính người dùng trong URL).
+    pub fn app_role(&self) -> Option<&str> {
+        self.inner.app_role.as_deref()
+    }
+
+    /// Role mà phiên ứng dụng chạy và cần quyền trên bảng: [`Self::app_role`], không có thì người dùng LOGIN của
+    /// `DATABASE_URL_APP`.
+    pub fn app_grantee(&self) -> Option<&str> {
+        self.inner.grantee.as_deref()
+    }
+
+    pub async fn close(&self) {
+        self.pool.close().await;
+        self.owner.close().await;
+    }
+
+    /// Handle cho một tổ chức, sau khi qua cổng: tổ chức phải có trong `orgs` với `status = 'active'`, DB phải migrate tới
+    /// `required_migration`.
+    pub async fn tenant(&self, company: OrgRef) -> Result<TenantDb, DbError> {
         let cached = self
             .inner
             .passed
@@ -376,75 +438,81 @@ impl Db {
         })
     }
 
-    async fn check_company(&self, company: CompanyRef) -> Result<(), DbError> {
-        let mut conn = self.pool.acquire().await?;
-        let have: Option<String> = if company.id == 1 {
-            latest_applied(&mut conn, "public").await?
-        } else {
-            let row: Option<(Option<String>, String)> =
-                sqlx::query_as("SELECT migrated_to, status FROM platform.companies WHERE id = $1")
-                    .bind(company.id)
-                    .fetch_optional(&mut *conn)
-                    .await?;
-            match row {
-                None => return Err(DbError::UnknownCompany(company.id)),
-                Some((_, status)) if status != "active" => {
-                    return Err(DbError::CompanyInactive {
+    async fn check_company(&self, company: OrgRef) -> Result<(), DbError> {
+        let mut conn = self.platform().acquire().await?;
+        let migrated = self
+            .inner
+            .migrated
+            .read()
+            .ok()
+            .and_then(|m| *m)
+            .is_some_and(|t| t.elapsed() < GATE_CACHE_TTL);
+        if !migrated {
+            let have = latest_applied(&mut conn).await?;
+            let need = &self.inner.required_migration;
+            match have {
+                Some(h) if h.as_str() >= need.as_str() => {
+                    if let Ok(mut m) = self.inner.migrated.write() {
+                        *m = Some(Instant::now());
+                    }
+                }
+                h => {
+                    return Err(DbError::CompanyNotMigrated {
                         company: company.id,
-                        status,
+                        have: h.unwrap_or_else(|| "(chưa có)".to_owned()),
+                        need: need.clone(),
                     });
                 }
-                Some((m, _)) => m,
             }
-        };
-        let need = &self.inner.required_migration;
-        match have {
-            Some(h) if h.as_str() >= need.as_str() => Ok(()),
-            h => Err(DbError::CompanyNotMigrated {
+        }
+        let status: Option<String> = sqlx::query_scalar("SELECT status FROM orgs WHERE id = $1")
+            .bind(i64::from(company.id))
+            .fetch_optional(&mut *conn)
+            .await?;
+        match status {
+            None => Err(DbError::UnknownCompany(company.id)),
+            Some(s) if s != "active" => Err(DbError::CompanyInactive {
                 company: company.id,
-                have: h.unwrap_or_else(|| "(chưa có)".to_owned()),
-                need: need.clone(),
+                status: s,
             }),
+            Some(_) => Ok(()),
         }
     }
 }
 
-/// Tên migration lớn nhất đã chạy xong (không lỗi, không rolled back) trong `<schema>._prisma_migrations`; `None` nếu
+/// Tên migration lớn nhất đã chạy xong (không lỗi, không rolled back) trong `public._prisma_migrations`; `None` nếu
 /// chưa có bảng hoặc chưa có dòng.
-pub(crate) async fn latest_applied(conn: &mut PgConnection, schema: &str) -> Result<Option<String>, DbError> {
-    CompanyRef::from_schema(schema)?;
-    let exists: bool = sqlx::query_scalar("SELECT to_regclass(format('%I._prisma_migrations', $1::text)) IS NOT NULL")
-        .bind(schema)
+pub(crate) async fn latest_applied(conn: &mut PgConnection) -> Result<Option<String>, DbError> {
+    let exists: bool = sqlx::query_scalar("SELECT to_regclass('public._prisma_migrations') IS NOT NULL")
         .fetch_one(&mut *conn)
         .await?;
     if !exists {
         return Ok(None);
     }
-    let sql = format!(
-        "SELECT max(migration_name COLLATE \"C\")::text FROM \"{schema}\"._prisma_migrations \
-         WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL"
-    );
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-        .fetch_one(&mut *conn)
-        .await?)
+    Ok(sqlx::query_scalar(
+        "SELECT max(migration_name COLLATE \"C\")::text FROM public._prisma_migrations \
+         WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL",
+    )
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
-/// Handle của một công ty: không giữ kết nối. Clone rẻ.
+/// Handle của một tổ chức: không giữ kết nối. Clone rẻ.
 #[derive(Debug, Clone)]
 pub struct TenantDb {
     pool: PgPool,
-    company: CompanyRef,
+    company: OrgRef,
 }
 
 impl TenantDb {
-    pub fn company(&self) -> CompanyRef {
+    pub fn company(&self) -> OrgRef {
         self.company
     }
 
-    /// Lấy kết nối và đặt `search_path` về đúng schema công ty.
+    /// Lấy kết nối và đặt `app.org_id` của phiên.
     pub async fn acquire(&self) -> Result<TenantConn, DbError> {
         let mut conn = self.pool.acquire().await?;
-        set_search_path(&mut conn, &self.company.search_path()).await?;
+        set_org(&mut conn, self.company).await?;
         shadow_read_only(&mut conn).await?;
         Ok(TenantConn {
             conn,
@@ -452,10 +520,10 @@ impl TenantDb {
         })
     }
 
-    /// Mở giao dịch: đặt `search_path` trước rồi mới `BEGIN`.
+    /// Mở giao dịch: đặt `app.org_id` trước rồi mới `BEGIN`.
     pub async fn begin(&self) -> Result<TenantTx, DbError> {
         let mut conn = self.pool.acquire().await?;
-        set_search_path(&mut conn, &self.company.search_path()).await?;
+        set_org(&mut conn, self.company).await?;
         shadow_read_only(&mut conn).await?;
         let tx = Transaction::begin(conn, None).await?;
         Ok(TenantTx {
@@ -476,23 +544,23 @@ async fn shadow_read_only(conn: &mut PgConnection) -> Result<(), DbError> {
     Ok(())
 }
 
-async fn set_search_path(conn: &mut PgConnection, value: &str) -> Result<(), DbError> {
-    sqlx::query("SELECT set_config('search_path', $1, false)")
-        .bind(value)
+async fn set_org(conn: &mut PgConnection, org: OrgRef) -> Result<(), DbError> {
+    sqlx::query("SELECT set_config('app.org_id', $1, false)")
+        .bind(org.id.to_string())
         .execute(&mut *conn)
         .await?;
     Ok(())
 }
 
-/// Kết nối đã gắn một công ty. Dùng như `&mut PgConnection` (`&mut *conn`). Trả về pool khi drop.
+/// Kết nối đã gắn một tổ chức. Dùng như `&mut PgConnection` (`&mut *conn`). Trả về pool khi drop.
 #[derive(Debug)]
 pub struct TenantConn {
     conn: PoolConnection<Postgres>,
-    company: CompanyRef,
+    company: OrgRef,
 }
 
 impl TenantConn {
-    pub fn company(&self) -> CompanyRef {
+    pub fn company(&self) -> OrgRef {
         self.company
     }
 }
@@ -510,15 +578,15 @@ impl DerefMut for TenantConn {
     }
 }
 
-/// Giao dịch của một công ty. Drop mà không `commit` ⇒ rollback (sqlx xếp `ROLLBACK`, `after_release` dọn thêm).
+/// Giao dịch của một tổ chức. Drop mà không `commit` ⇒ rollback (sqlx xếp `ROLLBACK`, `after_release` dọn thêm).
 #[derive(Debug)]
 pub struct TenantTx {
     tx: Transaction<'static, Postgres>,
-    company: CompanyRef,
+    company: OrgRef,
 }
 
 impl TenantTx {
-    pub fn company(&self) -> CompanyRef {
+    pub fn company(&self) -> OrgRef {
         self.company
     }
 
@@ -544,21 +612,31 @@ impl DerefMut for TenantTx {
     }
 }
 
-/// Truy cập bảng dùng chung. Kết nối giữ `search_path` không tồn tại: mọi bảng phải viết `platform.<bảng>`.
+/// Truy cập bảng toàn cục: phiên đặt `app.platform = on` (policy của bảng toàn cục cho thấy mọi tổ chức); bảng nghiệp vụ
+/// vẫn lỗi vì không có `app.org_id`.
 #[derive(Debug, Clone)]
 pub struct PlatformDb {
     pool: PgPool,
 }
 
+async fn set_platform(conn: &mut PgConnection) -> Result<(), DbError> {
+    sqlx::query("SELECT set_config('app.platform', 'on', false)")
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 impl PlatformDb {
     pub async fn acquire(&self) -> Result<PlatformConn, DbError> {
         let mut conn = self.pool.acquire().await?;
+        set_platform(&mut conn).await?;
         shadow_read_only(&mut conn).await?;
         Ok(PlatformConn { conn })
     }
 
     pub async fn begin(&self) -> Result<PlatformTx, DbError> {
         let mut conn = self.pool.acquire().await?;
+        set_platform(&mut conn).await?;
         shadow_read_only(&mut conn).await?;
         Ok(PlatformTx {
             tx: Transaction::begin(conn, None).await?,
@@ -566,7 +644,7 @@ impl PlatformDb {
     }
 }
 
-/// Kết nối không gắn công ty.
+/// Kết nối không gắn tổ chức.
 #[derive(Debug)]
 pub struct PlatformConn {
     conn: PoolConnection<Postgres>,
@@ -585,7 +663,7 @@ impl DerefMut for PlatformConn {
     }
 }
 
-/// Giao dịch không gắn công ty.
+/// Giao dịch không gắn tổ chức.
 #[derive(Debug)]
 pub struct PlatformTx {
     tx: Transaction<'static, Postgres>,
@@ -619,27 +697,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn company_va_schema() {
-        assert_eq!(CompanyRef::new(1).unwrap().schema(), "public");
-        assert_eq!(CompanyRef::new(42).unwrap().schema(), "c_42");
-        assert!(CompanyRef::new(0).is_err());
-        assert!(CompanyRef::new(-1).is_err());
-        assert!(CompanyRef::new(i64::from(i32::MAX) + 1).is_err());
-        assert_eq!(CompanyRef::from_schema("public").unwrap(), CompanyRef::DEFAULT);
-        assert_eq!(CompanyRef::from_schema("c_7").unwrap().id(), 7);
-        for bad in [
-            "c_",
-            "c_1",
-            "c_07",
-            "c_x",
-            "C_7",
-            "c_-1",
-            "pg_catalog",
-            "",
-            "c_99999999999",
-        ] {
-            assert!(CompanyRef::from_schema(bad).is_err(), "{bad}");
-        }
+    fn org_ref() {
+        assert_eq!(OrgRef::new(1).unwrap(), OrgRef::DEFAULT);
+        assert_eq!(OrgRef::new(42).unwrap().id(), 42);
+        assert!(OrgRef::new(0).is_err());
+        assert!(OrgRef::new(-1).is_err());
+        assert!(OrgRef::new(i64::from(i32::MAX) + 1).is_err());
     }
 
     #[test]
@@ -647,11 +710,11 @@ mod tests {
         let ok = |u: &str| DbConfig::new(u).connect_options();
         assert!(matches!(
             ok("postgresql://u:p@h/db?pgbouncer=true"),
-            Err(DbError::PoolerUrl { multi_tenant: false })
+            Err(DbError::PoolerUrl)
         ));
         assert!(matches!(
             ok("postgresql://u:p@ep-x-pooler.neon.tech/db"),
-            Err(DbError::PoolerUrl { multi_tenant: false })
+            Err(DbError::PoolerUrl)
         ));
         assert!(ok("postgresql://u:p@h:5432/db?schema=public&connection_limit=5&sslmode=disable").is_ok());
         assert!(ok("postgresql://u:p@h/db?pgbouncer=false").is_ok());
@@ -666,24 +729,13 @@ mod tests {
     fn doc_env() {
         const POOLED: &str = "postgresql://u:p@ep-x-pooler.neon.tech/db";
         const DIRECT: &str = "postgresql://u:p@ep-x.neon.tech/db";
-        // Một công ty: DATABASE_URL pooled ⇒ dùng DIRECT_DATABASE_URL.
         let c = env(&[("DATABASE_URL", POOLED), ("DIRECT_DATABASE_URL", DIRECT)]).unwrap();
-        assert_eq!((c.url.as_str(), c.multi_tenant), (DIRECT, false));
+        assert_eq!(c.url.as_str(), DIRECT);
+        assert_eq!(c.app_role.as_deref(), Some(DEFAULT_APP_ROLE));
         let e = env(&[("DATABASE_URL", POOLED)]).unwrap_err();
-        assert!(matches!(e, DbError::PoolerUrl { multi_tenant: false }));
-        assert!(e.to_string().contains("DIRECT_DATABASE_URL") && !e.to_string().contains("Multi-tenant"));
-        // Đa công ty: TENANT trước.
-        let c = env(&[
-            ("MULTI_TENANT", "true"),
-            ("DATABASE_URL", POOLED),
-            ("TENANT_DATABASE_URL", "postgresql://t/db"),
-        ])
-        .unwrap();
-        assert_eq!(c.url, "postgresql://t/db");
-        let e = env(&[("MULTI_TENANT", "true"), ("DATABASE_URL", POOLED)]).unwrap_err();
-        assert!(e.to_string().contains("TENANT_DATABASE_URL"));
+        assert!(matches!(e, DbError::PoolerUrl));
+        assert!(e.to_string().contains("DIRECT_DATABASE_URL"));
         assert!(matches!(env(&[]), Err(DbError::MissingUrl)));
-        // DB_POOL_SIZE ưu tiên, PRISMA_CONNECTION_LIMIT hỏng không làm lỗi khi đã có DB_POOL_SIZE.
         let c = env(&[
             ("DATABASE_URL", DIRECT),
             ("DB_POOL_SIZE", "4"),
@@ -697,6 +749,22 @@ mod tests {
         assert!(env(&[("DATABASE_URL", DIRECT), ("DB_ACQUIRE_TIMEOUT_MS", "0")]).is_err());
         let c = env(&[("DATABASE_URL", DIRECT), ("DB_STATEMENT_TIMEOUT_MS", "0")]).unwrap();
         assert!(c.statement_timeout.is_zero());
+        // Role ứng dụng: rỗng = người dùng trong URL; tên lạ bị từ chối.
+        let c = env(&[("DATABASE_URL", DIRECT), ("DB_APP_ROLE", " ")]).unwrap();
+        assert_eq!(c.app_role, None);
+        let c = env(&[("DATABASE_URL", DIRECT), ("DB_APP_ROLE", "app_x")]).unwrap();
+        assert_eq!(c.app_role.as_deref(), Some("app_x"));
+        assert!(env(&[("DATABASE_URL", DIRECT), ("DB_APP_ROLE", "x; drop")]).is_err());
+        assert!(env(&[("DATABASE_URL", DIRECT), ("DB_APP_ROLE", "App")]).is_err());
+        // Role LOGIN riêng cho pool ứng dụng: không SET ROLE thêm, quyền cấp cho người dùng của URL đó.
+        let c = env(&[
+            ("DATABASE_URL", DIRECT),
+            ("DATABASE_URL_APP", "postgresql://trinity_web:p@h/db"),
+        ])
+        .unwrap();
+        assert_eq!((c.app_role.as_deref(), c.app_url.is_some()), (None, true));
+        assert_eq!(c.app_grantee().unwrap().as_deref(), Some("trinity_web"));
+        assert!(env(&[("DATABASE_URL", DIRECT), ("DATABASE_URL_APP", POOLED)]).is_err());
     }
 
     #[test]

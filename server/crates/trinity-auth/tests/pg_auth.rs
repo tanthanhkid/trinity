@@ -6,7 +6,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use sqlx::{Connection, PgConnection};
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{AuthError, Authenticator, Security};
 use trinity_db::platform::Platform;
@@ -21,12 +20,12 @@ fn url() -> String {
 
 async fn security(sync_on: bool) -> Arc<Security> {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     Security::new(db, platform, sync_on)
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -111,10 +110,12 @@ async fn guard_dung_thu_tu_va_cau_loi() {
         err(auth.authenticate(Some(&bearer(&refresh))).await),
         AuthError::InvalidToken
     );
-    // Một công ty: token của công ty khác không được đóng vai user cùng id.
+    // Token của tổ chức không có (hoặc bị treo): không được đóng vai user cùng id ở tổ chức khác.
     assert_eq!(
-        err(auth.authenticate(Some(&bearer(&access(9101, None, Some(2))))).await),
-        AuthError::InvalidToken
+        err(auth
+            .authenticate(Some(&bearer(&access(9101, None, Some(987_654)))))
+            .await),
+        AuthError::CompanyInactive
     );
     // leeway = 0: hết hạn 1 giây là từ chối.
     let expired = Claims {
@@ -253,7 +254,7 @@ async fn tin_notify_do_node_gui_duoc_ap() {
     // Đúng khuôn tin Node phát (docs/sync-notify.md), origin khác.
     let t = chrono::Utc::now().timestamp_millis();
     let payload = format!(r#"{{"v":1,"o":"node-1-abc","k":"token","c":1,"op":"block","u":9101,"t":{t}}}"#);
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query("SELECT pg_notify('trinity_sync', $1)")
         .bind(payload)
         .execute(&mut c)

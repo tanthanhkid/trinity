@@ -83,7 +83,7 @@ async fn open(s: &SettingsState, u: &CurrentUser) -> Result<(TenantConn, Ctx), R
         return Err(fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn")));
     };
     let ctx = Ctx {
-        company_id: s.db.multi_tenant().then_some(company.id()),
+        company_id: Some(company.id()),
     };
     let tenant = s.db.tenant(company).await.map_err(|e| fail(AppError::internal(e)))?;
     let conn = tenant.acquire().await.map_err(|e| fail(AppError::internal(e)))?;

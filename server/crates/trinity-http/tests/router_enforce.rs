@@ -10,7 +10,7 @@ use axum::extract::Extension;
 use axum::http::{Method, Request, StatusCode};
 use axum::response::IntoResponse;
 use serde_json::Value;
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{Authenticator, Security};
@@ -51,7 +51,7 @@ impl NamedGuard for HeaderGuard {
 
 fn deps(url: &str, gate_on: bool) -> Arc<AccessDeps> {
     let db = Db::connect_lazy(&DbConfig::new(url)).unwrap();
-    let security = Security::new(db.clone(), Platform::new(&db, None), false);
+    let security = Security::new(db.clone(), Platform::new(&db), false);
     let cache = RbacCache::new(security.clone());
     Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[SVC])),
@@ -319,7 +319,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await

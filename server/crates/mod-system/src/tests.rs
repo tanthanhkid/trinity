@@ -19,7 +19,7 @@ fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Optio
 
 fn deps() -> Arc<AccessDeps> {
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/none")).unwrap();
-    let security = Security::new(db.clone(), Platform::new(&db, None), false);
+    let security = Security::new(db.clone(), Platform::new(&db), false);
     let cache = RbacCache::new(security.clone());
     Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(

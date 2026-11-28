@@ -12,7 +12,7 @@ use axum::http::{Method, Request, StatusCode};
 use mod_public_api::{PublicCtx, api_router, named_guards};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tower::ServiceExt;
 use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
@@ -43,7 +43,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -53,7 +53,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -73,7 +73,7 @@ struct App {
 
 async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let cache = RbacCache::new(security.clone());
     let perms = PermissionService::new(db.clone(), cache.clone());

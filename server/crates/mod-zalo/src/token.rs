@@ -267,7 +267,7 @@ async fn save(
     sqlx::query(
         "INSERT INTO zalo_oa_connections (oa_id, access_token_enc, refresh_token_enc, access_expires_at, refresh_expires_at, status, last_error, \
          last_refreshed_at, connected_by, updated_at) VALUES ($1, $2, $3, $4, $5, 'active', NULL, $6, $7, $6) \
-         ON CONFLICT (oa_id) DO UPDATE SET access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.refresh_token_enc, \
+         ON CONFLICT (org_id, oa_id) DO UPDATE SET access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.refresh_token_enc, \
          access_expires_at = EXCLUDED.access_expires_at, refresh_expires_at = EXCLUDED.refresh_expires_at, status = 'active', last_error = NULL, \
          last_refreshed_at = EXCLUDED.last_refreshed_at, updated_at = EXCLUDED.updated_at",
     )

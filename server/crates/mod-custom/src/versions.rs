@@ -321,7 +321,7 @@ pub async fn restore(conn: &mut PgConnection, id: i32, user_id: i32) -> R<Value>
         Some(v) => {
             sqlx::query(
                 "INSERT INTO settings (key, value, updated_by, updated_at) VALUES ('org_features', $1, $2, now())
-                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
+                 ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
             )
             .bind(v)
             .bind(user_id)

@@ -115,7 +115,7 @@ async fn tai_khoan_fanpage_day_du() {
     cfg.pool_size = 1;
     cfg.acquire_timeout = Duration::from_secs(3);
     let db = Db::connect(&cfg).await.expect("nối DB");
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let company = CompanyRef::DEFAULT;
     let server = MockServer::start().await;
     mount_login(&server).await;

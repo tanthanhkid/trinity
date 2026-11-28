@@ -4,18 +4,13 @@
 
 use std::process::{Command, Output};
 
-use sqlx::{Connection, PgConnection};
-
 fn url() -> String {
     std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
 }
 
-fn trinity(args: &[&str], env: &[(&str, &str)], multi_tenant: bool) -> Output {
+fn trinity(args: &[&str], env: &[(&str, &str)], _multi_tenant: bool) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_trinity"));
     c.args(args).env_clear().env("DATABASE_URL", url());
-    if multi_tenant {
-        c.env("MULTI_TENANT", "true");
-    }
     if let Ok(p) = std::env::var("PATH") {
         c.env("PATH", p);
     }
@@ -43,7 +38,7 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 
 fn exec(sql: &str) {
     block_on(async {
-        let mut c = PgConnection::connect(&url()).await.unwrap();
+        let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
         sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
             .execute(&mut c)
             .await
@@ -53,7 +48,7 @@ fn exec(sql: &str) {
 
 fn scalar(sql: &str) -> String {
     block_on(async {
-        let mut c = PgConnection::connect(&url()).await.unwrap();
+        let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
         sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql.to_owned()))
             .fetch_one(&mut c)
             .await

@@ -36,9 +36,10 @@ pub fn token_prefix(token: &str) -> String {
     token.chars().take(12).collect()
 }
 
-/// `withCompanyHint`: đường công khai không có JWT nên công ty chọn từ `?cid=`; công ty 1 và bản một công ty giữ nguyên.
-pub fn with_company_hint(url: &str, multi_tenant: bool, company_id: i32) -> String {
-    if !multi_tenant || company_id == 1 {
+/// `withCompanyHint`: đường công khai không có JWT nên tổ chức chọn từ `?cid=` (chỉ là gợi ý: token vẫn phải khớp trong tổ
+/// chức đó); tổ chức 1 giữ nguyên link cũ.
+pub fn with_company_hint(url: &str, company_id: i32) -> String {
+    if company_id == 1 {
         return url.to_owned();
     }
     let (base, hash) = url.find('#').map_or((url, ""), |i| (&url[..i], &url[i..]));
@@ -75,10 +76,9 @@ mod tests {
     #[test]
     fn goi_y_cong_ty() {
         let u = "/api/v1/hooks/in/whk_x";
-        assert_eq!(with_company_hint(u, false, 5), u);
-        assert_eq!(with_company_hint(u, true, 1), u);
-        assert_eq!(with_company_hint(u, true, 5), "/api/v1/hooks/in/whk_x?cid=5");
-        assert_eq!(with_company_hint("/a?x=1#h", true, 5), "/a?x=1&cid=5#h");
-        assert_eq!(with_company_hint("/a?cid=9", true, 5), "/a?cid=9");
+        assert_eq!(with_company_hint(u, 1), u);
+        assert_eq!(with_company_hint(u, 5), "/api/v1/hooks/in/whk_x?cid=5");
+        assert_eq!(with_company_hint("/a?x=1#h", 5), "/a?x=1&cid=5#h");
+        assert_eq!(with_company_hint("/a?cid=9", 5), "/a?cid=9");
     }
 }

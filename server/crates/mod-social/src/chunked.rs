@@ -293,7 +293,7 @@ pub async fn complete(c: &MediaCtx<'_>, id: &str) -> Result<SocialMedia, AppErro
         return Err(HttpError::bad_request(format!("Còn thiếu phần: {}.", missing.join(", "))).into());
     }
     let k = kind_of(&s.file_name, MAX_STORED_VIDEO_BYTES)?;
-    let key = new_key(c.user_id, &k.ext, c.now_ms);
+    let key = new_key(c.company, c.user_id, &k.ext, c.now_ms);
     let store = c.store;
     let parts = futures_util::stream::iter((0..s.total).map(|i| part_key(id, i)))
         .then(move |pk| async move { store.get(&pk).await })

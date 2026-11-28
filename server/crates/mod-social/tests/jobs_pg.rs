@@ -132,7 +132,7 @@ async fn job_dang_bai_va_so_lieu() {
     cfg.pool_size = 1;
     cfg.acquire_timeout = Duration::from_secs(3);
     let db = Db::connect(&cfg).await.expect("nối DB");
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let company = CompanyRef::DEFAULT;
     let server = MockServer::start().await;
     let env = env_for(&server.uri());

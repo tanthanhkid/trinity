@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use mod_users::{Ctx, api_router};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::{Authenticator, Security};
@@ -25,7 +25,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -35,7 +35,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -50,7 +50,7 @@ struct App {
 
 async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let cache = RbacCache::new(security.clone());
     let perms = PermissionService::new(db.clone(), cache.clone());
@@ -136,7 +136,7 @@ const OUT: i32 = 9405; // ngoài cây của MGR
 const HI: i32 = 9406; // quyền cao hơn MGR (đủ để kiểm leo thang)
 
 async fn teardown() {
-    exec("DELETE FROM user_invitations WHERE created_by BETWEEN 9401 AND 9499;
+    exec("DELETE FROM org_invitations WHERE invited_by BETWEEN 9401 AND 9499;
           DELETE FROM audit_logs WHERE resource_id BETWEEN 9401 AND 9499 OR user_id BETWEEN 9401 AND 9499 OR resource = 'users';
           DELETE FROM rbac_audit_log WHERE actor_id BETWEEN 9401 AND 9499;
           DELETE FROM token_blacklist WHERE user_id BETWEEN 9401 AND 9499;
@@ -382,7 +382,7 @@ async fn tao_nguoi_dung() {
     );
 
     // Email đang có lời mời chờ: huỷ lời mời; lời mời của người ngoài phạm vi (người tạo ngoài users.manage của mình) ⇒ 409.
-    exec("INSERT INTO user_invitations (email, role_id, token_hash, expires_at, created_by) VALUES ('moi@m03.test', 9403, 'h1', now() + interval '1 day', 9405)").await;
+    exec("INSERT INTO org_invitations (email, role_id, token_hash, expires_at, invited_by) VALUES ('moi@m03.test', 9403, 'h1', now() + interval '1 day', 9405)").await;
     let mgr_try = call(
         &a,
         Method::POST,
@@ -395,10 +395,10 @@ async fn tao_nguoi_dung() {
     assert!(msg(&mgr_try).starts_with("Email này đang có lời mời do người khác tạo"));
     let by_admin = post(json!({ "email": "moi@m03.test", "full_name": "x", "password": "matkhau-123" })).await;
     assert_eq!(by_admin.status, 201);
-    assert!(scalar::<bool>("SELECT revoked_at IS NOT NULL FROM user_invitations WHERE token_hash = 'h1'").await);
+    assert!(scalar::<bool>("SELECT revoked_at IS NOT NULL FROM org_invitations WHERE token_hash = 'h1'").await);
 
     // Hạn mức gói: người active + lời mời chờ đạt maxUsers (gói `ket_noi` = 10) ⇒ 409; gói không giới hạn thì qua.
-    exec("INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'ket_noi', now()) ON CONFLICT (key) DO UPDATE SET value = 'ket_noi'").await;
+    exec("INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'ket_noi', now()) ON CONFLICT (org_id, key) DO UPDATE SET value = 'ket_noi'").await;
     let active = scalar::<i64>("SELECT count(*) FROM users WHERE status = 'active' AND deleted_at IS NULL").await;
     for i in 0..(10 - active).max(0) {
         exec(&format!("INSERT INTO users (email, password_hash, full_name, updated_at) VALUES ('fill{i}@m03.test', 'x', 'f', now())")).await;
@@ -541,7 +541,7 @@ async fn sua_khoa_va_xoa() {
         );
     }
     assert_eq!(patch(9401, HI, json!({ "status": "locked" })).await.status, 403);
-    let mut conn = PgConnection::connect(&url()).await.unwrap();
+    let mut conn = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let last = mod_users::guards::assert_not_last_admin(&mut conn, ADMIN)
         .await
         .unwrap_err();
@@ -616,7 +616,7 @@ async fn sua_khoa_va_xoa() {
     );
 
     // Xoá vĩnh viễn: deleted_at, email giải phóng, lời mời của người đó chết, không còn trong danh sách.
-    exec("INSERT INTO user_invitations (email, role_id, token_hash, expires_at, created_by) VALUES ('x@m03.test', 9403, 'h2', now() + interval '1 day', 9405)").await;
+    exec("INSERT INTO org_invitations (email, role_id, token_hash, expires_at, invited_by) VALUES ('x@m03.test', 9403, 'h2', now() + interval '1 day', 9405)").await;
     let perm = call(&a, Method::DELETE, "/api/v1/users/9405/permanent", Some(ADMIN), None).await;
     assert_eq!(
         perm.body,
@@ -627,7 +627,7 @@ async fn sua_khoa_va_xoa() {
         "locked/true"
     );
     assert!(scalar::<bool>("SELECT email LIKE 'deleted\\_9405\\_%@removed.invalid' FROM users WHERE id = 9405").await);
-    assert!(scalar::<bool>("SELECT revoked_at IS NOT NULL FROM user_invitations WHERE token_hash = 'h2'").await);
+    assert!(scalar::<bool>("SELECT revoked_at IS NOT NULL FROM org_invitations WHERE token_hash = 'h2'").await);
     assert_eq!(
         call(&a, Method::GET, "/api/v1/users/9405", Some(ADMIN), None)
             .await

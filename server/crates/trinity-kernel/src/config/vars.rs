@@ -52,6 +52,8 @@ const R_REDIS: &str = "bản Rust không dùng Redis";
 const R_NODE_URL: &str = "địa chỉ nội bộ của bản Node; bản Rust dùng NODE_FALLBACK_URL trong cấu hình lai";
 const R_PORT: &str = "cổng chính đọc từ TRINITY_HTTP_PORT (mặc định 3000), cổng tương thích từ COMPAT_API_PORT (không đặt = không mở cổng thứ hai)";
 const R_POOL: &str = "bản Rust dùng một pool chung cho mọi công ty (DB_POOL_SIZE)";
+const R_MULTI: &str =
+    "mọi bản cài luôn nhiều tổ chức trên bảng chung (docs/multi-tenant.md); tên tổ chức 1 lấy từ cài đặt company_name";
 const R_SERVERLESS: &str = "đường chạy Vercel serverless đã bỏ";
 const R_BLOB: &str = "driver lưu trữ Vercel Blob đã bỏ (dùng local hoặc s3)";
 const R_ELASTIC: &str = "log ra stdout dạng JSON, không đẩy Elasticsearch";
@@ -207,10 +209,14 @@ pub const ENV_VARS: &[EnvVar] = &[
     server("POSTHOG_REPLAY"),
     server("MONITORING_HASH_SECRET"),
     server("SWAGGER_ENABLED"),
-    // Nhiều công ty
-    server("MULTI_TENANT"),
+    // Nhiều tổ chức (bảng chung + RLS)
     server("SIGNUP_ENABLED"),
-    server("DEFAULT_COMPANY_NAME"),
+    server("DB_APP_ROLE"),
+    server("DATABASE_URL_APP"),
+    retired("MULTI_TENANT", R_MULTI),
+    retired("DEFAULT_COMPANY_NAME", R_MULTI),
+    retired("TENANT_DATABASE_URL", R_MULTI),
+    retired("TENANT_MIGRATE_CONCURRENCY", R_MULTI),
     retired("TENANT_MAX_CLIENTS", R_POOL),
     retired("TENANT_CONNECTION_LIMIT", R_POOL),
     // Biến thêm ở bản TS trước (G15)

@@ -66,8 +66,6 @@ pub struct Config {
     pub service_secret: Option<String>,
     /// `CORS_ORIGIN` nguyên văn (mặc định `http://localhost:3000`); luật so khớp ở crate http.
     pub cors_origin: String,
-    /// `MULTI_TENANT=true`.
-    pub multi_tenant: bool,
     /// Tài liệu API `/docs`: ngoài production, hoặc `SWAGGER_ENABLED=true`.
     pub swagger_enabled: bool,
     /// Tệp sở hữu route và job (`TRINITY_OWNERSHIP_FILE`), đọc bằng [`crate::ownership`].
@@ -89,7 +87,6 @@ impl fmt::Debug for Config {
             .field("http_port", &self.http_port)
             .field("compat_api_port", &self.compat_api_port)
             .field("db_pool_size", &self.db_pool_size)
-            .field("multi_tenant", &self.multi_tenant)
             .field("swagger_enabled", &self.swagger_enabled)
             .field("ownership_file", &self.ownership_file)
             .field("external_apis", &self.external_apis)
@@ -244,7 +241,6 @@ impl Config {
                 .or_else(|| get(env, "SERVICE_SECRET"))
                 .map(str::to_owned),
             cors_origin: get(env, "CORS_ORIGIN").unwrap_or(DEFAULT_CORS).to_owned(),
-            multi_tenant: get(env, "MULTI_TENANT") == Some("true"),
             ownership_file: get(env, "TRINITY_OWNERSHIP_FILE").map(PathBuf::from),
             external_apis,
             social_max_video_mb,

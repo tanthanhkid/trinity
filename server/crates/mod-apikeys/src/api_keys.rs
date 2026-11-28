@@ -16,8 +16,6 @@ use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::instant::parse_instant_with;
 use trinity_rbac::{PermissionService, can};
 
-use crate::company_token::{company_id_of_token, company_token_prefix, with_company_prefix};
-
 /// Tiền tố khoá. `extract_prefix` cắt theo ĐỘ DÀI nên không được đổi: khoá đã phát hành sẽ bị cắt sai.
 const KEY_PREFIX: &str = "trinity_live_";
 /// 24 byte ngẫu nhiên ⇒ 32 ký tự base64url (~192 bit).
@@ -248,20 +246,18 @@ pub fn hash_key(plain: &str) -> String {
         .collect()
 }
 
-fn generate_plain_key(company_id: i32) -> Result<String, AppError> {
+/// Khoá mới không mang tổ chức: tổ chức nằm ở dòng `api_keys.org_id` (tra theo mã băm). Khoá cũ `c<id>.trinity_live_…`
+/// vẫn dùng được (mã băm tính trên cả chuỗi).
+fn generate_plain_key() -> Result<String, AppError> {
     let mut bytes = [0u8; RANDOM_BYTES];
     getrandom::fill(&mut bytes).map_err(|e| AppError::internal(e.to_string()))?;
-    Ok(with_company_prefix(
-        &format!("{KEY_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes)),
-        company_id,
-    ))
+    Ok(format!("{KEY_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes)))
 }
 
-/// `[c5.]trinity_live_XXXXXX`: tiền tố công ty + `KEY_PREFIX` + 6 ký tự đầu của phần ngẫu nhiên.
+/// `trinity_live_XXXXXX`: `KEY_PREFIX` + 6 ký tự đầu của phần ngẫu nhiên.
 fn extract_prefix(plain: &str) -> String {
-    let tag = company_token_prefix(company_id_of_token(plain));
-    let end = (tag.len() + KEY_PREFIX.len() + 6).min(plain.len());
-    format!("{tag}{}", &plain[tag.len()..end])
+    let end = (KEY_PREFIX.len() + 6).min(plain.len());
+    plain[..end].to_owned()
 }
 
 /// Dịch vụ quyền để kiểm owner của khoá.
@@ -323,7 +319,7 @@ pub async fn create(
     created_by: i32,
 ) -> Result<Created, AppError> {
     assert_owner(conn, ctx, input.owner_user_id, &input.scopes).await?;
-    let plain = generate_plain_key(ctx.company.id())?;
+    let plain = generate_plain_key()?;
     let row = sqlx::query(concat!(
         "INSERT INTO api_keys (name, prefix, key_hash, scopes, owner_user_id, created_by, expires_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING ",
@@ -378,7 +374,7 @@ pub async fn find_by_id(conn: &mut PgConnection, id: i32) -> Result<ApiKeyView, 
 }
 
 /// `POST /api-keys/:id/rotate`: giữ nguyên dòng, thay hash và prefix; khoá cũ vô hiệu ngay. Khoá đã thu hồi ⇒ 400.
-pub async fn rotate(conn: &mut PgConnection, ctx: &Ctx<'_>, id: i32, rotated_by: i32) -> Result<Rotated, AppError> {
+pub async fn rotate(conn: &mut PgConnection, _ctx: &Ctx<'_>, id: i32, rotated_by: i32) -> Result<Rotated, AppError> {
     let revoked: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT revoked_at FROM api_keys WHERE id = $1")
         .bind(id)
         .fetch_optional(&mut *conn)
@@ -390,7 +386,7 @@ pub async fn rotate(conn: &mut PgConnection, ctx: &Ctx<'_>, id: i32, rotated_by:
         Some(None) => {}
     }
     // Khoá mới mang tiền tố công ty của người xoay (cùng công ty với khoá, vì dòng nằm trong schema công ty này).
-    let plain = generate_plain_key(ctx.company.id())?;
+    let plain = generate_plain_key()?;
     // `revoked_at IS NULL` trong chính câu UPDATE: khoá vừa bị thu hồi giữa lúc kiểm và lúc xoay không được sống lại.
     let row = sqlx::query(concat!(
         "UPDATE api_keys SET prefix = $2, key_hash = $3, updated_at = now() WHERE id = $1 AND revoked_at IS NULL RETURNING ",
@@ -438,8 +434,8 @@ pub async fn revoke(conn: &mut PgConnection, id: i32, revoked_by: i32) -> Result
     }
 }
 
-/// Xác thực header `X-API-Key` + phạm vi (`ApiKeyGuard`): công ty theo tiền tố khoá (không có hoặc đang treo ⇒ 401), tra
-/// băm SHA-256 ở schema công ty đó, kiểm thu hồi, hết hạn, phạm vi. Ghi `last_used_*` ở nền, lỗi chỉ cảnh báo.
+/// Xác thực header `X-API-Key` + phạm vi (`ApiKeyGuard`): tổ chức tra theo mã băm SHA-256 ở kết nối platform (không có hoặc
+/// tổ chức đang treo ⇒ 401), rồi đọc khoá trong tổ chức đó, kiểm thu hồi, hết hạn, phạm vi. Ghi `last_used_*` ở nền, lỗi chỉ cảnh báo.
 pub async fn validate(
     db_: &Db,
     platform: &Platform,
@@ -452,8 +448,16 @@ pub async fn validate(
     }
     let key = raw_key.trim();
     let invalid = || unauthorized("X-API-Key không hợp lệ");
+    let org: Option<i64> = {
+        let mut p = db_.platform().acquire().await.map_err(AppError::internal)?;
+        sqlx::query_scalar("SELECT org_id FROM api_keys WHERE key_hash = $1")
+            .bind(hash_key(key))
+            .fetch_optional(&mut *p)
+            .await
+            .map_err(db)?
+    };
     let company = platform
-        .active_company(i64::from(company_id_of_token(key)))
+        .active_company(org.ok_or_else(invalid)?)
         .await
         .map_err(AppError::internal)?
         .ok_or_else(invalid)?;

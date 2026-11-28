@@ -97,7 +97,7 @@ impl World {
         cfg.pool_size = 4;
         cfg.acquire_timeout = Duration::from_secs(5);
         let db = Db::connect(&cfg).await.expect("nối DB");
-        let platform = Platform::new(&db, None);
+        let platform = Platform::new(&db);
         let server = MockServer::start().await;
         let env = env_for(&server.uri());
         let client = ZaloClient::new(env.clone());
@@ -154,7 +154,7 @@ impl World {
         let mut c = self.conn().await;
         sqlx::query(
             "INSERT INTO zalo_oa_connections (oa_id, access_token_enc, refresh_token_enc, access_expires_at, refresh_expires_at, status, connected_by, updated_at) \
-             VALUES ('m52oa', $1, $2, $3, $4, 'active', $5, now()) ON CONFLICT (oa_id) DO UPDATE SET access_token_enc = EXCLUDED.access_token_enc, \
+             VALUES ('m52oa', $1, $2, $3, $4, 'active', $5, now()) ON CONFLICT (org_id, oa_id) DO UPDATE SET access_token_enc = EXCLUDED.access_token_enc, \
              refresh_token_enc = EXCLUDED.refresh_token_enc, access_expires_at = EXCLUDED.access_expires_at, status = 'active', last_error = NULL",
         )
         .bind(trinity_integrations::webhooks::secret::encrypt_secret("AT1", &key))

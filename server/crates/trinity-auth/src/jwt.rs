@@ -1,4 +1,4 @@
-//! JWT HS256 như `@nestjs/jwt`: ký và kiểm bằng cùng `JWT_SECRET`, payload `{ sub, email, sid?, cid?, type?, iat, exp }`.
+//! JWT HS256 như `@nestjs/jwt`: ký và kiểm bằng cùng `JWT_SECRET`, payload `{ sub, email, sid?, org_id?, type?, iat, exp }` (token cũ mang `cid`).
 //! **`leeway = 0`**: mặc định của crate là 60 giây (token hết hạn vẫn dùng thêm một phút), của bản Node là 0.
 
 use std::sync::Once;
@@ -98,7 +98,10 @@ pub struct Claims {
     /// Chỉ có khi tính năng một-phiên bật lúc đăng nhập; thiếu ⇒ fail-open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sid: Option<String>,
-    /// Công ty; thiếu = công ty 1 (token phát trước khi có đa công ty).
+    /// Tổ chức của phiên (`orgs.id`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_id: Option<i64>,
+    /// Tên cũ của `org_id` (token phát trước bảng chung): chỉ đọc; thiếu cả hai = tổ chức 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cid: Option<i64>,
     /// Id PHIÊN đăng nhập (chỉ refresh token): giữ nguyên qua mọi lần làm mới; đăng xuất thu hồi theo id này.
@@ -124,13 +127,14 @@ fn ser_time<S: serde::Serializer>(v: &Option<f64>, s: S) -> Result<S::Ok, S::Err
 }
 
 impl Claims {
-    pub fn access(sub: i64, email: &str, sid: Option<String>, cid: Option<i64>, now: u64) -> Self {
+    pub fn access(sub: i64, email: &str, sid: Option<String>, org_id: Option<i64>, now: u64) -> Self {
         Self {
             sub,
             email: email.to_owned(),
             kind: None,
             sid,
-            cid,
+            org_id,
+            cid: None,
             jti: None,
             iat: Some(now as f64),
             exp: Some((now + ACCESS_TTL_SECS) as f64),
@@ -138,14 +142,15 @@ impl Claims {
         }
     }
 
-    /// Refresh token như `buildTokenResponse` của Node: `{ sub, type: 'refresh', sid?, cid?, jti? }`, hạn 7 ngày.
-    pub fn refresh(sub: i64, sid: Option<String>, cid: Option<i64>, jti: Option<String>, now: u64) -> Self {
+    /// Refresh token: `{ sub, type: 'refresh', sid?, org_id?, jti? }`, hạn 7 ngày.
+    pub fn refresh(sub: i64, sid: Option<String>, org_id: Option<i64>, jti: Option<String>, now: u64) -> Self {
         Self {
             sub,
             email: String::new(),
             kind: Some("refresh".to_owned()),
             sid,
-            cid,
+            org_id,
+            cid: None,
             jti,
             iat: Some(now as f64),
             exp: Some((now + REFRESH_TTL_SECS) as f64),
@@ -153,8 +158,9 @@ impl Claims {
         }
     }
 
+    /// Tổ chức của token: `org_id`, token cũ thì `cid`, không có gì = tổ chức 1.
     pub fn company_id(&self) -> i64 {
-        self.cid.unwrap_or(1)
+        self.org_id.or(self.cid).unwrap_or(1)
     }
 
     pub fn is_refresh(&self) -> bool {

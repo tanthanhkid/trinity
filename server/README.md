@@ -123,14 +123,12 @@ Thêm ca: ghi tay kết quả mong đợi theo luật nghiệp vụ rồi chạy
 
 | Việc | Lệnh |
 |---|---|
-| Schema `public` (công ty 1) | `trinity migrate` |
-| Một schema | `trinity migrate --schema c_12` |
-| Mọi công ty (`MULTI_TENANT=true`), song song `TENANT_MIGRATE_CONCURRENCY` (4) | `trinity migrate --companies` |
+| Schema `public` (mọi tổ chức, bảng chung), chép schema `c_N` cũ nếu còn, tạo/cấp quyền role ứng dụng `DB_APP_ROLE` | `trinity migrate` |
 | Chỉ xem trạng thái (mã 1 khi còn thiếu) | thêm `--status` |
 | Dùng thư mục migration khác bộ nhúng | thêm `--dir <thư mục>` |
 
-URL lấy như máy chủ (`DATABASE_URL`; đa công ty `TENANT_DATABASE_URL`, `DIRECT_DATABASE_URL` trước). `--companies` đọc
-`platform.companies`, bảng do bước `ensurePlatform` tạo (hiện là lúc khởi động bản Node với `MULTI_TENANT=true`). Nên đặt
+URL lấy như máy chủ (`DATABASE_URL`, rồi `DIRECT_DATABASE_URL`); người dùng của URL là chủ bảng và cần `CREATEROLE` (hoặc
+superuser) để tạo role ứng dụng, xem [docs/multi-tenant.md](../docs/multi-tenant.md). Nên đặt
 `ALTER DATABASE <db> SET client_connection_check_interval = '1s'` (Postgres 14+): khi `prisma migrate deploy` hết giờ
 chờ khoá, yêu cầu khoá mồ côi của nó tự hết thay vì chặn các lượt migrate sau.
 

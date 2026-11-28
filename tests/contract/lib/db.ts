@@ -7,9 +7,9 @@ import { config } from './config.js'
 /**
  * Seed và sửa DB bằng SQL, dùng chung cho Node và Rust (máy chủ hộp đen không có đường nào khác).
  * Mọi mốc thời gian seed là TƯƠNG ĐỐI (`now() - interval '…'`) để response tính theo "hôm nay" không đổi theo ngày chạy.
- * Công ty 1 nằm ở schema `public`; công ty khác ở `c_<id>` (`withSchema`).
+ * Mọi tổ chức dùng chung bảng (docs/multi-tenant.md); phiên seed gắn tổ chức 1 (`app.org_id`) để cột `org_id` nhận mặc định.
  */
-export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 4 })
+export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 4, options: '-c app.org_id=1' })
 
 export async function q<T extends pg.QueryResultRow = pg.QueryResultRow>(sql: string, params: unknown[] = []): Promise<T[]> {
   return (await pool.query<T>(sql, params)).rows
@@ -115,7 +115,7 @@ export async function seedContact(opts: { phone: string; name: string; ownerId: 
 
 export async function setSetting(key: string, value: string): Promise<void> {
   await q(
-    `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value`,
     [key, value],
   )
 }

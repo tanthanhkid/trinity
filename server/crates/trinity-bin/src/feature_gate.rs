@@ -6,7 +6,6 @@ use trinity_http::router::{FeatureFuture, OrgFeatureGate};
 
 pub struct OrgGate {
     pub db: Db,
-    pub multi_tenant: bool,
 }
 
 impl OrgFeatureGate for OrgGate {
@@ -19,7 +18,7 @@ impl OrgFeatureGate for OrgGate {
                 return true;
             };
             let ctx = mod_settings::Ctx {
-                company_id: self.multi_tenant.then_some(company.id()),
+                company_id: Some(company.id()),
             };
             match mod_settings::features::get(&mut conn, ctx).await {
                 Ok(flags) => flags

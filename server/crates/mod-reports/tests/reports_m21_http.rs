@@ -12,7 +12,7 @@ use axum::http::{Method, Request, StatusCode};
 use mod_reports::cache::ReadCache;
 use mod_reports::{Ctx, api_router};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use tokio::sync::OnceCell;
 use tower::ServiceExt;
 use trinity_auth::jwt::{self, Claims};
@@ -37,7 +37,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -47,7 +47,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -60,7 +60,7 @@ struct App {
 
 async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let security = Security::new(db.clone(), Platform::new(&db, None), false);
+    let security = Security::new(db.clone(), Platform::new(&db), false);
     let cache = RbacCache::new(security.clone());
     let perms = PermissionService::new(db.clone(), cache.clone());
     let ctx = Arc::new(Ctx {
@@ -140,7 +140,7 @@ static SNAP: OnceCell<Option<String>> = OnceCell::const_new();
 async fn restore_settings() {
     let snap = SNAP
         .get_or_init(|| async {
-            let mut c = PgConnection::connect(&url()).await.unwrap();
+            let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
             sqlx::query_scalar("SELECT value FROM settings WHERE key = 'report.definitions'")
                 .fetch_optional(&mut c)
                 .await

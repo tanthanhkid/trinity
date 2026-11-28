@@ -59,7 +59,7 @@ fn preview(m: &RecordMessage<'_>) -> String {
 pub async fn upsert_thread(conn: &mut PgConnection, oa_id: &str, zalo_user_id: &str) -> Result<ZaloOaThread, AppError> {
     sqlx::query_as::<_, ZaloOaThread>(sqlx::AssertSqlSafe(format!(
         "INSERT INTO zalo_oa_threads (oa_id, zalo_user_id, updated_at) VALUES ($1, $2, now()) \
-         ON CONFLICT (oa_id, zalo_user_id) DO UPDATE SET oa_id = zalo_oa_threads.oa_id RETURNING {THREAD_COLS}"
+         ON CONFLICT (org_id, oa_id, zalo_user_id) DO UPDATE SET oa_id = zalo_oa_threads.oa_id RETURNING {THREAD_COLS}"
     )))
     .bind(oa_id)
     .bind(zalo_user_id)

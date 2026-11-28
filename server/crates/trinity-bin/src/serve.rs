@@ -195,8 +195,16 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let db = Db::connect(&db_cfg)
         .await
         .map_err(|e| format!("không nối được DB: {e}"))?;
-    let platform = Platform::new(&db, None);
-    platform.ensure().await.map_err(|e| format!("platform: {e}"))?;
+    let platform = Platform::new(&db);
+    // Slug trang bán hàng có từ trước luật nhận mã; dọn loại route không còn dùng. Lỗi chỉ ghi log.
+    {
+        let p = platform.clone();
+        tokio::spawn(async move {
+            if let Err(e) = p.backfill_setting_routes().await {
+                tracing::warn!("platform: backfill routes lỗi: {e}");
+            }
+        });
+    }
     let sync_on = trinity_db::sync::sync_enabled(lookup);
     let security = Security::new(db.clone(), platform.clone(), sync_on);
     // Nạp khối/phiên và (nếu bật đồng bộ) nghe `trinity_sync`; tác vụ chạy tới khi tiến trình thoát.
@@ -205,10 +213,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let perms = PermissionService::new(db.clone(), cache.clone());
     let secrets: Vec<&str> = config.service_secret.iter().map(String::as_str).collect();
     let auth = Arc::new(Authenticator::new(security.clone(), &config.jwt_secret, &secrets));
-    let gate: Arc<dyn trinity_http::router::OrgFeatureGate> = Arc::new(crate::feature_gate::OrgGate {
-        db: db.clone(),
-        multi_tenant: platform.multi_tenant(),
-    });
+    let gate: Arc<dyn trinity_http::router::OrgFeatureGate> = Arc::new(crate::feature_gate::OrgGate { db: db.clone() });
     let mk_deps = |guards: BTreeMap<&'static str, Arc<dyn NamedGuard>>| {
         Arc::new(AccessDeps {
             auth: auth.clone(),
@@ -492,7 +497,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         &mut registry,
         Arc::new(mod_mcp::fanpage_deps(
             fb_state.ingest.clone(),
-            platform.multi_tenant(),
             None,
             Some(mod_mcp::PostsDeps {
                 store: Arc::new(mod_social::media::MediaStore::Local(LocalDiskDriver::new(
@@ -597,7 +601,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         Arc::new(mod_deals::routes::Ctx {
             db: db.clone(),
             scopes: ScopeService::new(db.clone(), cache.clone()),
-            multi_tenant: platform.multi_tenant(),
         }),
     );
     // Bản tin sáng/chiều (M23): route `preview`/`run-now` khai `org_feature = ai_briefing` (OrgGate trong `deps`).
@@ -693,13 +696,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     mod_exports::worker::register(&mut worker, &db);
     // M23: job `briefings.run-due` (mỗi phút), chỉ đăng ký khi `BRIEFING_CRON_ENABLED=true`; `Ports` dựng theo từng công ty.
     {
-        let multi_tenant = db.multi_tenant();
-        match mod_briefings::job::register_if_enabled(
-            &scheduler,
-            &db,
-            move |company| mod_briefings::ports::RbacPorts::new(company, multi_tenant),
-            lookup,
-        ) {
+        match mod_briefings::job::register_if_enabled(&scheduler, &db, mod_briefings::ports::RbacPorts::new, lookup) {
             Ok(true) => tracing::info!("đã đăng ký job {}", mod_briefings::job::JOB_NAME),
             Ok(false) => {}
             Err(e) => tracing::warn!("không đăng ký được job {}: {e}", mod_briefings::job::JOB_NAME),
@@ -718,7 +715,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     // ── Realtime `/notif-ws` (K33)
     let (ws_layer, socket) = trinity_realtime::NotifSocket::new(trinity_realtime::RealtimeConfig {
         jwt_secret: &config.jwt_secret,
-        multi_tenant: config.multi_tenant,
         security: Some(security.clone()),
     });
     if sync_on {
@@ -818,11 +814,10 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     {
         let job_vars = env.clone();
         let job_env = move |k: &str| job_vars.get(k).cloned();
-        let multi_tenant = db.multi_tenant();
         match mod_leads::jobs::register_if_enabled_with(
             &scheduler,
             &db,
-            move |company| crate::job_ports::CompanyFeatures { company, multi_tenant },
+            |company| crate::job_ports::CompanyFeatures { company },
             lookup,
         ) {
             Ok(names) => tracing::info!("đã đăng ký job leads {names:?}"),
@@ -868,7 +863,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     // K34: API điều khiển test, chỉ khi build với `--features test-hooks` VÀ TRINITY_TEST_HOOKS=1.
     #[cfg(feature = "test-hooks")]
     {
-        let hooks = trinity_testhooks::TestHooks::new(auth.clone(), platform.clone(), config.multi_tenant)
+        let hooks = trinity_testhooks::TestHooks::new(auth.clone(), platform.clone())
             .scheduler(scheduler.clone())
             .worker(worker.clone());
         // `cache/flush`: xoá cache RAM mà ca test có thể làm cũ khi sửa DB bằng SQL (quyền/phạm vi, số liệu Tổng quan, đếm khách).

@@ -1,6 +1,5 @@
 //! M02: đăng ký công ty và lời mời nhân viên trên Postgres THẬT, chế độ nhiều công ty. Chuyển từ
-//! `services/auth/src/auth/invitations.pg.spec.ts`. Cần một DB riêng đã migrate bằng Prisma (`public`); test XOÁ mọi schema `c_*`,
-//! schema `platform` và bảng `users` của `public`:
+//! `services/auth/src/auth/invitations.pg.spec.ts`. Mỗi ca tạo một DB trống riêng (bảng chung, đủ migration) rồi xoá:
 //! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_m02 cargo test -p mod-auth --test invitations -- --ignored --test-threads=1`
 
 use std::sync::Arc;
@@ -10,21 +9,18 @@ use mod_auth::{
     assert_user_slot_available, invitation_scope, revoke_pending_invitations_by, revoke_pending_invitations_for_email,
 };
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::provision::{ProvisionInput, provision_company};
-use trinity_db::{CompanyRef, Db, DbConfig, LATEST_MIGRATION};
+use trinity_db::testing::TestDatabase;
+use trinity_db::{CompanyRef, Db};
 use trinity_kernel::error::Message;
 use trinity_mail::MemoryMailer;
 use trinity_rbac::{OwnerIds, PermissionService, RbacCache, ScopeService, grants::grants_to_json};
 use trinity_storage::LocalUploadsStore;
 
 const SECRET: &str = "m02-test-secret";
-
-fn url() -> String {
-    std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
-}
 
 /// Quyền thật theo vai trò trong DB (thay cho `PermissionService` của bản TS).
 #[derive(Clone)]
@@ -44,6 +40,7 @@ impl GrantsSource for RealGrants {
 }
 
 struct Env {
+    _t: TestDatabase,
     db: Db,
     svc: AuthService<RealGrants>,
     perms: PermissionService,
@@ -80,43 +77,9 @@ async fn tscalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::
 }
 
 async fn setup_env(signup: bool) -> Env {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
-    let schemas: Vec<String> = sqlx::query_scalar("SELECT nspname FROM pg_namespace WHERE nspname ~ '^c_[0-9]+$'")
-        .fetch_all(&mut c)
-        .await
-        .unwrap();
-    for s in schemas {
-        sqlx::raw_sql(AssertSqlSafe(format!("DROP SCHEMA \"{s}\" CASCADE")))
-            .execute(&mut c)
-            .await
-            .unwrap();
-    }
-    for (trg, table) in [
-        ("trinity_platform_sync_login", "users"),
-        ("trinity_platform_sync_facebook_page", "facebook_pages"),
-        ("trinity_platform_sync_zalo_oa", "zalo_oa_connections"),
-    ] {
-        sqlx::raw_sql(AssertSqlSafe(format!("DROP TRIGGER IF EXISTS {trg} ON public.{table}")))
-            .execute(&mut c)
-            .await
-            .unwrap();
-    }
-    sqlx::raw_sql("DROP SCHEMA IF EXISTS platform CASCADE")
-        .execute(&mut c)
-        .await
-        .unwrap();
-    sqlx::raw_sql("TRUNCATE TABLE public.users RESTART IDENTITY CASCADE")
-        .execute(&mut c)
-        .await
-        .unwrap();
-
-    let mut dbc = DbConfig::new(url());
-    dbc.pool_size = 6;
-    dbc.multi_tenant = true;
-    let db = Db::connect(&dbc).await.unwrap();
-    let platform = Platform::new(&db, None);
-    platform.ensure().await.unwrap();
-    let migrations = trinity_db::migrate::embedded_migrations();
+    let t = TestDatabase::new("m02").await;
+    let db = t.db(6);
+    let platform = Platform::new(&db);
     let stamp = std::process::id();
     let (email_a, email_b) = (
         format!("chu-a-{stamp}@example.com"),
@@ -128,24 +91,12 @@ async fn setup_env(signup: bool) -> Env {
         admin_password: pw.to_owned(),
         admin_name: who.to_owned(),
     };
-    let ra = provision_company(
-        &db,
-        &platform,
-        &migrations,
-        LATEST_MIGRATION,
-        &prov("Công ty A", &email_a, "password-a-123", "Chủ A"),
-    )
-    .await
-    .unwrap();
-    let rb = provision_company(
-        &db,
-        &platform,
-        &migrations,
-        LATEST_MIGRATION,
-        &prov("Công ty B", &email_b, "password-b-123", "Chủ B"),
-    )
-    .await
-    .unwrap();
+    let ra = provision_company(&db, &platform, &prov("Công ty A", &email_a, "password-a-123", "Chủ A"))
+        .await
+        .unwrap();
+    let rb = provision_company(&db, &platform, &prov("Công ty B", &email_b, "password-b-123", "Chủ B"))
+        .await
+        .unwrap();
     let (a, b) = (ra.company, rb.company);
     tsql(
         &db,
@@ -170,7 +121,7 @@ async fn setup_env(signup: bool) -> Env {
     let _ = Authenticator::new(security.clone(), SECRET, &[]);
     let cfg = AuthConfig::from_lookup(|k| match k {
         "JWT_SECRET" => Some(SECRET.to_owned()),
-        "SIGNUP_ENABLED" if !signup => Some("false".to_owned()),
+        "SIGNUP_ENABLED" => Some(if signup { "true" } else { "false" }.to_owned()),
         _ => None,
     })
     .unwrap();
@@ -191,6 +142,7 @@ async fn setup_env(signup: bool) -> Env {
         ..LoginOptions::default()
     });
     Env {
+        _t: t,
         db,
         svc,
         perms,
@@ -329,8 +281,8 @@ async fn nhan_loi_moi_bang_ma_email_khong_can_mat_khau() {
         .unwrap();
     let (code2, m2) = wait_code(&e.mail).await;
     assert!(
-        m2.text.contains("https://crm.example.test/auth/email#token=c"),
-        "link có tiền tố công ty: {}",
+        m2.text.contains("https://crm.example.test/auth/email#token=") && !m2.text.contains("#token=c2."),
+        "link không còn tiền tố tổ chức: {}",
         m2.text
     );
     let me = e
@@ -381,7 +333,10 @@ async fn moi_xem_nhan_vao_dung_cong_ty_va_dang_nhap_luon() {
         .await
         .unwrap();
     let token = inv["token"].as_str().unwrap().to_owned();
-    assert!(token.starts_with(&format!("c{}.", e.a.id())), "công ty ≥ 2 có tiền tố");
+    assert!(
+        !token.contains('.'),
+        "token không mang tổ chức (tổ chức nằm ở dòng lời mời)"
+    );
     assert_eq!(inv["status"], "pending");
     assert_eq!(inv["email"], email.as_str(), "email chuẩn hoá chữ thường");
     assert_eq!(inv["path"], format!("/invite/{token}"));
@@ -389,7 +344,7 @@ async fn moi_xem_nhan_vao_dung_cong_ty_va_dang_nhap_luon() {
     let stored: String = tscalar(
         &e.db,
         e.a,
-        "SELECT token_hash FROM user_invitations ORDER BY id DESC LIMIT 1",
+        "SELECT token_hash FROM org_invitations ORDER BY id DESC LIMIT 1",
     )
     .await;
     assert_eq!(stored, mod_auth::hash_invite_token(&token));
@@ -444,8 +399,8 @@ async fn doi_tien_to_va_email_cong_ty_khac() {
     let owner = e.actor(e.a, e.owner_a).await;
     let inv = e.invite(&owner, "x1@example.com", e.staff_role_a).await.unwrap();
     let token = inv["token"].as_str().unwrap();
-    // Đổi tiền tố sang công ty B: không mở được; không có tiền tố (công ty 1): cũng không.
-    let forged = token.replacen(&format!("c{}.", e.a.id()), &format!("c{}.", e.b.id()), 1);
+    // Gắn tiền tố tổ chức B kiểu cũ: mã băm khác ⇒ không mở được; token lạ cũng không.
+    let forged = format!("c{}.{token}", e.b.id());
     assert_eq!(
         e.svc.preview_invitation(&forged).await.unwrap_err().error().status(),
         410
@@ -503,7 +458,7 @@ async fn moi_lai_thay_link_cu_huy_va_het_han_lam_link_chet() {
             .is_ok()
     );
     // Chỉ một lời mời mở cho mỗi email.
-    assert_eq!(tscalar::<i64>(&e.db, e.a, "SELECT count(*) FROM user_invitations WHERE email = 'lai@example.com' AND revoked_at IS NULL AND accepted_at IS NULL").await, 1);
+    assert_eq!(tscalar::<i64>(&e.db, e.a, "SELECT count(*) FROM org_invitations WHERE email = 'lai@example.com' AND revoked_at IS NULL AND accepted_at IS NULL").await, 1);
     // Huỷ.
     let id = second["id"].as_i64().unwrap() as i32;
     assert_eq!(
@@ -528,7 +483,7 @@ async fn moi_lai_thay_link_cu_huy_va_het_han_lam_link_chet() {
     tsql(
         &e.db,
         e.a,
-        "UPDATE user_invitations SET expires_at = now() - interval '1 minute' WHERE email = 'lai2@example.com'",
+        "UPDATE org_invitations SET expires_at = now() - interval '1 minute' WHERE email = 'lai2@example.com'",
     )
     .await;
     assert_eq!(
@@ -633,7 +588,7 @@ async fn khong_leo_quyen_khi_moi() {
         tscalar::<i64>(
             &e.db,
             e.a,
-            "SELECT count(*) FROM user_invitations WHERE email = 'late@example.com' AND accepted_at IS NULL"
+            "SELECT count(*) FROM org_invitations WHERE email = 'late@example.com' AND accepted_at IS NULL"
         )
         .await,
         1
@@ -671,14 +626,14 @@ async fn han_muc_goi_giu_cho_theo_loi_moi_cho() {
         tscalar::<i64>(
             &e.db,
             e.a,
-            "SELECT count(*) FROM user_invitations WHERE email = 'cho1@example.com' AND accepted_at IS NULL"
+            "SELECT count(*) FROM org_invitations WHERE email = 'cho1@example.com' AND accepted_at IS NULL"
         )
         .await,
         1,
         "link còn dùng được sau khi lùi"
     );
     // Gói tuỳ biến: không giới hạn.
-    tsql(&e.db, e.a, "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'custom', now()) ON CONFLICT (key) DO UPDATE SET value = 'custom'").await;
+    tsql(&e.db, e.a, "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'custom', now()) ON CONFLICT (org_id, key) DO UPDATE SET value = 'custom'").await;
     for i in 0..3 {
         assert!(
             e.invite(&owner, &format!("tuychinh{i}@example.com"), e.staff_role_a)
@@ -688,7 +643,7 @@ async fn han_muc_goi_giu_cho_theo_loi_moi_cho() {
     }
     // Công ty 1... (bản cài đa công ty, công ty đầu): không dòng gói ⇒ custom; B có giới hạn.
     let mut conn = e.db.tenant(e.a).await.unwrap().begin().await.unwrap();
-    assert!(assert_user_slot_available(&mut conn, e.a, true).await.is_ok());
+    assert!(assert_user_slot_available(&mut conn, e.a).await.is_ok());
     conn.rollback().await.unwrap();
 }
 
@@ -721,13 +676,13 @@ async fn hai_luot_dong_thoi_o_nguong_chi_mot_qua() {
     // Hai lượt mời CÙNG email đồng thời: không deadlock, không 500, đúng một lời mời mở.
     let (e1, e2) = (e.clone(), e.clone());
     let (o1, o2) = (owner.clone(), owner.clone());
-    tsql(&e.db, e.a, "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'custom', now()) ON CONFLICT (key) DO UPDATE SET value = 'custom'").await;
+    tsql(&e.db, e.a, "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'custom', now()) ON CONFLICT (org_id, key) DO UPDATE SET value = 'custom'").await;
     let (r1, r2) = tokio::join!(
         tokio::spawn(async move { e1.invite(&o1, "cung@example.com", e1.staff_role_a).await }),
         tokio::spawn(async move { e2.invite(&o2, "cung@example.com", e2.staff_role_a).await })
     );
     assert!(r1.unwrap().is_ok() && r2.unwrap().is_ok());
-    assert_eq!(tscalar::<i64>(&e.db, e.a, "SELECT count(*) FROM user_invitations WHERE email = 'cung@example.com' AND revoked_at IS NULL AND accepted_at IS NULL").await, 1);
+    assert_eq!(tscalar::<i64>(&e.db, e.a, "SELECT count(*) FROM org_invitations WHERE email = 'cung@example.com' AND revoked_at IS NULL AND accepted_at IS NULL").await, 1);
 }
 
 #[tokio::test]
@@ -808,7 +763,7 @@ async fn pham_vi_users_manage_va_nguoi_moi_duoi_nguoi_moi() {
 #[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều công ty"]
 async fn thu_hoi_theo_email_nguoi_moi_va_vai_tro() {
     let e = setup_env(true).await;
-    tsql(&e.db, e.a, "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'custom', now()) ON CONFLICT (key) DO UPDATE SET value = 'custom'").await;
+    tsql(&e.db, e.a, "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'custom', now()) ON CONFLICT (org_id, key) DO UPDATE SET value = 'custom'").await;
     let owner = e.actor(e.a, e.owner_a).await;
     // Thêm người trực tiếp cho email đang có lời mời chờ: huỷ lời mời trước khi kiểm chỗ.
     let inv = e.invite(&owner, "truc-tiep@example.com", e.staff_role_a).await.unwrap();

@@ -18,21 +18,15 @@ const SINGLE: Ctx = Ctx { company_id: None };
 const COMPANY_2: Ctx = Ctx { company_id: Some(2) };
 
 async fn setup() -> PgConnection {
-    let mut c = PgConnection::connect(&std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL"))
-        .await
-        .expect("kết nối DB");
+    let mut c =
+        trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL"))
+            .await
+            .expect("kết nối DB");
     exec(
         &mut c,
         "TRUNCATE settings, setting_options, audit_logs, users RESTART IDENTITY CASCADE",
     )
     .await;
-    // Trigger của `users` ghi `platform.company_logins` (khoá ngoại tới công ty 1); DB dựng từ schema.sql chưa có dòng này.
-    sqlx::query(
-        "INSERT INTO platform.companies (id, name, schema_name) VALUES (1, 'c1', 'public') ON CONFLICT DO NOTHING",
-    )
-    .execute(&mut c)
-    .await
-    .expect("platform.companies");
     c
 }
 

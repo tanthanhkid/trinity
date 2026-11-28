@@ -743,16 +743,20 @@ async fn loi_thong_bao_khong_lam_hong_viec_tao_thuong_vu_va_con_tro_am() {
     let boss = user(&mut c, 1, "Trưởng phòng").await;
     let a = user(&mut c, 2, "Sale An").await;
     let ca = contact(&mut c, "0908000401", "Khách", a).await;
+    // DDL cần chủ bảng (role ứng dụng không tạo trigger được).
+    let mut owner = trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
     sqlx::query("DROP TRIGGER IF EXISTS m08_fail ON notification_logs")
-        .execute(&mut *c)
+        .execute(&mut owner)
         .await
         .unwrap();
     sqlx::query("CREATE OR REPLACE FUNCTION m08_fail() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'm08 loi thong bao'; END $$ LANGUAGE plpgsql")
-        .execute(&mut *c)
+        .execute(&mut owner)
         .await
         .unwrap();
     sqlx::query("CREATE TRIGGER m08_fail BEFORE INSERT ON notification_logs FOR EACH ROW EXECUTE FUNCTION m08_fail()")
-        .execute(&mut *c)
+        .execute(&mut owner)
         .await
         .unwrap();
     let made = create(
@@ -763,10 +767,13 @@ async fn loi_thong_bao_khong_lam_hong_viec_tao_thuong_vu_va_con_tro_am() {
     )
     .await;
     sqlx::query("DROP TRIGGER m08_fail ON notification_logs")
-        .execute(&mut *c)
+        .execute(&mut owner)
         .await
         .unwrap();
-    sqlx::query("DROP FUNCTION m08_fail()").execute(&mut *c).await.unwrap();
+    sqlx::query("DROP FUNCTION m08_fail()")
+        .execute(&mut owner)
+        .await
+        .unwrap();
     let made = made.expect("lỗi tạo thông báo không được làm hỏng việc tạo thương vụ");
     assert!(made.notifications.is_empty());
     let n: i64 = sqlx::query_scalar("SELECT count(*) FROM deals WHERE id = $1")

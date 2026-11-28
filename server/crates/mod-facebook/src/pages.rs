@@ -285,7 +285,7 @@ pub async fn connect_url(ctx: &Ctx<'_>, actor_user_id: i32, now_ms: i64) -> Resu
     }
     secret_key(ctx.env)?;
     let secret = jwt_secret(ctx.env).map_err(|e| HttpError::new(500, e.to_string()))?;
-    let claim = ctx.platform.multi_tenant().then_some(ctx.company.id());
+    let claim = Some(ctx.company.id());
     let state = sign_state(&secret, actor_user_id, claim, now_ms);
     // Nhiều công ty: callback công khai chọn công ty theo `state`.
     ctx.platform
@@ -330,7 +330,7 @@ pub(crate) async fn channel_source_id(conn: &mut PgConnection, value: &str, labe
     sqlx::query_scalar(
         "INSERT INTO setting_options (group_key, value, label, sort_order, is_active, is_system, updated_at) \
          VALUES ('contact_source', $1, $2, 50, true, false, now()) \
-         ON CONFLICT (group_key, value) DO UPDATE SET group_key = setting_options.group_key RETURNING id",
+         ON CONFLICT (org_id, group_key, value) DO UPDATE SET group_key = setting_options.group_key RETURNING id",
     )
     .bind(value)
     .bind(label)
@@ -352,13 +352,7 @@ pub struct CallbackResult {
 /// Xử lý callback đăng nhập. `state` sai/hết hạn/sai công ty ⇒ 400. Mỗi Page nối độc lập: một Page lỗi không chặn Page khác.
 pub async fn handle_callback(ctx: &Ctx<'_>, code: &str, state: &str, now_ms: i64) -> Result<CallbackResult, AppError> {
     let secret = jwt_secret(ctx.env).map_err(|e| HttpError::new(500, e.to_string()))?;
-    let Some(user_id) = verify_state(
-        &secret,
-        state,
-        now_ms,
-        ctx.platform.multi_tenant(),
-        Some(ctx.company.id()),
-    ) else {
+    let Some(user_id) = verify_state(&secret, state, now_ms, true, Some(ctx.company.id())) else {
         return Err(HttpError::bad_request(
             "Phiên kết nối Facebook không hợp lệ hoặc đã hết hạn. Hãy bấm \"Kết nối\" lại.",
         )
@@ -515,7 +509,7 @@ async fn upsert_page(
         "INSERT INTO facebook_pages (page_id, name, token_enc, subscribed, token_status, token_checked_at, token_expires_at, \
          data_access_expires_at, is_active, default_assignee_id, contact_source_id, connected_by, updated_at) \
          VALUES ($1, $2, $3, $4, $5, now(), $6, $7, true, $8, $9, $8, now()) \
-         ON CONFLICT (page_id) DO UPDATE SET name = EXCLUDED.name, token_enc = EXCLUDED.token_enc, subscribed = EXCLUDED.subscribed, \
+         ON CONFLICT (org_id, page_id) DO UPDATE SET name = EXCLUDED.name, token_enc = EXCLUDED.token_enc, subscribed = EXCLUDED.subscribed, \
          token_status = EXCLUDED.token_status, token_checked_at = EXCLUDED.token_checked_at, \
          token_expires_at = EXCLUDED.token_expires_at, data_access_expires_at = EXCLUDED.data_access_expires_at, \
          is_active = facebook_pages.is_active OR facebook_pages.token_enc = '', updated_at = now()",

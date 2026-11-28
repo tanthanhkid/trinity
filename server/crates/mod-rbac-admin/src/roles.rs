@@ -463,7 +463,7 @@ pub async fn remove(conn: &mut PgConnection, ctx: &Ctx, actor: &Actor, id: i32) 
     if members > 0 {
         return Err(conflict(format!("Không thể xoá vai trò đang có {members} người giữ")));
     }
-    sqlx::query("UPDATE user_invitations SET revoked_at = now() WHERE role_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL")
+    sqlx::query("UPDATE org_invitations SET revoked_at = now() WHERE role_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL")
         .bind(id)
         .execute(&mut *tx)
         .await

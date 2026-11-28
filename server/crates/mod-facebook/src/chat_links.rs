@@ -93,15 +93,13 @@ pub fn referral_ref(ev: &Value) -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkUrls {
     pub base_url: Option<String>,
-    pub multi_tenant: bool,
     pub company_id: i32,
 }
 
 impl LinkUrls {
-    pub fn from_env(env: &Env, multi_tenant: bool, company: CompanyRef) -> Self {
+    pub fn from_env(env: &Env, company: CompanyRef) -> Self {
         Self {
             base_url: load_facebook_config(env).base_url,
-            multi_tenant,
             company_id: company.id(),
         }
     }
@@ -111,7 +109,6 @@ impl LinkUrls {
         let base = self.base_url.as_deref()?;
         Some(with_company_hint(
             &format!("{base}/api/v1/facebook/go/{code}"),
-            self.multi_tenant,
             self.company_id,
         ))
     }
@@ -444,7 +441,7 @@ impl FacebookIngest {
             .map_err(platform_db)?;
         let conv: (i32, Option<i32>, Option<String>) = sqlx::query_as(
             "INSERT INTO facebook_conversations (page_id, psid, customer_name, last_message_at) VALUES ($1, $2, $3, $4) \
-             ON CONFLICT (page_id, psid) DO UPDATE SET page_id = facebook_conversations.page_id \
+             ON CONFLICT (org_id, page_id, psid) DO UPDATE SET page_id = facebook_conversations.page_id \
              RETURNING id, contact_id, customer_name",
         )
         .bind(page_id)
@@ -617,12 +614,9 @@ mod tests {
     fn link_cong_khai_theo_cong_ty() {
         let mut u = LinkUrls {
             base_url: Some("https://crm.example.com".to_owned()),
-            multi_tenant: false,
             company_id: 5,
         };
         let plain = "https://crm.example.com/api/v1/facebook/go/abc";
-        assert_eq!(u.go_url("abc").as_deref(), Some(plain));
-        u.multi_tenant = true;
         assert_eq!(u.go_url("abc").unwrap(), format!("{plain}?cid=5"));
         u.company_id = 1;
         assert_eq!(u.go_url("abc").as_deref(), Some(plain));

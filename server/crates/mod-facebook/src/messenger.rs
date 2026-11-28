@@ -305,7 +305,7 @@ impl FacebookIngest {
         let conv: (i32, Option<i32>, Option<String>) = sqlx::query_as(
             "INSERT INTO facebook_conversations (page_id, psid, customer_name, last_message_at, last_message_preview, last_inbound_at, unread_count) \
              VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::bool THEN NULL ELSE $4 END, CASE WHEN $6::bool THEN 0 ELSE 1 END) \
-             ON CONFLICT (page_id, psid) DO UPDATE SET last_message_at = $4, last_message_preview = $5, \
+             ON CONFLICT (org_id, page_id, psid) DO UPDATE SET last_message_at = $4, last_message_preview = $5, \
              last_inbound_at = CASE WHEN $6::bool THEN facebook_conversations.last_inbound_at ELSE $4 END, \
              unread_count = facebook_conversations.unread_count + CASE WHEN $6::bool THEN 0 ELSE 1 END, \
              customer_name = COALESCE($3, facebook_conversations.customer_name) \

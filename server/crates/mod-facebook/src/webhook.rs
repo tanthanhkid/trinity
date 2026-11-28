@@ -18,7 +18,7 @@
 // AppError/HttpError của kernel là kiểu lỗi chung của handler; giữ nguyên, không bọc Box.
 #![allow(clippy::result_large_err)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -118,12 +118,8 @@ pub fn verify(env: &Env, mode: Option<&str>, token: Option<&str>, challenge: Opt
 
 /// Tra công ty sở hữu Page và Page đã nối của bản này.
 pub trait PageRouter: Send + Sync {
-    /// Nhiều công ty? Một công ty thì mọi Page thuộc công ty 1 và lô lạ được chuyển tiếp theo bảng `facebook_pages`.
-    fn multi_tenant(&self) -> bool;
-    /// Công ty ĐANG HOẠT ĐỘNG sở hữu Page (`platform.company_routes`); chưa nối hoặc công ty bị treo ⇒ `None`.
+    /// Tổ chức ĐANG HOẠT ĐỘNG sở hữu Page (`org_routes`); chưa nối hoặc tổ chức bị treo ⇒ `None`.
     fn company_for_page<'a>(&'a self, page_id: &'a str) -> BoxFut<'a, Result<Option<CompanyRef>, AppError>>;
-    /// Trong `ids`, Page nào đã nối ở công ty mặc định (chế độ một công ty).
-    fn known_pages<'a>(&'a self, ids: &'a [String]) -> BoxFut<'a, Result<HashSet<String>, AppError>>;
 }
 
 /// Chuyển tiếp nguyên văn thân + chữ ký (không chờ).
@@ -147,10 +143,6 @@ fn internal(e: impl std::error::Error + Send + Sync + 'static) -> AppError {
 }
 
 impl PageRouter for PlatformRouter {
-    fn multi_tenant(&self) -> bool {
-        self.platform.multi_tenant()
-    }
-
     fn company_for_page<'a>(&'a self, page_id: &'a str) -> BoxFut<'a, Result<Option<CompanyRef>, AppError>> {
         Box::pin(async move {
             let Some(id) = self
@@ -162,19 +154,6 @@ impl PageRouter for PlatformRouter {
                 return Ok(None);
             };
             self.platform.active_company(i64::from(id)).await.map_err(internal)
-        })
-    }
-
-    fn known_pages<'a>(&'a self, ids: &'a [String]) -> BoxFut<'a, Result<HashSet<String>, AppError>> {
-        Box::pin(async move {
-            let tenant = self.db.tenant(CompanyRef::DEFAULT).await.map_err(internal)?;
-            let mut conn = tenant.acquire().await.map_err(internal)?;
-            let rows: Vec<String> = sqlx::query_scalar("SELECT page_id FROM facebook_pages WHERE page_id = ANY($1)")
-                .bind(ids)
-                .fetch_all(&mut *conn)
-                .await
-                .map_err(internal)?;
-            Ok(rows.into_iter().collect())
         })
     }
 }
@@ -284,13 +263,7 @@ impl Receiver {
         }
         let (raw, signature) = (raw.unwrap_or_default(), signature.unwrap_or_default());
         let entries = page_entries(body).cloned().unwrap_or_default();
-        if !self.router.multi_tenant() {
-            if !forwarded {
-                self.forward_foreign_pages(raw, signature, &entries).await;
-            }
-            return self.process_entries(CompanyRef::DEFAULT, &entries).await;
-        }
-        // Nhiều công ty: một POST có thể gồm entry của nhiều Page thuộc nhiều công ty ⇒ chạy từng nhóm dưới công ty sở hữu Page.
+        // Một POST có thể gồm entry của nhiều Page thuộc nhiều công ty ⇒ chạy từng nhóm dưới công ty sở hữu Page.
         let groups = self.group_by_company(&entries).await?;
         if !forwarded && groups.unknown > 0 {
             self.forward(raw, signature);
@@ -308,31 +281,6 @@ impl Receiver {
             return Ok(0);
         }
         self.processor.process(company, entries).await
-    }
-
-    /// Chế độ một công ty: lô có Page KHÔNG nối vào bản này ⇒ chuyển tiếp nguyên văn. Lỗi tra Page ⇒ không chuyển (ghi log).
-    async fn forward_foreign_pages(&self, raw: &[u8], signature: &str, entries: &[Value]) -> bool {
-        if webhook_forward_url(&self.env).is_none() {
-            return false;
-        }
-        let mut ids: Vec<String> = entries.iter().filter_map(entry_id).collect();
-        ids.sort();
-        ids.dedup();
-        if ids.is_empty() {
-            return false;
-        }
-        let known = match self.router.known_pages(&ids).await {
-            Ok(k) => k,
-            Err(e) => {
-                tracing::error!("Tra Page để chuyển tiếp webhook lỗi: {e}");
-                return false;
-            }
-        };
-        if ids.iter().all(|i| known.contains(i)) {
-            return false;
-        }
-        self.forward(raw, signature);
-        true
     }
 
     fn forward(&self, raw: &[u8], signature: &str) {
@@ -427,18 +375,11 @@ mod tests {
     // ── Receiver với cổng giả ──
 
     struct FakeRouter {
-        multi: bool,
         owners: HashMap<String, CompanyRef>,
     }
     impl PageRouter for FakeRouter {
-        fn multi_tenant(&self) -> bool {
-            self.multi
-        }
         fn company_for_page<'a>(&'a self, page_id: &'a str) -> BoxFut<'a, Result<Option<CompanyRef>, AppError>> {
             Box::pin(async move { Ok(self.owners.get(page_id).copied()) })
-        }
-        fn known_pages<'a>(&'a self, ids: &'a [String]) -> BoxFut<'a, Result<HashSet<String>, AppError>> {
-            Box::pin(async move { Ok(ids.iter().filter(|i| self.owners.contains_key(*i)).cloned().collect()) })
         }
     }
     struct Gate(bool);
@@ -473,7 +414,7 @@ mod tests {
         }
     }
 
-    fn receiver(multi: bool, owners: &[(&str, CompanyRef)], gate: bool, forward: bool) -> (Receiver, Arc<Spy>) {
+    fn receiver(owners: &[(&str, CompanyRef)], gate: bool, forward: bool) -> (Receiver, Arc<Spy>) {
         let spy = Arc::new(Spy::default());
         let mut pairs = vec![("FACEBOOK_APP_SECRET", SECRET)];
         if forward {
@@ -485,7 +426,6 @@ mod tests {
         let r = Receiver {
             env: env(&pairs),
             router: Arc::new(FakeRouter {
-                multi,
                 owners: owners.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect(),
             }),
             features: Arc::new(Gate(gate)),
@@ -502,7 +442,7 @@ mod tests {
 
     #[tokio::test]
     async fn sai_chu_ky_401_va_thieu_secret_503() {
-        let (r, spy) = receiver(true, &[("p1", CompanyRef::DEFAULT)], true, true);
+        let (r, spy) = receiver(&[("p1", CompanyRef::DEFAULT)], true, true);
         let (raw, body) = batch(&["p1"]);
         let e = r
             .receive(Some(&raw), Some("sha256=abc"), &body, false)
@@ -510,7 +450,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.response(true).0, 401);
         assert!(spy.processed.lock().unwrap().is_empty() && spy.forwarded.lock().unwrap().is_empty());
-        let (mut r2, _) = receiver(true, &[], true, false);
+        let (mut r2, _) = receiver(&[], true, false);
         r2.env = env(&[]);
         assert_eq!(
             r2.receive(Some(&raw), Some(&sign_meta_body(&raw, SECRET)), &body, false)
@@ -524,7 +464,7 @@ mod tests {
 
     #[tokio::test]
     async fn nhieu_cong_ty_page_chua_noi_bi_bo_qua_va_chuyen_tiep_ca_lo() {
-        let (r, spy) = receiver(true, &[("p1", CompanyRef::DEFAULT)], true, true);
+        let (r, spy) = receiver(&[("p1", CompanyRef::DEFAULT)], true, true);
         let (raw, body) = batch(&["p1", "la"]);
         let sig = sign_meta_body(&raw, SECRET);
         assert_eq!(r.receive(Some(&raw), Some(&sig), &body, false).await.unwrap(), 1);
@@ -536,7 +476,7 @@ mod tests {
 
     #[tokio::test]
     async fn da_chuyen_tiep_thi_khong_chuyen_lan_nua() {
-        let (r, spy) = receiver(true, &[], true, true);
+        let (r, spy) = receiver(&[], true, true);
         let (raw, body) = batch(&["la"]);
         let sig = sign_meta_body(&raw, SECRET);
         assert_eq!(r.receive(Some(&raw), Some(&sig), &body, true).await.unwrap(), 0);
@@ -545,13 +485,13 @@ mod tests {
 
     #[tokio::test]
     async fn page_da_noi_khong_chuyen_tiep_va_khong_dat_url_thi_khong_chuyen() {
-        let (r, spy) = receiver(true, &[("p1", CompanyRef::DEFAULT)], true, true);
+        let (r, spy) = receiver(&[("p1", CompanyRef::DEFAULT)], true, true);
         let (raw, body) = batch(&["p1"]);
         r.receive(Some(&raw), Some(&sign_meta_body(&raw, SECRET)), &body, false)
             .await
             .unwrap();
         assert!(spy.forwarded.lock().unwrap().is_empty());
-        let (r2, spy2) = receiver(true, &[], true, false);
+        let (r2, spy2) = receiver(&[], true, false);
         let (raw2, body2) = batch(&["la"]);
         r2.receive(Some(&raw2), Some(&sign_meta_body(&raw2, SECRET)), &body2, false)
             .await
@@ -563,29 +503,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mot_cong_ty_lo_la_chuyen_tiep_va_van_xu_ly_cho_cong_ty_mot() {
-        let (r, spy) = receiver(false, &[("p1", CompanyRef::DEFAULT)], true, true);
-        let (raw, body) = batch(&["p1", "la"]);
-        assert_eq!(
-            r.receive(Some(&raw), Some(&sign_meta_body(&raw, SECRET)), &body, false)
-                .await
-                .unwrap(),
-            2
-        );
-        assert_eq!(spy.forwarded.lock().unwrap().len(), 1);
-        assert_eq!(spy.processed.lock().unwrap()[0].0, 1);
-        // Toàn Page đã nối ⇒ không chuyển.
-        let (r2, spy2) = receiver(false, &[("p1", CompanyRef::DEFAULT)], true, true);
-        let (raw2, body2) = batch(&["p1"]);
-        r2.receive(Some(&raw2), Some(&sign_meta_body(&raw2, SECRET)), &body2, false)
-            .await
-            .unwrap();
-        assert!(spy2.forwarded.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
     async fn co_tinh_nang_tat_bo_qua_nhung_van_ok() {
-        let (r, spy) = receiver(true, &[("p1", CompanyRef::DEFAULT)], false, false);
+        let (r, spy) = receiver(&[("p1", CompanyRef::DEFAULT)], false, false);
         let (raw, body) = batch(&["p1"]);
         assert_eq!(
             r.receive(Some(&raw), Some(&sign_meta_body(&raw, SECRET)), &body, false)
@@ -598,7 +517,7 @@ mod tests {
 
     #[tokio::test]
     async fn object_khac_page_hoac_entry_khong_phai_mang_la_0() {
-        let (r, spy) = receiver(true, &[("p1", CompanyRef::DEFAULT)], true, true);
+        let (r, spy) = receiver(&[("p1", CompanyRef::DEFAULT)], true, true);
         for v in [
             json!({ "object": "instagram", "entry": [{ "id": "p1" }] }),
             json!({ "object": "page", "entry": "x" }),

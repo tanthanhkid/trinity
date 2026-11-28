@@ -24,7 +24,7 @@ const IPK: Option<&str> = Some("203.0.113.7");
 fn service(turnstile: Option<Turnstile>) -> AuthService<StaticGrants> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let db = Db::connect_lazy(&DbConfig::new("postgresql://khong-dung@127.0.0.1:1/khong_co")).unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let cfg = AuthConfig::from_lookup(|k| (k == "JWT_SECRET").then(|| "turnstile-test".to_owned())).unwrap();
     let dir = std::env::temp_dir().join(format!("turnstile-{}", std::process::id()));

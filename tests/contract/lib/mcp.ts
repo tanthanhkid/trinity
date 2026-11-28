@@ -115,7 +115,7 @@ export const TRUNCATE_OAUTH = `TRUNCATE TABLE oauth_clients, oauth_authorization
 export async function option(group: string, value: string): Promise<number> {
   const [r] = await q<{ id: number }>(
     `INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ($1, $2, $3, now())
-     ON CONFLICT (group_key, value) DO UPDATE SET is_active = true RETURNING id`,
+     ON CONFLICT (org_id, group_key, value) DO UPDATE SET is_active = true RETURNING id`,
     [group, value, `E2E ${value}`],
   )
   return r.id

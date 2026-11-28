@@ -15,8 +15,13 @@ fn payload_ky_o_rust_giong_tung_byte_token_node() {
     // Header của jsonwebtoken Rust ghi `typ` trước `alg` (Node ghi `alg` trước); Node đọc header theo khoá nên không
     // ảnh hưởng. Phần payload (thứ tự khoá, số nguyên, vắng khoá None) phải giống từng byte.
     let seg = |t: &str| t.split('.').nth(1).unwrap().to_owned();
+    // Token có tổ chức: khoá `org_id` thay `cid` của Node (token Node mang `cid` vẫn đọc được, xem ca dưới).
     let c = Claims::access(7, "a@b.vn", Some("s1".into()), Some(3), NOW);
-    assert_eq!(seg(&sign(&c, SECRET).unwrap()), seg(NODE_ACCESS));
+    // = base64url của {"sub":7,"email":"a@b.vn","sid":"s1","org_id":3,"iat":1800000000,"exp":1800000900}
+    assert_eq!(
+        seg(&sign(&c, SECRET).unwrap()),
+        "eyJzdWIiOjcsImVtYWlsIjoiYUBiLnZuIiwic2lkIjoiczEiLCJvcmdfaWQiOjMsImlhdCI6MTgwMDAwMDAwMCwiZXhwIjoxODAwMDAwOTAwfQ"
+    );
     let c = Claims::access(7, "a@b.vn", None, None, NOW);
     assert_eq!(seg(&sign(&c, SECRET).unwrap()), seg(NODE_PLAIN));
 }

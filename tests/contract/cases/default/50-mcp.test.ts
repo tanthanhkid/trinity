@@ -231,7 +231,7 @@ describe('phạm vi + quyền', () => {
 
   it('list_contacts: lọc giai đoạn, chưa liên hệ N ngày, người phụ trách, phân trang bằng cursor', async () => {
     const me = await makeUser({ ...READ, 'contacts.view': 'all' })
-    const [stage] = await q<{ id: number }>(`INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_stage', 'e2e_mcp', 'E2E MCP', now()) ON CONFLICT (group_key, value) DO UPDATE SET is_active = true RETURNING id`)
+    const [stage] = await q<{ id: number }>(`INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_stage', 'e2e_mcp', 'E2E MCP', now()) ON CONFLICT (org_id, group_key, value) DO UPDATE SET is_active = true RETURNING id`)
     const ids: number[] = []
     for (let i = 0; i < 5; i += 1) ids.push((await mkContact(`P${i}`, { assigned_to: me.id })).id)
     await q(`UPDATE contacts SET stage_id = $1 WHERE id = $2`, [stage.id, ids[0]])

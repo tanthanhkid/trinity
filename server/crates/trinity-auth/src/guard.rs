@@ -112,17 +112,10 @@ impl Authenticator {
         }
         let platform = self.security.platform();
         let cid = claims.company_id();
-        let company = if platform.multi_tenant() {
-            match platform.active_company(cid).await {
-                Ok(Some(c)) => c,
-                Ok(None) => return Err(AuthError::CompanyInactive),
-                Err(_) => return Err(AuthError::InvalidToken),
-            }
-        } else if cid != 1 {
-            // Tắt đa công ty: token công ty khác không được đóng vai user cùng id của công ty 1.
-            return Err(AuthError::InvalidToken);
-        } else {
-            CompanyRef::DEFAULT
+        let company = match platform.active_company(cid).await {
+            Ok(Some(c)) => c,
+            Ok(None) => return Err(AuthError::CompanyInactive),
+            Err(_) => return Err(AuthError::InvalidToken),
         };
         let user = i32::try_from(claims.sub).map_err(|_| AuthError::InvalidToken)?;
         let cid = company.id();
@@ -132,7 +125,8 @@ impl Authenticator {
         if !self.security.is_current_session(cid, user, claims.sid.as_deref()) {
             return Err(AuthError::SessionReplaced);
         }
-        // Mỗi request thêm một truy vấn: thu hồi tức thì khi xoá mềm hoặc khoá user.
+        // Mỗi request thêm một truy vấn: thu hồi tức thì khi xoá mềm, khoá user hoặc người dùng không còn là thành viên
+        // tổ chức (RLS của `users` chỉ cho thấy thành viên ⇒ không thấy dòng = `AccountMissing`).
         match self
             .account_status(company, user)
             .await

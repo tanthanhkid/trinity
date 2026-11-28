@@ -1,4 +1,4 @@
-//! Lõi MCP trên Postgres thật, đa công ty (schema thật do `provision_company` migrate) và token OAuth thật của M37: xác thực
+//! Lõi MCP trên Postgres thật, đa công ty (bảng chung, tổ chức tạo bằng `provision_company`) và token OAuth thật của M37: xác thực
 //! (thiếu/sai/hết hạn/thu hồi/sai audience/công ty lạ/thiếu quyền/thiếu scope), nhật ký `integration_audit_logs`, gỡ `*.phone_full`
 //! khỏi quyền của AI, và router axum (`POST` JSON-RPC, `GET`/`DELETE` ⇒ 405).
 //!
@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Method, Request};
@@ -20,70 +19,20 @@ use mod_mcp::protocol::BoxFuture;
 use mod_mcp::routes::{McpState, api_router};
 use mod_oauth::{OauthConfig, OauthCtx};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{AssertSqlSafe, PgConnection};
 use tower::ServiceExt;
 use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::provision::{ProvisionInput, provision_company};
-use trinity_db::{Db, DbConfig, migrate};
+use trinity_db::testing::{self, TestDatabase};
+use trinity_db::{CompanyRef, Db};
 use trinity_http::edge::client_ip::{ClientIpResolver, NetProbe};
 use trinity_http::router::AccessDeps;
 use trinity_rbac::{PermissionService, RbacCache};
 
 const BASE: &str = "http://127.0.0.1:4391";
-const SETUP: &str = "
-CREATE TABLE public.users (id serial PRIMARY KEY, email varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.facebook_pages (id serial PRIMARY KEY, page_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.zalo_oa_connections (id serial PRIMARY KEY, oa_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.settings (key varchar(255) PRIMARY KEY, value text NOT NULL);
-CREATE TABLE public.connector_accounts (id serial PRIMARY KEY, provider varchar(32) NOT NULL, status varchar(32) NOT NULL, settings jsonb NOT NULL DEFAULT '{}');
-";
-
-fn base_url() -> String {
-    std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
-}
-
-fn url_for(db: &str) -> String {
-    let base = base_url();
-    let (head, query) = base
-        .split_once('?')
-        .map_or((base.as_str(), None), |(h, q)| (h, Some(q)));
-    let (server, _) = head.rsplit_once('/').expect("URL có tên DB");
-    query.map_or_else(|| format!("{server}/{db}"), |q| format!("{server}/{db}?{q}"))
-}
-
 async fn exec(c: &mut PgConnection, sql: &str) {
-    sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
-        .execute(&mut *c)
-        .await
-        .unwrap_or_else(|e| panic!("{sql}: {e}"));
-}
-
-struct TestDb {
-    name: String,
-    url: String,
-}
-
-impl Drop for TestDb {
-    fn drop(&mut self) {
-        let name = self.name.clone();
-        let _ = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async {
-                if let Ok(mut admin) = PgConnection::connect(&base_url()).await {
-                    let _ = sqlx::raw_sql(AssertSqlSafe(format!(
-                        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
-                    )))
-                    .execute(&mut admin)
-                    .await;
-                }
-            });
-        })
-        .join();
-    }
+    testing::exec(c, sql).await;
 }
 
 /// Tool giả báo lại phần quyền AI nhìn thấy.
@@ -109,17 +58,16 @@ impl ToolRunner for Probe {
 }
 
 struct Env {
-    t: TestDb,
+    t: TestDatabase,
     router: axum::Router,
     admin: i32,
     staff: i32,
 }
 
 impl Env {
+    /// Kết nối như ứng dụng gắn tổ chức 2 của ca thử (RLS).
     async fn conn(&self) -> PgConnection {
-        let mut c = PgConnection::connect(&self.t.url).await.unwrap();
-        exec(&mut c, "SET search_path TO c_2, public").await;
-        c
+        self.t.org_conn(CompanyRef::new(2).unwrap()).await
     }
 
     async fn scalar(&self, sql: &str) -> i64 {
@@ -194,41 +142,12 @@ async fn env_with(register: fn(&mut ToolRegistry)) -> Env {
 
 /// Như `env_with`, nhưng bộ đăng ký nhận `Db` và `Platform` của công ty thử (tool cần phụ thuộc riêng, như hộp thư).
 async fn env_with_db(register: impl FnOnce(&mut ToolRegistry, &Db, &Platform)) -> Env {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let base = base_url();
-    let dbname = base
-        .split_once('?')
-        .map_or(base.as_str(), |(h, _)| h)
-        .rsplit_once('/')
-        .map(|(_, d)| d.to_owned())
-        .unwrap();
-    let name = format!(
-        "{dbname}_m39_{}_{}",
-        std::process::id(),
-        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
-    let mut admin_conn = PgConnection::connect(&base).await.unwrap();
-    exec(
-        &mut admin_conn,
-        &format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"),
-    )
-    .await;
-    exec(&mut admin_conn, &format!("CREATE DATABASE \"{name}\"")).await;
-    let url = url_for(&name);
-    let t = TestDb { name, url: url.clone() };
-    exec(&mut PgConnection::connect(&url).await.unwrap(), SETUP).await;
-    let mut cfg = DbConfig::new(url);
-    cfg.multi_tenant = true;
-    cfg.pool_size = 16;
-    cfg.acquire_timeout = Duration::from_secs(30);
-    cfg.statement_timeout = Duration::ZERO;
-    let db = Db::connect_lazy(&cfg).unwrap();
-    let platform = Platform::new(&db, None);
+    let t = TestDatabase::new("m39").await;
+    let db = t.db(16);
+    let platform = Platform::new(&db);
     let res = provision_company(
         &db,
         &platform,
-        &migrate::embedded_migrations(),
-        migrate::latest_embedded(),
         &ProvisionInput {
             company_name: "Công ty M39".into(),
             admin_email: "admin@m39.test".into(),
@@ -238,8 +157,7 @@ async fn env_with_db(register: impl FnOnce(&mut ToolRegistry, &Db, &Platform)) -
     )
     .await
     .unwrap();
-    let mut c = PgConnection::connect(&t.url).await.unwrap();
-    exec(&mut c, "SET search_path TO c_2, public").await;
+    let mut c = t.org_conn(res.company).await;
     exec(&mut c, "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('staff@m39.test', 'x', 'NV', 'active', now())").await;
     let staff: i32 = sqlx::query_scalar("SELECT id FROM users WHERE email = 'staff@m39.test'")
         .fetch_one(&mut c)
@@ -452,9 +370,17 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
     let broken = e
         .token("hong", broken_user, "{crm.read}", RESOURCE, "1 hour", false)
         .await;
-    exec(&mut e.conn().await, "ALTER TABLE user_roles RENAME TO user_roles_tam").await;
+    exec(
+        &mut e.t.owner().await,
+        "ALTER TABLE user_roles RENAME TO user_roles_tam",
+    )
+    .await;
     let (s, h, v) = e.call(Method::POST, Some(&broken), &call_tool()).await;
-    exec(&mut e.conn().await, "ALTER TABLE user_roles_tam RENAME TO user_roles").await;
+    exec(
+        &mut e.t.owner().await,
+        "ALTER TABLE user_roles_tam RENAME TO user_roles",
+    )
+    .await;
     assert_eq!(s, 500, "{v}");
     assert!(h.get("www-authenticate").is_none());
     assert_eq!(
@@ -851,7 +777,7 @@ async fn tool_ghi_chay_ngay_va_tao_de_xuat_khi_bat_che_do_duyet() {
            ('contact_source', 'web', 'Website', 1, true, false, now()),
            ('contact_stage', 'new', 'Mới', 1, true, false, now()),
            ('contact_stage', 'won', 'Đã chốt', 2, true, false, now())
-           ON CONFLICT (group_key, value) DO NOTHING;
+           ON CONFLICT (org_id, group_key, value) DO NOTHING;
          INSERT INTO roles (name, is_system, updated_at) VALUES ('nv-m42', false, now());
          INSERT INTO role_permissions (role_id, permission, scope)
            SELECT r.id, p.permission, p.scope FROM roles r, (VALUES
@@ -1100,7 +1026,7 @@ async fn tool_complete_setup_doi_co_dung_va_chan_quyen() {
         .token("quantri-ct", e.admin, "{crm.read,crm.write}", RESOURCE, "1 hour", false)
         .await;
     // Chưa dựng ⇒ từ chối, cờ không đổi.
-    exec(&mut c, "INSERT INTO settings (key, value, updated_at) VALUES ('setup_status', 'chua_dung', now()) ON CONFLICT (key) DO UPDATE SET value = 'chua_dung'").await;
+    exec(&mut c, "INSERT INTO settings (key, value, updated_at) VALUES ('setup_status', 'chua_dung', now()) ON CONFLICT (org_id, key) DO UPDATE SET value = 'chua_dung'").await;
     let (err, text, _) = run(&e, &adm, "complete_setup", &json!({})).await;
     assert!(err && text.contains("Chưa dựng"), "{text}");
     assert_eq!(status(&mut c).await.as_deref(), Some("chua_dung"));
@@ -1152,7 +1078,7 @@ async fn tool_dang_bai_kenh_va_thu_vien_media() {
              ('integrations.ai_connect', NULL), ('social.post', NULL)) AS p(permission, scope) WHERE r.name = 'nv-m44a';
          INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r WHERE u.email = 'staff@m39.test' AND r.name = 'nv-m44a';
          INSERT INTO settings (key, value, updated_at) VALUES ('org_features', '{\"social_posting\":true}', now())
-           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+           ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value;
          INSERT INTO social_accounts (network, external_id, name, access_token_enc, status, connected_by)
            VALUES ('facebook', 'm44a-1', 'Trang A', 'tok', 'active', (SELECT min(id) FROM users)),
                   ('facebook', 'm44a-2', 'Trang B', 'tok', 'disabled', (SELECT min(id) FROM users));",
@@ -1258,7 +1184,7 @@ async fn tool_cham_y_dinh_lead_hoat_dong_ai_va_tuong_tac() {
              ('integrations.ai_connect', NULL), ('contacts.view', 'own')) AS p(permission, scope) WHERE r.name = 'nv-lead';
          INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r WHERE u.email = 'staff@m39.test' AND r.name = 'nv-lead';
          INSERT INTO settings (key, value, updated_at) VALUES ('org_features', '{\"lead_scoring\":true}', now())
-           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;",
+           ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value;",
     )
     .await;
     let (admin, staff) = (e.admin, e.staff);

@@ -1,50 +1,39 @@
-//! Schema `platform`: bảng dùng chung cho mọi công ty (PLAN 1.5, 4.5; issue K08). Chuyển nguyên SQL từ
-//! `packages/prisma/src/tenant/platform.ts`, giữ nguyên số advisory lock và phiên bản trigger.
+//! Bảng toàn cục của mọi tổ chức (docs/multi-tenant.md): `orgs` (cả công tắc khoá kênh), `org_members`, `org_routes`.
 //!
-//! - `companies`: mỗi công ty một dòng; công ty 1 = dữ liệu có trước đa công ty (schema `public`). Cột khoá kênh
-//!   (`channels_locked`, lý do, giờ) là công tắc của chủ nền tảng.
-//! - `company_logins`: email → công ty (một email thuộc đúng một công ty; đăng nhập tra ở đây).
-//! - `company_routes`: mã ngoài → công ty: Page Facebook, OA Zalo (webhook định tuyến theo bảng này), `state` OAuth
-//!   đang mở, địa chỉ trang bán hàng.
+//! - `org_routes`: mã ngoài → tổ chức: Page Facebook, OA Zalo (webhook định tuyến theo bảng này; trigger trên
+//!   `facebook_pages`/`zalo_oa_connections` giữ đồng bộ, khoá chính làm tổ chức thứ hai nhận cùng Page lỗi ngay ở DB:
+//!   `TRINITY_ROUTE_TAKEN`, câu trả cho người dùng [`conflict_from_trigger`]), `state` OAuth đang mở, slug trang bán hàng.
+//! - Một người dùng thuộc được nhiều tổ chức (`org_members`); đăng nhập vào tổ chức dùng gần nhất ([`Platform::default_org_for_user`]).
 //!
-//! `company_logins`/`company_routes` (Page, OA) được trigger trong **mỗi** schema công ty giữ đồng bộ
-//! ([`SYNC_TRIGGER_VERSION`]); khoá chính làm công ty thứ hai nhận cùng email/Page lỗi ngay ở DB
-//! (`TRINITY_EMAIL_TAKEN`, `TRINITY_ROUTE_TAKEN`, câu trả cho người dùng: [`conflict_from_trigger`]).
-//!
-//! Bản một công ty (`MULTI_TENANT` khác `true`) không có schema này: mọi tra cứu trả công ty 1, như bản Node.
-//! Truy vấn ở đây không dùng macro `query!`: schema `platform` không do migration Prisma tạo nên
-//! `cargo sqlx prepare` không thấy; mọi câu có test pg (`tests/platform.rs`).
+//! Mọi truy vấn chạy trên kết nối platform ([`crate::PlatformDb`]); đọc dữ liệu nghiệp vụ của một tổ chức (slug trang bán
+//! hàng) đi qua [`Db::tenant`] của đúng tổ chức đó. Không dùng macro `query!`; mọi câu có test pg (`tests/platform.rs`).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
-use sqlx::{AssertSqlSafe, PgConnection};
 
-use crate::tenant::{CompanyRef, Db, DbError, PlatformDb};
+use crate::tenant::{Db, DbError, OrgRef, PlatformDb};
 
-/// Đổi mỗi khi hàm trigger bên dưới đổi. Lúc boot chỉ cài lại trigger ở schema thiếu bản này, nên khởi động bình
-/// thường không khoá bảng nào.
-pub const SYNC_TRIGGER_VERSION: &str = "trinity-sync-v3";
-/// Advisory lock (mức giao dịch) của `ensure` và cài trigger: nhiều tiến trình boot cùng lúc xếp hàng ở đây.
+/// Advisory lock (mức giao dịch) của DDL bảng hạ tầng lúc khởi động ([`ensure_platform_tables`]).
 pub const PLATFORM_LOCK: i64 = 726_354_001;
-/// Advisory lock của đăng ký công ty theo email (`provision.ts`, K09).
+/// Advisory lock của đăng ký tổ chức theo email.
 pub const SIGNUP_LOCK: i32 = 726_354_002;
 
-/// Tên công ty 1 khi không đặt `DEFAULT_COMPANY_NAME`.
+/// Tên tổ chức 1 khi không có `company_name`.
 pub const DEFAULT_COMPANY_NAME: &str = "Công ty mặc định";
 
 const COMPANY_CACHE_TTL: Duration = Duration::from_secs(30);
 const LOCK_CACHE_TTL: Duration = Duration::from_secs(10);
 const DEFAULT_LOCK_REASON: &str = "Chủ nền tảng tạm khoá kênh gửi ra ngoài";
 
-/// Câu 409 của `elk-exception.filter.ts` khi trigger ném `TRINITY_EMAIL_TAKEN`.
+/// Câu 409 khi email đã là tài khoản khác.
 pub const EMAIL_TAKEN_TRIGGER_MESSAGE: &str = "Email này đã được dùng cho một công ty khác trên Trinity";
-/// Câu 409 của `elk-exception.filter.ts` khi trigger ném `TRINITY_ROUTE_TAKEN`.
+/// Câu 409 khi trigger ném `TRINITY_ROUTE_TAKEN`.
 pub const ROUTE_TAKEN_TRIGGER_MESSAGE: &str = "Trang/kênh này đã được một công ty khác kết nối với Trinity";
 
-/// Loại mã ngoài trong `platform.company_routes.kind`. Dòng thuộc loại khác (vd `shopee_shop`, `lazada_seller` do mô-đun
+/// Loại mã ngoài trong `org_routes.kind`. Dòng thuộc loại khác (vd `shopee_shop`, `lazada_seller` do mô-đun
 /// connectors đã gỡ ở G06 để lại) bị xoá khi [`Platform::backfill_setting_routes`] chạy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RouteKind {
@@ -90,8 +79,6 @@ pub enum PlatformError {
     /// HTTP 409 (`ConflictException`) với đúng câu này.
     #[error("{0}")]
     Conflict(&'static str),
-    #[error("Khoá kênh chỉ có khi MULTI_TENANT=true")]
-    NotMultiTenant,
     #[error("Loại {0:?} không nhận/nhả được bằng hàm này")]
     WrongKind(RouteKind),
     #[error(transparent)]
@@ -107,6 +94,12 @@ impl From<sqlx::Error> for PlatformError {
 /// Lỗi trigger đồng bộ ⇒ câu 409, như `mapPrismaError` của `elk-exception.filter.ts` (tìm chuỗi trong thông báo
 /// lỗi). Lỗi khác ⇒ `None`. Dùng cho mọi lệnh ghi `users`, `facebook_pages`, `zalo_oa_connections` của công ty.
 pub fn conflict_from_trigger(e: &sqlx::Error) -> Option<&'static str> {
+    // Email là duy nhất toàn hệ thống: trùng ở `users_email_key` = tài khoản của người khác.
+    if let sqlx::Error::Database(d) = e
+        && d.constraint() == Some("users_email_key")
+    {
+        return Some(EMAIL_TAKEN_TRIGGER_MESSAGE);
+    }
     let msg = match e {
         sqlx::Error::Database(d) => d.message().to_owned(),
         other => other.to_string(),
@@ -120,17 +113,25 @@ pub fn conflict_from_trigger(e: &sqlx::Error) -> Option<&'static str> {
     }
 }
 
-/// Một dòng `platform.companies`.
+/// Một dòng `orgs`.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct CompanyRow {
     pub id: i32,
     pub name: String,
-    pub schema_name: String,
     pub status: String,
     pub created_at: DateTime<Utc>,
 }
 
-/// Công tắc khoá kênh của một công ty.
+/// Một tư cách thành viên của người dùng.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Membership {
+    pub org: OrgRef,
+    pub org_name: String,
+    pub role: String,
+    pub last_used_at: Option<DateTime<Utc>>,
+}
+
+/// Công tắc khoá kênh của một tổ chức.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChannelLock {
     pub locked: bool,
@@ -145,187 +146,6 @@ pub struct CompanyChannelLock {
     pub name: String,
     pub status: String,
     pub lock: ChannelLock,
-}
-
-// ------------------------------------------------------------------------------------------------- DDL
-
-/// Nguyên văn `PLATFORM_DDL` của bản Node (thứ tự cột phải giữ để `schema.sql` khớp).
-const PLATFORM_DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS platform",
-    "CREATE TABLE IF NOT EXISTS platform.companies (
-     id serial PRIMARY KEY,
-     name varchar(200) NOT NULL,
-     schema_name varchar(63) NOT NULL UNIQUE,
-     status varchar(20) NOT NULL DEFAULT 'active',
-     created_at timestamptz NOT NULL DEFAULT now(),
-     migrated_to varchar(255)
-   )",
-    "ALTER TABLE platform.companies ADD COLUMN IF NOT EXISTS channels_locked boolean NOT NULL DEFAULT false",
-    "ALTER TABLE platform.companies ADD COLUMN IF NOT EXISTS channels_lock_reason text",
-    "ALTER TABLE platform.companies ADD COLUMN IF NOT EXISTS channels_locked_at timestamptz",
-    "CREATE TABLE IF NOT EXISTS platform.company_logins (
-     email varchar(255) PRIMARY KEY,
-     company_id int NOT NULL REFERENCES platform.companies(id)
-   )",
-    "CREATE INDEX IF NOT EXISTS company_logins_company_idx ON platform.company_logins(company_id)",
-    "CREATE TABLE IF NOT EXISTS platform.company_routes (
-     kind varchar(32) NOT NULL,
-     external_id varchar(255) NOT NULL,
-     company_id int NOT NULL REFERENCES platform.companies(id),
-     created_at timestamptz NOT NULL DEFAULT now(),
-     PRIMARY KEY (kind, external_id)
-   )",
-];
-
-/// Bảng công ty có trigger đồng bộ mã ngoài (bảng, cột, loại).
-const ROUTE_TRIGGERS: [(&str, &str, RouteKind); 2] = [
-    ("facebook_pages", "page_id", RouteKind::FacebookPage),
-    ("zalo_oa_connections", "oa_id", RouteKind::ZaloOa),
-];
-
-/// "Schema `c.schema_name` có trigger bản hiện tại": hàm mang comment phiên bản VÀ trigger còn gắn vào `users`
-/// (trigger bị drop thì cài lại). `$2` = phiên bản.
-const TRIGGERS_CURRENT_SQL: &str = "WHERE EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                    WHERE n.nspname = c.schema_name AND p.proname = 'trinity_platform_sync_login'
-                      AND obj_description(p.oid, 'pg_proc') = $2)
-     AND EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class r ON r.oid = t.tgrelid JOIN pg_namespace n ON n.oid = r.relnamespace
-                    WHERE n.nspname = c.schema_name AND r.relname = 'users' AND t.tgname = 'trinity_platform_sync_login')";
-
-/// `quoteIdent` của bản Node: chỉ `^[a-z_][a-z0-9_]*$`.
-fn quote_ident(s: &str) -> Result<String, DbError> {
-    let mut bytes = s.bytes();
-    let ok = matches!(bytes.next(), Some(b'a'..=b'z' | b'_'))
-        && bytes.all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'));
-    if ok {
-        Ok(format!("\"{s}\""))
-    } else {
-        Err(DbError::InvalidSchema(s.to_owned()))
-    }
-}
-
-async fn exec(conn: &mut PgConnection, sql: String) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::raw_sql(AssertSqlSafe(sql)).execute(conn).await?.rows_affected())
-}
-
-async fn lock(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(PLATFORM_LOCK)
-        .execute(conn)
-        .await?;
-    Ok(())
-}
-
-/// Schema của công ty có trigger bản hiện tại chưa.
-async fn sync_triggers_installed(conn: &mut PgConnection, schema: &str) -> Result<bool, sqlx::Error> {
-    let sql = format!("SELECT 1 AS ok {}", TRIGGERS_CURRENT_SQL.replace("c.schema_name", "$1"));
-    let row: Option<i32> = sqlx::query_scalar(AssertSqlSafe(sql))
-        .bind(schema)
-        .bind(SYNC_TRIGGER_VERSION)
-        .fetch_optional(conn)
-        .await?;
-    Ok(row.is_some())
-}
-
-/// Cài trigger đồng bộ `users.email` → `company_logins` và Page/OA → `company_routes` vào schema của một công ty
-/// (`installSyncTriggers`). Chạy trong giao dịch của người gọi; provision (K09) gọi sau khi migrate schema mới.
-pub async fn install_sync_triggers(conn: &mut PgConnection, company: CompanyRef) -> Result<(), DbError> {
-    let s = quote_ident(&company.schema())?;
-    let id = company.id();
-    exec(
-        conn,
-        format!(
-            r#"
-    CREATE OR REPLACE FUNCTION {s}.trinity_platform_sync_login() RETURNS trigger LANGUAGE plpgsql AS $fn$
-    BEGIN
-      IF TG_OP IN ('UPDATE', 'DELETE') THEN
-        DELETE FROM platform.company_logins WHERE email = lower(OLD.email) AND company_id = {id};
-      END IF;
-      IF TG_OP IN ('INSERT', 'UPDATE') THEN
-        INSERT INTO platform.company_logins (email, company_id) VALUES (lower(NEW.email), {id})
-        ON CONFLICT (email) DO UPDATE SET company_id = EXCLUDED.company_id
-          WHERE platform.company_logins.company_id = {id};
-        IF NOT EXISTS (SELECT 1 FROM platform.company_logins WHERE email = lower(NEW.email) AND company_id = {id}) THEN
-          RAISE EXCEPTION 'TRINITY_EMAIL_TAKEN: % already belongs to another company', NEW.email;
-        END IF;
-      END IF;
-      RETURN NULL;
-    END $fn$"#
-        ),
-    )
-    .await?;
-    exec(
-        conn,
-        format!("COMMENT ON FUNCTION {s}.trinity_platform_sync_login() IS '{SYNC_TRIGGER_VERSION}'"),
-    )
-    .await?;
-    exec(
-        conn,
-        format!("DROP TRIGGER IF EXISTS trinity_platform_sync_login ON {s}.users"),
-    )
-    .await?;
-    exec(
-        conn,
-        format!(
-            "
-    CREATE TRIGGER trinity_platform_sync_login AFTER INSERT OR DELETE OR UPDATE OF email ON {s}.users
-    FOR EACH ROW EXECUTE FUNCTION {s}.trinity_platform_sync_login()"
-        ),
-    )
-    .await?;
-
-    // Bản cũ giữ một người dùng mỗi công ty bằng trigger; giờ giới hạn là `maxUsers` của gói, kiểm ở máy chủ.
-    exec(conn, format!("DROP TRIGGER IF EXISTS trinity_single_user ON {s}.users")).await?;
-    exec(conn, format!("DROP FUNCTION IF EXISTS {s}.trinity_single_user()")).await?;
-
-    for (table, column, kind) in ROUTE_TRIGGERS {
-        let kind = kind.as_str();
-        let func = format!("trinity_platform_sync_{kind}");
-        let col = quote_ident(column)?;
-        let table = quote_ident(table)?;
-        exec(
-            conn,
-            format!(
-                r#"
-      CREATE OR REPLACE FUNCTION {s}.{func}() RETURNS trigger LANGUAGE plpgsql AS $fn$
-      BEGIN
-        IF TG_OP IN ('UPDATE', 'DELETE') THEN
-          DELETE FROM platform.company_routes WHERE kind = '{kind}' AND external_id = OLD.{col} AND company_id = {id};
-        END IF;
-        IF TG_OP IN ('INSERT', 'UPDATE') THEN
-          INSERT INTO platform.company_routes (kind, external_id, company_id) VALUES ('{kind}', NEW.{col}, {id})
-          ON CONFLICT (kind, external_id) DO NOTHING;
-          IF NOT EXISTS (SELECT 1 FROM platform.company_routes
-                         WHERE kind = '{kind}' AND external_id = NEW.{col} AND company_id = {id}) THEN
-            RAISE EXCEPTION 'TRINITY_ROUTE_TAKEN: {kind} % is connected to another company', NEW.{col};
-          END IF;
-        END IF;
-        RETURN NULL;
-      END $fn$"#
-            ),
-        )
-        .await?;
-        exec(conn, format!("DROP TRIGGER IF EXISTS {func} ON {s}.{table}")).await?;
-        exec(
-            conn,
-            format!(
-                "
-      CREATE TRIGGER {func} AFTER INSERT OR DELETE OR UPDATE OF {col} ON {s}.{table}
-      FOR EACH ROW EXECUTE FUNCTION {s}.{func}()"
-            ),
-        )
-        .await?;
-    }
-    Ok(())
-}
-
-/// Các giá trị `kind` còn dùng, suy từ [`RouteKind::ALL`] (không chép tay thêm một danh sách thứ hai).
-fn route_kind_names() -> Vec<&'static str> {
-    RouteKind::ALL.iter().map(|k| k.as_str()).collect()
-}
-
-/// SQL: schema `s` còn trang bán hàng đang dùng mã này không (`$1` = mã). Chỉ `store_slug` là mã có thể bị bỏ rơi.
-fn backed_by_sql(s: &str) -> String {
-    format!("SELECT 1 FROM {s}.settings WHERE key = 'online_store' AND lower(trim((value::json)->>'slug')) = $1")
 }
 
 /// `str.slice(0, n)` của JS: cắt theo đơn vị UTF-16, không cắt đôi ký tự (JS để lại nửa cặp surrogate, Postgres
@@ -358,17 +178,6 @@ fn route_key(kind: RouteKind, external_id: &str) -> String {
     }
 }
 
-/// `CompanyRef` dựng từ id của dòng, chỉ khi `schema_name` đúng là schema của id đó; lệch ⇒ `None` + log.
-fn company_ref(id: i32, schema: &str) -> Option<CompanyRef> {
-    match CompanyRef::new(i64::from(id)) {
-        Ok(c) if c.schema() == schema => Some(c),
-        _ => {
-            tracing::warn!("platform: công ty {id} có schema_name \"{schema}\" không khớp, bỏ qua");
-            None
-        }
-    }
-}
-
 // ------------------------------------------------------------------------------------------------- Platform
 
 struct Caches {
@@ -376,35 +185,30 @@ struct Caches {
     locks: Mutex<HashMap<i32, (ChannelLock, Instant)>>,
 }
 
-/// Truy cập schema `platform`, kèm cache như bản Node (công ty 30 giây, khoá kênh 10 giây). Clone rẻ; tạo **một**
-/// bản mỗi tiến trình để cache dùng chung.
+/// Truy cập bảng toàn cục, kèm cache (tổ chức 30 giây, khoá kênh 10 giây). Clone rẻ; tạo **một** bản mỗi tiến trình để
+/// cache dùng chung.
 #[derive(Clone)]
 pub struct Platform {
-    db: PlatformDb,
-    multi_tenant: bool,
-    default_name: String,
-    /// Như promise `ensured` của Node: một lần chạy dùng chung cho mọi lời gọi đồng thời; lỗi thì lần sau chạy lại.
-    ensured: Arc<tokio::sync::OnceCell<()>>,
+    db: Db,
+    pdb: PlatformDb,
     caches: Arc<Caches>,
 }
 
 impl std::fmt::Debug for Platform {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Platform")
-            .field("multi_tenant", &self.multi_tenant)
-            .finish_non_exhaustive()
+        f.debug_struct("Platform").finish_non_exhaustive()
     }
 }
 
+fn org_ref(id: i64) -> Option<OrgRef> {
+    OrgRef::new(id).ok()
+}
+
 impl Platform {
-    /// `default_company_name`: env `DEFAULT_COMPANY_NAME` (rỗng/thiếu ⇒ [`DEFAULT_COMPANY_NAME`]).
-    pub fn new(db: &Db, default_company_name: Option<&str>) -> Self {
-        let name = default_company_name.map(js_trim).filter(|n| !n.is_empty());
+    pub fn new(db: &Db) -> Self {
         Self {
-            db: db.platform(),
-            multi_tenant: db.multi_tenant(),
-            default_name: name.unwrap_or(DEFAULT_COMPANY_NAME).to_owned(),
-            ensured: Arc::new(tokio::sync::OnceCell::new()),
+            db: db.clone(),
+            pdb: db.platform(),
             caches: Arc::new(Caches {
                 companies: Mutex::new(HashMap::new()),
                 locks: Mutex::new(HashMap::new()),
@@ -412,167 +216,82 @@ impl Platform {
         }
     }
 
-    pub fn multi_tenant(&self) -> bool {
-        self.multi_tenant
-    }
-
-    /// Tạo schema `platform`, ghi công ty 1, cài trigger đồng bộ (`ensurePlatform`). Gọi lại bao nhiêu lần cũng được;
-    /// trong một tiến trình chỉ chạy tới khi thành công một lần. Bản một công ty: không làm gì.
-    pub async fn ensure(&self) -> Result<(), DbError> {
-        if !self.multi_tenant {
-            return Ok(());
-        }
-        self.ensured.get_or_try_init(|| self.do_ensure()).await?;
-        Ok(())
-    }
-
-    async fn do_ensure(&self) -> Result<(), DbError> {
-        let mut tx = self.db.begin().await?;
-        // Nhiều tiến trình có thể boot cùng lúc.
-        lock(&mut tx).await?;
-        for stmt in PLATFORM_DDL {
-            exec(&mut tx, (*stmt).to_owned()).await?;
-        }
-        let created = sqlx::query(
-            "INSERT INTO platform.companies (id, name, schema_name) VALUES (1, $1, 'public') ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(&self.default_name)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected()
-            > 0;
-        // Từ đây trigger trên `public` giữ logins/routes đồng bộ; phần chép bù chỉ chạy lần boot đầu (hoặc sửa khi
-        // trigger của công ty 1 bị mất).
-        if created || !sync_triggers_installed(&mut tx, "public").await? {
-            exec(
-                &mut tx,
-                "SELECT setval(pg_get_serial_sequence('platform.companies', 'id'), GREATEST((SELECT max(id) FROM platform.companies), 1))".to_owned(),
-            )
-            .await?;
-            // Người dùng và Page/OA có sẵn của công ty 1 (có trước trigger).
-            exec(
-                &mut tx,
-                "INSERT INTO platform.company_logins (email, company_id)
-           SELECT DISTINCT lower(email), 1 FROM public.users ON CONFLICT DO NOTHING"
-                    .to_owned(),
-            )
-            .await?;
-            for (table, column, kind) in ROUTE_TRIGGERS {
-                let sql = format!(
-                    "INSERT INTO platform.company_routes (kind, external_id, company_id)
-             SELECT DISTINCT $1, {}, 1 FROM public.{}
-           ON CONFLICT DO NOTHING",
-                    quote_ident(column)?,
-                    quote_ident(table)?
-                );
-                sqlx::query(AssertSqlSafe(sql))
-                    .bind(kind.as_str())
-                    .execute(&mut *tx)
-                    .await?;
-            }
-        }
-        tx.commit().await?;
-
-        // Trigger: mỗi công ty cần cài (phiên bản mới hoặc schema mới) một giao dịch ngắn, để đổi phiên bản trên bản
-        // cài lớn không vượt thời hạn một giao dịch. Các tiến trình boot cùng lúc xếp hàng trên cùng khoá.
-        let sql = format!(
-            "SELECT c.id, c.schema_name FROM platform.companies c
-      WHERE EXISTS (SELECT 1 FROM information_schema.tables t WHERE t.table_schema = c.schema_name AND t.table_name = 'users')
-        AND NOT EXISTS (SELECT 1 {})
-      ORDER BY c.id",
-            TRIGGERS_CURRENT_SQL.replacen("$2", "$1", 1)
-        );
-        let rows: Vec<(i32, String)> = {
-            let mut conn = self.db.acquire().await?;
-            sqlx::query_as(AssertSqlSafe(sql))
-                .bind(SYNC_TRIGGER_VERSION)
-                .fetch_all(&mut *conn)
-                .await?
-        };
-        for (id, schema) in rows {
-            let company = CompanyRef::new(i64::from(id))?;
-            if company.schema() != schema {
-                return Err(DbError::InvalidSchema(schema));
-            }
-            let mut tx = self.db.begin().await?;
-            lock(&mut tx).await?;
-            if !sync_triggers_installed(&mut tx, &schema).await? {
-                install_sync_triggers(&mut tx, company).await?;
-            }
-            tx.commit().await?;
-        }
-        if let Err(e) = self.backfill_setting_routes().await {
-            tracing::warn!("platform: backfill routes failed: {e}");
-        }
-        Ok(())
-    }
-
-    /// Mã có trước luật nhận mã: slug trang bán hàng trong schema công ty được ghi (công ty id nhỏ hơn thắng), để
-    /// công ty mới hơn không chiếm được; dòng thuộc loại không còn dùng bị xoá. Idempotent; schema có bảng hoặc JSON
-    /// không đọc được thì bỏ qua (`backfillSettingRoutes`).
+    /// Mã có trước luật nhận mã: slug trang bán hàng trong cài đặt của từng tổ chức được ghi (tổ chức id nhỏ hơn thắng);
+    /// mã mồ côi (tổ chức giữ không còn dùng) và loại không còn dùng bị xoá. Idempotent; tổ chức đọc không được thì bỏ qua.
     pub async fn backfill_setting_routes(&self) -> Result<(), DbError> {
-        let mut conn = self.db.acquire().await?;
-        // Dọn loại đã gỡ là việc phụ: lỗi (khoá, đứt kết nối thoáng qua) chỉ ghi log, không chặn chép bù slug bên dưới.
-        if let Err(e) = sqlx::query("DELETE FROM platform.company_routes WHERE kind <> ALL($1::text[])")
-            .bind(route_kind_names())
-            .execute(&mut *conn)
-            .await
         {
-            tracing::warn!("platform: không dọn được route loại cũ: {e}");
+            let mut conn = self.pdb.acquire().await?;
+            if let Err(e) = sqlx::query("DELETE FROM org_routes WHERE kind <> ALL($1::text[])")
+                .bind(route_kind_names())
+                .execute(&mut *conn)
+                .await
+            {
+                tracing::warn!("platform: không dọn được route loại cũ: {e}");
+            }
         }
-        let companies: Vec<(i32, String)> =
-            sqlx::query_as("SELECT id, schema_name FROM platform.companies ORDER BY id")
-                .fetch_all(&mut *conn)
-                .await?;
-        for (id, schema) in companies {
-            let s = quote_ident(&schema)?;
-            // Chỉ `store_slug` là mã có thể suy ra từ cài đặt của công ty (Page/OA do trigger lo).
+        for org in self.list_active_companies().await? {
+            let slug = match self.store_slug_of(org).await {
+                Ok(s) => s,
+                Err(e) => {
+                    tracing::warn!("platform: không đọc được slug của tổ chức {}: {e}", org.id());
+                    continue;
+                }
+            };
+            let mut conn = self.pdb.acquire().await?;
             let k = RouteKind::StoreSlug.as_str();
-            let select = format!(
-                "SELECT lower(trim(((value::json)->>'slug'))) AS ext FROM {s}.settings WHERE key = 'online_store'"
-            );
-            // Trước hết là mã mồ côi: công ty này giữ nhưng không còn trang bán hàng nào dùng.
-            let orphans = format!(
-                "DELETE FROM platform.company_routes r WHERE r.kind = '{k}' AND r.company_id = {id} AND r.created_at < now() - interval '2 minutes'
-             AND NOT EXISTS ({})",
-                backed_by_sql(&s).replacen("= $1", "= r.external_id", 1)
-            );
-            let insert = format!(
-                "INSERT INTO platform.company_routes (kind, external_id, company_id)
-             SELECT '{k}', ext, {id} FROM ({select}) q WHERE ext IS NOT NULL AND ext <> ''
-           ON CONFLICT (kind, external_id) DO NOTHING"
-            );
-            // Bảng hoặc cột chưa có (schema chưa migrate): không có gì để chép bù.
-            if exec(&mut conn, orphans).await.is_ok() {
-                let _ = exec(&mut conn, insert).await;
+            sqlx::query(
+                "DELETE FROM org_routes WHERE kind = $1 AND org_id = $2 AND created_at < now() - interval '2 minutes'
+                   AND external_id IS DISTINCT FROM $3",
+            )
+            .bind(k)
+            .bind(i64::from(org.id()))
+            .bind(slug.as_deref())
+            .execute(&mut *conn)
+            .await?;
+            if let Some(slug) = slug.filter(|s| !s.is_empty()) {
+                sqlx::query(
+                    "INSERT INTO org_routes (kind, external_id, org_id) VALUES ($1, $2, $3) ON CONFLICT (kind, external_id) DO NOTHING",
+                )
+                .bind(k)
+                .bind(route_key(RouteKind::StoreSlug, &slug))
+                .bind(i64::from(org.id()))
+                .execute(&mut *conn)
+                .await?;
             }
         }
         Ok(())
+    }
+
+    /// Slug trang bán hàng trong cài đặt của tổ chức (viết thường, đã cắt khoảng trắng); không có ⇒ `None`.
+    async fn store_slug_of(&self, org: OrgRef) -> Result<Option<String>, DbError> {
+        let t = self.db.tenant(org).await?;
+        let mut c = t.acquire().await?;
+        let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'online_store'")
+            .fetch_optional(&mut *c)
+            .await?;
+        Ok(raw
+            .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
+            .and_then(|v| {
+                v.get("slug")
+                    .and_then(|s| s.as_str())
+                    .map(|s| js_trim(s).to_lowercase())
+            })
+            .filter(|s| !s.is_empty()))
     }
 
     // --------------------------------------------------------------------------------------------- tra cứu
 
-    /// Một công ty theo id (cache 30 giây). Bản một công ty: chỉ có công ty 1.
+    /// Một tổ chức theo id (cache 30 giây).
     pub async fn company(&self, id: i32) -> Result<Option<CompanyRow>, DbError> {
-        if !self.multi_tenant {
-            return Ok((id == 1).then(|| CompanyRow {
-                id: 1,
-                name: self.default_name.clone(),
-                schema_name: "public".to_owned(),
-                status: "active".to_owned(),
-                created_at: DateTime::<Utc>::UNIX_EPOCH,
-            }));
-        }
         if let Some((row, at)) = self.caches.companies.lock().ok().and_then(|m| m.get(&id).cloned())
             && at.elapsed() < COMPANY_CACHE_TTL
         {
             return Ok(row);
         }
-        self.ensure().await?;
-        let mut conn = self.db.acquire().await?;
+        let mut conn = self.pdb.acquire().await?;
         let row: Option<CompanyRow> =
-            sqlx::query_as("SELECT id, name, schema_name, status, created_at FROM platform.companies WHERE id = $1")
-                .bind(id)
+            sqlx::query_as("SELECT id::int AS id, name, status, created_at FROM orgs WHERE id = $1")
+                .bind(i64::from(id))
                 .fetch_optional(&mut *conn)
                 .await?;
         if let Ok(mut m) = self.caches.companies.lock() {
@@ -581,7 +300,7 @@ impl Platform {
         Ok(row)
     }
 
-    /// Quên cache công ty (`None` = tất cả).
+    /// Quên cache tổ chức (`None` = tất cả).
     pub fn forget_company(&self, id: Option<i32>) {
         if let Ok(mut m) = self.caches.companies.lock() {
             match id {
@@ -593,89 +312,128 @@ impl Platform {
         }
     }
 
-    /// Công ty đang hoạt động theo id; không có hoặc bị treo ⇒ `None` (`activeCompanyRef`).
-    pub async fn active_company(&self, id: i64) -> Result<Option<CompanyRef>, DbError> {
+    /// Tổ chức đang hoạt động theo id; không có hoặc bị treo ⇒ `None`.
+    pub async fn active_company(&self, id: i64) -> Result<Option<OrgRef>, DbError> {
         let Ok(id) = i32::try_from(id) else { return Ok(None) };
         if id < 1 {
             return Ok(None);
         }
         Ok(match self.company(id).await? {
-            Some(row) if row.status == "active" => company_ref(row.id, &row.schema_name),
+            Some(row) if row.status == "active" => org_ref(i64::from(row.id)),
             _ => None,
         })
     }
 
-    /// Mọi công ty đang hoạt động, theo id.
-    pub async fn list_active_companies(&self) -> Result<Vec<CompanyRef>, DbError> {
-        if !self.multi_tenant {
-            return Ok(vec![CompanyRef::DEFAULT]);
-        }
-        self.ensure().await?;
-        let mut conn = self.db.acquire().await?;
-        let rows: Vec<(i32, String)> =
-            sqlx::query_as("SELECT id, schema_name FROM platform.companies WHERE status = 'active' ORDER BY id")
-                .fetch_all(&mut *conn)
-                .await?;
-        // Dòng hỏng (schema không khớp id) bị bỏ qua và ghi log, không làm hỏng cả danh sách.
-        Ok(rows.iter().filter_map(|(id, s)| company_ref(*id, s)).collect())
+    /// Mọi tổ chức đang hoạt động, theo id.
+    pub async fn list_active_companies(&self) -> Result<Vec<OrgRef>, DbError> {
+        let mut conn = self.pdb.acquire().await?;
+        let rows: Vec<i64> = sqlx::query_scalar("SELECT id FROM orgs WHERE status = 'active' ORDER BY id")
+            .fetch_all(&mut *conn)
+            .await?;
+        Ok(rows.into_iter().filter_map(org_ref).collect())
     }
 
-    /// Công ty sở hữu email (đăng nhập). Bản một công ty: luôn 1.
-    pub async fn company_for_email(&self, email: &str) -> Result<Option<i32>, DbError> {
-        if !self.multi_tenant {
-            return Ok(Some(1));
-        }
-        self.ensure().await?;
-        let mut conn = self.db.acquire().await?;
+    /// Tổ chức (đang hoạt động) mà người dùng thuộc về, tổ chức dùng gần nhất trước, rồi theo id.
+    pub async fn memberships(&self, user_id: i32) -> Result<Vec<Membership>, DbError> {
+        let mut conn = self.pdb.acquire().await?;
+        type Row = (i64, String, String, Option<DateTime<Utc>>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT o.id, o.name, m.role, m.last_used_at FROM org_members m JOIN orgs o ON o.id = m.org_id
+              WHERE m.user_id = $1 AND o.status = 'active'
+              ORDER BY m.last_used_at DESC NULLS LAST, o.id",
+        )
+        .bind(user_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, org_name, role, last_used_at)| {
+                org_ref(id).map(|org| Membership {
+                    org,
+                    org_name,
+                    role,
+                    last_used_at,
+                })
+            })
+            .collect())
+    }
+
+    /// Tổ chức đăng nhập mặc định của người dùng: tổ chức dùng gần nhất.
+    pub async fn default_org_for_user(&self, user_id: i32) -> Result<Option<OrgRef>, DbError> {
+        Ok(self.memberships(user_id).await?.first().map(|m| m.org))
+    }
+
+    /// Người dùng (id) theo email, không phân biệt hoa thường; không có ⇒ `None`.
+    pub async fn user_id_by_email(&self, email: &str) -> Result<Option<i32>, DbError> {
+        let mut conn = self.pdb.acquire().await?;
         Ok(
-            sqlx::query_scalar("SELECT company_id FROM platform.company_logins WHERE email = lower($1)")
+            sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = lower($1) ORDER BY id LIMIT 1")
                 .bind(js_trim(email))
                 .fetch_optional(&mut *conn)
                 .await?,
         )
     }
 
-    /// Công ty giữ mã ngoài (webhook Page/OA, callback OAuth…). Bản một công ty: luôn 1.
+    /// Tổ chức đăng nhập mặc định theo email: người dùng có tài khoản thì tổ chức dùng gần nhất của họ; email lạ ⇒ `None`.
+    pub async fn company_for_email(&self, email: &str) -> Result<Option<i32>, DbError> {
+        let Some(user) = self.user_id_by_email(email).await? else {
+            return Ok(None);
+        };
+        Ok(self.default_org_for_user(user).await?.map(|o| o.id()))
+    }
+
+    /// Ghi lúc người dùng vào tổ chức (đăng nhập, đổi tổ chức): tổ chức này thành mặc định lần sau.
+    pub async fn touch_membership(&self, org: OrgRef, user_id: i32) -> Result<(), DbError> {
+        let mut conn = self.pdb.acquire().await?;
+        sqlx::query("UPDATE org_members SET last_used_at = now() WHERE org_id = $1 AND user_id = $2")
+            .bind(i64::from(org.id()))
+            .bind(user_id)
+            .execute(&mut *conn)
+            .await?;
+        Ok(())
+    }
+
+    /// Tổ chức giữ mã ngoài (webhook Page/OA, callback OAuth…).
     pub async fn company_for_route(&self, kind: RouteKind, external_id: &str) -> Result<Option<i32>, DbError> {
-        if !self.multi_tenant {
-            return Ok(Some(1));
-        }
-        self.ensure().await?;
-        let mut conn = self.db.acquire().await?;
-        Ok(
-            sqlx::query_scalar("SELECT company_id FROM platform.company_routes WHERE kind = $1 AND external_id = $2")
-                .bind(kind.as_str())
-                .bind(external_id)
-                .fetch_optional(&mut *conn)
-                .await?,
-        )
+        let mut conn = self.pdb.acquire().await?;
+        let id: Option<i64> = sqlx::query_scalar("SELECT org_id FROM org_routes WHERE kind = $1 AND external_id = $2")
+            .bind(kind.as_str())
+            .bind(external_id)
+            .fetch_optional(&mut *conn)
+            .await?;
+        Ok(id.and_then(|i| i32::try_from(i).ok()))
     }
 
-    /// Kiểm trước khi tạo người dùng: email không được thuộc công ty khác (`assertEmailAvailableForCurrentCompany`).
-    pub async fn assert_email_available(&self, email: &str, current: CompanyRef) -> Result<(), PlatformError> {
-        if !self.multi_tenant {
+    /// Kiểm trước khi tạo người dùng trong tổ chức `current`: email đã là tài khoản khác không thuộc tổ chức này ⇒ 409
+    /// (thêm người đã có tài khoản vào tổ chức đi qua lời mời).
+    pub async fn assert_email_available(&self, email: &str, current: OrgRef) -> Result<(), PlatformError> {
+        let Some(user) = self.user_id_by_email(email).await? else {
             return Ok(());
-        }
-        match self.company_for_email(email).await? {
-            Some(owner) if owner != current.id() => Err(PlatformError::Conflict(
-                "Email này đã được dùng cho một công ty khác trên Trinity",
-            )),
-            _ => Ok(()),
+        };
+        let mut conn = self.pdb.acquire().await?;
+        let member: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM org_members WHERE org_id = $1 AND user_id = $2)")
+                .bind(i64::from(current.id()))
+                .bind(user)
+                .fetch_one(&mut *conn)
+                .await
+                .map_err(DbError::from)?;
+        if member {
+            Ok(())
+        } else {
+            Err(PlatformError::Conflict(EMAIL_TAKEN_TRIGGER_MESSAGE))
         }
     }
 
-    /// Kiểm trước khi kết nối Page Facebook / OA Zalo: một Page/OA một công ty.
+    /// Kiểm trước khi kết nối Page Facebook / OA Zalo: một Page/OA một tổ chức.
     pub async fn assert_route_available(
         &self,
         kind: RouteKind,
         external_id: &str,
-        current: CompanyRef,
+        current: OrgRef,
     ) -> Result<(), PlatformError> {
         if !matches!(kind, RouteKind::FacebookPage | RouteKind::ZaloOa) {
             return Err(PlatformError::WrongKind(kind));
-        }
-        if !self.multi_tenant {
-            return Ok(());
         }
         match self.company_for_route(kind, external_id).await? {
             Some(owner) if owner != current.id() => Err(PlatformError::Conflict(kind.taken_message())),
@@ -683,31 +441,28 @@ impl Platform {
         }
     }
 
-    /// Luồng kết nối OAuth: nhà cung cấp gọi lại callback công khai chỉ với `state`; nhớ công ty mở luồng để callback
-    /// chạy đúng công ty. Xoá luôn `state` cũ hơn một ngày (`rememberOauthState`).
-    pub async fn remember_oauth_state(&self, state: &str, current: CompanyRef) -> Result<(), DbError> {
-        if !self.multi_tenant || state.is_empty() {
+    /// Luồng kết nối OAuth: nhà cung cấp gọi lại callback công khai chỉ với `state`; nhớ tổ chức mở luồng để callback
+    /// chạy đúng tổ chức. Xoá luôn `state` cũ hơn một ngày.
+    pub async fn remember_oauth_state(&self, state: &str, current: OrgRef) -> Result<(), DbError> {
+        if state.is_empty() {
             return Ok(());
         }
-        self.ensure().await?;
-        let mut conn = self.db.acquire().await?;
+        let mut conn = self.pdb.acquire().await?;
         sqlx::query(
-            "INSERT INTO platform.company_routes (kind, external_id, company_id) VALUES ('oauth_state', $1, $2)
-     ON CONFLICT (kind, external_id) DO NOTHING",
+            "INSERT INTO org_routes (kind, external_id, org_id) VALUES ('oauth_state', $1, $2)
+             ON CONFLICT (kind, external_id) DO NOTHING",
         )
         .bind(route_key(RouteKind::OauthState, state))
-        .bind(current.id())
+        .bind(i64::from(current.id()))
         .execute(&mut *conn)
         .await?;
-        sqlx::query(
-            "DELETE FROM platform.company_routes WHERE kind = 'oauth_state' AND created_at < now() - interval '1 day'",
-        )
-        .execute(&mut *conn)
-        .await?;
+        sqlx::query("DELETE FROM org_routes WHERE kind = 'oauth_state' AND created_at < now() - interval '1 day'")
+            .execute(&mut *conn)
+            .await?;
         Ok(())
     }
 
-    /// Công ty đã mở luồng OAuth có `state` này.
+    /// Tổ chức đã mở luồng OAuth có `state` này.
     pub async fn company_for_oauth_state(&self, state: &str) -> Result<Option<i32>, DbError> {
         if state.is_empty() {
             return Ok(None);
@@ -716,33 +471,26 @@ impl Platform {
             .await
     }
 
-    /// Nhận mã ngoài (slug trang bán hàng) cho công ty hiện tại; công ty đầu tiên thắng. Nhận
-    /// lại mã của mình thì không làm gì. Mã của công ty khác mà công ty đó không còn dùng (mồ côi, nhận quá 2 phút)
-    /// thì chuyển sang (`claimCompanyRoute`).
-    pub async fn claim_route(
-        &self,
-        kind: RouteKind,
-        external_id: &str,
-        current: CompanyRef,
-    ) -> Result<(), PlatformError> {
+    /// Nhận mã ngoài (slug trang bán hàng) cho tổ chức hiện tại; tổ chức đầu tiên thắng. Nhận lại mã của mình thì không
+    /// làm gì. Mã của tổ chức khác mà tổ chức đó không còn dùng (mồ côi, nhận quá 2 phút) thì chuyển sang.
+    pub async fn claim_route(&self, kind: RouteKind, external_id: &str, current: OrgRef) -> Result<(), PlatformError> {
         if !kind.claimable() {
             return Err(PlatformError::WrongKind(kind));
         }
-        if !self.multi_tenant || external_id.is_empty() {
+        if external_id.is_empty() {
             return Ok(());
         }
-        self.ensure().await?;
         let id = route_key(kind, external_id);
         let me = current.id();
         {
-            let mut conn = self.db.acquire().await?;
+            let mut conn = self.pdb.acquire().await?;
             sqlx::query(
-                "INSERT INTO platform.company_routes (kind, external_id, company_id) VALUES ($1, $2, $3)
-       ON CONFLICT (kind, external_id) DO NOTHING",
+                "INSERT INTO org_routes (kind, external_id, org_id) VALUES ($1, $2, $3)
+                 ON CONFLICT (kind, external_id) DO NOTHING",
             )
             .bind(kind.as_str())
             .bind(&id)
-            .bind(me)
+            .bind(i64::from(me))
             .execute(&mut *conn)
             .await?;
         }
@@ -750,24 +498,21 @@ impl Platform {
         if let Some(holder) = owner.filter(|&o| o != me)
             && !self.holder_still_uses_route(holder, &id).await?
         {
-            {
-                // Bên giữ không còn trang bán hàng nào dùng mã này: mã mồ côi, không được chặn chủ thật.
-                // Nguyên tử: chỉ khi vẫn của bên giữ và không vừa được nhận trong 2 phút (nhận trước khi lưu dòng
-                // trang bán hàng).
-                let mut conn = self.db.acquire().await?;
-                sqlx::query(
-                    "UPDATE platform.company_routes SET company_id = $4, created_at = now() WHERE kind = $1 AND external_id = $2 AND company_id = $3
-          AND created_at < now() - interval '2 minutes'",
-                )
-                .bind(kind.as_str())
-                .bind(&id)
-                .bind(holder)
-                .bind(me)
-                .execute(&mut *conn)
-                .await?;
-                drop(conn);
-                owner = self.company_for_route(kind, &id).await?;
-            }
+            // Bên giữ không còn trang bán hàng nào dùng mã này: mã mồ côi. Nguyên tử: chỉ khi vẫn của bên giữ và không vừa
+            // được nhận trong 2 phút (nhận trước khi lưu dòng trang bán hàng).
+            let mut conn = self.pdb.acquire().await?;
+            sqlx::query(
+                "UPDATE org_routes SET org_id = $4, created_at = now() WHERE kind = $1 AND external_id = $2 AND org_id = $3
+                   AND created_at < now() - interval '2 minutes'",
+            )
+            .bind(kind.as_str())
+            .bind(&id)
+            .bind(i64::from(holder))
+            .bind(i64::from(me))
+            .execute(&mut *conn)
+            .await?;
+            drop(conn);
+            owner = self.company_for_route(kind, &id).await?;
         }
         match owner {
             Some(o) if o != me => Err(PlatformError::Conflict(kind.taken_message())),
@@ -775,42 +520,36 @@ impl Platform {
         }
     }
 
-    /// Đúng trừ khi công ty giữ đã mất hoặc chắc chắn không còn trang bán hàng dùng mã này. Không đọc được
-    /// (thiếu bảng, JSON hỏng) tính là "còn dùng": không bao giờ chiếm mã khi còn nghi.
+    /// Đúng trừ khi tổ chức giữ đã mất hoặc chắc chắn không còn trang bán hàng dùng mã này. Không đọc được tính là "còn
+    /// dùng": không bao giờ chiếm mã khi còn nghi.
     async fn holder_still_uses_route(&self, holder: i32, id: &str) -> Result<bool, DbError> {
-        let mut conn = self.db.acquire().await?;
-        let schema: Option<String> = sqlx::query_scalar("SELECT schema_name FROM platform.companies WHERE id = $1")
-            .bind(holder)
-            .fetch_optional(&mut *conn)
-            .await?;
-        let Some(schema) = schema else { return Ok(false) };
-        let Ok(s) = quote_ident(&schema) else { return Ok(true) };
-        let hit: Result<Option<i32>, _> = sqlx::query_scalar(AssertSqlSafe(backed_by_sql(&s)))
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await;
-        Ok(hit.map_or(true, |h| h.is_some()))
+        let Some(org) = self.active_company(i64::from(holder)).await? else {
+            return Ok(false);
+        };
+        Ok(match self.store_slug_of(org).await {
+            Ok(slug) => slug.as_deref() == Some(id),
+            Err(_) => true,
+        })
     }
 
-    /// Nhả mã công ty hiện tại đang giữ (đổi slug, ngắt gian hàng). Không bao giờ đụng mã của công ty khác.
+    /// Nhả mã tổ chức hiện tại đang giữ (đổi slug, ngắt gian hàng). Không bao giờ đụng mã của tổ chức khác.
     pub async fn release_route(
         &self,
         kind: RouteKind,
         external_id: &str,
-        current: CompanyRef,
+        current: OrgRef,
     ) -> Result<(), PlatformError> {
         if !kind.claimable() {
             return Err(PlatformError::WrongKind(kind));
         }
-        if !self.multi_tenant || external_id.is_empty() {
+        if external_id.is_empty() {
             return Ok(());
         }
-        self.ensure().await?;
-        let mut conn = self.db.acquire().await?;
-        sqlx::query("DELETE FROM platform.company_routes WHERE kind = $1 AND external_id = $2 AND company_id = $3")
+        let mut conn = self.pdb.acquire().await?;
+        sqlx::query("DELETE FROM org_routes WHERE kind = $1 AND external_id = $2 AND org_id = $3")
             .bind(kind.as_str())
             .bind(route_key(kind, external_id))
-            .bind(current.id())
+            .bind(i64::from(current.id()))
             .execute(&mut *conn)
             .await?;
         Ok(())
@@ -818,24 +557,19 @@ impl Platform {
 
     // --------------------------------------------------------------------------------------------- khoá kênh
 
-    /// Công tắc khoá kênh của một công ty (cache 10 giây). Bản một công ty không có công tắc: không bao giờ khoá.
+    /// Công tắc khoá kênh của một tổ chức (cache 10 giây).
     pub async fn channel_lock(&self, company_id: i32) -> Result<ChannelLock, DbError> {
-        if !self.multi_tenant {
-            return Ok(ChannelLock::default());
-        }
         if let Some((v, at)) = self.caches.locks.lock().ok().and_then(|m| m.get(&company_id).cloned())
             && at.elapsed() < LOCK_CACHE_TTL
         {
             return Ok(v);
         }
-        self.ensure().await?;
-        let mut conn = self.db.acquire().await?;
-        let row: Option<(bool, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
-            "SELECT channels_locked, channels_lock_reason, channels_locked_at FROM platform.companies WHERE id = $1",
-        )
-        .bind(company_id)
-        .fetch_optional(&mut *conn)
-        .await?;
+        let mut conn = self.pdb.acquire().await?;
+        let row: Option<(bool, Option<String>, Option<DateTime<Utc>>)> =
+            sqlx::query_as("SELECT channels_locked, channels_lock_reason, channels_locked_at FROM orgs WHERE id = $1")
+                .bind(i64::from(company_id))
+                .fetch_optional(&mut *conn)
+                .await?;
         let v = row.map_or_else(ChannelLock::default, |(locked, reason, locked_at)| ChannelLock {
             locked,
             reason,
@@ -847,17 +581,13 @@ impl Platform {
         Ok(v)
     }
 
-    /// Khoá/mở kênh gửi ra ngoài của một công ty (chủ nền tảng; CLI `channel:lock`). `false` nếu không có công ty.
+    /// Khoá/mở kênh gửi ra ngoài của một tổ chức (chủ nền tảng; CLI `channel-lock`). `false` nếu không có tổ chức.
     pub async fn set_channel_lock(
         &self,
         company_id: i32,
         locked: bool,
         reason: Option<&str>,
     ) -> Result<bool, PlatformError> {
-        if !self.multi_tenant {
-            return Err(PlatformError::NotMultiTenant);
-        }
-        self.ensure().await?;
         let reason = locked.then(|| {
             let r = reason
                 .map(js_trim)
@@ -865,15 +595,16 @@ impl Platform {
                 .unwrap_or(DEFAULT_LOCK_REASON);
             js_slice(r, 500).to_owned()
         });
-        let mut conn = self.db.acquire().await?;
+        let mut conn = self.pdb.acquire().await?;
         let n = sqlx::query(
-            "UPDATE platform.companies
-        SET channels_locked = $2,
-            channels_lock_reason = $3,
-            channels_locked_at = CASE WHEN $2 THEN now() ELSE NULL END
-      WHERE id = $1",
+            "UPDATE orgs
+                SET channels_locked = $2,
+                    channels_lock_reason = $3,
+                    channels_locked_at = CASE WHEN $2 THEN now() ELSE NULL END,
+                    updated_at = now()
+              WHERE id = $1",
         )
-        .bind(company_id)
+        .bind(i64::from(company_id))
         .bind(locked)
         .bind(reason)
         .execute(&mut *conn)
@@ -885,30 +616,67 @@ impl Platform {
         Ok(n > 0)
     }
 
-    /// Mọi công ty kèm trạng thái khoá kênh (CLI).
+    /// Mọi tổ chức kèm trạng thái khoá kênh (CLI).
     pub async fn list_channel_locks(&self) -> Result<Vec<CompanyChannelLock>, DbError> {
-        self.ensure().await?;
-        let mut conn = self.db.acquire().await?;
-        type Row = (i32, String, String, bool, Option<String>, Option<DateTime<Utc>>);
+        let mut conn = self.pdb.acquire().await?;
+        type Row = (i64, String, String, bool, Option<String>, Option<DateTime<Utc>>);
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, name, status, channels_locked, channels_lock_reason, channels_locked_at FROM platform.companies ORDER BY id",
+            "SELECT id, name, status, channels_locked, channels_lock_reason, channels_locked_at FROM orgs ORDER BY id",
         )
         .fetch_all(&mut *conn)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, name, status, locked, reason, locked_at)| CompanyChannelLock {
-                id,
-                name,
-                status,
-                lock: ChannelLock {
-                    locked,
-                    reason,
-                    locked_at,
-                },
+            .filter_map(|(id, name, status, locked, reason, locked_at)| {
+                Some(CompanyChannelLock {
+                    id: i32::try_from(id).ok()?,
+                    name,
+                    status,
+                    lock: ChannelLock {
+                        locked,
+                        reason,
+                        locked_at,
+                    },
+                })
             })
             .collect())
     }
+}
+
+/// Tạo bảng hạ tầng dùng chung trong schema `platform` (hàng đợi việc, lượt job, tệp xuất: không phải dữ liệu tổ chức,
+/// không có RLS, mỗi dòng mang `company_id`) bằng pool chủ, rồi cấp quyền cho role ứng dụng. `ddl` phải idempotent
+/// (`IF NOT EXISTS`). Nhiều tiến trình boot cùng lúc xếp hàng trên [`PLATFORM_LOCK`].
+pub async fn ensure_platform_tables(db: &Db, ddl: &[&str]) -> Result<(), DbError> {
+    let mut tx = db.owner_pool().begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(PLATFORM_LOCK)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::raw_sql("CREATE SCHEMA IF NOT EXISTS platform")
+        .execute(&mut *tx)
+        .await?;
+    for stmt in ddl {
+        sqlx::raw_sql(sqlx::AssertSqlSafe((*stmt).to_owned()))
+            .execute(&mut *tx)
+            .await?;
+    }
+    if let Some(role) = db.app_grantee() {
+        let q = format!("\"{}\"", crate::valid_role(role)?);
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "GRANT USAGE ON SCHEMA platform TO {q};
+             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform TO {q};
+             GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA platform TO {q};"
+        )))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Các giá trị `kind` còn dùng, suy từ [`RouteKind::ALL`].
+fn route_kind_names() -> Vec<&'static str> {
+    RouteKind::ALL.iter().map(|k| k.as_str()).collect()
 }
 
 #[cfg(test)]
@@ -941,18 +709,6 @@ mod tests {
         assert_eq!(js_trim("\u{a0}\u{2028}a\u{3000}"), "a");
         assert_eq!(route_key(RouteKind::StoreSlug, "Shop-Đ"), "shop-đ");
         assert_eq!(route_key(RouteKind::ZaloOa, "Shop-A"), "Shop-A");
-        assert_eq!(company_ref(2, "c_2"), Some(CompanyRef::new(2).unwrap()));
-        assert_eq!(company_ref(2, "c_3"), None);
-        assert_eq!(company_ref(1, "public"), Some(CompanyRef::DEFAULT));
-    }
-
-    #[test]
-    fn quote_ident_nhu_node() {
-        assert_eq!(quote_ident("c_12").unwrap(), "\"c_12\"");
-        assert_eq!(quote_ident("public").unwrap(), "\"public\"");
-        for bad in ["", "C_1", "1a", "a-b", "a\"b", "a b"] {
-            assert!(quote_ident(bad).is_err(), "{bad}");
-        }
     }
 
     #[test]
@@ -966,12 +722,5 @@ mod tests {
         let e = sqlx::Error::Protocol("TRINITY_ROUTE_TAKEN: zalo_oa 1 is connected to another company".into());
         assert_eq!(conflict_from_trigger(&e), Some(ROUTE_TAKEN_TRIGGER_MESSAGE));
         assert_eq!(conflict_from_trigger(&sqlx::Error::RowNotFound), None);
-    }
-
-    #[test]
-    fn sql_trigger_hien_tai() {
-        // `replace('$2', '$1')` của bản Node chỉ thay chỗ đầu; chỉ có một chỗ.
-        assert_eq!(TRIGGERS_CURRENT_SQL.matches("$2").count(), 1);
-        assert_eq!(TRIGGERS_CURRENT_SQL.matches("c.schema_name").count(), 2);
     }
 }

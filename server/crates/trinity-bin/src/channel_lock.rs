@@ -1,6 +1,6 @@
 //! `trinity channel-lock` (K32): công tắc của chủ nền tảng cho kênh gửi ra ngoài của một công ty (thay
 //! `packages/prisma/scripts/channel-lock.cjs`). Khoá ⇒ mọi lượt gửi ra ngoài của công ty đó bị từ chối (Messenger, Zalo, trả lời
-//! bình luận, bài đăng, gửi hàng loạt); webhook vào vẫn chạy. Luôn chạy ở chế độ đa công ty (như bản Node đặt `MULTI_TENANT=true`).
+//! bình luận, bài đăng, gửi hàng loạt); webhook vào vẫn chạy. Công tắc nằm ở bảng `orgs`.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -78,22 +78,13 @@ async fn run_async(action: Action) -> ExitCode {
 }
 
 async fn run_inner(action: Action) -> Result<ExitCode, String> {
-    // Luôn đa công ty (như bản Node đặt `MULTI_TENANT=true`): đưa cờ vào lúc đọc cấu hình để thứ tự chọn URL cơ sở dữ liệu cũng theo
-    // chế độ đa công ty (không chỉ đổi cờ sau khi URL đã chọn).
-    let mut cfg = DbConfig::from_lookup(|k| {
-        if k == "MULTI_TENANT" {
-            Some("true".to_owned())
-        } else {
-            std::env::var(k).ok()
-        }
-    })
-    .map_err(|e| e.to_string())?;
+    let mut cfg = DbConfig::from_env().map_err(|e| e.to_string())?;
     cfg.pool_size = 2;
     // Bản Node (`runWithCompany`) không có cổng migrate: `resume` chỉ cần bảng `channel_events` (migration 0020), nên
     // công ty đang chờ nâng cấp lên bản mới nhất vẫn mở lại được kênh. Hạ cổng xuống đúng migration đó.
     cfg.required_migration = CHANNEL_EVENTS_MIGRATION.to_owned();
     let db = Db::connect(&cfg).await.map_err(|e| e.to_string())?;
-    let platform = Platform::new(&db, std::env::var("DEFAULT_COMPANY_NAME").ok().as_deref());
+    let platform = Platform::new(&db);
     let code = exec(&db, &platform, action).await;
     db.close().await;
     code

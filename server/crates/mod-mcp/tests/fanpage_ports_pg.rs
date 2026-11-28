@@ -121,7 +121,7 @@ fn obj(v: Value) -> Map<String, Value> {
 async fn page_va_flows_trong() {
     let _g = serial().lock().await;
     let f = setup().await;
-    let ports = fanpage_deps(f.ingest.clone(), false, None, None);
+    let ports = fanpage_deps(f.ingest.clone(), None, None);
     // FlowsAdapter luôn được cắm; posts chỉ có khi truyền PostsDeps.
     assert!(ports.flows.is_some() && ports.posts.is_none());
     let pages = ports.pages.as_ref().unwrap().pages(f.company).await.unwrap();
@@ -135,7 +135,7 @@ async fn page_va_flows_trong() {
 async fn luat_binh_luan_tao_sua_thu_va_link_hong() {
     let _g = serial().lock().await;
     let f = setup().await;
-    let ports = fanpage_deps(f.ingest.clone(), false, None, None);
+    let ports = fanpage_deps(f.ingest.clone(), None, None);
     let cm = ports.comments.as_ref().unwrap();
 
     let rule = cm
@@ -206,7 +206,7 @@ async fn luat_binh_luan_tao_sua_thu_va_link_hong() {
 async fn link_chat_tao_va_liet_ke() {
     let _g = serial().lock().await;
     let f = setup().await;
-    let ports = fanpage_deps(f.ingest.clone(), false, None, None);
+    let ports = fanpage_deps(f.ingest.clone(), None, None);
     let cl = ports.chat_links.as_ref().unwrap();
     let made = cl
         .create(f.company, f.user, json!({ "name": "fp44 link", "page_id": "fp44p" }))
@@ -232,7 +232,7 @@ async fn link_chat_tao_va_liet_ke() {
 async fn huong_dan_quan_tri_page_soan_theo_page_id_facebook() {
     let _g = serial().lock().await;
     let f = setup().await;
-    let ports = fanpage_deps(f.ingest.clone(), false, None, None);
+    let ports = fanpage_deps(f.ingest.clone(), None, None);
     let g = ports.admin_guide.as_ref().unwrap();
     let d = g
         .compose(f.company, "fp44p", Some("Chị Lan".into()), None)
@@ -257,7 +257,6 @@ async fn gui_hang_loat_kiem_tao_gui_huy() {
     let k = kicks.clone();
     let ports = fanpage_deps(
         f.ingest.clone(),
-        false,
         Some(Arc::new(move || {
             k.fetch_add(1, Ordering::SeqCst);
         })),

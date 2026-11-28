@@ -17,7 +17,7 @@ const SECRET: &str = "svc-secret";
 fn auth() -> Arc<Authenticator> {
     // Db lười: các ca này không chạm Postgres (chỉ kiểm `x-service-secret`).
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/none")).unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     Arc::new(Authenticator::new(
         Security::new(db, platform, false),
         "jwt-secret",
@@ -248,7 +248,7 @@ async fn chay_job_cua_scheduler_theo_ten_cho_mot_cong_ty() {
     use std::time::Duration;
     use trinity_jobs::{JobSpec, Scheduler};
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/none")).unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let sched = Scheduler::new(&db, &platform, trinity_kernel::ownership::Ownership::default(), "test");
     let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
     let r2 = ran.clone();
@@ -290,7 +290,7 @@ async fn job_panic_hoac_qua_han_la_500_co_thong_diep() {
     use std::time::Duration;
     use trinity_jobs::{JobSpec, Scheduler};
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/none")).unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let sched = Scheduler::new(&db, &platform, trinity_kernel::ownership::Ownership::default(), "test");
     sched.register(
         JobSpec::new(

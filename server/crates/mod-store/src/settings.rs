@@ -101,20 +101,20 @@ pub struct SettingsView {
 }
 
 /// Đường dẫn trang công khai, kèm `?cid=` khi bản nhiều công ty và không phải công ty 1 (web ghép origin vào trước).
-pub fn public_path(slug: &str, multi_tenant: bool, company_id: i32) -> Option<String> {
+pub fn public_path(slug: &str, company_id: i32) -> Option<String> {
     if slug.is_empty() {
         return None;
     }
     let p = format!("/s/{slug}");
-    Some(if multi_tenant && company_id != 1 {
+    Some(if company_id != 1 {
         format!("{p}?cid={company_id}")
     } else {
         p
     })
 }
 
-pub fn view(s: StoreSettings, multi_tenant: bool, company_id: i32) -> SettingsView {
-    let public_path = public_path(&s.slug, multi_tenant, company_id);
+pub fn view(s: StoreSettings, company_id: i32) -> SettingsView {
+    let public_path = public_path(&s.slug, company_id);
     SettingsView {
         settings: s,
         public_path,
@@ -481,7 +481,7 @@ pub async fn save(
         let mut conn = tenant.acquire().await.map_err(AppError::internal)?;
         sqlx::query(
             "INSERT INTO settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, now())
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
         )
         .bind(STORE_SETTING_KEY)
         .bind(&value)
@@ -630,9 +630,8 @@ mod tests {
 
     #[test]
     fn duong_dan_cong_khai() {
-        assert_eq!(public_path("", true, 2), None);
-        assert_eq!(public_path("shop", false, 2).as_deref(), Some("/s/shop"));
-        assert_eq!(public_path("shop", true, 1).as_deref(), Some("/s/shop"));
-        assert_eq!(public_path("shop", true, 2).as_deref(), Some("/s/shop?cid=2"));
+        assert_eq!(public_path("", 2), None);
+        assert_eq!(public_path("shop", 1).as_deref(), Some("/s/shop"));
+        assert_eq!(public_path("shop", 2).as_deref(), Some("/s/shop?cid=2"));
     }
 }

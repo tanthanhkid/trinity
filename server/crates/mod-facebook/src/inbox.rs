@@ -510,7 +510,7 @@ impl FacebookIngest {
         let row = sqlx::query_as::<_, FacebookMessage>(sqlx::AssertSqlSafe(format!(
             "INSERT INTO facebook_messages (conversation_id, mid, direction, text, sent_by_user_id, sent_at) \
              VALUES ($1, $2, 'out', $3, $4, $5) \
-             ON CONFLICT (mid) DO UPDATE SET sent_by_user_id = EXCLUDED.sent_by_user_id RETURNING {MSG_COLS}"
+             ON CONFLICT (org_id, mid) DO UPDATE SET sent_by_user_id = EXCLUDED.sent_by_user_id RETURNING {MSG_COLS}"
         )))
         .bind(conv.id)
         .bind(&sent.message_id)

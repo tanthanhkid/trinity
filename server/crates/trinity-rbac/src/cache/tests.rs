@@ -12,7 +12,7 @@ use crate::grants::Grants;
 async fn cache() -> (Arc<Security>, Arc<RbacCache>) {
     // Pool lười: không chạm DB trong các test này.
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@localhost:1/x")).unwrap();
-    let sec = Security::new(db.clone(), Platform::new(&db, None), true);
+    let sec = Security::new(db.clone(), Platform::new(&db), true);
     let cache = RbacCache::new(sec.clone());
     (sec, cache)
 }

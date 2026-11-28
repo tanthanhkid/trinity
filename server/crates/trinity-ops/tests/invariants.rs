@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{AssertSqlSafe, PgConnection};
 use trinity_db::{Db, DbConfig};
 use trinity_ops::{CODE_TABLES, Kind, Options, SOFT_FKS, Snapshot, run};
 
@@ -71,7 +71,7 @@ fn only() -> Options {
 #[tokio::test]
 #[ignore = "cần Postgres: TEST_DATABASE_URL"]
 async fn bat_du_nam_kieu_hong() {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let db = db().await;
 
     // Mốc sạch; thời gian chạy đo luôn (tiêu chí: dưới 5 phút cho mọi schema).
@@ -137,7 +137,7 @@ async fn bat_du_nam_kieu_hong() {
         &format!(
             "DO $$ DECLARE i text; BEGIN
                FOR i IN SELECT indexname FROM pg_indexes WHERE schemaname = '{S}' AND tablename = 'deals'
-                        AND indexdef LIKE 'CREATE UNIQUE%(code%' LOOP EXECUTE format('DROP INDEX {S}.%I', i); END LOOP;
+                        AND indexdef LIKE 'CREATE UNIQUE%code%' LOOP EXECUTE format('DROP INDEX {S}.%I', i); END LOOP;
              END $$;
              INSERT INTO {S}.deals (id, code) VALUES (100, 'DL-1');"
         ),

@@ -225,7 +225,7 @@ pub async fn connect_url(ctx: &Ctx<'_>, network: &str, actor_user_id: i32, now_m
     }
     secret_key(ctx.env)?;
     let secret = jwt_secret(ctx.env).map_err(|e| HttpError::new(500, e.to_string()))?;
-    let claim = ctx.platform.multi_tenant().then_some(ctx.company.id());
+    let claim = Some(ctx.company.id());
     let state = sign_social_state(&secret, actor_user_id, network, None, claim, now_ms);
     // Nhiều công ty: callback công khai chọn công ty theo `state`.
     ctx.platform
@@ -247,7 +247,7 @@ async fn upsert_account(
     sqlx::query(
         "INSERT INTO social_accounts (network, external_id, name, avatar_url, access_token_enc, refresh_token_enc, token_expires_at, \
          scopes, connected_by, status, last_error, updated_at) VALUES ($1, $2, $3, $4, $5, NULL, NULL, $6, $7, 'active', NULL, now()) \
-         ON CONFLICT (network, external_id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, \
+         ON CONFLICT (org_id, network, external_id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, \
          access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.refresh_token_enc, \
          token_expires_at = EXCLUDED.token_expires_at, scopes = EXCLUDED.scopes, connected_by = EXCLUDED.connected_by, \
          status = CASE WHEN social_accounts.status = 'disabled' THEN social_accounts.status ELSE 'active' END, \
@@ -285,14 +285,7 @@ pub async fn handle_callback(
         return Err(HttpError::bad_request("Mạng không hợp lệ").into());
     }
     let secret = jwt_secret(ctx.env).map_err(|e| HttpError::new(500, e.to_string()))?;
-    let Some(st) = verify_social_state(
-        &secret,
-        state,
-        network,
-        now_ms,
-        ctx.platform.multi_tenant(),
-        Some(ctx.company.id()),
-    ) else {
+    let Some(st) = verify_social_state(&secret, state, network, now_ms, true, Some(ctx.company.id())) else {
         return Err(
             HttpError::bad_request("Phiên liên kết không hợp lệ hoặc đã hết hạn. Hãy bấm \"Liên kết\" lại.").into(),
         );

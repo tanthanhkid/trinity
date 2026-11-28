@@ -60,7 +60,7 @@ async fn write_defs(c: &mut PgConnection, defs: &[ReportDef], user: i32) -> R<()
     let value = Value::Array(defs.iter().map(ReportDef::to_json).collect()).to_string();
     sqlx::query(
         "INSERT INTO settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, now())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
     )
     .bind(REPORT_DEFS_KEY)
     .bind(value)

@@ -37,13 +37,15 @@ async fn setup() -> Env {
     let mut cfg = DbConfig::new(std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL"));
     cfg.pool_size = 8;
     let db = Db::connect(&cfg).await.expect("kết nối DB");
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let perms = PermissionService::new(db.clone(), RbacCache::new(security));
     let t = db.tenant(CO).await.unwrap();
     let mut c = t.acquire().await.unwrap();
     exec(
-        &mut c,
+        &mut trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL"))
+            .await
+            .unwrap(),
         "TRUNCATE api_keys, teams, user_roles, role_permissions, roles, users RESTART IDENTITY CASCADE",
     )
     .await;

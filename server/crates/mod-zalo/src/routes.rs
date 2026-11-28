@@ -186,9 +186,6 @@ async fn connect(State(s): State<Arc<ZaloState>>, Extension(u): Extension<Curren
 
 /// Công ty đã mở luồng OAuth theo `state` (nhiều công ty); một công ty thì luôn công ty mặc định.
 async fn oauth_company(platform: &Platform, state: &str) -> Option<CompanyRef> {
-    if !platform.multi_tenant() {
-        return Some(CompanyRef::DEFAULT);
-    }
     let id = platform.company_for_oauth_state(state).await.ok()??;
     CompanyRef::new(i64::from(id)).ok()
 }

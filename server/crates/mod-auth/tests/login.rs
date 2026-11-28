@@ -13,7 +13,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use mod_auth::google::{GoogleConfig, GoogleOutcome};
 use mod_auth::{AuthConfig, AuthFail, AuthService, LoginOptions, StaticGrants, UserGrants};
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use trinity_auth::{Security, password};
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
@@ -35,7 +35,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -45,7 +45,7 @@ async fn exec(sql: &str) {
 async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send + Unpin>(
     sql: &str,
 ) -> T {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
         .fetch_one(&mut c)
         .await
@@ -82,7 +82,7 @@ async fn service(opts: LoginOptions) -> AuthService<StaticGrants> {
     let mut dbc = DbConfig::new(url());
     dbc.pool_size = 4;
     let db = Db::connect(&dbc).await.unwrap();
-    let platform = Platform::new(&db, None);
+    let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let dir = std::env::temp_dir().join(format!("i675-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -208,7 +208,7 @@ async fn ma_qua_smtp_gia_dang_nhap_mot_lan() {
     assert!(body.contains("https://crm.example.test/auth/email#token="));
     // DB chỉ giữ hash, kèm IP + user-agent.
     let (hash, ip, ua): (String, Option<String>, Option<String>) = {
-        let mut c = PgConnection::connect(&url()).await.unwrap();
+        let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
         sqlx::query_as(
             "SELECT code_hash, ip_address, user_agent FROM login_challenges WHERE email = 'mot@login.example.org'",
         )

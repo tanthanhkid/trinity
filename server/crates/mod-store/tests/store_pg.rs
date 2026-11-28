@@ -1,4 +1,4 @@
-//! M56 trên Postgres thật, đa công ty (schema thật do `provision_company` migrate): giữ chỗ địa chỉ cửa hàng, trang công khai,
+//! M56 trên Postgres thật, đa tổ chức (bảng chung, tổ chức tạo bằng `provision_company`): giữ chỗ địa chỉ cửa hàng, trang công khai,
 //! đặt đơn COD và chuyển khoản (QR VietQR), khách và ghi chú, sự kiện `store_order.*`, đơn theo phạm vi, giới hạn đặt đơn.
 //!
 //! Test tự tạo một DB trống (`<DB của TEST_DATABASE_URL>_m56_<pid>_<n>`), tạo hai công ty rồi xoá DB:
@@ -6,77 +6,21 @@
 
 #![allow(clippy::result_large_err)]
 
-use std::time::Duration;
-
 use trinity_kernel::error::AppError;
 
 use mod_store::settings::{self, StoreSettings};
 use mod_store::shop::{self, OrderLimits, StoreError};
 use mod_store::vietqr;
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::{AssertSqlSafe, PgConnection};
 use trinity_db::platform::Platform;
 use trinity_db::provision::{ProvisionInput, provision_company};
-use trinity_db::{CompanyRef, Db, DbConfig, migrate};
+use trinity_db::testing::TestDatabase;
+use trinity_db::{CompanyRef, Db};
 use trinity_rbac::OwnerIds;
 
-const SETUP: &str = "
-CREATE TABLE public.users (id serial PRIMARY KEY, email varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.facebook_pages (id serial PRIMARY KEY, page_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.zalo_oa_connections (id serial PRIMARY KEY, oa_id varchar(255) NOT NULL UNIQUE);
-CREATE TABLE public.settings (key varchar(255) PRIMARY KEY, value text NOT NULL);
-CREATE TABLE public.connector_accounts (id serial PRIMARY KEY, provider varchar(32) NOT NULL, status varchar(32) NOT NULL, settings jsonb NOT NULL DEFAULT '{}');
-";
-
-fn base_url() -> String {
-    std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL")
-}
-
-fn url_for(db: &str) -> String {
-    let base = base_url();
-    let (head, query) = base
-        .split_once('?')
-        .map_or((base.as_str(), None), |(h, q)| (h, Some(q)));
-    let (server, _) = head.rsplit_once('/').expect("URL có tên DB");
-    query.map_or_else(|| format!("{server}/{db}"), |q| format!("{server}/{db}?{q}"))
-}
-
-async fn exec(c: &mut PgConnection, sql: &str) {
-    sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
-        .execute(&mut *c)
-        .await
-        .unwrap_or_else(|e| panic!("{sql}: {e}"));
-}
-
-struct TestDb {
-    name: String,
-    url: String,
-}
-
-impl Drop for TestDb {
-    fn drop(&mut self) {
-        let name = self.name.clone();
-        let _ = std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            rt.block_on(async {
-                if let Ok(mut admin) = PgConnection::connect(&base_url()).await {
-                    let _ = sqlx::raw_sql(AssertSqlSafe(format!(
-                        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
-                    )))
-                    .execute(&mut admin)
-                    .await;
-                }
-            });
-        })
-        .join();
-    }
-}
-
 struct Env {
-    t: TestDb,
+    t: TestDatabase,
     db: Db,
     platform: Platform,
     a: CompanyRef,
@@ -84,11 +28,9 @@ struct Env {
 }
 
 impl Env {
-    /// Kết nối thường đã đặt `search_path` về schema công ty.
+    /// Kết nối như ứng dụng gắn tổ chức `c` (RLS: chỉ thấy dòng của tổ chức đó).
     async fn conn(&self, c: CompanyRef) -> PgConnection {
-        let mut conn = PgConnection::connect(&self.t.url).await.unwrap();
-        exec(&mut conn, &format!("SET search_path TO c_{}, public", c.id())).await;
-        conn
+        self.t.org_conn(c).await
     }
 
     async fn scalar(&self, c: CompanyRef, sql: &str) -> i64 {
@@ -104,45 +46,20 @@ impl Env {
 }
 
 async fn env() -> Env {
-    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let base = base_url();
-    let dbname = base
-        .split_once('?')
-        .map_or(base.as_str(), |(h, _)| h)
-        .rsplit_once('/')
-        .map(|(_, d)| d.to_owned())
-        .unwrap();
-    let name = format!(
-        "{dbname}_m56_{}_{}",
-        std::process::id(),
-        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
-    let mut admin = PgConnection::connect(&base).await.unwrap();
-    exec(&mut admin, &format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)")).await;
-    exec(&mut admin, &format!("CREATE DATABASE \"{name}\"")).await;
-    let url = url_for(&name);
-    let t = TestDb { name, url: url.clone() };
-    exec(&mut PgConnection::connect(&url).await.unwrap(), SETUP).await;
-    let mut cfg = DbConfig::new(url);
-    cfg.multi_tenant = true;
-    cfg.pool_size = 16;
-    cfg.acquire_timeout = Duration::from_secs(30);
-    cfg.statement_timeout = Duration::ZERO;
-    let db = Db::connect_lazy(&cfg).unwrap();
-    let platform = Platform::new(&db, None);
+    let t = TestDatabase::new("m56").await;
+    let db = t.db(16);
+    let platform = Platform::new(&db);
     let mk = |email: &str, name: &str| ProvisionInput {
         company_name: name.to_owned(),
         admin_email: email.to_owned(),
         admin_password: "mat-khau-thu-123".to_owned(),
         admin_name: format!("Chủ {name}"),
     };
-    let migrations = migrate::embedded_migrations();
-    let latest = migrate::latest_embedded();
-    let a = provision_company(&db, &platform, &migrations, latest, &mk("a@m56.test", "Công ty A"))
+    let a = provision_company(&db, &platform, &mk("a@m56.test", "Công ty A"))
         .await
         .unwrap()
         .company;
-    let b = provision_company(&db, &platform, &migrations, latest, &mk("b@m56.test", "Công ty B"))
+    let b = provision_company(&db, &platform, &mk("b@m56.test", "Công ty B"))
         .await
         .unwrap()
         .company;
@@ -159,8 +76,7 @@ async fn save(e: &Env, c: CompanyRef, v: Value) -> Result<StoreSettings, trinity
 
 async fn product(e: &Env, c: CompanyRef, code: &str, name: &str, price: Option<i64>, active: bool) -> i32 {
     sqlx::query_scalar(AssertSqlSafe(format!(
-        "INSERT INTO c_{}.products (code, name, price, is_active, updated_at) VALUES ('{code}', '{name}', {}, {active}, now()) RETURNING id",
-        c.id(),
+        "INSERT INTO products (code, name, price, is_active, updated_at) VALUES ('{code}', '{name}', {}, {active}, now()) RETURNING id",
         price.map_or("NULL".to_owned(), |p| p.to_string())
     )))
     .fetch_one(&mut e.conn(c).await)
@@ -261,7 +177,7 @@ async fn dia_chi_cua_hang_thuoc_mot_cong_ty() {
     .unwrap();
     assert_eq!(s.bank_notice, None);
     let mut conn = e.tenant_conn(e.b).await;
-    let view = settings::view(settings::load(&mut conn).await.unwrap(), true, e.b.id());
+    let view = settings::view(settings::load(&mut conn).await.unwrap(), e.b.id());
     assert_eq!(view.public_path, Some(format!("/s/cua-hang-ban-dau?cid={}", e.b.id())));
     assert_eq!(view.banks.len(), 45);
 }

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use sqlx::AssertSqlSafe;
 use trinity_auth::Security;
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
@@ -18,7 +18,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -35,7 +35,7 @@ struct Proc {
 
 async fn proc() -> Proc {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let security = Security::new(db.clone(), Platform::new(&db, None), true);
+    let security = Security::new(db.clone(), Platform::new(&db), true);
     let cache = RbacCache::new(security.clone());
     Proc {
         perms: PermissionService::new(db.clone(), cache.clone()),
@@ -183,7 +183,7 @@ async fn vo_hieu_cache_cheo_tien_trinh_qua_notify() {
     eventually("B xoá hết", async || b.cache.get_grants(1, 9201).is_none()).await;
     // Tin của Node không có công ty hợp lệ (`c = 0`) bị bỏ; có `c = 1` và id dạng chuỗi thì được áp.
     b.perms.grants_for(CO, 9201).await.unwrap();
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     for payload in [
         r#"{"v":1,"o":"node-1-abc","k":"rbac","c":0,"ids":[9201]}"#,
         r#"{"v":1,"o":"node-1-abc","k":"rbac","ids":[9201]}"#,

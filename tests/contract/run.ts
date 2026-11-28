@@ -197,9 +197,9 @@ async function main(): Promise<void> {
   sh(bin.cmd, [...bin.args, 'seed'], dbEnv)
 
   // DB mới có `setup_status = chua_dung` (module cứng tắt, menu trống); các ca cần hệ thống đã dựng (như harness e2e cũ).
-  const tplClient = new pg.Client({ connectionString: dbUrl(tpl) })
+  const tplClient = new pg.Client({ connectionString: dbUrl(tpl), options: '-c app.org_id=1' })
   await tplClient.connect()
-  await tplClient.query(`INSERT INTO settings (key, value, updated_at) VALUES ('setup_status', 'da_dung', now()) ON CONFLICT (key) DO UPDATE SET value = 'da_dung'`)
+  await tplClient.query(`INSERT INTO settings (key, value, updated_at) VALUES ('setup_status', 'da_dung', now()) ON CONFLICT (org_id, key) DO UPDATE SET value = 'da_dung'`)
   await tplClient.end()
 
   const defaults = parseEnvFile(path.join(here, 'profiles', 'default.env'))

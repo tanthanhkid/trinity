@@ -26,7 +26,7 @@ use trinity_mail::MailSender;
 use trinity_mail::template::{CodePurpose, login_code_mail};
 
 use crate::google::{GoogleConfig, GoogleState};
-use crate::{AuthFail, AuthService, GrantsSource, LoginReason, Res, UserRow, company_token_prefix, internal};
+use crate::{AuthFail, AuthService, GrantsSource, LoginReason, Res, UserRow, internal};
 
 /// Hạn của mã/link.
 pub const CHALLENGE_TTL_MINUTES: i64 = 10;
@@ -197,15 +197,11 @@ pub fn new_code() -> Result<String, String> {
     }
 }
 
-/// Token của link (32 byte ngẫu nhiên, base64url), có tiền tố công ty như token lời mời.
-pub fn new_link_token(company_id: i32) -> Result<String, String> {
+/// Token của link (32 byte ngẫu nhiên, base64url). Tổ chức nằm ở dòng `login_challenges` (tra theo mã băm).
+pub fn new_link_token() -> Result<String, String> {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b).map_err(|e| format!("không đọc được nguồn ngẫu nhiên: {e}"))?;
-    Ok(format!(
-        "{}{}",
-        company_token_prefix(company_id),
-        URL_SAFE_NO_PAD.encode(b)
-    ))
+    Ok(URL_SAFE_NO_PAD.encode(b))
 }
 
 /// Bí mật ngẫu nhiên base64url (state, nonce, PKCE verifier, vé).
@@ -459,7 +455,7 @@ impl<G: GrantsSource> AuthService<G> {
     ) -> Res<Option<(String, Option<String>)>> {
         let code = new_code().map_err(|e| internal("sinh mã", e))?;
         let token = if with_link {
-            Some(new_link_token(company.id()).map_err(|e| internal("sinh token", e))?)
+            Some(new_link_token().map_err(|e| internal("sinh token", e))?)
         } else {
             None
         };
@@ -708,6 +704,29 @@ impl<G: GrantsSource> AuthService<G> {
         self.complete_login(company, user, ip, "email_code").await
     }
 
+    /// Tổ chức của link đăng nhập: dòng `login_challenges` (bảng toàn cục) mang `org_id`; token lạ ⇒ `None`.
+    async fn link_token_company(&self, token: &str) -> Res<Option<CompanyRef>> {
+        let hash = self.hasher().token(token);
+        let org: Option<Option<i64>> = {
+            let mut c = self
+                .db
+                .platform()
+                .acquire()
+                .await
+                .map_err(|e| internal("platform", e))?;
+            sqlx::query_scalar("SELECT org_id FROM login_challenges WHERE token_hash = $1")
+                .bind(&hash)
+                .fetch_optional(&mut *c)
+                .await
+                .map_err(|e| internal("link theo token", e))?
+        };
+        let Some(org) = org.flatten() else { return Ok(None) };
+        self.platform
+            .active_company(org)
+            .await
+            .map_err(|e| internal("công ty của token", e))
+    }
+
     /// `POST /auth/email/callback` (token của link trong thư).
     pub async fn email_link(&self, token: &str, ip: Option<&str>, ip_trusted: bool) -> Res<Value> {
         if !self.email_login_enabled() {
@@ -717,7 +736,7 @@ impl<G: GrantsSource> AuthService<G> {
         // Link chưa biết email: khoá theo tiền tố của token (cặp IP + token), trần theo IP vẫn áp.
         let token_key: String = crate::login::sha256_hex(token).chars().take(16).collect();
         self.limit_verify(ip, ip_trusted, &format!("link:{token_key}"))?;
-        let Some(company) = self.token_company(token).await? else {
+        let Some(company) = self.link_token_company(token).await? else {
             return Err(bad(INVALID_LINK));
         };
         let hash = self.hasher().token(token);
@@ -800,7 +819,7 @@ impl<G: GrantsSource> AuthService<G> {
             return Err(HttpError::not_found(NOT_ENABLED).into());
         }
         let token = token.trim();
-        let Some(company) = self.token_company(token).await? else {
+        let Some(company) = self.invite_token_company(token).await? else {
             return Err(HttpError::new(410, crate::INVITATION_GONE_MESSAGE).into());
         };
         let inv = self.find_pending_invitation(company, token).await?;
@@ -1043,13 +1062,10 @@ mod tests {
     }
 
     #[test]
-    fn token_link_co_tien_to_cong_ty() {
-        let t = new_link_token(7).unwrap();
-        assert!(t.starts_with("c7."));
-        assert_eq!(crate::company_id_of_token(&t), 7);
-        let t1 = new_link_token(1).unwrap();
-        assert_eq!(crate::company_id_of_token(&t1), 1);
-        assert!(t1.len() >= 43);
+    fn token_link_ngau_nhien() {
+        let t = new_link_token().unwrap();
+        assert!(t.len() >= 43 && !t.contains('.'));
+        assert_ne!(t, new_link_token().unwrap());
     }
 
     #[test]

@@ -138,10 +138,10 @@ static PLANS: LazyLock<PlansFile> = LazyLock::new(|| {
 
 /// Giới hạn người dùng của gói đang áp: dòng `org_plan` hợp lệ thì theo dòng đó; thiếu thì công ty khác 1 của chế độ
 /// nhiều công ty dùng gói đăng ký mặc định, còn lại gói mặc định. `None` = không giới hạn.
-pub fn max_users(raw: Option<&str>, company: CompanyRef, multi_tenant: bool) -> Option<i64> {
+pub fn max_users(raw: Option<&str>, company: CompanyRef) -> Option<i64> {
     let key = match raw.map(str::trim).filter(|k| PLANS.plans.contains_key(*k)) {
         Some(k) => k.to_owned(),
-        None if multi_tenant && company.id() != 1 => PLANS.default_signup_plan.clone(),
+        None if company.id() != 1 => PLANS.default_signup_plan.clone(),
         None => PLANS.default_plan.clone(),
     };
     PLANS.plans.get(&key).and_then(|p| p.max_users)
@@ -151,7 +151,7 @@ pub fn max_users(raw: Option<&str>, company: CompanyRef, multi_tenant: bool) -> 
 const USABLE_INVITATION_SQL: &str = "i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
   AND i.role_id IS NOT NULL AND EXISTS (SELECT 1 FROM roles r0 WHERE r0.id = i.role_id)
   AND EXISTS (
-    SELECT 1 FROM users u WHERE u.id = i.created_by AND u.status = 'active' AND u.deleted_at IS NULL
+    SELECT 1 FROM users u WHERE u.id = i.invited_by AND u.status = 'active' AND u.deleted_at IS NULL
       AND EXISTS (
         SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
           LEFT JOIN role_permissions rp ON rp.role_id = r.id AND rp.permission = 'users.manage'
@@ -159,12 +159,12 @@ const USABLE_INVITATION_SQL: &str = "i.accepted_at IS NULL AND i.revoked_at IS N
 
 /// Chặn thêm/kích hoạt người khi `người active + lời mời đang chờ` đã đạt `maxUsers` của gói. PHẢI chạy trong giao dịch và
 /// TRƯỚC khi ghi người mới (lấy khoá advisory của công ty đến hết giao dịch).
-pub async fn assert_user_slot_available(conn: &mut PgConnection, company: CompanyRef, multi_tenant: bool) -> R<()> {
+pub async fn assert_user_slot_available(conn: &mut PgConnection, company: CompanyRef) -> R<()> {
     let plan: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'org_plan'")
         .fetch_optional(&mut *conn)
         .await
         .map_err(db)?;
-    let Some(max) = max_users(plan.as_deref(), company, multi_tenant) else {
+    let Some(max) = max_users(plan.as_deref(), company) else {
         return Ok(());
     };
     lock_user_slots(conn, company).await?;
@@ -173,7 +173,7 @@ pub async fn assert_user_slot_available(conn: &mut PgConnection, company: Compan
         .await
         .map_err(db)?;
     let pending: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM user_invitations i WHERE {USABLE_INVITATION_SQL}"
+        "SELECT count(*) FROM org_invitations i WHERE {USABLE_INVITATION_SQL}"
     )))
     .fetch_one(&mut *conn)
     .await
@@ -194,7 +194,7 @@ pub async fn revoke_pending_for_email(
 ) -> R<()> {
     lock_user_slots(conn, company).await?;
     let open: Vec<(i32, Option<i32>, bool)> = sqlx::query_as(
-        "SELECT id, created_by, expires_at > now() FROM user_invitations
+        "SELECT id, invited_by, expires_at > now() FROM org_invitations
          WHERE email = $1 AND accepted_at IS NULL AND revoked_at IS NULL",
     )
     .bind(email.trim().to_lowercase())
@@ -213,7 +213,7 @@ pub async fn revoke_pending_for_email(
     }
     if !open.is_empty() {
         let ids: Vec<i32> = open.iter().map(|o| o.0).collect();
-        sqlx::query("UPDATE user_invitations SET revoked_at = now() WHERE id = ANY($1) AND accepted_at IS NULL AND revoked_at IS NULL")
+        sqlx::query("UPDATE org_invitations SET revoked_at = now() WHERE id = ANY($1) AND accepted_at IS NULL AND revoked_at IS NULL")
             .bind(ids)
             .execute(&mut *conn)
             .await
@@ -225,7 +225,7 @@ pub async fn revoke_pending_for_email(
 /// Người mời bị khoá/xoá: các lời mời còn chờ của họ chết cùng.
 pub async fn revoke_pending_by(conn: &mut PgConnection, company: CompanyRef, user: i32) -> R<()> {
     lock_user_slots(conn, company).await?;
-    sqlx::query("UPDATE user_invitations SET revoked_at = now() WHERE created_by = $1 AND accepted_at IS NULL AND revoked_at IS NULL")
+    sqlx::query("UPDATE org_invitations SET revoked_at = now() WHERE invited_by = $1 AND accepted_at IS NULL AND revoked_at IS NULL")
         .bind(user)
         .execute(&mut *conn)
         .await
@@ -241,12 +241,10 @@ mod tests {
     fn gioi_han_nguoi_dung_theo_goi() {
         let c1 = CompanyRef::DEFAULT;
         let c2 = CompanyRef::new(2).unwrap();
-        // Một công ty, không có dòng: gói mặc định `custom` ⇒ không giới hạn.
-        assert_eq!(max_users(None, c1, false), None);
-        assert_eq!(max_users(Some("rác"), c1, false), None);
-        // Đa công ty: công ty 2 thiếu dòng ⇒ gói đăng ký mặc định (10 người); công ty 1 không giới hạn.
-        assert_eq!(max_users(None, c2, true), Some(10));
-        assert_eq!(max_users(None, c1, true), None);
-        assert_eq!(max_users(Some(" ket_noi "), c1, false), Some(10));
+        // Tổ chức 1 không có dòng: gói `custom` ⇒ không giới hạn; tổ chức 2 thiếu dòng ⇒ gói đăng ký mặc định (10 người).
+        assert_eq!(max_users(None, c1), None);
+        assert_eq!(max_users(Some("rác"), c1), None);
+        assert_eq!(max_users(None, c2), Some(10));
+        assert_eq!(max_users(Some(" ket_noi "), c1), Some(10));
     }
 }

@@ -377,7 +377,7 @@ pub async fn run_once<F: Features>(
         // Nhận lượt: chỉ ghi được khi dấu chưa phải hôm nay; bên chạy song song chờ khoá hàng rồi thấy dấu đã có.
         let claimed: Option<String> = sqlx::query_scalar(
             "INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value
              RETURNING value",
         )
         .bind(LAST_DIGEST_KEY)

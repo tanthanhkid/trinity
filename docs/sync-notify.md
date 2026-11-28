@@ -26,17 +26,17 @@ the contract the processes follow (it was shared with the older Node implementat
 | `graph` | `ok`: boolean, `h`: HTTP status, `code`: Graph error code or null, `sub`: subcode or null, `send`: `true` | Add the outcome of an outgoing Graph call to the company's error window and the app-level back-off (only outgoing calls are sent) |
 
 Security state is durable: token blacklist and active sessions are also written to `token_blacklist` and `active_sessions`
-(per company schema). On start and after a listener reconnect every process reloads them from the tables, so a lost message
+(per org, `org_id`). On start and after a listener reconnect every process reloads them from the tables, so a lost message
 cannot leave a revoked user usable. Writers (Rust included) should write the row first, then send the message.
 
-Notes for implementers: the cache key of company `c` is the bare key for company 1 and `c<id>:<key>` otherwise. A company
-other than 1 uses schema `c_<id>`; read rows inside that schema.
+Notes for implementers: `c` is the org id. The cache key of org `c` is the bare key for org 1 and `c<id>:<key>` otherwise.
+Read rows on a connection bound to org `c` (`Db::tenant`), RLS hides every other org.
 
 ## Rust side (K36)
 
 `trinity_db::sync` implements this contract: `publish_in_tx` / `publish_bell_in_tx` send with `pg_notify` on the business
 transaction (Postgres delivers it on commit only, so the row is always written before the message). `listen_from_env` opens
-its OWN connection (`DIRECT_DATABASE_URL`, then `TENANT_DATABASE_URL`, then `DATABASE_URL`; never the application pool),
+its OWN connection (`DIRECT_DATABASE_URL`, then `DATABASE_URL`; never the application pool),
 returns nothing when `TRINITY_SYNC=off` or `TRINITY_RUNTIME=serverless`, stops when the receiver is dropped, and emits a
 `Resync` event whenever the connection was lost (messages in between are gone: clear caches and reload the durable tables).
 A process never receives its own messages (origin `rust-<pid>-<hex>`): it applies the change locally first.

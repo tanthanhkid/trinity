@@ -3,7 +3,7 @@
 //! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_<tên> cargo test -p trinity-rbac --test pg_scope -- --ignored --test-threads=1`
 //! (schema `public` đã migrate bằng Prisma). Test tự tạo và xoá user 9301..9399 và liên hệ có `phone` bắt đầu bằng `k13-`.
 
-use sqlx::{AssertSqlSafe, Connection, PgConnection, Postgres, QueryBuilder};
+use sqlx::{AssertSqlSafe, Postgres, QueryBuilder};
 use trinity_auth::Security;
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
@@ -17,7 +17,7 @@ fn url() -> String {
 }
 
 async fn exec(sql: &str) {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
         .execute(&mut c)
         .await
@@ -65,7 +65,7 @@ async fn setup() {
 }
 
 async fn names(owner: &OwnerIds, fields: &[&str]) -> Vec<String> {
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let mut qb = QueryBuilder::<Postgres>::new("SELECT full_name FROM contacts WHERE phone LIKE 'k13-%' AND ");
     push_scope(&mut qb, owner, fields);
     qb.push(" ORDER BY full_name");
@@ -78,7 +78,7 @@ async fn names(owner: &OwnerIds, fields: &[&str]) -> Vec<String> {
 async fn dieu_kien_pham_vi_tren_du_lieu_that() {
     setup().await;
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
-    let security = Security::new(db.clone(), Platform::new(&db, None), false);
+    let security = Security::new(db.clone(), Platform::new(&db), false);
     let scopes = ScopeService::new(db.clone(), RbacCache::new(security));
     let g = |v: &str| grants_from_json(&serde_json::json!({ "contacts.view": v }));
     let owner = |user: i32, v: &str| {
@@ -113,7 +113,7 @@ async fn dieu_kien_pham_vi_tren_du_lieu_that() {
     // Tập rỗng không khớp dòng nào; cột sai tên đóng (chỉ kiểm khi bản release, ở debug có debug_assert).
     assert!(names(&OwnerIds::Ids(vec![]), &both).await.is_empty());
     // Ghép với điều kiện khác bằng AND: tách bạch, không mở rộng.
-    let mut c = PgConnection::connect(&url()).await.unwrap();
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
     let mut qb = QueryBuilder::<Postgres>::new(
         "SELECT count(*) FROM contacts WHERE phone LIKE 'k13-%' AND full_name <> 'b' AND ",
     );

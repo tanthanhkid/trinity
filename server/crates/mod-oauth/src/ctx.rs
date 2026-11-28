@@ -72,14 +72,24 @@ impl OauthCtx {
             .ok_or_else(|| OAuthError::with_status("server_error", "Chưa cấu hình INTEGRATIONS_PUBLIC_BASE_URL", 503))
     }
 
-    /// Công ty mà bí mật (mã, token) tự nhận thuộc về, nếu còn hoạt động (`enterTokenCompany`): công ty lạ hoặc bị treo
-    /// ⇒ `None`. Bản một công ty chỉ có công ty 1.
+    /// Tổ chức của bí mật (mã cấp quyền, access/refresh token), tra theo mã băm ở kết nối platform (hai bảng có policy cho
+    /// kết nối platform thấy mọi tổ chức); bí mật lạ hoặc tổ chức bị treo ⇒ `None`. Token cũ có tiền tố `cN.` vẫn khớp vì mã
+    /// băm tính trên cả chuỗi.
     pub async fn token_company(&self, raw: &str) -> Option<CompanyRef> {
-        let id = crate::company_id_of_token(raw);
-        if !self.platform.multi_tenant() {
-            return (id == 1).then_some(CompanyRef::DEFAULT);
-        }
-        self.platform.active_company(id).await.ok().flatten()
+        let h = crate::crypto::sha256_hex(raw);
+        let id: Option<i64> = {
+            let mut c = self.db.platform().acquire().await.ok()?;
+            sqlx::query_scalar(
+                "SELECT org_id FROM oauth_tokens WHERE access_hash = $1 OR refresh_hash = $1
+                 UNION ALL SELECT org_id FROM oauth_authorization_codes WHERE code_hash = $1
+                 LIMIT 1",
+            )
+            .bind(&h)
+            .fetch_optional(&mut *c)
+            .await
+            .ok()?
+        };
+        self.platform.active_company(id?).await.ok().flatten()
     }
 
     /// Nhật ký tích hợp kênh `mcp`; không bao giờ làm hỏng luồng chính.

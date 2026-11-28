@@ -11,13 +11,12 @@ use trinity_rbac::{OwnerIds, PermissionService, ScopeService};
 /// là bật (fail-open).
 pub struct CompanyFeatures {
     pub company: CompanyRef,
-    pub multi_tenant: bool,
 }
 
 impl mod_leads::Features for CompanyFeatures {
     async fn enabled(&self, conn: &mut PgConnection, key: &str) -> bool {
         let ctx = mod_settings::Ctx {
-            company_id: self.multi_tenant.then_some(self.company.id()),
+            company_id: Some(self.company.id()),
         };
         match mod_settings::features::get(conn, ctx).await {
             Ok(flags) => flags

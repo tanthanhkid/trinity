@@ -275,7 +275,7 @@ impl AiActionsCtx {
             let mut c = self.conn(company).await?;
             sqlx::query(
                 "INSERT INTO settings (key, value, updated_by, updated_at) VALUES ($1, $2, $3, now()) \
-                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
+                 ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()",
             )
             .bind(REQUIRE_APPROVAL_KEY)
             .bind(value.to_string())

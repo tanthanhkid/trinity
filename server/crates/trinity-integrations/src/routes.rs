@@ -670,10 +670,9 @@ async fn actor_of(s: &IntegrationsState, u: &CurrentUser, with_transfer: bool) -
     })
 }
 
-fn tenant_info(s: &IntegrationsState, u: &CurrentUser) -> Tenant {
+fn tenant_info(_s: &IntegrationsState, u: &CurrentUser) -> Tenant {
     Tenant {
         company_id: u.user.company_id,
-        multi_tenant: s.platform.multi_tenant(),
     }
 }
 
@@ -807,9 +806,6 @@ async fn public_company(
     headers: &HeaderMap,
     q: &HashMap<String, String>,
 ) -> Result<CompanyRef, Response> {
-    if !s.platform.multi_tenant() {
-        return CompanyRef::new(1).map_err(|e| respond(AppError::internal(e), false));
-    }
     let raw = q
         .get("cid")
         .map(String::as_str)

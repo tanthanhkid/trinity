@@ -17,7 +17,6 @@
 #![allow(clippy::result_large_err)]
 
 pub mod api_keys;
-pub mod company_token;
 pub mod guards;
 pub mod routes;
 pub mod teams;

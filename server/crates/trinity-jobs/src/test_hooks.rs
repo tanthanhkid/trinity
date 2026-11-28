@@ -53,7 +53,7 @@ mod tests {
         use trinity_db::{Db, DbConfig};
 
         let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/none")).unwrap();
-        let platform = Platform::new(&db, None);
+        let platform = Platform::new(&db);
         let runs = Arc::new(AtomicUsize::new(0));
         let r2 = runs.clone();
         let sched = Scheduler::new(&db, &platform, trinity_kernel::ownership::Ownership::default(), "t")

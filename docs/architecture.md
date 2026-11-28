@@ -34,9 +34,10 @@ run time, no separate migrate container. TLS is terminated by Cloudflare or a re
   MCP server (`/api/v1/mcp`, OAuth 2.1 + PKCE) and act with the permissions of the connected user; writes execute right away within
   that user's permissions and scope (the `crm.write` OAuth scope gates them). An admin setting, *Require approval for AI changes*
   (default off), switches to the draft-then-approve flow where writes are *proposals* a human approves.
-- **Multi-tenant (optional).** `MULTI_TENANT=true` turns a deployment into a hosted service: one company per sign-up,
-  one Postgres schema per company, every query routed by `search_path` on one shared pool to the company of the request (fail-closed).
-  See [multi-tenant.md](multi-tenant.md).
+- **Multi-organization, always.** Every org (organization) shares the same tables; business rows carry `org_id` and
+  PostgreSQL Row Level Security limits every connection to the org in its `app.org_id` session setting (fail-closed when it
+  is missing). The server runs as a non-owner role without `BYPASSRLS`. A self-hosted install is simply org 1; with
+  `SIGNUP_ENABLED` every sign-up creates an org. See [multi-tenant.md](multi-tenant.md).
 - **Feature flags default to OFF** for anything that reaches outside the system: webhooks, MCP.
 - **Storage drivers**: local disk (default), S3/MinIO (`server/crates/trinity-storage`).
 
@@ -56,7 +57,7 @@ crates so that they compile in parallel and each change touches few of them.
 | Crates | Role |
 |---|---|
 | `trinity-bin` | The `trinity` binary: `serve`, `migrate`, `seed`, `check-config`, `check-routes`, `check-invariants`, `channel-lock`, `healthcheck`. `serve.rs` assembles the server. |
-| `trinity-kernel`, `trinity-db`, `trinity-auth`, `trinity-rbac` | Configuration, errors, Vietnam-time helpers; pool and per-company `search_path` routing, embedded migrations; JWT, sessions, API keys; permission catalog, scopes and cache. |
+| `trinity-kernel`, `trinity-db`, `trinity-auth`, `trinity-rbac` | Configuration, errors, Vietnam-time helpers; pool, org binding (`app.org_id` + RLS, app role), embedded migrations; JWT, sessions, API keys; permission catalog, scopes and cache. |
 | `trinity-http`, `trinity-realtime`, `trinity-jobs`, `trinity-storage`, `trinity-docgen`, `trinity-obs`, `trinity-ops` | Router and edge layer (client IP by `TRUSTED_PROXY`, CORS, body limits, TLS, static web); `/notif-ws`; scheduler and queue worker on Postgres only; local disk or S3 storage; xlsx/pdf/image generation; logs, Sentry, product events; operational checks. |
 | `mod-*` (one per domain) | Routes and logic of one module (`mod-users`, `mod-contacts`, `mod-teams`, `mod-pos`, `mod-mcp`, …). Each declares its routes (`RouteSpec`). |
 
@@ -64,8 +65,8 @@ What this design gives:
 
 - **One process, one binary** with the migrations embedded; shared state goes through Postgres `LISTEN/NOTIFY`
   ([sync-notify.md](sync-notify.md)).
-- **Companies are routed by `search_path`** on one shared pool, so memory stays flat as the number of companies grows
-  ([multi-tenant.md](multi-tenant.md)).
+- **Orgs share tables, isolated by RLS** on one shared pool: each connection sets `app.org_id`, so memory and the number
+  of schemas stay flat as the number of orgs grows ([multi-tenant.md](multi-tenant.md)).
 - **TLS is terminated by Cloudflare or a reverse proxy**; the binary never requests certificates (optional
   `TLS_MODE=files` for an origin certificate).
 

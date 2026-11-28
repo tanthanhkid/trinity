@@ -577,7 +577,7 @@ async fn remember_conversation(
     let (conv_id, conv_contact): (i32, Option<i32>) = sqlx::query_as(
         "INSERT INTO facebook_conversations (page_id, psid, contact_id, last_message_at, last_message_preview) \
          VALUES ($1, $2, $3, $4, $5) \
-         ON CONFLICT (page_id, psid) DO UPDATE SET last_message_at = $4, last_message_preview = $5, \
+         ON CONFLICT (org_id, page_id, psid) DO UPDATE SET last_message_at = $4, last_message_preview = $5, \
          contact_id = COALESCE(facebook_conversations.contact_id, $3) \
          RETURNING id, contact_id",
     )
@@ -591,7 +591,7 @@ async fn remember_conversation(
     .map_err(db)?;
     let saved: Option<i64> = sqlx::query_scalar(
         "INSERT INTO facebook_messages (conversation_id, mid, direction, text, sent_at) \
-         VALUES ($1, $2, 'out', $3, $4) ON CONFLICT (mid) DO NOTHING RETURNING id",
+         VALUES ($1, $2, 'out', $3, $4) ON CONFLICT (org_id, mid) DO NOTHING RETURNING id",
     )
     .bind(conv_id)
     .bind(mid)
@@ -686,7 +686,7 @@ impl FacebookIngest {
             let row: Option<i64> = sqlx::query_scalar(
                 "INSERT INTO facebook_comments (comment_id, page_id, post_id, parent_id, from_id, from_name, message, \
                  commented_at, phone) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-                 ON CONFLICT (comment_id) DO NOTHING RETURNING id",
+                 ON CONFLICT (org_id, comment_id) DO NOTHING RETURNING id",
             )
             .bind(&comment_id)
             .bind(page_id)

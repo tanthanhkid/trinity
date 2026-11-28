@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use sqlx::AssertSqlSafe;
-use trinity_db::platform::PLATFORM_LOCK;
+use trinity_db::platform::ensure_platform_tables;
 use trinity_db::{Db, DbError};
 
 /// Tệp tối đa lưu được (bảo vệ DB); lớn hơn thì việc báo `failed`.
@@ -16,7 +16,6 @@ pub const TTL_HOURS: i32 = 24;
 pub const MAX_ACTIVE_PER_USER: i64 = 3;
 
 const DDL: &[&str] = &[
-    "CREATE SCHEMA IF NOT EXISTS platform",
     "CREATE TABLE IF NOT EXISTS platform.export_files (
        id bigserial PRIMARY KEY,
        company_id int NOT NULL,
@@ -81,18 +80,7 @@ impl std::fmt::Debug for Store {
 }
 
 async fn ensure_tables(db: &Db) -> Result<(), StoreError> {
-    let mut tx = db.platform().begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock($1)")
-        .bind(PLATFORM_LOCK)
-        .execute(&mut *tx)
-        .await?;
-    for stmt in DDL {
-        sqlx::raw_sql(AssertSqlSafe((*stmt).to_owned()))
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await?;
-    Ok(())
+    Ok(ensure_platform_tables(db, DDL).await?)
 }
 
 const STATUS_COLUMNS: &str = "id, kind, status, progress, filename, size_bytes, error,

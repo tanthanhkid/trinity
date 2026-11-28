@@ -70,7 +70,6 @@ pub struct TestHooks {
     plain: BTreeMap<String, TimedFn>,
     flushers: Vec<Flusher>,
     company: CompanyFn,
-    multi_tenant: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -80,17 +79,17 @@ pub enum HooksError {
 }
 
 impl TestHooks {
-    /// `multi_tenant=false` ⇒ `company_id` bỏ trống hoặc 1; `true` ⇒ bắt buộc và phải là công ty đang hoạt động (`platform`).
-    pub fn new(auth: Arc<Authenticator>, platform: Platform, multi_tenant: bool) -> Self {
+    /// `company_id` bỏ trống ⇒ tổ chức 1; có thì phải là tổ chức đang hoạt động (`platform`).
+    pub fn new(auth: Arc<Authenticator>, platform: Platform) -> Self {
         let company: CompanyFn = Arc::new(move |id| {
             let platform = platform.clone();
             Box::pin(async move { platform.active_company(id).await.ok().flatten() })
         });
-        Self::with_company_lookup(auth, company, multi_tenant)
+        Self::with_company_lookup(auth, company)
     }
 
     /// Như [`Self::new`] nhưng tự cấp hàm tra công ty (dùng cho test không có DB).
-    pub fn with_company_lookup(auth: Arc<Authenticator>, company: CompanyFn, multi_tenant: bool) -> Self {
+    pub fn with_company_lookup(auth: Arc<Authenticator>, company: CompanyFn) -> Self {
         Self {
             auth,
             scheduler: None,
@@ -100,7 +99,6 @@ impl TestHooks {
             plain: BTreeMap::new(),
             flushers: Vec::new(),
             company,
-            multi_tenant,
         }
     }
 
@@ -272,21 +270,25 @@ async fn run_job(
     }
 }
 
-/// Một công ty: bỏ qua `company_id` như Node (`if (!isMultiTenant()) return exec()`). Đa công ty: bắt buộc, số nguyên ≥ 1, phải
-/// là công ty đang hoạt động.
+/// `company_id` vắng ⇒ tổ chức 1; có thì phải là số nguyên ≥ 1 của tổ chức đang hoạt động.
 async fn company_of(h: &TestHooks, body: &Value) -> Result<CompanyRef, Box<Response>> {
-    if !h.multi_tenant {
-        return Ok(CompanyRef::DEFAULT);
-    }
     let id = match body.get("company_id") {
-        Some(Value::Number(n)) => n.as_i64().filter(|i| *i >= 1),
-        _ => None,
-    };
-    let Some(id) = id else {
-        return Err(Box::new(err(
-            StatusCode::BAD_REQUEST,
-            "company_id (số nguyên ≥ 1) bắt buộc khi MULTI_TENANT=true",
-        )));
+        None | Some(Value::Null) => 1,
+        Some(Value::Number(n)) => match n.as_i64().filter(|i| *i >= 1) {
+            Some(i) => i,
+            None => {
+                return Err(Box::new(err(
+                    StatusCode::BAD_REQUEST,
+                    "company_id phải là số nguyên ≥ 1",
+                )));
+            }
+        },
+        Some(_) => {
+            return Err(Box::new(err(
+                StatusCode::BAD_REQUEST,
+                "company_id phải là số nguyên ≥ 1",
+            )));
+        }
     };
     (h.company)(id).await.ok_or_else(|| {
         Box::new(err(

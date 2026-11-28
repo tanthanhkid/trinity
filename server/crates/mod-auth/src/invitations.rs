@@ -840,19 +840,7 @@ impl<G: GrantsSource> AuthService<G> {
             .find_by_id(company, user_id)
             .await?
             .ok_or_else(|| HttpError::nest(500, Some("Chưa tạo được tài khoản, vui lòng thử lại".into())))?;
-        // Cùng cổng với login(): kiểm Wi-Fi văn phòng (tài khoản đã tạo; chặn thì đăng nhập sau từ văn phòng) và "1 tài khoản 1 phiên".
-        if self.login_wifi_active(company).await {
-            let grants = self.grants_of(company, user.id).await?;
-            let (allowed, _reason) = self.check_login_wifi(company, &user, &grants, ip, ip_trusted).await;
-            if !allowed {
-                self.log_login(company, Some(user.id), &user.email, false, ip, LoginReason::WifiBlocked)
-                    .await;
-                return Err(HttpError::unauthorized(
-                    "Tài khoản đã được tạo, nhưng bạn đang không kết nối wifi của văn phòng công ty. Hãy kết nối wifi tại một văn phòng rồi đăng nhập.",
-                )
-                .into());
-            }
-        }
+        // Cùng cổng với login(): "1 tài khoản 1 phiên".
         self.log_login_via(company, Some(user.id), &user.email, true, ip, LoginReason::Ok, method)
             .await;
         self.security.remove_user(company.id(), user.id).await;
@@ -988,12 +976,6 @@ impl<G: GrantsSource> AuthService<G> {
             .execute(&mut *tx)
             .await
             .map_err(|e| fail_sql("gán vai trò", e))?;
-        // Mọi tài khoản CRM đồng thời là một nhân viên (cùng users.service.create).
-        sqlx::query("INSERT INTO employees (user_id, position, status) VALUES ($1, 'Chưa phân loại', 'active') ON CONFLICT (user_id) DO NOTHING")
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| fail_sql("tạo nhân viên", e))?;
         sqlx::query("UPDATE user_invitations SET accepted_user_id = $2 WHERE id = $1")
             .bind(inv.id)
             .bind(user_id)

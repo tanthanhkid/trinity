@@ -129,8 +129,8 @@
    "ok": "ü 😀"
   },
   {
-   "template": "Phiếu lương tháng {{month}}: {{totalAmount}} VNĐ",
-   "ok": "Phiếu lương tháng 2026-11: 1234567 VNĐ"
+   "template": "Báo cáo tháng {{month}}: {{totalAmount}} VNĐ",
+   "ok": "Báo cáo tháng 2026-11: 1234567 VNĐ"
   },
   {
    "template": "{{this.n}} {{./n}}",

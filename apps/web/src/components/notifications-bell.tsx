@@ -14,7 +14,6 @@ import {
 import { useUnreadCount } from '@/hooks/use-unread-count'
 import apiClient from '@/lib/api-client'
 import { useRouter } from 'next/navigation'
-import { usePermissions } from '@/lib/rbac'
 import { resolveNotificationHref } from '@/lib/notification-href'
 import { useState } from 'react'
 import { isPollMode } from '@/lib/realtime-mode'
@@ -137,7 +136,6 @@ const POLL_MS: number | false = isPollMode() ? false : 60_000
 export function NotificationsBell() {
   const queryClient = useQueryClient()
   const router = useRouter()
-  const { can } = usePermissions()
 
   // 2 badge (Bell/MessageSquare) LUÔN dùng con số COUNT thật từ
   // BE (KHÔNG suy từ length của list bị LIMIT trang) — badge khớp tuyệt đối
@@ -192,14 +190,14 @@ export function NotificationsBell() {
   })
 
   function handleClickItem(n: NotificationItem) {
-    const href = resolveNotificationHref(can('payroll.manage'), n)
+    const href = resolveNotificationHref(n)
     if (!n.is_read) markReadMutation.mutate(n)
     if (href) router.push(href)
   }
 
   return (
     <>
-      {/* ---- Icon Chuông: thông báo / pipeline / payslip ----
+      {/* ---- Icon Chuông: thông báo / pipeline ----
           Số đếm trên chuông/tin nhắn là NGOẠI LỆ duy nhất của luật chữ >= 14px: huy hiệu nằm đè góc
           nút 32px, chữ 14px ("99+") che mất biểu tượng. Nâng 10px → 12px đậm. */}
       <DropdownMenu onOpenChange={setBellOpen}>

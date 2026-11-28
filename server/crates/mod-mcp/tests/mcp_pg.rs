@@ -368,7 +368,7 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
     );
     assert!(row.4["args"].is_object());
 
-    // tools/list nhận cả 116 tool; ping.
+    // tools/list nhận cả 107 tool; ping.
     let (s, _, v) = e
         .call(
             Method::POST,
@@ -376,7 +376,7 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
             &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         )
         .await;
-    assert_eq!((s, v["result"]["tools"].as_array().map(Vec::len)), (200, Some(116)));
+    assert_eq!((s, v["result"]["tools"].as_array().map(Vec::len)), (200, Some(107)));
 
     // Thiếu token, token rác, công ty lạ ⇒ 401 kèm `WWW-Authenticate`.
     for (tok, header_has_error) in [(None, false), (Some("rac"), true), (Some("c999.khong-co"), true)] {
@@ -819,7 +819,7 @@ async fn tool_doc_nhom_2_schema_ma_chung_va_tinh_nang() {
     assert!(!err && v["data"]["can_create"] == false, "{v}");
     assert_eq!(v["data"]["screen_types"].as_array().unwrap().len(), 4);
 
-    // list_features: đủ 5 nhóm, 19 tính năng; get_setup_guide: nhân viên không thấy vai trò.
+    // list_features: đủ 5 nhóm, 16 tính năng; get_setup_guide: nhân viên không thấy vai trò.
     let (err, _, v) = run(&e, &stf, "list_features", &json!({})).await;
     assert!(!err, "{v}");
     let groups = v["data"]["groups"].as_array().unwrap();
@@ -829,7 +829,7 @@ async fn tool_doc_nhom_2_schema_ma_chung_va_tinh_nang() {
             .iter()
             .map(|g| g["features"].as_array().unwrap().len())
             .sum::<usize>(),
-        19
+        16
     );
     let (err, _, v) = run(&e, &stf, "get_setup_guide", &json!({})).await;
     assert!(!err, "{v}");
@@ -1462,6 +1462,14 @@ impl trinity_http::router::OrgFeatureGate for AllOn {
 struct NoInvitations;
 
 impl mod_mcp::InvitationsPort for NoInvitations {
+    fn login_methods<'a>(
+        &'a self,
+        _c: trinity_db::CompanyRef,
+        _u: i32,
+    ) -> BoxFuture<'a, Result<Value, mod_auth::AuthFail>> {
+        unimplemented!("không dùng")
+    }
+
     fn list<'a>(
         &'a self,
         _c: trinity_db::CompanyRef,
@@ -1533,7 +1541,9 @@ async fn tool_list_conversations_loc_theo_khach() {
            LEFT JOIN contacts ct ON ct.full_name = p.cname;",
     )
     .await;
-    let an: i64 = e.scalar("SELECT id::bigint FROM contacts WHERE full_name = 'Khách An'").await;
+    let an: i64 = e
+        .scalar("SELECT id::bigint FROM contacts WHERE full_name = 'Khách An'")
+        .await;
     let adm = e
         .token("quantri-lc", e.admin, "{crm.read}", RESOURCE, "1 hour", false)
         .await;

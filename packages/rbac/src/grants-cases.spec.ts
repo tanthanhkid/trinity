@@ -15,12 +15,12 @@ const SAMPLES: Grants[] = [
   { 'contacts.view': 'own' },
   { 'contacts.view': 'team', 'contacts.create': true },
   { 'contacts.view': 'subtree', 'contacts.export': 'team', 'roles.manage': true },
-  { 'contacts.view': 'all', 'contacts.export': 'all', 'roles.manage': true, 'payroll.view': 'own' },
-  { 'payroll.view': 'team', 'payroll.manage': true, 'contacts.create': true },
+  { 'contacts.view': 'all', 'contacts.export': 'all', 'roles.manage': true, 'reports.staff': 'own' },
+  { 'reports.staff': 'team', 'newsfeed.moderate': true, 'contacts.create': true },
   { 'deals.view': 'own', 'deals.manage': 'own', 'kanban.view': 'subtree' },
 ]
 
-const PERMS: string[] = ['contacts.view', 'contacts.create', 'contacts.export', 'payroll.view', 'roles.manage', 'deals.view', 'x.y', 'extensions.view']
+const PERMS: string[] = ['contacts.view', 'contacts.create', 'contacts.export', 'reports.staff', 'roles.manage', 'deals.view', 'x.y', 'extensions.view']
 const RAWS: (string | null)[] = [null, 'own', 'team', 'subtree', 'all', 'xyz', '']
 
 type Table = Record<string, unknown[]>

@@ -15,7 +15,7 @@ mọi trang mở được không lỗi, đúng phân quyền, các luồng nghi�
 | `static-web.spec.ts` (project `static-web`, W04) | **Read-only.** Web tĩnh do Rust phục vụ: `/` → `/login`, `/assistant`, `Cache-Control`, tệp `_next/static` immutable, URL sâu của các route động (`contacts/:id`, `projects/:id`, `x/…`, `invite/…`, `s/…`: 200, URL không đổi, không `pageerror`, không 4xx ở tệp tĩnh/payload), điều hướng trong app + quay lại. Chạy lại mỗi lần nâng `next`. |
 | `rbac-api.spec.ts` | **Ma trận quyền qua API** × 5 tài khoản: GET theo quyền (200/403), GHI không quyền → 403, không token → 401, phạm vi own/team/subtree/all trên khách/deal/thẻ Kanban của bộ seed, SĐT che theo `contacts.phone_full`, ngoài phạm vi theo id → 404. Phần dữ liệu cần seed; phần ma trận chạy được không cần seed. |
 | `design/*.spec.ts` (3 project `design-mobile` 390×844 · `design-tablet` 768×1024 · `design-desktop` 1440×900) | Chuẩn thiết kế: ≤1 nút nền đặc chủ đạo/màn; điện thoại: không tràn ngang + nút chính trong vùng ngón cái; khung cảm ứng (390 + 768): vùng chạm ≥40px; popup nằm trọn trong khung. Read-only, role ADMIN. |
-| `flows/*.spec.ts` | **GHI**, chỉ khi `E2E_ALLOW_WRITE=1`, chạy SAU các project đọc (có flow bật/tắt công tắc tính năng nên không được song song với smoke). Khách hàng, Kanban (kéo thả thật), sản phẩm, POS, bảng tin (+bình luận/thích), vai trò, dashboard, component dùng chung; **nhân sự** (`hr`), **chấm công** (`attendance`: tạo đơn → duyệt/từ chối), **lương** (`payroll`: xem theo quyền), **cài đặt** (`settings`: vai trò hẹp → đăng nhập kiểm, tuỳ chọn, khoá API, công tắc tính năng), **kết nối & AI** (`integrations`: webhook vào/ra, OAuth PKCE → MCP, duyệt đề xuất AI). |
+| `flows/*.spec.ts` | **GHI**, chỉ khi `E2E_ALLOW_WRITE=1`, chạy SAU các project đọc (có flow bật/tắt công tắc tính năng nên không được song song với smoke). Khách hàng, Kanban (kéo thả thật), sản phẩm, POS, bảng tin (+bình luận/thích), vai trò, dashboard, component dùng chung; **cài đặt** (`settings`: vai trò hẹp → đăng nhập kiểm, tuỳ chọn, khoá API, công tắc tính năng), **kết nối & AI** (`integrations`: webhook vào/ra, OAuth PKCE → MCP, duyệt đề xuất AI). |
 | `helpers/` | `roles.ts`, `api.ts`, `monitor.ts`, `routes.ts` (**danh sách trang — khai ở 1 chỗ**; đối chiếu `components/nav-config.ts` + `lib/org-feature-routes.ts`), `known-issues.ts` (lỗi đã biết + **lỗi sản phẩm do E2E phát hiện**), `app-config.ts`, `data.ts`, `manifest.ts` (manifest seed/dọn), `scope.ts`, `frames.ts` (3 khung), `oauth-mcp.ts` (PKCE + JSON-RPC MCP). |
 | `run-full.mjs` | Một lệnh `pnpm e2e:full`. |
 
@@ -32,13 +32,13 @@ Mọi bản ghi mang tiền tố `E2E-<timestamp>-…`; tạo qua API bằng đ�
 | Nhân sự | 1 chức danh, 1 nhân viên (+tài khoản), 1 hợp đồng, 1 ứng viên | Flow `hr` (HR thấy trên UI, sửa, khoá, chấm dứt hợp đồng) |
 | Bảng tin | 1 bài + 1 bình luận (SALE) + 1 lượt thích (LEAD) | Flow `newsfeed` |
 | Cài đặt | 1 vai trò hẹp (`contacts.view: own`) + 1 user giữ vai trò đó | Flow `settings`: đăng nhập user hẹp, quyền đổi NGAY khi sửa vai trò |
-| (do flow tạo & tự dọn) | webhook vào ×2, webhook ra ×1, khách qua webhook/MCP ×≈7, client OAuth ×3, đề xuất AI ×3, đơn chấm công ×2, khoá API ×1, tuỳ chọn danh mục ×1 | `integrations`, `attendance`, `settings` |
+| (do flow tạo & tự dọn) | webhook vào ×2, webhook ra ×1, khách qua webhook/MCP ×≈7, client OAuth ×3, đề xuất AI ×3, khoá API ×1, tuỳ chọn danh mục ×1 | `integrations`, `settings` |
 
 POS không được seed: ca/đơn đã thu không xoá được nên `flows/pos` chỉ chạy khi quán chưa có ca đang mở.
 
 ## Dọn dữ liệu & residual
 
-Cleanup chỉ dùng API (không SQL, không ssh). Bản ghi mà API chỉ xoá **mềm** hoặc không có API xoá được liệt kê ở `e2e/.cleanup-residual.json` (`byTable` + `records`) để người vận hành xoá hẳn: `contacts`, `users` (mỗi `POST /users` còn kèm 1 hồ sơ `employees`), `employees`, `projects`, `kanban_boards/_columns/_cards`, `setting_options`, `api_keys`, `attendance_requests`, `oauth_clients` (+ token/code), `ai_action_drafts`, `pos_*` (nếu flow POS chạy). File tích luỹ giữa các lần chạy cho tới khi bạn xoá nó.
+Cleanup chỉ dùng API (không SQL, không ssh). Bản ghi mà API chỉ xoá **mềm** hoặc không có API xoá được liệt kê ở `e2e/.cleanup-residual.json` (`byTable` + `records`) để người vận hành xoá hẳn: `contacts`, `users`, `projects`, `kanban_boards/_columns/_cards`, `setting_options`, `api_keys`, `oauth_clients` (+ token/code), `ai_action_drafts`, `pos_*` (nếu flow POS chạy). File tích luỹ giữa các lần chạy cho tới khi bạn xoá nó.
 
 ## Chạy
 

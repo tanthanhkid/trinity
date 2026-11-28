@@ -41,7 +41,7 @@ Upgrading an install that still runs the older Node images (`trinity-api`, `trin
 
 ## Client IP (`TRUSTED_PROXY`)
 
-Office-IP checks at login (`LOGIN_WIFI_CHECK_ENABLED`), attendance IP checks (they affect payroll), rate limits, login
+Rate limits, login
 logs and the online store all use the client's IP. It is determined **once**, by the process that receives the
 connection first (the **edge**), as soon as the headers arrive, and passed inward signed. No header sent by the client is
 trusted unless `TRUSTED_PROXY` says the proxy in front of the edge writes it.
@@ -111,8 +111,7 @@ loopback. Opening the origin only to Cloudflare's ranges (or using a Tunnel) rem
 **When the IP cannot be trusted** — the result is loopback, the container's default gateway (only inside a container:
 traffic through `docker-proxy`/NAT, e.g. `cidr:` with a wrong Docker range, or Cloudflare reaching the origin over
 IPv6), or the edge could not trust any header (a proxy in the list that did not send its
-header) — it is never compared with office IPs. Login Wi-Fi checks and attendance IP checks **let the user through**
-instead of comparing a wrong address (attendance records then have no office and are marked `unverified` when checking in, shown as "IP not verified"), the server
+header) — it is never used as the rate-limit key or logged as the client address. The server
 logs a configuration error, and admins of the operating company see a warning banner on every page for 24 hours after
 the last such request (also `GET /api/v1/settings/client-ip/alerts` and the MCP tool `get_client_ip_status`). Rate
 limits do not collapse into one bucket that one person could fill for everybody: login keeps a very high ceiling per

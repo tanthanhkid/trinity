@@ -1,5 +1,4 @@
-//! Sự kiện nội bộ (2 endpoint `/api/v1/events`, `Internal` = header `X-Service-Secret`): `payslip-approved` và
-//! `notify-ws-emit`. Bản TS: `subscribers/subscribers.service.ts`.
+//! Sự kiện nội bộ (1 endpoint `/api/v1/events`, `Internal` = header `X-Service-Secret`): `notify-ws-emit`. Bản TS: `subscribers/subscribers.service.ts`.
 //!
 //! Chiều tạo thông báo từ module khác dùng `trinity_db::outbox::create_notification` (K36); `notify-ws-emit` còn giữ cho
 //! client ngoài tiến trình (bản Node nhận lời gọi HTTP từ CRM tách rời).
@@ -9,31 +8,13 @@
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use trinity_db::TenantDb;
-use trinity_kernel::number::format_vn_number;
 use trinity_realtime::NotificationPayload;
 
 use crate::delivery::Deliverer;
 use crate::notifications::{Channel, SendNotification, send};
 use crate::templates::render_by_event_type;
-
-/// `payload` của `POST /events/payslip-approved` (camelCase như bản TS).
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PayslipApproved {
-    pub payslip_id: i32,
-    pub user_id: i32,
-    pub month: String,
-    #[serde(default)]
-    pub total_amount: f64,
-}
-
-/// Body `POST /events/payslip-approved`.
-#[derive(Debug, Clone, Deserialize)]
-pub struct PayslipApprovedDto {
-    pub payload: PayslipApproved,
-}
 
 /// Một dòng `notify-ws-emit` (đã nằm trong `notification_logs`, status `sent`).
 #[derive(Debug, Clone, Deserialize)]
@@ -55,22 +36,12 @@ pub struct WsEmitDto {
     pub items: Vec<WsEmitItem>,
 }
 
-fn default_title(event_type: &str) -> &'static str {
-    match event_type {
-        "payslip.approved" => "Phiếu lương đã duyệt",
-        _ => "Thông báo mới",
-    }
+fn default_title(_event_type: &str) -> &'static str {
+    "Thông báo mới"
 }
 
-fn default_body(event_type: &str, data: &Value) -> String {
-    match event_type {
-        "payslip.approved" => format!(
-            "Phiếu lương tháng {}: {} VNĐ",
-            data["month"].as_str().unwrap_or(""),
-            format_vn_number(data["totalAmount"].as_f64().unwrap_or(0.0))
-        ),
-        _ => trinity_kernel::json::js_json(data),
-    }
+fn default_body(_event_type: &str, data: &Value) -> String {
+    trinity_kernel::json::js_json(data)
 }
 
 /// Một sự kiện cần thông báo tới nhiều người qua nhiều kênh.
@@ -123,20 +94,6 @@ pub async fn send_to_recipients(t: &TenantDb, d: &Deliverer, event: &Event<'_>, 
             }
         }
     }
-}
-
-/// `POST /events/payslip-approved` (200, không body): thông báo in-app cho người có phiếu. `send` có dedup theo sự kiện +
-/// người nhận + nội dung nên tin lặp không tạo thông báo thứ hai.
-pub async fn on_payslip_approved(t: &TenantDb, d: &Deliverer, p: &PayslipApproved, now: DateTime<Utc>) {
-    let data = json!({ "payslipId": p.payslip_id, "month": p.month, "totalAmount": p.total_amount });
-    let event = Event {
-        recipients: &[p.user_id],
-        event_type: "payslip.approved",
-        entity_id: p.payslip_id,
-        channels: &[Channel::InApp],
-        data: &data,
-    };
-    send_to_recipients(t, d, &event, now).await;
 }
 
 /// Kết quả `notify-ws-emit`.

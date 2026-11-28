@@ -190,7 +190,7 @@ export function SettingsMembers() {
         </p>
       )}
 
-      {canManage && features.management !== false && (
+      {canManage && (
         <section aria-label="Nhóm" className="rounded-[var(--radius)] border bg-card">
           <button
             type="button"

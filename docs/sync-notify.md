@@ -23,7 +23,6 @@ the contract the processes follow (it was shared with the older Node implementat
 | `session` | `op`: `"start"` or `"clear"`, `u`: user id, `s`: session id (start only), `t`: change time (ms) | Apply only if `t` is not older than the change already held; set/clear the user's single active session |
 | `cache` | `p`: key prefix without the company part, e.g. `crm:contacts:count:` or `dashboard:` | Delete read-cache keys of company `c` that start with `p` |
 | `bell` | `u`: user ids, `n`: `notification_logs` ids (each at most 200 per message; larger sets are split) | Read the rows from the database in company `c`, push `notification:new` to the sockets it holds, then recompute and push unread counts for `u` and the row owners. Empty `n`: only refresh unread counts |
-| `payslip` | `p`: payslip id, `u`: user id, `m`: month `YYYY-MM`, `a`: total amount | Legacy: asked a Node process to run the payslip-approved notification path. Receivers that are not the Node implementation ignore it; the payslip notice itself reaches other processes through `bell` |
 | `graph` | `ok`: boolean, `h`: HTTP status, `code`: Graph error code or null, `sub`: subcode or null, `send`: `true` | Add the outcome of an outgoing Graph call to the company's error window and the app-level back-off (only outgoing calls are sent) |
 
 Security state is durable: token blacklist and active sessions are also written to `token_blacklist` and `active_sessions`
@@ -31,7 +30,7 @@ Security state is durable: token blacklist and active sessions are also written 
 cannot leave a revoked user usable. Writers (Rust included) should write the row first, then send the message.
 
 Notes for implementers: the cache key of company `c` is the bare key for company 1 and `c<id>:<key>` otherwise. A company
-other than 1 uses schema `c_<id>`; read rows inside that schema. Payslip notices are handled by the process that approved the payslip.
+other than 1 uses schema `c_<id>`; read rows inside that schema.
 
 ## Rust side (K36)
 

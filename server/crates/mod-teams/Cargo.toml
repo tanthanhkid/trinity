@@ -1,0 +1,27 @@
+[package]
+name = "mod-teams"
+description = "Team: danh sách team và thành viên, chuyển từ services/crm."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+mod-users = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+trinity-db = { workspace = true }
+trinity-http = { workspace = true }
+trinity-kernel = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+tower = { workspace = true }
+
+[lints]
+workspace = true

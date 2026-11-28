@@ -439,7 +439,7 @@ impl<G: GrantsSource> AuthService<G> {
         query: &HashMap<String, String>,
         cookie_state: Option<&str>,
         ip: Option<&str>,
-        ip_trusted: bool,
+        _ip_trusted: bool,
     ) -> GoogleOutcome {
         let Some(cfg) = self.google_cfg().cloned() else {
             return login_error("Đăng nhập bằng Google chưa được bật.");
@@ -487,20 +487,11 @@ impl<G: GrantsSource> AuthService<G> {
                     Err(e) => GoogleOutcome::Redirect(with_query(next, "google_error", &fail_text(&e))),
                 }
             }
-            None => {
-                self.google_login(&claims, pending.next.as_deref(), ip, ip_trusted)
-                    .await
-            }
+            None => self.google_login(&claims, pending.next.as_deref(), ip).await,
         }
     }
 
-    async fn google_login(
-        &self,
-        claims: &IdClaims,
-        next: Option<&str>,
-        ip: Option<&str>,
-        ip_trusted: bool,
-    ) -> GoogleOutcome {
+    async fn google_login(&self, claims: &IdClaims, next: Option<&str>, ip: Option<&str>) -> GoogleOutcome {
         let res = async {
             let company = self.company_of_email(&claims.email).await?;
             let mut c = self.conn(company).await?;
@@ -560,7 +551,7 @@ impl<G: GrantsSource> AuthService<G> {
                 return Ok(None);
             };
             let user_id = user.id;
-            let value = self.complete_login(company, user, ip, ip_trusted, "google").await?;
+            let value = self.complete_login(company, user, ip, "google").await?;
             let mut c = self.conn(company).await?;
             let _ = sqlx::query(
                 "UPDATE user_identities SET last_login_at = now(), email = $3 WHERE user_id = $1 AND provider = 'google' AND subject = $2",

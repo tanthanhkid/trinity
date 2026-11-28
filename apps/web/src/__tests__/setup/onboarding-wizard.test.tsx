@@ -57,7 +57,7 @@ describe("OnboardingWizard", () => {
     expect(screen.getByTestId("wizard-progress").textContent).toBe("Bước 2/5")
     const sw = (k: string) => document.getElementById(`wiz-feature-${k}`) as HTMLElement
     expect(sw("pos").getAttribute("aria-checked")).toBe("true")
-    expect(sw("payroll").getAttribute("aria-checked")).toBe("false")
+    expect(sw("online_store").getAttribute("aria-checked")).toBe("false")
     expect(sw("contacts").getAttribute("aria-checked")).toBe("true")
     expect((sw("contacts") as HTMLButtonElement).disabled).toBe(true)
   })
@@ -68,12 +68,12 @@ describe("OnboardingWizard", () => {
     render(<OnboardingWizard wizard={empty()} />)
     fireEvent.click(screen.getByTestId("industry-education_center"))
     fireEvent.click(screen.getByTestId("wizard-next-industry"))
-    fireEvent.click(document.getElementById("wiz-feature-payroll") as HTMLElement)
+    fireEvent.click(document.getElementById("wiz-feature-products") as HTMLElement)
     fireEvent.click(document.getElementById("wiz-feature-lead_scoring") as HTMLElement)
     fireEvent.click(screen.getByTestId("wizard-build"))
     const [body] = buildMutate.mock.calls[0]
     expect(body.industry).toBe("education_center")
-    expect(body.features).toContain("payroll")
+    expect(body.features).toContain("products")
     expect(body.features).not.toContain("lead_scoring")
     expect(body.features).toEqual(expect.arrayContaining(["dashboard", "contacts", "kanban", "reports"]))
     expect(screen.getByTestId("wizard-progress").textContent).toBe("Bước 3/5")

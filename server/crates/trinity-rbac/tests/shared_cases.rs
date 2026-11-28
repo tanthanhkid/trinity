@@ -66,7 +66,7 @@ fn bang_ca_khop_ban_ts() {
 #[test]
 fn catalog_nap_duoc() {
     let c = catalog();
-    assert_eq!(c.permissions().len(), 61);
+    assert_eq!(c.permissions().len(), 45);
     assert_eq!(c.scope_order, ["own", "team", "subtree", "all"]);
     assert!(c.retired.iter().all(|r| !c.is_permission(r)));
     assert!(c.get("contacts.view").is_some_and(|p| p.scoped) && c.get("contacts.create").is_some_and(|p| !p.scoped));

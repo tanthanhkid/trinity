@@ -11,7 +11,7 @@ use trinity_kernel::error::HttpError;
 use crate::guards::{R, db};
 
 /// Key menu cố định hợp lệ (đồng bộ tay với `nav-config.ts` ở web, như `KNOWN_MENU_KEYS`).
-pub const KNOWN_MENU_KEYS: [&str; 17] = [
+pub const KNOWN_MENU_KEYS: [&str; 9] = [
     "dashboard",
     "contacts",
     "projects",
@@ -19,14 +19,6 @@ pub const KNOWN_MENU_KEYS: [&str; 17] = [
     "newsfeed",
     "social",
     "kanban",
-    "attendance",
-    "payroll",
-    "management",
-    "management_employees",
-    "management_contracts",
-    "management_job_titles",
-    "management_recruitment",
-    "management_workdays",
     "connections",
     "settings",
 ];

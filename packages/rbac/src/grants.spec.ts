@@ -27,7 +27,7 @@ describe('isSubset', () => {
   const admin = { 'contacts.view': 'all', 'contacts.export': 'all', 'roles.manage': true } as const
   it('con hẹp hơn → true', () => expect(isSubset({ 'contacts.view': 'own' }, admin)).toBe(true))
   it('con có quyền cha không có → false', () =>
-    expect(isSubset({ 'payroll.view': 'own' }, admin)).toBe(false))
+    expect(isSubset({ 'reports.staff': 'own' }, admin)).toBe(false))
   it('con scope rộng hơn cha → false', () =>
     expect(isSubset({ 'contacts.view': 'all' }, { 'contacts.view': 'team' })).toBe(false))
 })

@@ -50,8 +50,6 @@ pub const RUST_ONLY_AUTHED_ROUTES: &[&str] = &[
 pub const RUST_ONLY_AUTH_ROUTES: &[&str] = &[
     "GET /api/v1/bootstrap",
     "GET /api/v1/kanban/overview",
-    // Nhân viên tải PDF phiếu lương của chính mình (luong-mobile «Tải phiếu PDF»); tool MCP `export_my_payslip_pdf`.
-    "GET /api/v1/payslips/me/:id/pdf",
     // Cài đặt › Tài khoản (#675): xem/gỡ liên kết Google, đặt/bỏ mật khẩu của chính mình. Không có tool MCP: người dùng tự
     // quản lý cách đăng nhập, agent không được đổi.
     "GET /api/v1/auth/account",

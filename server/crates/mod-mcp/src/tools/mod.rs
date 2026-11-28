@@ -9,7 +9,6 @@ pub(crate) mod act_contacts;
 pub(crate) mod act_records;
 pub(crate) mod act_tasks;
 mod ai_activity;
-mod attendance;
 mod channels;
 mod confirm;
 mod contacts;
@@ -22,7 +21,6 @@ mod interactions;
 mod invitations;
 mod lead_intent;
 mod options;
-mod payroll;
 mod records;
 mod report_briefing;
 mod schema;
@@ -336,66 +334,6 @@ pub fn register_group1(r: &mut ToolRegistry) {
     });
     reg(r, "list_ai_activity", &[], ai_activity::list_ai_activity);
     reg(r, "list_interactions", &[], interactions::list_interactions);
-}
-
-/// Đăng ký 2 tool «Sửa giờ công kèm lý do»: `adjust_attendance_time` (ghi, `attendance.manage`, scope `crm.write`) và
-/// `list_attendance_edits` (đọc, `attendance.view`). Không có tool xoá.
-pub fn register_attendance(r: &mut ToolRegistry) {
-    r.register(ToolSpec {
-        name: "adjust_attendance_time",
-        scope: Some("crm.write"),
-        permissions: &["attendance.manage"],
-        runner: Arc::new(Tool(attendance::adjust_attendance_time)),
-    });
-    reg(
-        r,
-        "list_attendance_edits",
-        &["attendance.view"],
-        attendance::list_attendance_edits,
-    );
-}
-
-/// Đăng ký 7 tool phiếu lương (M31c + `export_my_payslip_pdf`): `export_payslip_excel`, `export_payslip_pdf`, `export_payslips_excel`,
-/// `get_payslip_import_template`, `preview_payslip_import`, `apply_payslip_import`. Không có tool xoá.
-pub fn register_payroll(r: &mut ToolRegistry) {
-    reg(
-        r,
-        "export_payslip_excel",
-        &["payroll.export"],
-        payroll::export_payslip_excel,
-    );
-    reg(
-        r,
-        "export_payslip_pdf",
-        &["payroll.export"],
-        payroll::export_payslip_pdf,
-    );
-    // Phiếu của chính mình: chỉ cần đăng nhập, không phân quyền (không thể chọn phiếu người khác).
-    reg(r, "export_my_payslip_pdf", &[], payroll::export_my_payslip_pdf);
-    reg(
-        r,
-        "export_payslips_excel",
-        &["payroll.export"],
-        payroll::export_payslips_excel,
-    );
-    reg(
-        r,
-        "get_payslip_import_template",
-        &["payroll.manage"],
-        payroll::get_payslip_import_template,
-    );
-    reg(
-        r,
-        "preview_payslip_import",
-        &["payroll.manage"],
-        payroll::preview_payslip_import,
-    );
-    r.register(ToolSpec {
-        name: "apply_payslip_import",
-        scope: Some("crm.write"),
-        permissions: &["payroll.manage"],
-        runner: Arc::new(Tool(payroll::apply_payslip_import)),
-    });
 }
 
 /// Đăng ký 3 tool đọc về kênh: `get_connected_channels`, `get_channel_limits`, `get_client_ip_status`. Quyền như route tương ứng:

@@ -705,7 +705,7 @@ impl<G: GrantsSource> AuthService<G> {
             .await;
             return Err(bad(INVALID_CODE));
         };
-        self.complete_login(company, user, ip, ip_trusted, "email_code").await
+        self.complete_login(company, user, ip, "email_code").await
     }
 
     /// `POST /auth/email/callback` (token của link trong thư).
@@ -750,17 +750,15 @@ impl<G: GrantsSource> AuthService<G> {
         let Some(user) = self.find_by_email(company, &row.email).await? else {
             return Err(bad(INVALID_LINK));
         };
-        self.complete_login(company, user, ip, ip_trusted, "email_link").await
+        self.complete_login(company, user, ip, "email_link").await
     }
 
-    /// Đăng nhập không qua mật khẩu đã xác minh xong danh tính: cùng các cổng với `login()` (khoá tài khoản, Wi-Fi văn
-    /// phòng, một phiên), ghi nhật ký kèm phương thức rồi cấp access/refresh token như cũ.
+    /// Đăng nhập không qua mật khẩu đã xác minh xong danh tính: cùng các cổng với `login()` (khoá tài khoản, một phiên), ghi nhật ký kèm phương thức rồi cấp access/refresh token như cũ.
     pub(crate) async fn complete_login(
         &self,
         company: CompanyRef,
         user: UserRow,
         ip: Option<&str>,
-        ip_trusted: bool,
         method: &str,
     ) -> Res<Value> {
         if user.status != "active" {
@@ -775,30 +773,6 @@ impl<G: GrantsSource> AuthService<G> {
             )
             .await;
             return Err(HttpError::unauthorized("Tài khoản đã bị khoá").into());
-        }
-        if self.login_wifi_active(company).await {
-            let grants = self.grants_of(company, user.id).await?;
-            let (allowed, reason) = self.check_login_wifi(company, &user, &grants, ip, ip_trusted).await;
-            if !allowed {
-                tracing::warn!(
-                    "[login-wifi-check] BLOCKED user={} method={method} reason={reason}",
-                    user.id
-                );
-                self.log_login_via(
-                    company,
-                    Some(user.id),
-                    &user.email,
-                    false,
-                    ip,
-                    LoginReason::WifiBlocked,
-                    method,
-                )
-                .await;
-                return Err(HttpError::unauthorized(
-                    "Bạn đang không kết nối wifi của văn phòng công ty. Vui lòng kết nối wifi tại một trong các văn phòng rồi đăng nhập lại.",
-                )
-                .into());
-            }
         }
         self.log_login_via(company, Some(user.id), &user.email, true, ip, LoginReason::Ok, method)
             .await;

@@ -17,7 +17,7 @@ describe('setup_status', () => {
     const f = resolveOrgFeatures({ kanban: true, integrations: false }, BLANK_SYSTEM_FEATURES)
     expect(f.kanban).toBe(true)
     expect(f.integrations).toBe(false)
-    expect(f.payroll).toBe(false)
+    expect(f.pos).toBe(false)
   })
   it('có Tổng quan + Khách hàng để tắt được', () => {
     expect(ORG_FEATURE_KEYS).toEqual(expect.arrayContaining(['dashboard', 'contacts']))

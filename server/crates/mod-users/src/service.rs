@@ -16,7 +16,7 @@ use trinity_rbac::{Grants, OwnerIds, PermissionService, PhoneMasker, RbacCache, 
 
 use crate::guards::{
     Actor, R, assert_can_manage_user, assert_not_last_admin, assert_user_slot_available, db, lock_admin_mutation,
-    revoke_pending_by, revoke_pending_for_email, scope_err, sync_employee_resignation,
+    revoke_pending_by, revoke_pending_for_email, scope_err,
 };
 
 /// Phụ thuộc của module: dựng một lần ở `serve` rồi chia sẻ.
@@ -695,13 +695,6 @@ pub async fn create(ctx: &Ctx, actor: &Actor, input: &CreateUser) -> R<Value> {
     .map_err(wr)?;
     tx.commit().await.map_err(AppError::internal)?;
     log_password_change(ctx, actor.company, Some(actor.user_id), row.0, "user_create").await;
-    // Mọi tài khoản CRM đồng thời là một nhân viên: hồ sơ tối thiểu, idempotent.
-    let mut conn = ctx.conn(actor.company).await?;
-    sqlx::query("INSERT INTO employees (user_id, position, status) VALUES ($1, 'Chưa phân loại', 'active') ON CONFLICT (user_id) DO NOTHING")
-        .bind(row.0)
-        .execute(&mut *conn)
-        .await
-        .map_err(db)?;
     ctx.invalidate_all(actor.company).await;
     Ok(
         json!({ "id": row.0, "email": row.1, "full_name": row.2, "team_id": row.3, "manager_id": row.4, "status": row.5 }),
@@ -866,11 +859,6 @@ pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Va
     qb.push(" RETURNING id, email, full_name, phone, team_id, manager_id, status");
     let u: (i32, String, String, Option<String>, Option<i32>, Option<i32>, String) =
         qb.build_query_as().fetch_one(&mut *tx).await.map_err(wr)?;
-    if locking {
-        sync_employee_resignation(&mut tx, id, true).await?;
-    } else if dto.status.as_deref() == Some("active") && user.status == "locked" {
-        sync_employee_resignation(&mut tx, id, false).await?;
-    }
     tx.commit().await.map_err(AppError::internal)?;
 
     if dto.status.as_deref() == Some("locked") {
@@ -1010,7 +998,6 @@ pub async fn lock(ctx: &Ctx, actor: &Actor, id: i32, reassign_to: Option<i32>) -
         .await
         .map_err(wr)?;
     revoke_pending_by(&mut tx, actor.company, id).await?;
-    sync_employee_resignation(&mut tx, id, true).await?;
     tx.commit().await.map_err(AppError::internal)?;
     ctx.security.blacklist_user(actor.company.id(), id).await;
     ctx.invalidate_all(actor.company).await;
@@ -1062,7 +1049,6 @@ pub async fn permanent_delete_with(
     .execute(&mut *tx)
     .await
     .map_err(wr)?;
-    sync_employee_resignation(&mut tx, id, true).await?;
     tx.commit().await.map_err(AppError::internal)?;
     ctx.security.blacklist_user(actor.company.id(), id).await;
     tracing::warn!(

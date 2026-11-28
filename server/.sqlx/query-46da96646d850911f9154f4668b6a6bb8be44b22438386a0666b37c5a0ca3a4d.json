@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE users SET team_id = $1 WHERE id = ANY($2) AND deleted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int4Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "46da96646d850911f9154f4668b6a6bb8be44b22438386a0666b37c5a0ca3a4d"
+}

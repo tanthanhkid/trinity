@@ -14,12 +14,7 @@ pub fn declared_routes() -> Vec<RouteSpec> {
     v.extend(mod_setup::specs());
     v.extend(mod_system::routes());
     v.extend(mod_system::retired::routes());
-    v.extend(mod_hr::routes::employee_specs());
-    v.extend(mod_attendance::routes::specs());
-    v.extend(mod_hr::routes::contract_specs());
-    v.extend(mod_hr::org_routes::team_specs());
-    v.extend(mod_hr::org_routes::job_title_specs());
-    v.extend(mod_hr::org_routes::recruitment_specs());
+    v.extend(mod_teams::routes::team_specs());
     v.extend(mod_users::specs());
     v.extend(mod_contacts::routes::specs());
     v.extend(mod_kanban::routes::board_routes());
@@ -34,10 +29,6 @@ pub fn declared_routes() -> Vec<RouteSpec> {
     v.extend(mod_social::routes::upload_routes());
     v.extend(mod_kanban::routes::routes());
     v.extend(mod_zalo::routes::routes());
-    v.extend(mod_payroll::routes::routes());
-    v.extend(mod_payroll::routes::payslip_specs());
-    v.extend(mod_payroll::routes::file_specs());
-    v.extend(mod_payroll::routes::report_specs());
     v.extend(mod_pos::routes::routes());
     v.extend(mod_channel_guard::specs());
     v.extend(mod_store::specs());

@@ -99,9 +99,6 @@ describe("🔴 màu biểu đồ v2 đi qua token, không hex gõ tay", () => {
   /** Thư mục ĐÃ chuyển xong sang token (mở rộng dần theo từng đợt). */
   const COLOR_CHECKED_DIRS = [
     "reports/_components/charts",
-    "attendance/_components",
-    "management/employees/stats/_components",
-    "management/contracts/_components",
   ]
 
   it.each(COLOR_CHECKED_DIRS)("%s — 0 hex màu gõ tay", (rel) => {

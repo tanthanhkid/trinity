@@ -168,13 +168,12 @@ async fn setup_env(signup: bool) -> Env {
     let perms = PermissionService::new(db.clone(), cache.clone());
     let scope = ScopeService::new(db.clone(), cache);
     let _ = Authenticator::new(security.clone(), SECRET, &[]);
-    let mut cfg = AuthConfig::from_lookup(|k| match k {
+    let cfg = AuthConfig::from_lookup(|k| match k {
         "JWT_SECRET" => Some(SECRET.to_owned()),
         "SIGNUP_ENABLED" if !signup => Some("false".to_owned()),
         _ => None,
     })
     .unwrap();
-    cfg.login_wifi_env = false;
     let dir = std::env::temp_dir().join(format!("m02-uploads-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mail = MemoryMailer::default();
@@ -407,7 +406,7 @@ async fn moi_xem_nhan_vao_dung_cong_ty_va_dang_nhap_luon() {
     assert_eq!(out["company"]["id"], e.a.id());
     assert_eq!(out["user"]["email"], email.as_str());
     assert_eq!(out["roles"][0]["name"], "Nhân viên");
-    // User nằm đúng công ty A, có nhân viên; công ty B không thấy.
+    // User nằm đúng công ty A; công ty B không thấy.
     let in_a: i64 = tscalar(
         &e.db,
         e.a,
@@ -421,15 +420,6 @@ async fn moi_xem_nhan_vao_dung_cong_ty_va_dang_nhap_luon() {
     )
     .await;
     assert_eq!((in_a, in_b), (1, 0));
-    assert_eq!(
-        tscalar::<i64>(
-            &e.db,
-            e.a,
-            &format!("SELECT count(*) FROM employees WHERE user_id = (SELECT id FROM users WHERE email = '{email}')")
-        )
-        .await,
-        1
-    );
     // Link dùng một lần.
     let again = e.accept(&token, "Khác", "mat-khau-moi-2").await.unwrap_err();
     assert_eq!(err_msg(&again), (410, INVITATION_GONE_MESSAGE.to_owned()));

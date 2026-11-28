@@ -95,7 +95,7 @@ Cách ghép câu:
 - Máy chủ đã viết câu tiếng Việt cụ thể (vd "Số điện thoại đã tồn tại") ⇒ dùng nguyên câu đó, vì nó rõ hơn câu chung.
 - Câu tiếng Anh hoặc mã lỗi của máy chủ ("Internal server error", "CONTACT_NOT_FOUND", "ThrottlerException…") không bao giờ hiện ra. Nhận biết bằng dấu tiếng Việt.
 - `ErrorState` dùng cùng bảng: hết phiên thì có nút "Đăng nhập lại"; thiếu quyền thì không có "Thử lại" (thử cũng không được), chỉ có cách xin quyền.
-- Các hàm lỗi riêng của từng mô-đun (`apiErrorMessage` ở webhook và vai trò, `aiActionErrorMessage`, lỗi chấm công) đều đi qua `errorMessage` của bảng chung.
+- Các hàm lỗi riêng của từng mô-đun (`apiErrorMessage` ở webhook và vai trò, `aiActionErrorMessage`) đều đi qua `errorMessage` của bảng chung.
 - Trang lỗi toàn ứng dụng (`app/error.tsx`, `app/global-error.tsx`) không in `error.message`; lỗi đã gửi về nhật ký.
 
 **Khoá ở mức mã nguồn** (`apps/web/src/__tests__/repo/error-text-guard.test.ts`, chạy trong CI). Test đỏ khi:
@@ -285,19 +285,18 @@ Phần nạp sau: biểu đồ Tổng quan, từng tab Báo cáo (chỉ tab đan
 | Mất mạng | ❌ | ✅ | Dải báo chung; nút Đăng/Hẹn giờ/Lưu nháp khoá khi mất mạng, kèm câu giải thích |
 | Thành công | ✅ | ✅ | |
 
-### Hộp thư, Sản phẩm, Bán hàng (POS), Nhân sự (đợt 2, 21/10/2026)
+### Hộp thư, Sản phẩm, Bán hàng (POS) (đợt 2, 21/10/2026)
 
 | Màn | Trước | Sau |
 |---|---|---|
 | Hộp thư (`/inbox`) | Tương tác tải lỗi ⇒ "Chưa có tương tác nào khớp bộ lọc"; lỗi hội thoại / đánh giá chỉ là chữ đỏ; mất mạng vẫn bấm Gửi | `ErrorState` + Thử lại ở Tương tác, Tất cả hội thoại, Zalo, Facebook, Google; ô soạn tin khoá Gửi khi mất mạng (vẫn gõ được, nói rõ) |
 | Sản phẩm (`/products`) | Tải lỗi ⇒ "Chưa có sản phẩm nào"; Ẩn/Hiện lại lỗi thì im lặng, xoá xong không báo | `ErrorState`; Ẩn/Hiện lại có toast + **Hoàn tác** (đảo lại bằng chính API); xoá có toast; nhãn trạng thái dùng `StatusTag` |
 | POS (`/pos`) | Không đọc được ca ⇒ mời "Mở ca" (có thể đang có ca mở thật); đơn / lịch sử ca lỗi ⇒ trống; mất mạng vẫn bấm Thanh toán | Ca lỗi ⇒ `ErrorState`, không mời Mở ca; thực đơn / đơn / ca / báo cáo có Thử lại; **mất mạng khoá Lưu đơn / Thanh toán / Huỷ đơn** + câu "giỏ hàng vẫn giữ nguyên" |
-| Nhân sự (`/management/employees`) | Tải lỗi ⇒ "Chưa có nhân viên nào"; vòng quay hiện lại mỗi lần tải nền; xoá không hoàn tác được | `ErrorState`; khung xương chỉ lần đầu; trống có "Mời nhân viên"; **xoá có Hoàn tác 5 giây** (chưa có API khôi phục ⇒ hoãn gửi); lưu khoá khi mất mạng |
 | Đơn trang bán hàng (`/connections?muc=ban-online`) | Đổi trạng thái (kể cả huỷ) không có phản hồi | Toast + **Hoàn tác** (đổi lại trạng thái cũ) |
 
 `ui-audit.mjs` nay đo cả 9 màn (0 lỗi sau khi sửa vùng chạm của chip lọc Tương tác và nút Thống kê). `break-it.mjs` thêm 3 tình huống (13/13 đạt):
 
-- 500 ở Sản phẩm / Nhân sự / ca POS;
+- 500 ở Sản phẩm / ca POS;
 - POS mất mạng;
 - Ẩn sản phẩm rồi Hoàn tác.
 
@@ -312,4 +311,4 @@ Phần nạp sau: biểu đồ Tổng quan, từng tab Báo cáo (chỉ tab đan
   - Truyền lỗi vào "Cần bạn xem" (hiện đang coi lỗi là "không có gì").
   - Thêm Thử lại cho khối Trợ lý AI/Kênh.
   - Áp `StatusTag`/`ReconnectNotice` cho khối Kênh trên Tổng quan.
-- Hoàn tác cho các thao tác xoá/đổi trạng thái ở màn khác (nhân sự, sản phẩm, đơn hàng…) dùng cùng `lib/undo.ts`.
+- Hoàn tác cho các thao tác xoá/đổi trạng thái ở màn khác (sản phẩm, đơn hàng…) dùng cùng `lib/undo.ts`.

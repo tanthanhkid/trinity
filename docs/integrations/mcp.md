@@ -214,29 +214,6 @@ How comment rules, notifications and the Interactions screen behave: [facebook-c
 | `auth_login_methods` | read (any signed-in user) | The connected user's own sign-in methods (password set or not, linked Google account) and which methods the install enables (email code, Google, password). No tool changes sign-in methods: the user does it in Settings › Profile |
 | `cancel_invitation` | write (`users.manage`) | Cancels a pending invitation (the link stops working; nothing is deleted), same scope rule. There is deliberately no password-reset tool: the owner resets staff passwords in Settings › Users, so the AI never sees a password |
 
-### Attendance (adjust hours with a reason)
-
-Same service and scope rules as `POST|GET /management/attendance/:id/edits`. Identify the day by `record_id` or by `user_id` + `work_date` (`YYYY-MM-DD`). No delete tool.
-
-| Tool | Kind | What it does |
-|---|---|---|
-| `adjust_attendance_time` | write (`attendance.manage`) | Changes check-in and/or check-out (`HH:MM`, Vietnam time, on the record's work date) of one attendance day. `reason` is required and stored in the edit history with who changed it and the old → new times; hours, late minutes and status are recomputed in the same transaction. Check-out must be after check-in and at least one time must change. Only for employees in the user's `attendance.manage` scope |
-| `list_attendance_edits` | read (`attendance.view`) | Edit history of one attendance day, newest first (who, why, old and new times, when), within the user's `attendance.view` scope |
-
-### Payroll (payslips as files)
-
-Same services and permission checks as the payroll routes (`payslips/*`); files come back base64-encoded in `data.file_base64` (about 25 KB max — larger exports are refused with a message, use the web app). No delete tool.
-
-| Tool | Kind | What it does |
-|---|---|---|
-| `export_payslip_excel` | read (`payroll.export`) | One payslip as xlsx (accounting template); only payslips in the user's `payroll.export` scope |
-| `export_payslip_pdf` | read (`payroll.export`) | One payslip as PDF, same scope rule |
-| `export_my_payslip_pdf` | read (signed-in user) | The caller's OWN payslip as PDF (latest, or `month` `YYYY-MM`); never another person's payslip, no permission needed |
-| `export_payslips_excel` | read (`payroll.export`) | A month (`YYYY-MM`) as xlsx: `layout=bulk` (one sheet per payslip, default) or `list` (one list sheet, optional `ordered_ids`) |
-| `get_payslip_import_template` | read (`payroll.manage`) | The manual-input xlsx template for a month, pre-filled with employees and current values |
-| `preview_payslip_import` | read (`payroll.manage`) | Dry run of an xlsx import (`file_base64`): cell-level changes and skipped rows (approved/paid payslips, unknown employees); writes nothing |
-| `apply_payslip_import` | write (`payroll.manage`) | Applies the import and recomputes totals in one transaction (all or nothing; approved/paid payslips are skipped). Call `preview_payslip_import` first. The base64 file is never written to the audit log (only its length) |
-
 ### Sales & payments
 
 | Tool | Kind | What it does |

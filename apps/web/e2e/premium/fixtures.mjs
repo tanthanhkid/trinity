@@ -39,7 +39,7 @@ const ORG_FEATURES = {
   dashboard: true, contacts: true, kanban: true, reports: true, inbox: true,
   facebook_page: true, zalo_oa: true, social_posting: true,
   products: true, pos: true, online_store: false,
-  management: true, attendance: false, payroll: false, newsfeed: true,
+  newsfeed: true,
   integrations: true, ai_briefing: true, lead_scoring: true, stale_reminders: true,
 }
 
@@ -311,47 +311,13 @@ const POS_REPORT = {
   by_hour: [{ hour: 7, orders: 1, revenue: 86_000 }], by_product_truncated: false,
 }
 
-// ─── Nhân viên ────────────────────────────────────────────────
+// ─── Team, phòng ban ────────────────────────────────────────────────
 const DEPARTMENTS = ["Kinh doanh", "Pha chế"]
-const jobTitle = (id, category, rank_code, name, symbol, base_salary) => ({
-  id, category, rank_code, name, symbol, base_salary: String(base_salary), standard_target: "0", default_insurance_salary: null,
-  review_cycle_months: 6, is_active: true, sort_order: id, created_at: at(1), updated_at: at(1),
-})
-const JOB_TITLES = [
-  jobTitle(1, "Quản lý", "QL1", "Quản lý cửa hàng", "QL", 15_000_000),
-  jobTitle(2, "Kinh doanh", "KD1", "Nhân viên kinh doanh", "KD", 8_000_000),
-  jobTitle(3, "Pha chế", "PC1", "Nhân viên pha chế", "PC", 7_000_000),
-]
 const TEAMS = [
   { id: 1, name: "Kinh doanh", department: "Kinh doanh", team_lead_id: 1 },
   { id: 2, name: "Quầy pha chế", department: "Pha chế", team_lead_id: 3 },
 ]
-const employee = (id, code, full_name, email, jt, team, status, joined, extra = {}) => ({
-  id, user_id: id, employee_code: code, full_name, email, phone: `09${id}0 123 ***`, avatar_url: null,
-  position: jt.name, department: team.department, gender: null, education_level: null, recruitment_source: null,
-  status, user_status: "active", role: "sales", team_id: team.id, manager_id: team.team_lead_id === id ? null : team.team_lead_id,
-  manager_name: team.team_lead_id === 1 ? "Chị Lan" : "Anh Phúc", team_name: team.name, team_lead_id: team.team_lead_id,
-  salary_rule_id: null, insurance_salary: null, job_title_id: jt.id, job_title_name: jt.name, job_title_category: jt.category,
-  job_title_rank_code: jt.rank_code, job_title_symbol: jt.symbol, joined_at: joined,
-  birth_date: null, id_card_number: null, id_card_issued_date: null, id_card_issued_place: null, permanent_address: null, current_address: null,
-  bank_account_number: null, bank_name: null, bank_account_holder: null, office_id: null, office_name: null, registered_device_id: null, device_registered_at: null,
-  created_at: joined, ...extra,
-})
-const [JT_QL, JT_KD, JT_PC] = JOB_TITLES
-const [TEAM_KD, TEAM_PC] = TEAMS
-/** 5 nhân viên: 1 đã nghỉ (tài khoản khoá — chỉ hiện khi lọc "Nghỉ việc"/"Tất cả"). */
-const EMPLOYEES = [
-  employee(1, "NV001", "Chị Lan", "demo@example.com", JT_QL, TEAM_KD, "active", "2024-03-01", { role: "admin" }),
-  employee(2, "NV002", "Anh Tuấn", "tuan@example.com", JT_KD, TEAM_KD, "active", "2025-06-15"),
-  employee(3, "NV003", "Anh Phúc", "phuc@example.com", JT_PC, TEAM_PC, "active", "2024-09-01"),
-  employee(4, "NV004", "Bùi Ngọc Ánh", "anh@example.com", JT_PC, TEAM_PC, "probation", "2026-09-20"),
-  employee(5, "NV005", "Đỗ Minh Quân", "quan@example.com", JT_KD, TEAM_KD, "resigned", "2025-01-10", { user_status: "locked" }),
-]
-const employeesPage = (q) => {
-  const state = q.employment_state ?? "all"
-  const rows = EMPLOYEES.filter((e) => state === "all" || (state === "resigned") === (e.user_status === "locked"))
-  return { data: rows, pagination: { total: rows.length, page: Number(q.page ?? 1), page_size: Number(q.page_size ?? 10), total_pages: 1 } }
-}
+const TEAM_MEMBER_COUNT = { 1: 2, 2: 2 }
 
 /** Bảng trả lời mặc định: khoá = "METHOD /đường-dẫn" (khớp đúng) hoặc RegExp trên "METHOD /đường-dẫn". */
 export const ROUTES = [
@@ -450,14 +416,12 @@ export const ROUTES = [
   [/^GET \/pos\/orders\/\d+$/, (req) => POS_ORDERS.find((o) => o.id === Number(req.path.split("/")[3])) ?? POS_ORDERS[0]],
   ["GET /pos/reports/daily", () => POS_REPORT],
 
-  // Nhân viên
+  // Team, phòng ban
   ["GET /settings/departments", () => ({ departments: DEPARTMENTS })],
   ["GET /management/teams/for-filter", () => TEAMS],
   ["GET /management/teams", () => TEAMS.map((t) => ({
-    ...t, description: null, team_lead_name: t.team_lead_id === 1 ? "Chị Lan" : "Anh Phúc", member_count: EMPLOYEES.filter((e) => e.team_id === t.id).length,
+    ...t, description: null, team_lead_name: t.team_lead_id === 1 ? "Chị Lan" : "Anh Phúc", member_count: TEAM_MEMBER_COUNT[t.id] ?? 0,
   }))],
-  ["GET /management/job-titles", () => JOB_TITLES],
-  ["GET /management/employees", (req) => employeesPage(req.query)],
 ]
 
 export function handle(req, scenario = {}) {

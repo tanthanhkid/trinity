@@ -40,7 +40,7 @@ pub enum Mode {
     Lenient,
 }
 
-/// Tiền tố route giữ chế độ lenient (bản TS: auth, payroll, notification). So bằng `startsWith` như bản TS.
+/// Tiền tố route giữ chế độ lenient (bản TS: auth, notification). So bằng `startsWith` như bản TS.
 pub const LENIENT_PREFIXES: &[&str] = &[
     "/api/v1/auth",
     "/api/v1/public/auth",
@@ -48,10 +48,6 @@ pub const LENIENT_PREFIXES: &[&str] = &[
     "/api/v1/users",
     "/api/v1/roles",
     "/api/v1/teams",
-    "/api/v1/employees",
-    "/api/v1/kpi",
-    "/api/v1/payslips",
-    "/api/v1/salary-rules",
     "/api/v1/notifications",
     "/api/v1/templates",
 ];

@@ -29,7 +29,6 @@ pub mod filter;
 pub mod overview;
 pub mod performance;
 pub mod period;
-pub mod recruitment;
 pub mod roster;
 pub mod routes;
 pub mod stats_today;

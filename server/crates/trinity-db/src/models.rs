@@ -3,6 +3,7 @@
 //! Struct model ứng với model Prisma còn dùng (thứ tự trường như schema = thứ tự khoá JSON của bản Node); kiểu
 //! cột theo [`crate::types`]. Model đã thành bảng lưu trữ không có ở đây.
 
+#[allow(unused_imports)]
 use crate::types::{DbDate, DecimalJs, JsBigInt, JsNumber, JsonValue, NaiveTimestamp, PgList, Timestamp};
 
 /// Một cột: tên, kiểu Postgres (`udt_name`), có nhận NULL.
@@ -207,30 +208,6 @@ impl Model for Team {
     };
 }
 
-/// Model `LoginWifiCheckTarget`, bảng `login_wifi_check_targets`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct LoginWifiCheckTarget {
-    pub id: i32,
-    pub scope_type: String,
-    pub target_user_id: i32,
-    pub created_at: NaiveTimestamp,
-    pub created_by: Option<i32>,
-}
-
-impl Model for LoginWifiCheckTarget {
-    const INFO: ModelInfo = ModelInfo {
-        name: "LoginWifiCheckTarget",
-        table: "login_wifi_check_targets",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "scope_type", pg_type: "varchar", nullable: false },
-            Column { name: "target_user_id", pg_type: "int4", nullable: false },
-            Column { name: "created_at", pg_type: "timestamp", nullable: false },
-            Column { name: "created_by", pg_type: "int4", nullable: true },
-        ],
-    };
-}
-
 /// Model `Contact`, bảng `contacts`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
 pub struct Contact {
@@ -431,664 +408,6 @@ impl Model for Project {
     };
 }
 
-/// Model `JobTitle`, bảng `job_titles`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct JobTitle {
-    pub id: i32,
-    pub category: String,
-    pub rank_code: String,
-    pub name: String,
-    pub symbol: String,
-    pub base_salary: JsBigInt,
-    pub standard_target: JsBigInt,
-    pub default_insurance_salary: Option<JsBigInt>,
-    pub review_cycle_months: i32,
-    pub is_active: bool,
-    pub sort_order: i32,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for JobTitle {
-    const INFO: ModelInfo = ModelInfo {
-        name: "JobTitle",
-        table: "job_titles",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "category", pg_type: "text", nullable: false },
-            Column { name: "rank_code", pg_type: "text", nullable: false },
-            Column { name: "name", pg_type: "text", nullable: false },
-            Column { name: "symbol", pg_type: "text", nullable: false },
-            Column { name: "base_salary", pg_type: "int8", nullable: false },
-            Column { name: "standard_target", pg_type: "int8", nullable: false },
-            Column { name: "default_insurance_salary", pg_type: "int8", nullable: true },
-            Column { name: "review_cycle_months", pg_type: "int4", nullable: false },
-            Column { name: "is_active", pg_type: "bool", nullable: false },
-            Column { name: "sort_order", pg_type: "int4", nullable: false },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `Employee`, bảng `employees`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct Employee {
-    pub id: i32,
-    pub user_id: i32,
-    pub employee_code: Option<String>,
-    pub position: String,
-    pub department: Option<String>,
-    pub gender: Option<String>,
-    pub team_id: Option<i32>,
-    pub salary_rule_id: Option<i32>,
-    pub job_title_id: Option<i32>,
-    pub insurance_salary: Option<JsBigInt>,
-    pub dependents_count: i32,
-    pub status: String,
-    pub resigned_at: Option<Timestamp>,
-    pub education_level: Option<String>,
-    pub recruitment_source: Option<String>,
-    pub deleted_at: Option<Timestamp>,
-    pub joined_at: Timestamp,
-    pub created_at: Timestamp,
-    pub office_id: Option<i32>,
-    pub registered_device_id: Option<String>,
-    pub device_registered_at: Option<Timestamp>,
-    pub birth_date: Option<Timestamp>,
-    pub id_card_number: Option<String>,
-    pub id_card_issued_date: Option<Timestamp>,
-    pub id_card_issued_place: Option<String>,
-    pub permanent_address: Option<String>,
-    pub current_address: Option<String>,
-    pub bank_account_number: Option<String>,
-    pub bank_name: Option<String>,
-    pub bank_account_holder: Option<String>,
-}
-
-impl Model for Employee {
-    const INFO: ModelInfo = ModelInfo {
-        name: "Employee",
-        table: "employees",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "user_id", pg_type: "int4", nullable: false },
-            Column { name: "employee_code", pg_type: "varchar", nullable: true },
-            Column { name: "position", pg_type: "text", nullable: false },
-            Column { name: "department", pg_type: "text", nullable: true },
-            Column { name: "gender", pg_type: "text", nullable: true },
-            Column { name: "team_id", pg_type: "int4", nullable: true },
-            Column { name: "salary_rule_id", pg_type: "int4", nullable: true },
-            Column { name: "job_title_id", pg_type: "int4", nullable: true },
-            Column { name: "insurance_salary", pg_type: "int8", nullable: true },
-            Column { name: "dependents_count", pg_type: "int4", nullable: false },
-            Column { name: "status", pg_type: "text", nullable: false },
-            Column { name: "resigned_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "education_level", pg_type: "text", nullable: true },
-            Column { name: "recruitment_source", pg_type: "text", nullable: true },
-            Column { name: "deleted_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "joined_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "office_id", pg_type: "int4", nullable: true },
-            Column { name: "registered_device_id", pg_type: "varchar", nullable: true },
-            Column { name: "device_registered_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "birth_date", pg_type: "timestamptz", nullable: true },
-            Column { name: "id_card_number", pg_type: "varchar", nullable: true },
-            Column { name: "id_card_issued_date", pg_type: "timestamptz", nullable: true },
-            Column { name: "id_card_issued_place", pg_type: "text", nullable: true },
-            Column { name: "permanent_address", pg_type: "text", nullable: true },
-            Column { name: "current_address", pg_type: "text", nullable: true },
-            Column { name: "bank_account_number", pg_type: "varchar", nullable: true },
-            Column { name: "bank_name", pg_type: "text", nullable: true },
-            Column { name: "bank_account_holder", pg_type: "text", nullable: true },
-        ],
-    };
-}
-
-/// Model `EmployeeContract`, bảng `employee_contracts`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct EmployeeContract {
-    pub id: i32,
-    pub employee_id: i32,
-    pub contract_type: String,
-    pub signed_date: Timestamp,
-    pub end_date: Option<Timestamp>,
-    pub file_url: Option<String>,
-    pub notes: Option<String>,
-    pub is_terminated: bool,
-    pub terminated_at: Option<Timestamp>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for EmployeeContract {
-    const INFO: ModelInfo = ModelInfo {
-        name: "EmployeeContract",
-        table: "employee_contracts",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "employee_id", pg_type: "int4", nullable: false },
-            Column { name: "contract_type", pg_type: "text", nullable: false },
-            Column { name: "signed_date", pg_type: "timestamptz", nullable: false },
-            Column { name: "end_date", pg_type: "timestamptz", nullable: true },
-            Column { name: "file_url", pg_type: "text", nullable: true },
-            Column { name: "notes", pg_type: "text", nullable: true },
-            Column { name: "is_terminated", pg_type: "bool", nullable: false },
-            Column { name: "terminated_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `EmploymentPeriod`, bảng `employment_periods`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct EmploymentPeriod {
-    pub id: i32,
-    pub employee_id: i32,
-    pub started_on: Option<DbDate>,
-    pub ended_on: Option<DbDate>,
-    pub created_at: Timestamp,
-}
-
-impl Model for EmploymentPeriod {
-    const INFO: ModelInfo = ModelInfo {
-        name: "EmploymentPeriod",
-        table: "employment_periods",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "employee_id", pg_type: "int4", nullable: false },
-            Column { name: "started_on", pg_type: "date", nullable: true },
-            Column { name: "ended_on", pg_type: "date", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `ContractTemplate`, bảng `contract_templates`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct ContractTemplate {
-    pub id: i32,
-    pub name: String,
-    pub storage_key: String,
-    pub mime: String,
-    pub size: i32,
-    pub uploaded_by: Option<i32>,
-    pub created_at: Timestamp,
-}
-
-impl Model for ContractTemplate {
-    const INFO: ModelInfo = ModelInfo {
-        name: "ContractTemplate",
-        table: "contract_templates",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "name", pg_type: "text", nullable: false },
-            Column { name: "storage_key", pg_type: "text", nullable: false },
-            Column { name: "mime", pg_type: "text", nullable: false },
-            Column { name: "size", pg_type: "int4", nullable: false },
-            Column { name: "uploaded_by", pg_type: "int4", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `RecruitmentCandidate`, bảng `recruitment_candidates`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct RecruitmentCandidate {
-    pub id: i32,
-    pub full_name: String,
-    pub phone: Option<String>,
-    pub email: Option<String>,
-    pub position: Option<String>,
-    pub department: Option<String>,
-    pub source: Option<String>,
-    pub stage: String,
-    pub decision: String,
-    pub recruitment_type: String,
-    pub applied_date: Option<DbDate>,
-    pub cost: Option<i32>,
-    pub note: Option<String>,
-    pub gender: Option<String>,
-    pub interview_date: Option<DbDate>,
-    pub interview_time: Option<String>,
-    pub recruiter_id: Option<i32>,
-    pub created_by: Option<i32>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for RecruitmentCandidate {
-    const INFO: ModelInfo = ModelInfo {
-        name: "RecruitmentCandidate",
-        table: "recruitment_candidates",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "full_name", pg_type: "text", nullable: false },
-            Column { name: "phone", pg_type: "varchar", nullable: true },
-            Column { name: "email", pg_type: "text", nullable: true },
-            Column { name: "position", pg_type: "text", nullable: true },
-            Column { name: "department", pg_type: "text", nullable: true },
-            Column { name: "source", pg_type: "text", nullable: true },
-            Column { name: "stage", pg_type: "text", nullable: false },
-            Column { name: "decision", pg_type: "text", nullable: false },
-            Column { name: "recruitment_type", pg_type: "text", nullable: false },
-            Column { name: "applied_date", pg_type: "date", nullable: true },
-            Column { name: "cost", pg_type: "int4", nullable: true },
-            Column { name: "note", pg_type: "text", nullable: true },
-            Column { name: "gender", pg_type: "text", nullable: true },
-            Column { name: "interview_date", pg_type: "date", nullable: true },
-            Column { name: "interview_time", pg_type: "varchar", nullable: true },
-            Column { name: "recruiter_id", pg_type: "int4", nullable: true },
-            Column { name: "created_by", pg_type: "int4", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `RecruitmentPosition`, bảng `recruitment_positions`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct RecruitmentPosition {
-    pub id: i32,
-    pub job_code: String,
-    pub department: String,
-    pub team: Option<String>,
-    pub position_title: String,
-    pub headcount: i32,
-    pub recruiter_id: Option<i32>,
-    pub opened_date: Option<DbDate>,
-    pub expected_start_date: Option<DbDate>,
-    pub description: Option<String>,
-    pub requirements: Option<String>,
-    pub recruitment_cost: Option<i32>,
-    pub status: String,
-    pub created_by: Option<i32>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for RecruitmentPosition {
-    const INFO: ModelInfo = ModelInfo {
-        name: "RecruitmentPosition",
-        table: "recruitment_positions",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "job_code", pg_type: "text", nullable: false },
-            Column { name: "department", pg_type: "text", nullable: false },
-            Column { name: "team", pg_type: "text", nullable: true },
-            Column { name: "position_title", pg_type: "text", nullable: false },
-            Column { name: "headcount", pg_type: "int4", nullable: false },
-            Column { name: "recruiter_id", pg_type: "int4", nullable: true },
-            Column { name: "opened_date", pg_type: "date", nullable: true },
-            Column { name: "expected_start_date", pg_type: "date", nullable: true },
-            Column { name: "description", pg_type: "text", nullable: true },
-            Column { name: "requirements", pg_type: "text", nullable: true },
-            Column { name: "recruitment_cost", pg_type: "int4", nullable: true },
-            Column { name: "status", pg_type: "text", nullable: false },
-            Column { name: "created_by", pg_type: "int4", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `SalaryRule`, bảng `salary_rules`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct SalaryRule {
-    pub id: i32,
-    pub position: String,
-    pub name: String,
-    pub description: Option<String>,
-}
-
-impl Model for SalaryRule {
-    const INFO: ModelInfo = ModelInfo {
-        name: "SalaryRule",
-        table: "salary_rules",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "position", pg_type: "text", nullable: false },
-            Column { name: "name", pg_type: "text", nullable: false },
-            Column { name: "description", pg_type: "text", nullable: true },
-        ],
-    };
-}
-
-/// Model `SalaryRuleDetail`, bảng `salary_rule_details`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct SalaryRuleDetail {
-    pub id: i32,
-    pub salary_rule_id: i32,
-    pub component: String,
-    pub amount: Option<JsBigInt>,
-    pub formula: Option<String>,
-    pub params: Option<JsonValue>,
-    pub order: i32,
-}
-
-impl Model for SalaryRuleDetail {
-    const INFO: ModelInfo = ModelInfo {
-        name: "SalaryRuleDetail",
-        table: "salary_rule_details",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "salary_rule_id", pg_type: "int4", nullable: false },
-            Column { name: "component", pg_type: "text", nullable: false },
-            Column { name: "amount", pg_type: "int8", nullable: true },
-            Column { name: "formula", pg_type: "text", nullable: true },
-            Column { name: "params", pg_type: "jsonb", nullable: true },
-            Column { name: "order", pg_type: "int4", nullable: false },
-        ],
-    };
-}
-
-/// Model `SalaryComponent`, bảng `salary_components`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct SalaryComponent {
-    pub id: i32,
-    pub name: String,
-    pub code: String,
-    pub component_type: String,
-    pub calc_method: String,
-    pub fixed_amount: Option<JsBigInt>,
-    pub percent_value: Option<DecimalJs>,
-    pub applies_to: String,
-    pub is_taxable: bool,
-    pub effective_from: String,
-    pub effective_to: Option<String>,
-    pub is_active: bool,
-    pub sort_order: i32,
-    pub description: Option<String>,
-    pub created_by: Option<i32>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for SalaryComponent {
-    const INFO: ModelInfo = ModelInfo {
-        name: "SalaryComponent",
-        table: "salary_components",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "name", pg_type: "text", nullable: false },
-            Column { name: "code", pg_type: "text", nullable: false },
-            Column { name: "component_type", pg_type: "text", nullable: false },
-            Column { name: "calc_method", pg_type: "text", nullable: false },
-            Column { name: "fixed_amount", pg_type: "int8", nullable: true },
-            Column { name: "percent_value", pg_type: "numeric", nullable: true },
-            Column { name: "applies_to", pg_type: "text", nullable: false },
-            Column { name: "is_taxable", pg_type: "bool", nullable: false },
-            Column { name: "effective_from", pg_type: "text", nullable: false },
-            Column { name: "effective_to", pg_type: "text", nullable: true },
-            Column { name: "is_active", pg_type: "bool", nullable: false },
-            Column { name: "sort_order", pg_type: "int4", nullable: false },
-            Column { name: "description", pg_type: "text", nullable: true },
-            Column { name: "created_by", pg_type: "int4", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `InsuranceSetting`, bảng `insurance_settings`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct InsuranceSetting {
-    pub id: i32,
-    pub name: String,
-    pub code: String,
-    pub employee_rate: DecimalJs,
-    pub base_cap: Option<JsBigInt>,
-    pub effective_from: String,
-    pub effective_to: Option<String>,
-    pub is_active: bool,
-    pub sort_order: i32,
-    pub created_by: Option<i32>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for InsuranceSetting {
-    const INFO: ModelInfo = ModelInfo {
-        name: "InsuranceSetting",
-        table: "insurance_settings",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "name", pg_type: "text", nullable: false },
-            Column { name: "code", pg_type: "text", nullable: false },
-            Column { name: "employee_rate", pg_type: "numeric", nullable: false },
-            Column { name: "base_cap", pg_type: "int8", nullable: true },
-            Column { name: "effective_from", pg_type: "text", nullable: false },
-            Column { name: "effective_to", pg_type: "text", nullable: true },
-            Column { name: "is_active", pg_type: "bool", nullable: false },
-            Column { name: "sort_order", pg_type: "int4", nullable: false },
-            Column { name: "created_by", pg_type: "int4", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `TaxBracket`, bảng `tax_brackets`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct TaxBracket {
-    pub id: i32,
-    pub bracket_order: i32,
-    pub lower_bound: JsBigInt,
-    pub upper_bound: Option<JsBigInt>,
-    pub rate: DecimalJs,
-    pub effective_from: String,
-    pub effective_to: Option<String>,
-    pub is_active: bool,
-    pub created_by: Option<i32>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for TaxBracket {
-    const INFO: ModelInfo = ModelInfo {
-        name: "TaxBracket",
-        table: "tax_brackets",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "bracket_order", pg_type: "int4", nullable: false },
-            Column { name: "lower_bound", pg_type: "int8", nullable: false },
-            Column { name: "upper_bound", pg_type: "int8", nullable: true },
-            Column { name: "rate", pg_type: "numeric", nullable: false },
-            Column { name: "effective_from", pg_type: "text", nullable: false },
-            Column { name: "effective_to", pg_type: "text", nullable: true },
-            Column { name: "is_active", pg_type: "bool", nullable: false },
-            Column { name: "created_by", pg_type: "int4", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `PayrollTaxSetting`, bảng `payroll_tax_settings`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct PayrollTaxSetting {
-    pub id: i32,
-    pub personal_deduction: JsBigInt,
-    pub dependent_deduction: JsBigInt,
-    pub effective_from: String,
-    pub effective_to: Option<String>,
-    pub is_active: bool,
-    pub created_by: Option<i32>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for PayrollTaxSetting {
-    const INFO: ModelInfo = ModelInfo {
-        name: "PayrollTaxSetting",
-        table: "payroll_tax_settings",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "personal_deduction", pg_type: "int8", nullable: false },
-            Column { name: "dependent_deduction", pg_type: "int8", nullable: false },
-            Column { name: "effective_from", pg_type: "text", nullable: false },
-            Column { name: "effective_to", pg_type: "text", nullable: true },
-            Column { name: "is_active", pg_type: "bool", nullable: false },
-            Column { name: "created_by", pg_type: "int4", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `KpiConfig`, bảng `kpi_configs`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct KpiConfig {
-    pub id: i32,
-    pub role: String,
-    pub metric_name: String,
-    pub target: DecimalJs,
-    pub unit: Option<String>,
-    pub weight: Option<DecimalJs>,
-    pub working_days_per_month: i32,
-}
-
-impl Model for KpiConfig {
-    const INFO: ModelInfo = ModelInfo {
-        name: "KpiConfig",
-        table: "kpi_configs",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "role", pg_type: "text", nullable: false },
-            Column { name: "metric_name", pg_type: "text", nullable: false },
-            Column { name: "target", pg_type: "numeric", nullable: false },
-            Column { name: "unit", pg_type: "text", nullable: true },
-            Column { name: "weight", pg_type: "numeric", nullable: true },
-            Column { name: "working_days_per_month", pg_type: "int4", nullable: false },
-        ],
-    };
-}
-
-/// Model `KpiResult`, bảng `kpi_results`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct KpiResult {
-    pub id: i32,
-    pub employee_id: i32,
-    pub month: String,
-    pub metric_name: String,
-    pub actual_value: DecimalJs,
-    pub target_value: DecimalJs,
-    pub achievement_rate: Option<DecimalJs>,
-    pub achieved: bool,
-    pub is_locked: bool,
-    pub created_at: Timestamp,
-}
-
-impl Model for KpiResult {
-    const INFO: ModelInfo = ModelInfo {
-        name: "KpiResult",
-        table: "kpi_results",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "employee_id", pg_type: "int4", nullable: false },
-            Column { name: "month", pg_type: "text", nullable: false },
-            Column { name: "metric_name", pg_type: "text", nullable: false },
-            Column { name: "actual_value", pg_type: "numeric", nullable: false },
-            Column { name: "target_value", pg_type: "numeric", nullable: false },
-            Column { name: "achievement_rate", pg_type: "numeric", nullable: true },
-            Column { name: "achieved", pg_type: "bool", nullable: false },
-            Column { name: "is_locked", pg_type: "bool", nullable: false },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `Payslip`, bảng `payslips`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct Payslip {
-    pub id: i32,
-    pub employee_id: i32,
-    pub month: String,
-    pub base_salary: JsBigInt,
-    pub kpi_bonus: JsBigInt,
-    pub deductions: JsBigInt,
-    pub total: JsBigInt,
-    pub components_json: Option<JsonValue>,
-    pub insurance_json: Option<JsonValue>,
-    pub insurance_base: JsBigInt,
-    pub tax_json: Option<JsonValue>,
-    pub working_days: Option<DecimalJs>,
-    pub standard_working_days: i32,
-    pub base_salary_actual: JsBigInt,
-    pub training_salary: JsBigInt,
-    pub probation_allowance: JsBigInt,
-    pub sales_personal: JsBigInt,
-    pub bonus_rate: Option<DecimalJs>,
-    pub kpi_percent: Option<DecimalJs>,
-    pub bonus_sales_personal: JsBigInt,
-    pub sales_team: JsBigInt,
-    pub bonus_cskh_team: JsBigInt,
-    pub bonus_milestone: JsBigInt,
-    pub bonus_referral: JsBigInt,
-    pub holiday_bonus: JsBigInt,
-    pub advances: JsBigInt,
-    pub training_days: Option<DecimalJs>,
-    pub personal_income_tax: JsBigInt,
-    pub notes: Option<String>,
-    pub status: String,
-    pub tl_approved_by: Option<i32>,
-    pub tl_approved_at: Option<Timestamp>,
-    pub approved_by: Option<i32>,
-    pub approved_at: Option<Timestamp>,
-    pub deleted_at: Option<Timestamp>,
-    pub deleted_by: Option<i32>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for Payslip {
-    const INFO: ModelInfo = ModelInfo {
-        name: "Payslip",
-        table: "payslips",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "employee_id", pg_type: "int4", nullable: false },
-            Column { name: "month", pg_type: "text", nullable: false },
-            Column { name: "base_salary", pg_type: "int8", nullable: false },
-            Column { name: "kpi_bonus", pg_type: "int8", nullable: false },
-            Column { name: "deductions", pg_type: "int8", nullable: false },
-            Column { name: "total", pg_type: "int8", nullable: false },
-            Column { name: "components_json", pg_type: "jsonb", nullable: true },
-            Column { name: "insurance_json", pg_type: "jsonb", nullable: true },
-            Column { name: "insurance_base", pg_type: "int8", nullable: false },
-            Column { name: "tax_json", pg_type: "jsonb", nullable: true },
-            Column { name: "working_days", pg_type: "numeric", nullable: true },
-            Column { name: "standard_working_days", pg_type: "int4", nullable: false },
-            Column { name: "base_salary_actual", pg_type: "int8", nullable: false },
-            Column { name: "training_salary", pg_type: "int8", nullable: false },
-            Column { name: "probation_allowance", pg_type: "int8", nullable: false },
-            Column { name: "sales_personal", pg_type: "int8", nullable: false },
-            Column { name: "bonus_rate", pg_type: "numeric", nullable: true },
-            Column { name: "kpi_percent", pg_type: "numeric", nullable: true },
-            Column { name: "bonus_sales_personal", pg_type: "int8", nullable: false },
-            Column { name: "sales_team", pg_type: "int8", nullable: false },
-            Column { name: "bonus_cskh_team", pg_type: "int8", nullable: false },
-            Column { name: "bonus_milestone", pg_type: "int8", nullable: false },
-            Column { name: "bonus_referral", pg_type: "int8", nullable: false },
-            Column { name: "holiday_bonus", pg_type: "int8", nullable: false },
-            Column { name: "advances", pg_type: "int8", nullable: false },
-            Column { name: "training_days", pg_type: "numeric", nullable: true },
-            Column { name: "personal_income_tax", pg_type: "int8", nullable: false },
-            Column { name: "notes", pg_type: "text", nullable: true },
-            Column { name: "status", pg_type: "text", nullable: false },
-            Column { name: "tl_approved_by", pg_type: "int4", nullable: true },
-            Column { name: "tl_approved_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "approved_by", pg_type: "int4", nullable: true },
-            Column { name: "approved_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "deleted_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "deleted_by", pg_type: "int4", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
 /// Model `NotificationTemplate`, bảng `notification_templates`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
 pub struct NotificationTemplate {
@@ -1225,6 +544,74 @@ impl Model for UserInvitation {
             Column { name: "revoked_at", pg_type: "timestamptz", nullable: true },
             Column { name: "created_by", pg_type: "int4", nullable: true },
             Column { name: "created_at", pg_type: "timestamptz", nullable: false },
+        ],
+    };
+}
+
+/// Model `LoginChallenge`, bảng `login_challenges`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
+pub struct LoginChallenge {
+    pub id: i32,
+    pub email: String,
+    pub purpose: String,
+    pub invitation_id: Option<i32>,
+    pub code_hash: String,
+    pub token_hash: Option<String>,
+    pub expires_at: Timestamp,
+    pub attempts: i32,
+    pub consumed_at: Option<Timestamp>,
+    pub invalidated_at: Option<Timestamp>,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    pub created_at: Timestamp,
+}
+
+impl Model for LoginChallenge {
+    const INFO: ModelInfo = ModelInfo {
+        name: "LoginChallenge",
+        table: "login_challenges",
+        columns: &[
+            Column { name: "id", pg_type: "int4", nullable: false },
+            Column { name: "email", pg_type: "varchar", nullable: false },
+            Column { name: "purpose", pg_type: "varchar", nullable: false },
+            Column { name: "invitation_id", pg_type: "int4", nullable: true },
+            Column { name: "code_hash", pg_type: "varchar", nullable: false },
+            Column { name: "token_hash", pg_type: "varchar", nullable: true },
+            Column { name: "expires_at", pg_type: "timestamptz", nullable: false },
+            Column { name: "attempts", pg_type: "int4", nullable: false },
+            Column { name: "consumed_at", pg_type: "timestamptz", nullable: true },
+            Column { name: "invalidated_at", pg_type: "timestamptz", nullable: true },
+            Column { name: "ip_address", pg_type: "varchar", nullable: true },
+            Column { name: "user_agent", pg_type: "varchar", nullable: true },
+            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
+        ],
+    };
+}
+
+/// Model `UserIdentity`, bảng `user_identities`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
+pub struct UserIdentity {
+    pub id: i32,
+    pub user_id: i32,
+    pub provider: String,
+    pub subject: String,
+    pub email: Option<String>,
+    pub created_at: Timestamp,
+    pub last_login_at: Option<Timestamp>,
+}
+
+impl Model for UserIdentity {
+    const INFO: ModelInfo = ModelInfo {
+        name: "UserIdentity",
+        table: "user_identities",
+        columns: &[
+            Column { name: "id", pg_type: "int4", nullable: false },
+            Column { name: "user_id", pg_type: "int4", nullable: false },
+            Column { name: "provider", pg_type: "varchar", nullable: false },
+            Column { name: "subject", pg_type: "varchar", nullable: false },
+            Column { name: "email", pg_type: "varchar", nullable: true },
+            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
+            Column { name: "last_login_at", pg_type: "timestamptz", nullable: true },
         ],
     };
 }
@@ -1481,167 +868,6 @@ impl Model for NewsfeedPostComment {
             Column { name: "user_id", pg_type: "int4", nullable: false },
             Column { name: "content", pg_type: "text", nullable: false },
             Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `AttendanceOffice`, bảng `attendance_offices`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct AttendanceOffice {
-    pub id: i32,
-    pub name: String,
-    pub description: Option<String>,
-    pub ips: PgList<String>,
-    pub is_active: bool,
-    pub is_demo: bool,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for AttendanceOffice {
-    const INFO: ModelInfo = ModelInfo {
-        name: "AttendanceOffice",
-        table: "attendance_offices",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "name", pg_type: "text", nullable: false },
-            Column { name: "description", pg_type: "text", nullable: true },
-            Column { name: "ips", pg_type: "_text", nullable: true },
-            Column { name: "is_active", pg_type: "bool", nullable: false },
-            Column { name: "is_demo", pg_type: "bool", nullable: false },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `AttendanceQrSession`, bảng `attendance_qr_sessions`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct AttendanceQrSession {
-    pub id: i32,
-    pub token: String,
-    pub created_by: i32,
-    pub created_at: Timestamp,
-    pub expires_at: Timestamp,
-    pub is_active: bool,
-}
-
-impl Model for AttendanceQrSession {
-    const INFO: ModelInfo = ModelInfo {
-        name: "AttendanceQrSession",
-        table: "attendance_qr_sessions",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "token", pg_type: "text", nullable: false },
-            Column { name: "created_by", pg_type: "int4", nullable: false },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "expires_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "is_active", pg_type: "bool", nullable: false },
-        ],
-    };
-}
-
-/// Model `AttendanceRecord`, bảng `attendance_records`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct AttendanceRecord {
-    pub id: i32,
-    pub user_id: i32,
-    pub employee_id: Option<i32>,
-    pub work_date: DbDate,
-    pub check_in_at: Option<Timestamp>,
-    pub check_out_at: Option<Timestamp>,
-    pub check_in_proof_key: Option<String>,
-    pub check_out_proof_key: Option<String>,
-    pub check_in_lat: Option<JsNumber>,
-    pub check_in_lng: Option<JsNumber>,
-    pub check_out_lat: Option<JsNumber>,
-    pub check_out_lng: Option<JsNumber>,
-    pub check_in_note: Option<String>,
-    pub check_out_note: Option<String>,
-    pub total_hours: Option<JsNumber>,
-    pub overtime_hours: Option<JsNumber>,
-    pub late_minutes: Option<i32>,
-    pub status: String,
-    pub check_in_ip: Option<String>,
-    pub check_out_ip: Option<String>,
-    pub check_in_office_id: Option<i32>,
-    pub check_out_office_id: Option<i32>,
-    pub device_id: Option<String>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for AttendanceRecord {
-    const INFO: ModelInfo = ModelInfo {
-        name: "AttendanceRecord",
-        table: "attendance_records",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "user_id", pg_type: "int4", nullable: false },
-            Column { name: "employee_id", pg_type: "int4", nullable: true },
-            Column { name: "work_date", pg_type: "date", nullable: false },
-            Column { name: "check_in_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "check_out_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "check_in_proof_key", pg_type: "text", nullable: true },
-            Column { name: "check_out_proof_key", pg_type: "text", nullable: true },
-            Column { name: "check_in_lat", pg_type: "float8", nullable: true },
-            Column { name: "check_in_lng", pg_type: "float8", nullable: true },
-            Column { name: "check_out_lat", pg_type: "float8", nullable: true },
-            Column { name: "check_out_lng", pg_type: "float8", nullable: true },
-            Column { name: "check_in_note", pg_type: "text", nullable: true },
-            Column { name: "check_out_note", pg_type: "text", nullable: true },
-            Column { name: "total_hours", pg_type: "float8", nullable: true },
-            Column { name: "overtime_hours", pg_type: "float8", nullable: true },
-            Column { name: "late_minutes", pg_type: "int4", nullable: true },
-            Column { name: "status", pg_type: "text", nullable: false },
-            Column { name: "check_in_ip", pg_type: "text", nullable: true },
-            Column { name: "check_out_ip", pg_type: "text", nullable: true },
-            Column { name: "check_in_office_id", pg_type: "int4", nullable: true },
-            Column { name: "check_out_office_id", pg_type: "int4", nullable: true },
-            Column { name: "device_id", pg_type: "text", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `AttendanceRequest`, bảng `attendance_requests`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct AttendanceRequest {
-    pub id: i32,
-    pub user_id: i32,
-    pub work_date: DbDate,
-    #[sqlx(rename = "type")]
-    pub r#type: String,
-    pub requested_check_in: Option<String>,
-    pub requested_check_out: Option<String>,
-    pub reason: String,
-    pub status: String,
-    pub reviewed_by: Option<i32>,
-    pub reviewed_at: Option<Timestamp>,
-    pub review_note: Option<String>,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for AttendanceRequest {
-    const INFO: ModelInfo = ModelInfo {
-        name: "AttendanceRequest",
-        table: "attendance_requests",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "user_id", pg_type: "int4", nullable: false },
-            Column { name: "work_date", pg_type: "date", nullable: false },
-            Column { name: "type", pg_type: "text", nullable: false },
-            Column { name: "requested_check_in", pg_type: "text", nullable: true },
-            Column { name: "requested_check_out", pg_type: "text", nullable: true },
-            Column { name: "reason", pg_type: "text", nullable: false },
-            Column { name: "status", pg_type: "text", nullable: false },
-            Column { name: "reviewed_by", pg_type: "int4", nullable: true },
-            Column { name: "reviewed_at", pg_type: "timestamptz", nullable: true },
-            Column { name: "review_note", pg_type: "text", nullable: true },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
         ],
     };
 }
@@ -3921,7 +3147,7 @@ impl Model for ActiveSession {
     };
 }
 
-/// Mọi model còn dùng (109 model).
+/// Mọi model còn dùng (90 model).
 pub const MODELS: &[ModelInfo] = &[
     User::INFO,
     Role::INFO,
@@ -3929,32 +3155,17 @@ pub const MODELS: &[ModelInfo] = &[
     RolePermission::INFO,
     RbacAuditLog::INFO,
     Team::INFO,
-    LoginWifiCheckTarget::INFO,
     Contact::INFO,
     ContactRecentView::INFO,
     Activity::INFO,
     Deal::INFO,
     Project::INFO,
-    JobTitle::INFO,
-    Employee::INFO,
-    EmployeeContract::INFO,
-    EmploymentPeriod::INFO,
-    ContractTemplate::INFO,
-    RecruitmentCandidate::INFO,
-    RecruitmentPosition::INFO,
-    SalaryRule::INFO,
-    SalaryRuleDetail::INFO,
-    SalaryComponent::INFO,
-    InsuranceSetting::INFO,
-    TaxBracket::INFO,
-    PayrollTaxSetting::INFO,
-    KpiConfig::INFO,
-    KpiResult::INFO,
-    Payslip::INFO,
     NotificationTemplate::INFO,
     NotificationLog::INFO,
     RevokedSession::INFO,
     UserInvitation::INFO,
+    LoginChallenge::INFO,
+    UserIdentity::INFO,
     Setting::INFO,
     LeadAiIntent::INFO,
     SettingOption::INFO,
@@ -3964,10 +3175,6 @@ pub const MODELS: &[ModelInfo] = &[
     NewsfeedPostImage::INFO,
     NewsfeedPostLike::INFO,
     NewsfeedPostComment::INFO,
-    AttendanceOffice::INFO,
-    AttendanceQrSession::INFO,
-    AttendanceRecord::INFO,
-    AttendanceRequest::INFO,
     Product::INFO,
     ProductCategory::INFO,
     ProductAttributeDef::INFO,

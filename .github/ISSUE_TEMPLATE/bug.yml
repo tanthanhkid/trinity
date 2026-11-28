@@ -54,8 +54,6 @@ body:
         - contacts
         - deals
         - kanban
-        - hr
-        - payroll
         - pos
         - store
         - facebook

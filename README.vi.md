@@ -44,7 +44,7 @@ Trinity có sẵn **MCP server** ([Model Context Protocol](https://modelcontextp
 |---|---|
 | **Điều khiển bằng AI (MCP)** | MCP server có sẵn: kết nối ChatGPT, Claude, Gemini, Cursor, OpenClaw hay bất kỳ trợ lý nào hỗ trợ MCP; đọc và ghi dữ liệu trực tiếp trong phạm vi quyền của người đã kết nối (ghi cần scope `crm.write`; mọi thao tác hiện ở mục Hoạt động AI). Có tuỳ chọn *Yêu cầu duyệt thay đổi do AI*: bật lên thì AI chỉ soạn nháp, người duyệt |
 | **Tổng quan kiểu AI** | Trang đầu cho thấy trợ lý AI nào đang kết nối và đang làm việc, hôm nay AI đã làm gì, và mọi kênh đã nối (Fanpage, Zalo OA, trang bán hàng) kèm trạng thái và số liệu hôm nay. Chưa nối AI thì hướng dẫn nối từng bước |
-| **Bật/tắt tính năng** | Cài đặt › Tính năng: thẻ chia nhóm (cơ bản, kênh & hộp thư, bán hàng, nhân sự, nâng cao), mỗi tính năng một công tắc. Tắt thì ẩn với mọi người, dữ liệu vẫn giữ. AI cũng xem và bật/tắt được (tắt cần bạn đồng ý) |
+| **Bật/tắt tính năng** | Cài đặt › Tính năng: thẻ chia nhóm (cơ bản, kênh & hộp thư, bán hàng, nâng cao), mỗi tính năng một công tắc. Tắt thì ẩn với mọi người, dữ liệu vẫn giữ. AI cũng xem và bật/tắt được (tắt cần bạn đồng ý) |
 | **Kết nối** | Một menu cho mọi kênh và nguồn dữ liệu (Fanpage Facebook, Zalo OA, trang bán hàng), chia nhóm, mỗi mục có trạng thái và các bước nối. Nối Fanpage Facebook một lần là có cả nhận tin, bình luận lẫn đăng bài |
 | **Tương tác** | Bình luận Fanpage, tin Messenger và Zalo OA trên một dòng thời gian: số liệu hôm nay, luật nào đã xử lý gì, bộ lọc (kênh, Page, chưa trả lời, ngày) và ô trả lời ngay tại chỗ. Bình luận, tin mới rung chuông báo người phụ trách khách và người phụ trách kênh. Trợ lý AI đọc được dòng thời gian và soạn câu trả lời để bạn duyệt |
 | **Hộp thư chung** | Tin Messenger và Zalo OA ở một chỗ, có ô tìm và bộ lọc "Chưa trả lời"; trả lời đúng khung thời gian mỗi nền tảng cho phép (Messenger: 24 giờ; nhân viên tự gõ thì tới 7 ngày, khi app của bạn đã được Meta cấp quyền Human Agent). Mở hội thoại là đọc thêm tin thẳng từ Facebook, không sót tin khi thông báo không về |
@@ -53,7 +53,6 @@ Trinity có sẵn **MCP server** ([Model Context Protocol](https://modelcontextp
 | **Trang bán hàng** | Trang bán online `/s/<tên>` (hoặc tên miền phụ), 3 giao diện, giỏ hàng, COD hoặc mã VietQR tĩnh (không qua cổng thanh toán, nhân viên tự xác nhận tiền về); đơn và người mua vào thẳng CRM. Mặc định tắt |
 | **CRM** | Danh bạ với nguồn, giai đoạn, trạng thái do bạn tự đặt, Kanban, mã bản ghi chung và gắn thẻ `@` giữa các màn, bảng tin |
 | **Bán hàng** | Sản phẩm, POS |
-| **Nhân sự** | Hồ sơ, chấm công, lương |
 | **Báo cáo** | Dashboard, báo cáo |
 | **Phân quyền** | Vai trò và phạm vi dữ liệu |
 
@@ -61,7 +60,7 @@ Trinity có sẵn **MCP server** ([Model Context Protocol](https://modelcontextp
 
 - **Thử trọn vòng trên bản cài mới** (cơ sở dữ liệu Postgres mới; thử trước khi chuyển sang Docker Compose, chưa thử lại): đăng nhập lần đầu, nối trợ lý AI, dựng bảng bằng chat, nhập dữ liệu, các tool AI.
 - **Thử với tài khoản thật**: đăng ngay và hẹn giờ lên Fanpage, tin nhắn Messenger, luật bình luận Fanpage (tự trả lời, ẩn số điện thoại), dòng thời gian Tương tác, tin Zalo OA gửi đến.
-- **Mới thử với dữ liệu mẫu**: hàng đợi đăng bài, bài lặp lại, nhập CSV, dashboard và báo cáo, Tổng quan kiểu AI, bật/tắt tính năng, POS, nhân sự, chấm công, lương, trang bán hàng (cửa hàng mẫu).
+- **Mới thử với dữ liệu mẫu**: hàng đợi đăng bài, bài lặp lại, nhập CSV, dashboard và báo cáo, Tổng quan kiểu AI, bật/tắt tính năng, POS, trang bán hàng (cửa hàng mẫu).
 - Các mảng này có test tự động; connector ở bảng dưới.
 
 ### Connector và mức đã thử

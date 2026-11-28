@@ -2104,7 +2104,7 @@
     "kanban",
     "reports"
   ],
-  "max_build_features": 19,
+  "max_build_features": 16,
   "org_feature_keys": [
     "dashboard",
     "contacts",
@@ -2117,9 +2117,6 @@
     "products",
     "pos",
     "online_store",
-    "management",
-    "attendance",
-    "payroll",
     "newsfeed",
     "integrations",
     "ai_briefing",

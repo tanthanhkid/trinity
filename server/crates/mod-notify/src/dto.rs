@@ -4,10 +4,10 @@
 //! decorator khai SAU chạy TRƯỚC (`@IsNotEmpty() @IsString()` ⇒ câu `IsString` đứng trước câu `IsNotEmpty`).
 //!
 //! - `CreateTemplateDto`, `UpdateTemplateDto`: lenient (tiền tố `/api/v1/templates`): khoá lạ bị bỏ.
-//! - `PayslipApprovedDto`, `WsEmitDto`: strict (`/api/v1/events`): khoá lạ ⇒ `property x should not exist`; lỗi lồng có tiền tố
-//!   đường dẫn (`payload.x …`, `items.0.x …`) như `ValidationPipe`.
+//! - `WsEmitDto`: strict (`/api/v1/events`): khoá lạ ⇒ `property x should not exist`; lỗi lồng có tiền tố
+//!   đường dẫn (`items.0.x …`) như `ValidationPipe`.
 //!
-//! Cần golden: chưa có bản golden do `ValidationPipe` thật sinh cho bốn DTO này (đối chiếu theo mã nguồn class-validator).
+//! Cần golden: chưa có bản golden do `ValidationPipe` thật sinh cho ba DTO này (đối chiếu theo mã nguồn class-validator).
 
 // AppError/HttpError của kernel là kiểu lỗi chung của handler; giữ nguyên, không bọc Box.
 #![allow(clippy::result_large_err)]
@@ -15,7 +15,7 @@
 use serde_json::{Map, Value};
 use trinity_kernel::error::{AppError, HttpError};
 
-use crate::events::{PayslipApprovedDto, WsEmitDto};
+use crate::events::WsEmitDto;
 use crate::templates::{CreateTemplate, UpdateTemplate};
 
 const CHANNELS: &str = "push, in_app, webhook";
@@ -160,54 +160,6 @@ fn nested_error(prop: &str) -> String {
     format!("nested property {prop} must be either object or array")
 }
 
-/// Các câu của `PayslipApprovedPayloadDto` (chưa có tiền tố `payload.`).
-fn payslip_payload_errors(p: &Map<String, Value>, out: &mut Vec<String>) {
-    const KNOWN: [&str; 9] = [
-        "payslipId",
-        "employeeId",
-        "userId",
-        "month",
-        "baseSalary",
-        "kpiBonus",
-        "totalAmount",
-        "approvedBy",
-        "approvedAt",
-    ];
-    unknown(p, &KNOWN, out);
-    for k in ["payslipId", "employeeId", "userId"] {
-        required_int(k, p.get(k), out);
-    }
-    required_string("month", p.get("month"), out);
-    for k in ["baseSalary", "kpiBonus", "totalAmount", "approvedBy"] {
-        required_int(k, p.get(k), out);
-    }
-    required_string("approvedAt", p.get("approvedAt"), out);
-}
-
-/// `PayslipApprovedDto` (strict). `payload` vắng mặt không bị bắt ở bước kiểm (`ValidateNested` bỏ qua `undefined`) mà bản TS
-/// sập ở tầng nghiệp vụ ⇒ 500; bản Rust trả 500 tương ứng.
-pub fn parse_payslip_approved(body: &Value) -> Result<PayslipApprovedDto, AppError> {
-    let o = object_of(body);
-    let mut errs = Vec::new();
-    unknown(&o, &["event", "timestamp", "payload"], &mut errs);
-    required_string("event", o.get("event"), &mut errs);
-    required_string("timestamp", o.get("timestamp"), &mut errs);
-    match o.get("payload") {
-        None => {}
-        Some(Value::Object(p)) => {
-            let mut inner = Vec::new();
-            payslip_payload_errors(p, &mut inner);
-            errs.extend(inner.into_iter().map(|m| format!("payload.{m}")));
-        }
-        Some(_) => errs.push(nested_error("payload")),
-    }
-    finish(errs)?;
-    if !o.contains_key("payload") {
-        return Err(AppError::internal("payslip-approved thiếu payload"));
-    }
-    build(o)
-}
-
 /// `action_url`: `@Matches(/^\/(?![/\\])/)` (đường dẫn tương đối, không `//` hay `/\`).
 fn relative_path(s: &str) -> bool {
     s.strip_prefix('/').is_some_and(|rest| !rest.starts_with(['/', '\\']))
@@ -335,45 +287,6 @@ mod tests {
             ]
         );
         assert!(parse_update_template(&json!({})).is_ok());
-    }
-
-    fn payslip() -> Value {
-        json!({
-            "event": "payslip.approved", "timestamp": "2026-03-29T10:30:00.000Z",
-            "payload": {
-                "payslipId": 1, "employeeId": 2, "userId": 3, "month": "2026-03", "baseSalary": 10,
-                "kpiBonus": 1, "totalAmount": 11, "approvedBy": 4, "approvedAt": "2026-03-29T10:30:00.000Z"
-            }
-        })
-    }
-
-    #[test]
-    fn phieu_luong_duyet_tien_to_payload_va_whitelist() {
-        let dto = parse_payslip_approved(&payslip()).unwrap();
-        assert_eq!((dto.payload.payslip_id, dto.payload.user_id), (1, 3));
-        let mut v = payslip();
-        v["la"] = json!(1);
-        v["payload"]["lb"] = json!(2);
-        v["payload"]["userId"] = json!("x");
-        v["event"] = json!("");
-        assert_eq!(
-            messages(parse_payslip_approved(&v)),
-            [
-                "property la should not exist",
-                "event should not be empty",
-                "payload.property lb should not exist",
-                "payload.userId must be an integer number",
-            ]
-        );
-        v = payslip();
-        v["payload"] = json!("x");
-        assert_eq!(
-            messages(parse_payslip_approved(&v)),
-            ["nested property payload must be either object or array"]
-        );
-        let mut v = payslip();
-        v.as_object_mut().unwrap().remove("payload");
-        assert!(matches!(parse_payslip_approved(&v), Err(AppError::Internal(_))));
     }
 
     #[test]

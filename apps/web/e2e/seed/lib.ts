@@ -55,16 +55,6 @@ export async function mkUser(api: Api, tag: string): Promise<{ id: number; email
     kind: 'user', id: u.id, label: email, del: `/users/${u.id}/permanent`,
     soft: { table: 'users', note: 'xoá mềm (deleted_at, status=locked); email đã đổi/khoá' },
   })
-  // POST /users tự tạo kèm 1 hồ sơ nhân viên (hiện trong Quản lý nhân viên) → ghi để cleanup xoá luôn.
-  const emps = await api.get<{ data: { id: number; user_id: number }[] }>('/management/employees?page_size=100')
-  const emp = emps.data.find((e) => e.user_id === u.id)
-  if (!emp) throw new Error(`Không thấy hồ sơ nhân viên của user ${u.id} (${email}) — sẽ không dọn được`)
-  if (emp) {
-    record({
-      kind: 'employee', id: emp.id, label: `hồ sơ NV của ${email}`, del: `/management/employees/${emp.id}`,
-      soft: { table: 'employees', note: 'hồ sơ nhân viên tự tạo kèm user E2E- (xoá mềm)' },
-    })
-  }
   return { id: u.id, email, password, name }
 }
 

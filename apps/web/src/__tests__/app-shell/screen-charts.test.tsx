@@ -54,18 +54,6 @@ function tableCells(container: HTMLElement, firstColumn: string, nth = 0): strin
   )
 }
 
-describe("🔴 màn ngoài Trung tâm báo cáo", () => {
-  it("🔴 2 ô số ĐƯỢC GIỮ phải kèm lý do viết ra — không im lặng bỏ sót", () => {
-    // Nguyên tắc chung: số đếm đơn lẻ không có chiều nào để vẽ thì GIỮ,
-    // nhưng phải nói rõ vì sao. Không có lời giải thích thì lần sau không ai
-    // phân biệt được "cố ý giữ" với "làm sót".
-    const payroll = readFileSync(join(DASHBOARD_ROOT, "payroll/_components/payroll-reports.tsx"), "utf8")
-    expect(payroll).toMatch(/[Dd]ạng thẻ số/)
-    // Lý do phải nói tới việc BE chỉ trả 2 mốc — đó là căn cứ kiểm được.
-    expect(payroll).toMatch(/2 mốc|hai mốc/)
-  })
-})
-
 describe("🔴 ShellShareCard — các phần PHẢI cộng thành tổng", () => {
   it("chênh lệch với `total` hiện thành lát 'Khác', không im lặng bỏ qua", () => {
     const { container } = render(
@@ -210,14 +198,6 @@ describe("ShellCompareCard — cùng đơn vị nhưng KHÔNG phải phần củ
  * nhau). Vì vậy test dưới đây neo vào NGUỒN SỐ ở BE, không neo vào pixel.
  * ========================================================================== */
 
-describe("🔴 nhánh LỖI không được in trạng-thái-rỗng", () => {
-  it.each([
-    ["management/recruitment/page.tsx", /pageStatsError/],
-  ])("%s có nhánh lỗi riêng", (file, re) => {
-    expect(readFileSync(join(DASHBOARD_ROOT, file), "utf8")).toMatch(re)
-  })
-})
-
 describe("🔴 quá 4 phần thì KHÔNG dùng vành khuyên", () => {
   const parts6 = [
     { label: "18-25", value: 10 },
@@ -334,14 +314,5 @@ describe("🔴 3 ca biên primitive từng nuốt im lặng", () => {
     )
     openAllTables(container)
     expect(tableCells(container, "Chỉ số").some((r) => r[0] === "⚠ Lưu ý")).toBe(false)
-  })
-})
-
-describe("🔴 2 chỗ còn sót", () => {
-  /* 3 ô số trần nằm trong HỘP THOẠI nên lọt qua test grep `<StatCard>`. */
-  it("tuyển dụng: hộp thoại Thống kê không còn 3 ô số trần", () => {
-    const src = readFileSync(join(DASHBOARD_ROOT, "management/recruitment/page.tsx"), "utf8")
-    expect(src).not.toMatch(/<p className="text-2xl font-bold">\{stats\.total\}<\/p>/)
-    expect(src).not.toMatch(/Chi phí tổng<\/p>/)
   })
 })

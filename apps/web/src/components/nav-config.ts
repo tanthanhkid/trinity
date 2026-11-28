@@ -1,7 +1,7 @@
 import {
-  Gauge, ContactRound, ScrollText,
+  Gauge, ContactRound,
   Settings, ChartPie, Newspaper, PlugZap,
-  Briefcase, Users, Wallet, Clock, UserPlus, CalendarDays,
+  Briefcase,
   KanbanSquare, Share2,
 } from "lucide-react"
 import type { OrgFeatureKey, Permission } from "@trinity/rbac"
@@ -18,14 +18,13 @@ import type { OrgFeatureKey, Permission } from "@trinity/rbac"
  * Cài đặt > Vai trò, KHÔNG hardcode trong file này.
  */
 /** Nhóm nghiệp vụ trên sidebar. Mục KHÔNG khai `group` (Tổng quan, Bắt đầu) đứng đầu, ngoài mọi nhóm; Cài đặt ghim ở đáy. */
-export type NavGroupKey = "ban_hang" | "cham_soc" | "van_hanh" | "nhan_su" | "he_thong"
+export type NavGroupKey = "ban_hang" | "cham_soc" | "van_hanh" | "he_thong"
 
 /** Thứ tự + tiêu đề các nhóm trên sidebar; `order` = thứ tự mục trong nhóm (mục không liệt kê xếp cuối, giữ thứ tự gốc). */
 export const NAV_GROUPS: readonly { key: NavGroupKey; title: string; order: readonly string[] }[] = [
   { key: "ban_hang", title: "Bán hàng", order: ["contacts", "products", "pos"] },
   { key: "cham_soc", title: "Chăm sóc", order: ["inbox", "social", "newsfeed"] },
   { key: "van_hanh", title: "Vận hành", order: ["kanban", "reports"] },
-  { key: "nhan_su", title: "Nhân sự", order: ["attendance", "payroll", "management"] },
   { key: "he_thong", title: "Hệ thống", order: ["ai_actions", "connections"] },
 ]
 
@@ -88,33 +87,6 @@ export const menuItems: readonly MenuItem[] = [
   { key: "newsfeed", group: "cham_soc", title: "Bảng tin", icon: Newspaper, href: "/newsfeed", iconColor: "text-pink-500 dark:text-pink-400", feature: "newsfeed" },
   { key: "kanban", group: "van_hanh", title: "Công việc", icon: KanbanSquare, href: "/kanban", iconColor: "text-orange-600 dark:text-orange-400", permission: "kanban.view", feature: "kanban" },
   { key: "social", group: "cham_soc", title: "Đăng đa kênh", icon: Share2, href: "/social", iconColor: "text-sky-600 dark:text-sky-400", permission: "social.post", feature: "social_posting" },
-  // "Chấm công" — mở cho mọi role đã đăng nhập: mọi nhân viên tự chấm công +
-  // xem bản ghi của MÌNH, độc lập với quyền `attendance.view`/`.manage` (chỉ
-  // chi phối phạm vi XEM NGƯỜI KHÁC bên trong trang, không chi phối menu).
-  {
-    key: "attendance", group: "nhan_su",
-    title: "Chấm công",
-    icon: Clock,
-    href: "/attendance",
-    feature: "attendance",
-    iconColor: "text-blue-600 dark:text-blue-400",
-  },
-  { key: "payroll", group: "nhan_su", title: "Lương", icon: Wallet, href: "/payroll?tab=reports", iconColor: "text-emerald-600 dark:text-emerald-400", permission: "payroll.view", feature: "payroll" },
-  // ── Quản lý (Nhân sự) ────────────────────────────────────────────────
-  {
-    key: "management", group: "nhan_su",
-    title: "Quản lý",
-    icon: Users,
-    feature: "management",
-    iconColor: "text-indigo-600 dark:text-indigo-400",
-    children: [
-      { key: "management_employees", title: "Quản lý nhân viên", icon: Users, href: "/management/employees", permission: "employees.view" },
-      { key: "management_contracts", title: "Quản lý hợp đồng", icon: ScrollText, href: "/management/contracts", permission: "contracts.view" },
-      { key: "management_job_titles", title: "Cấu hình chức danh", icon: Briefcase, href: "/management/job-titles", permission: "org.manage" },
-      { key: "management_recruitment", title: "Tuyển dụng", icon: UserPlus, href: "/management/recruitment", permission: "recruitment.view" },
-      { key: "management_workdays", title: "Quản lý chấm công", icon: CalendarDays, href: "/management/workdays", permission: "attendance.config" },
-    ],
-  },
   // Kết nối: trợ lý AI, Fanpage, Zalo OA, thanh toán, bán hàng, dữ liệu — tách khỏi Cài đặt cho gọn (nhóm theo loại bên trong).
   { key: "connections", group: "he_thong", title: "Kết nối", icon: PlugZap, href: "/connections", iconColor: "text-violet-600 dark:text-violet-400", anyOf: ["integrations.webhooks", "integrations.ai_connect", "integrations.ai_admin", "contacts.update", "deals.view", "pos.manage"], feature: "integrations" },
   { key: "settings", title: "Cài đặt", icon: Settings, href: "/settings", iconColor: "text-slate-600 dark:text-slate-400" },

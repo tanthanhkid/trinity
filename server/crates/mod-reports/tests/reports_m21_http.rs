@@ -75,7 +75,7 @@ async fn app() -> App {
         guards: Default::default(),
     });
     let (router, table) = api_router(deps).into_parts();
-    assert_eq!(table.len(), 20);
+    assert_eq!(table.len(), 19);
     App {
         router: router.with_state(ctx),
     }
@@ -162,8 +162,6 @@ async fn teardown() {
         "DELETE FROM custom_records WHERE object_id IN (SELECT id FROM custom_objects WHERE key LIKE 'm21%');
           DELETE FROM custom_fields WHERE object_id IN (SELECT id FROM custom_objects WHERE key LIKE 'm21%');
           DELETE FROM custom_objects WHERE key LIKE 'm21%';
-          DELETE FROM recruitment_candidates WHERE full_name LIKE 'm21%';
-          DELETE FROM recruitment_positions WHERE job_code LIKE 'm21%';
           DELETE FROM deals WHERE title LIKE 'm21%';
           DELETE FROM activities WHERE action = 'm21';
           DELETE FROM contacts WHERE phone LIKE '09339%';
@@ -256,7 +254,6 @@ async fn quyen_va_kiem_du_lieu() {
         (Method::GET, format!("{R}/customers/uncontacted")),
         (Method::GET, format!("{R}/employee-performance?{r}")),
         (Method::GET, format!("{R}/employee-performance/export?{r}")),
-        (Method::GET, format!("{R}/marketing/recruitment-overview")),
         (Method::GET, format!("{R}/custom")),
         (Method::PUT, format!("{R}/custom")),
         (Method::GET, format!("{R}/custom/sources")),
@@ -377,21 +374,6 @@ async fn quyen_va_kiem_du_lieu() {
         .await
         .status,
         400
-    );
-    let m = call(
-        &a,
-        Method::GET,
-        &format!("{R}/marketing/recruitment-overview?date_from=2026-6-1&marketing_user_id=0&z=1"),
-        Some(ADMIN),
-        None,
-    )
-    .await;
-    assert_eq!(m.status, 400);
-    assert!(
-        m.msg().contains("date_from phải đúng định dạng YYYY-MM-DD")
-            && m.msg().contains("marketing_user_id must not be less than 1"),
-        "{}",
-        m.msg()
     );
     let s = call(
         &a,
@@ -627,90 +609,6 @@ async fn hieu_suat_nhan_vien_va_xuat_xlsx() {
         (1..=3).any(|i| cell(i, 1) == "'=M21 Ngoài"),
         "ô công thức phải được thêm dấu nháy"
     );
-    teardown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "cần Postgres"]
-async fn tuyen_dung_theo_tai_khoan_va_pham_vi() {
-    setup().await;
-    exec(
-        "INSERT INTO recruitment_positions (department, job_code, position_title, opened_date, recruiter_id, created_by, updated_at) VALUES
-           ('KD', 'm21-1', 'Sale', current_date - 2, 9802, 9801, now()), ('KD', 'm21-2', 'Kế toán', current_date - 3, 9803, 9801, now()),
-           ('KD', 'm21-3', 'Cũ', current_date - 60, 9802, 9801, now());
-         INSERT INTO recruitment_candidates (full_name, applied_date, interview_date, decision, recruiter_id, created_by, updated_at) VALUES
-           ('m21 a', current_date - 2, current_date - 1, 'hired', 9802, 9801, now()), ('m21 b', current_date - 2, NULL, NULL, 9802, 9801, now()),
-           ('m21 c', current_date - 2, current_date, 'rejected', 9803, 9801, now())",
-    )
-    .await;
-    let a = app().await;
-    let all = get(&a, &format!("{R}/marketing/recruitment-overview"), ADMIN).await;
-    assert_eq!(
-        all,
-        json!({ "positions_posted": 2, "candidates_interested": 3, "candidates_interviewed": 2, "candidates_hired": 1,
-                "recruitment_messages": null, "recruitment_messages_available": false, "cv_received": null, "cv_received_available": false })
-    );
-    // Thu hẹp theo một tài khoản (người xem toàn bộ).
-    let one = get(
-        &a,
-        &format!("{R}/marketing/recruitment-overview?marketing_user_id=9803"),
-        ADMIN,
-    )
-    .await;
-    assert_eq!(
-        (
-            one["positions_posted"].clone(),
-            one["candidates_interested"].clone(),
-            one["candidates_hired"].clone()
-        ),
-        (json!(1), json!(1), json!(0))
-    );
-    // Khoảng ngày mặc định 7 ngày; bỏ ngày ra ngoài kỳ.
-    let old = get(
-        &a,
-        &format!("{R}/marketing/recruitment-overview?date_from=2020-01-01&date_to=2020-01-02"),
-        ADMIN,
-    )
-    .await;
-    assert_eq!(old["positions_posted"], 0);
-    // Phạm vi own: chỉ của mình; xin id khác ⇒ 403; id của mình ⇒ ok.
-    let me = get(&a, &format!("{R}/marketing/recruitment-overview"), SALE).await;
-    assert_eq!(
-        (me["positions_posted"].clone(), me["candidates_interested"].clone()),
-        (json!(1), json!(2))
-    );
-    let r = call(
-        &a,
-        Method::GET,
-        &format!("{R}/marketing/recruitment-overview?marketing_user_id=9803"),
-        Some(SALE),
-        None,
-    )
-    .await;
-    assert_eq!(
-        (r.status, r.msg().as_str()),
-        (StatusCode::FORBIDDEN, "marketing_user_id ngoài phạm vi quyền của bạn")
-    );
-    assert_eq!(
-        call(
-            &a,
-            Method::GET,
-            &format!("{R}/marketing/recruitment-overview?marketing_user_id=9802"),
-            Some(SALE),
-            None
-        )
-        .await
-        .status,
-        200
-    );
-    // Mã ngoài miền int4 không thể là người dùng nào: người xem toàn bộ nhận kết quả rỗng, không 500.
-    let big = get(
-        &a,
-        &format!("{R}/marketing/recruitment-overview?marketing_user_id=99999999999"),
-        ADMIN,
-    )
-    .await;
-    assert_eq!(big["positions_posted"], 0);
     teardown().await;
 }
 

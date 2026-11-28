@@ -66,11 +66,6 @@ describe("nav — tính năng AND quyền", () => {
     expect(isItemVisible(item("kanban"), ALL, f)).toBe(false)
     expect(isItemVisible(item("contacts"), { "contacts.view": "all" } as never, f)).toBe(true)
   })
-  it("tắt management: ẩn cả nhóm Quản lý (mục cha có children)", () => {
-    const g = { "employees.view": "all" } as never
-    expect(isItemVisible(item("management"), g, features)).toBe(true)
-    expect(isItemVisible(item("management"), g, off("management"))).toBe(false)
-  })
   it("bật nhưng thiếu quyền vẫn ẩn (công tắc không cấp quyền)", () => {
     expect(isItemVisible(item("kanban"), {}, features)).toBe(false)
   })
@@ -88,7 +83,7 @@ describe("nav — tính năng AND quyền", () => {
 describe("featureForPath — dùng isUnderRoute", () => {
   it("khớp route + route con, KHÔNG khớp anh em cùng tiền tố", () => {
     expect(featureForPath("/kanban")).toBe("kanban")
-    expect(featureForPath("/management/employees")).toBe("management")
+    expect(featureForPath("/pos/orders")).toBe("pos")
     expect(featureForPath("/kanbanx")).toBeNull()
     expect(featureForPath("/settings")).toBeNull()
     expect(featureForPath("/dashboard")).toBe("dashboard")
@@ -129,7 +124,7 @@ describe("<FeatureRouteGate>", () => {
   })
   it("route lõi không bao giờ bị chặn", () => {
     pathname = "/settings"
-    features = off("kanban", "management", "reports")
+    features = off("kanban", "reports")
     render(<FeatureRouteGate><div>cai-dat</div></FeatureRouteGate>)
     expect(screen.getByText("cai-dat")).toBeTruthy()
   })

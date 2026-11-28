@@ -18,7 +18,7 @@ fn internal(e: sqlx::Error) -> ToolError {
 }
 
 /// `(khoá, mô tả một dòng)` của `ORG_FEATURES`.
-const DESCRIPTIONS: [(&str, &str); 19] = [
+const DESCRIPTIONS: [(&str, &str); 16] = [
     (
         "dashboard",
         "Trang đầu: trợ lý AI đang làm gì, kênh đã kết nối, số liệu chính.",
@@ -42,12 +42,6 @@ const DESCRIPTIONS: [(&str, &str); 19] = [
         "online_store",
         "Trang bán hàng online: khách đặt COD hoặc chuyển khoản QR, đơn vào thẳng CRM.",
     ),
-    (
-        "management",
-        "Nhân viên, phòng ban, team, chức danh, hợp đồng, tuyển dụng.",
-    ),
-    ("attendance", "Nhân viên tự chấm công, quản lý ngày công."),
-    ("payroll", "Bảng lương và phiếu lương."),
     ("newsfeed", "Bảng tin nội bộ của công ty."),
     (
         "integrations",

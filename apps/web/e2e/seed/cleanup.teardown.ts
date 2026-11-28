@@ -30,10 +30,6 @@ const SWEEP_URL: Record<string, (id: number | string) => string> = {
   'ai-connection': (id) => `/integrations/ai-connections/${id}`,
   'kanban-board': (id) => `/kanban/boards/${id}`,
   'kanban-card': (id) => `/kanban/cards/${id}`,
-  employee: (id) => `/management/employees/${id}`,
-  'job-title': (id) => `/management/job-titles/${id}`,
-  candidate: (id) => `/management/recruitment/candidates/${id}`,
-  position: (id) => `/management/recruitment/positions/${id}`,
   deal: (id) => `/deals/${id}`,
   'webhook-out': (id) => `/integrations/webhooks/endpoints/${id}`,
   'webhook-in': (id) => `/integrations/webhooks/inbound-sources/${id}`,
@@ -44,7 +40,7 @@ const SWEEP_URL: Record<string, (id: number | string) => string> = {
 
 /** Loại mà DELETE qua API chỉ xoá MỀM → bảng còn lại (cho residual khi quét sót). */
 const SWEEP_SOFT: Record<string, string> = {
-  contact: 'contacts', project: 'projects', user: 'users', employee: 'employees',
+  contact: 'contacts', project: 'projects', user: 'users',
   'kanban-board': 'kanban_boards', 'kanban-card': 'kanban_cards', 'api-key': 'api_keys', option: 'setting_options', 'custom-object': 'custom_objects',
 }
 

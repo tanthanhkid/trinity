@@ -1,4 +1,4 @@
-//! Router axum của module notify (11 route): `/notifications` (danh sách, số chưa đọc, đánh dấu đã đọc, gửi tay),
+//! Router axum của module notify (10 route): `/notifications` (danh sách, số chưa đọc, đánh dấu đã đọc, gửi tay),
 //! `/templates` (CRUD mẫu, cổng `settings.integrations`) và `/events` (2 route `Internal`: phiếu lương duyệt, đẩy chuông WS).
 //! Thân của `/templates` và `/events` kiểm tay ở [`crate::dto`]. `/events` không có người dùng/công ty trong token (khoá nội
 //! bộ) nên chạy trên công ty mặc định như bản Node một-công-ty.
@@ -66,7 +66,6 @@ pub fn specs() -> Vec<RouteSpec> {
         RouteSpec::new(Method::DELETE, TEMPLATE_ID, Access::Can(&["settings.integrations"]))
             .status_ok(204)
             .param_pipes(&["param.id:ParseIntPipe"]),
-        RouteSpec::new(Method::POST, "/api/v1/events/payslip-approved", Access::Internal).status_ok(200),
         RouteSpec::new(Method::POST, "/api/v1/events/notify-ws-emit", Access::Internal).status_ok(200),
     ]
 }
@@ -315,20 +314,6 @@ async fn default_tenant(s: &NotifyState) -> Result<TenantDb, Response> {
         .map_err(|e| fail(AppError::internal(e)))
 }
 
-async fn payslip_approved(State(s): State<Arc<NotifyState>>, JsonBody(body): JsonBody) -> Response {
-    let dto = match dto::parse_payslip_approved(&body) {
-        Ok(d) => d,
-        Err(e) => return fail(e),
-    };
-    let t = match default_tenant(&s).await {
-        Ok(t) => t,
-        Err(r) => return r,
-    };
-    events::on_payslip_approved(&t, &s.deliverer, &dto.payload, Utc::now()).await;
-    // Bản Node trả `undefined` ⇒ 200 không body.
-    StatusCode::OK.into_response()
-}
-
 async fn notify_ws_emit(State(s): State<Arc<NotifyState>>, JsonBody(body): JsonBody) -> Response {
     let dto = match dto::parse_ws_emit(&body) {
         Ok(d) => d,
@@ -341,7 +326,7 @@ async fn notify_ws_emit(State(s): State<Arc<NotifyState>>, JsonBody(body): JsonB
     Json(events::emit_ws_notifications(&t, &s.deliverer, &dto.items).await).into_response()
 }
 
-/// Router của module (11 route). Người gọi gắn state `Arc<NotifyState>`.
+/// Router của module (10 route). Người gọi gắn state `Arc<NotifyState>`.
 pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<NotifyState>> {
     let s = specs();
     let spec = |i: usize| -> RouteSpec { s[i].clone() };
@@ -355,8 +340,7 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<NotifyState>> {
         .route(spec(6), templates_get)
         .route(spec(7), templates_update)
         .route(spec(8), templates_remove)
-        .route(spec(9), payslip_approved)
-        .route(spec(10), notify_ws_emit)
+        .route(spec(9), notify_ws_emit)
 }
 
 #[cfg(test)]
@@ -364,12 +348,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bang_route_du_11_dong_khong_trung() {
+    fn bang_route_du_10_dong_khong_trung() {
         let s = specs();
-        assert_eq!(s.len(), 11);
+        assert_eq!(s.len(), 10);
         let mut keys: Vec<_> = s.iter().map(|x| format!("{} {}", x.method, x.path)).collect();
         keys.sort();
         keys.dedup();
-        assert_eq!(keys.len(), 11);
+        assert_eq!(keys.len(), 10);
     }
 }

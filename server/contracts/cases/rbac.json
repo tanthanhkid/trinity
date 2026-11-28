@@ -106,37 +106,37 @@
    "out": "own"
   },
   {
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "raw": null,
    "out": "own"
   },
   {
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "raw": "own",
    "out": "own"
   },
   {
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "raw": "team",
    "out": "team"
   },
   {
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "raw": "subtree",
    "out": "subtree"
   },
   {
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "raw": "all",
    "out": "all"
   },
   {
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "raw": "xyz",
    "out": "own"
   },
   {
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "raw": "",
    "out": "own"
   },
@@ -339,28 +339,28 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     }
    ],
    "out": {
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
    "in": [
     {},
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     }
    ],
    "out": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    }
   },
@@ -444,14 +444,14 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     }
    ],
    "out": {
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
@@ -460,15 +460,15 @@
      "contacts.view": "own"
     },
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     }
    ],
    "out": {
     "contacts.view": "own",
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    }
   },
@@ -563,7 +563,7 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     }
    ],
    "out": {
@@ -571,7 +571,7 @@
     "contacts.create": true,
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
@@ -581,16 +581,16 @@
      "contacts.create": true
     },
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     }
    ],
    "out": {
     "contacts.view": "team",
     "contacts.create": true,
-    "payroll.view": "team",
-    "payroll.manage": true
+    "reports.staff": "team",
+    "newsfeed.moderate": true
    }
   },
   {
@@ -694,14 +694,14 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     }
    ],
    "out": {
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
@@ -712,8 +712,8 @@
      "roles.manage": true
     },
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     }
    ],
@@ -721,8 +721,8 @@
     "contacts.view": "subtree",
     "contacts.export": "team",
     "roles.manage": true,
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    }
   },
@@ -754,7 +754,7 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     },
     {}
    ],
@@ -762,7 +762,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
@@ -771,7 +771,7 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     },
     {
      "contacts.view": "own"
@@ -781,7 +781,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
@@ -790,7 +790,7 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     },
     {
      "contacts.view": "team",
@@ -801,7 +801,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own",
+    "reports.staff": "own",
     "contacts.create": true
    }
   },
@@ -811,7 +811,7 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     },
     {
      "contacts.view": "subtree",
@@ -823,7 +823,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
@@ -832,20 +832,20 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     },
     {
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     }
    ],
    "out": {
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
@@ -854,11 +854,11 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     },
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     }
    ],
@@ -866,8 +866,8 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    }
   },
@@ -877,7 +877,7 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     },
     {
      "deals.view": "own",
@@ -889,7 +889,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own",
+    "reports.staff": "own",
     "deals.view": "own",
     "deals.manage": "own",
     "kanban.view": "subtree"
@@ -898,23 +898,23 @@
   {
    "in": [
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     },
     {}
    ],
    "out": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    }
   },
   {
    "in": [
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     },
     {
@@ -922,8 +922,8 @@
     }
    ],
    "out": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true,
     "contacts.view": "own"
    }
@@ -931,8 +931,8 @@
   {
    "in": [
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     },
     {
@@ -941,8 +941,8 @@
     }
    ],
    "out": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true,
     "contacts.view": "team"
    }
@@ -950,8 +950,8 @@
   {
    "in": [
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     },
     {
@@ -961,8 +961,8 @@
     }
    ],
    "out": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true,
     "contacts.view": "subtree",
     "contacts.export": "team",
@@ -972,20 +972,20 @@
   {
    "in": [
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     },
     {
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     }
    ],
    "out": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true,
     "contacts.view": "all",
     "contacts.export": "all",
@@ -995,27 +995,27 @@
   {
    "in": [
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     },
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     }
    ],
    "out": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    }
   },
   {
    "in": [
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     },
     {
@@ -1025,8 +1025,8 @@
     }
    ],
    "out": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true,
     "deals.view": "own",
     "deals.manage": "own",
@@ -1119,7 +1119,7 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     }
    ],
    "out": {
@@ -1129,7 +1129,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   },
   {
@@ -1140,8 +1140,8 @@
      "kanban.view": "subtree"
     },
     {
-     "payroll.view": "team",
-     "payroll.manage": true,
+     "reports.staff": "team",
+     "newsfeed.moderate": true,
      "contacts.create": true
     }
    ],
@@ -1149,8 +1149,8 @@
     "deals.view": "own",
     "deals.manage": "own",
     "kanban.view": "subtree",
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    }
   },
@@ -1188,7 +1188,7 @@
      "contacts.view": "all",
      "contacts.export": "all",
      "roles.manage": true,
-     "payroll.view": "own"
+     "reports.staff": "own"
     }
    ],
    "out": {
@@ -1196,7 +1196,7 @@
     "contacts.create": true,
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    }
   }
  ],
@@ -1293,31 +1293,31 @@
   },
   {
    "grants": {},
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": null,
    "out": false
   },
   {
    "grants": {},
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "own",
    "out": false
   },
   {
    "grants": {},
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "team",
    "out": false
   },
   {
    "grants": {},
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "subtree",
    "out": false
   },
   {
    "grants": {},
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "all",
    "out": false
   },
@@ -1505,7 +1505,7 @@
    "grants": {
     "contacts.view": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": null,
    "out": false
   },
@@ -1513,7 +1513,7 @@
    "grants": {
     "contacts.view": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "own",
    "out": false
   },
@@ -1521,7 +1521,7 @@
    "grants": {
     "contacts.view": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "team",
    "out": false
   },
@@ -1529,7 +1529,7 @@
    "grants": {
     "contacts.view": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "subtree",
    "out": false
   },
@@ -1537,7 +1537,7 @@
    "grants": {
     "contacts.view": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "all",
    "out": false
   },
@@ -1761,7 +1761,7 @@
     "contacts.view": "team",
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": null,
    "out": false
   },
@@ -1770,7 +1770,7 @@
     "contacts.view": "team",
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "own",
    "out": false
   },
@@ -1779,7 +1779,7 @@
     "contacts.view": "team",
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "team",
    "out": false
   },
@@ -1788,7 +1788,7 @@
     "contacts.view": "team",
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "subtree",
    "out": false
   },
@@ -1797,7 +1797,7 @@
     "contacts.view": "team",
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "all",
    "out": false
   },
@@ -2047,7 +2047,7 @@
     "contacts.export": "team",
     "roles.manage": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": null,
    "out": false
   },
@@ -2057,7 +2057,7 @@
     "contacts.export": "team",
     "roles.manage": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "own",
    "out": false
   },
@@ -2067,7 +2067,7 @@
     "contacts.export": "team",
     "roles.manage": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "team",
    "out": false
   },
@@ -2077,7 +2077,7 @@
     "contacts.export": "team",
     "roles.manage": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "subtree",
    "out": false
   },
@@ -2087,7 +2087,7 @@
     "contacts.export": "team",
     "roles.manage": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "all",
    "out": false
   },
@@ -2196,7 +2196,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.view",
    "min": null,
@@ -2207,7 +2207,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.view",
    "min": "own",
@@ -2218,7 +2218,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.view",
    "min": "team",
@@ -2229,7 +2229,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.view",
    "min": "subtree",
@@ -2240,7 +2240,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.view",
    "min": "all",
@@ -2251,7 +2251,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.create",
    "min": null,
@@ -2262,7 +2262,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.create",
    "min": "own",
@@ -2273,7 +2273,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.create",
    "min": "team",
@@ -2284,7 +2284,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.create",
    "min": "subtree",
@@ -2295,7 +2295,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.create",
    "min": "all",
@@ -2306,7 +2306,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.export",
    "min": null,
@@ -2317,7 +2317,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.export",
    "min": "own",
@@ -2328,7 +2328,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.export",
    "min": "team",
@@ -2339,7 +2339,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.export",
    "min": "subtree",
@@ -2350,7 +2350,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.export",
    "min": "all",
@@ -2361,9 +2361,9 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": null,
    "out": true
   },
@@ -2372,9 +2372,9 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "own",
    "out": true
   },
@@ -2383,9 +2383,9 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "team",
    "out": false
   },
@@ -2394,9 +2394,9 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "subtree",
    "out": false
   },
@@ -2405,9 +2405,9 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "all",
    "out": false
   },
@@ -2416,7 +2416,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "roles.manage",
    "min": null,
@@ -2427,7 +2427,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "roles.manage",
    "min": "own",
@@ -2438,7 +2438,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "roles.manage",
    "min": "team",
@@ -2449,7 +2449,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "roles.manage",
    "min": "subtree",
@@ -2460,7 +2460,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "roles.manage",
    "min": "all",
@@ -2471,7 +2471,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "deals.view",
    "min": null,
@@ -2482,7 +2482,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "deals.view",
    "min": "own",
@@ -2493,7 +2493,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "deals.view",
    "min": "team",
@@ -2504,7 +2504,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "deals.view",
    "min": "subtree",
@@ -2515,7 +2515,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "deals.view",
    "min": "all",
@@ -2523,8 +2523,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.view",
@@ -2533,8 +2533,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.view",
@@ -2543,8 +2543,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.view",
@@ -2553,8 +2553,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.view",
@@ -2563,8 +2563,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.view",
@@ -2573,8 +2573,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.create",
@@ -2583,8 +2583,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.create",
@@ -2593,8 +2593,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.create",
@@ -2603,8 +2603,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.create",
@@ -2613,8 +2613,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.create",
@@ -2623,8 +2623,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.export",
@@ -2633,8 +2633,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.export",
@@ -2643,8 +2643,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.export",
@@ -2653,8 +2653,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.export",
@@ -2663,8 +2663,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.export",
@@ -2673,58 +2673,58 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": null,
    "out": true
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "own",
    "out": true
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "team",
    "out": true
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "subtree",
    "out": false
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "all",
    "out": false
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "roles.manage",
@@ -2733,8 +2733,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "roles.manage",
@@ -2743,8 +2743,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "roles.manage",
@@ -2753,8 +2753,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "roles.manage",
@@ -2763,8 +2763,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "roles.manage",
@@ -2773,8 +2773,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "deals.view",
@@ -2783,8 +2783,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "deals.view",
@@ -2793,8 +2793,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "deals.view",
@@ -2803,8 +2803,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "deals.view",
@@ -2813,8 +2813,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "deals.view",
@@ -2977,7 +2977,7 @@
     "deals.manage": "own",
     "kanban.view": "subtree"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": null,
    "out": false
   },
@@ -2987,7 +2987,7 @@
     "deals.manage": "own",
     "kanban.view": "subtree"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "own",
    "out": false
   },
@@ -2997,7 +2997,7 @@
     "deals.manage": "own",
     "kanban.view": "subtree"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "team",
    "out": false
   },
@@ -3007,7 +3007,7 @@
     "deals.manage": "own",
     "kanban.view": "subtree"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "subtree",
    "out": false
   },
@@ -3017,7 +3017,7 @@
     "deals.manage": "own",
     "kanban.view": "subtree"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "min": "all",
    "out": false
   },
@@ -3140,7 +3140,7 @@
   },
   {
    "grants": {},
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "out": null
   },
   {
@@ -3178,7 +3178,7 @@
    "grants": {
     "contacts.view": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "out": null
   },
   {
@@ -3224,7 +3224,7 @@
     "contacts.view": "team",
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "out": null
   },
   {
@@ -3276,7 +3276,7 @@
     "contacts.export": "team",
     "roles.manage": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "out": null
   },
   {
@@ -3302,7 +3302,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.view",
    "out": "all"
@@ -3312,7 +3312,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.create",
    "out": null
@@ -3322,7 +3322,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "contacts.export",
    "out": "all"
@@ -3332,9 +3332,9 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "out": "own"
   },
   {
@@ -3342,7 +3342,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "roles.manage",
    "out": null
@@ -3352,15 +3352,15 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "perm": "deals.view",
    "out": null
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.view",
@@ -3368,8 +3368,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.create",
@@ -3377,8 +3377,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "contacts.export",
@@ -3386,17 +3386,17 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "out": "team"
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "roles.manage",
@@ -3404,8 +3404,8 @@
   },
   {
    "grants": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "perm": "deals.view",
@@ -3444,7 +3444,7 @@
     "deals.manage": "own",
     "kanban.view": "subtree"
    },
-   "perm": "payroll.view",
+   "perm": "reports.staff",
    "out": null
   },
   {
@@ -3502,15 +3502,15 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "out": true
   },
   {
    "child": {},
    "parent": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "out": true
@@ -3569,7 +3569,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "out": true
   },
@@ -3578,8 +3578,8 @@
     "contacts.view": "own"
    },
    "parent": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "out": false
@@ -3645,7 +3645,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "out": false
   },
@@ -3655,8 +3655,8 @@
     "contacts.create": true
    },
    "parent": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "out": false
@@ -3728,7 +3728,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "out": true
   },
@@ -3739,8 +3739,8 @@
     "roles.manage": true
    },
    "parent": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "out": false
@@ -3763,7 +3763,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "parent": {},
    "out": false
@@ -3773,7 +3773,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "parent": {
     "contacts.view": "own"
@@ -3785,7 +3785,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "parent": {
     "contacts.view": "team",
@@ -3798,7 +3798,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "parent": {
     "contacts.view": "subtree",
@@ -3812,13 +3812,13 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "parent": {
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "out": true
   },
@@ -3827,11 +3827,11 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "parent": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "out": false
@@ -3841,7 +3841,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "parent": {
     "deals.view": "own",
@@ -3852,8 +3852,8 @@
   },
   {
    "child": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "parent": {},
@@ -3861,8 +3861,8 @@
   },
   {
    "child": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "parent": {
@@ -3872,8 +3872,8 @@
   },
   {
    "child": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "parent": {
@@ -3884,8 +3884,8 @@
   },
   {
    "child": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "parent": {
@@ -3897,35 +3897,35 @@
   },
   {
    "child": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "parent": {
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "out": false
   },
   {
    "child": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "parent": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "out": true
   },
   {
    "child": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "parent": {
@@ -3990,7 +3990,7 @@
     "contacts.view": "all",
     "contacts.export": "all",
     "roles.manage": true,
-    "payroll.view": "own"
+    "reports.staff": "own"
    },
    "out": false
   },
@@ -4001,8 +4001,8 @@
     "kanban.view": "subtree"
    },
    "parent": {
-    "payroll.view": "team",
-    "payroll.manage": true,
+    "reports.staff": "team",
+    "newsfeed.moderate": true,
     "contacts.create": true
    },
    "out": false
@@ -4024,8 +4024,8 @@
  "admin": [
   {
    "out": {
-    "permissions": 61,
-    "scoped": 35
+    "permissions": 45,
+    "scoped": 26
    }
   }
  ]

@@ -5,7 +5,6 @@ exports[`Tập menu hiển thị theo tổ hợp quyền — snapshot chống dr
   "dashboard",
   "reports",
   "newsfeed",
-  "attendance",
   "settings",
 ]
 `;
@@ -15,7 +14,6 @@ exports[`Tập menu hiển thị theo tổ hợp quyền — snapshot chống dr
   "dashboard",
   "contacts",
   "newsfeed",
-  "attendance",
   "connections",
   "settings",
 ]
@@ -25,21 +23,6 @@ exports[`Tập menu hiển thị theo tổ hợp quyền — snapshot chống dr
 [
   "dashboard",
   "newsfeed",
-  "attendance",
-  "settings",
-]
-`;
-
-exports[`Tập menu hiển thị theo tổ hợp quyền — snapshot chống drift > Nhân sự + Lương 1`] = `
-[
-  "dashboard",
-  "newsfeed",
-  "attendance",
-  "payroll",
-  "management>management_employees",
-  "management>management_contracts",
-  "management>management_recruitment",
-  "management>management_workdays",
   "settings",
 ]
 `;
@@ -56,13 +39,6 @@ exports[`Tập menu hiển thị theo tổ hợp quyền — snapshot chống dr
   "newsfeed",
   "kanban",
   "social",
-  "attendance",
-  "payroll",
-  "management>management_employees",
-  "management>management_contracts",
-  "management>management_job_titles",
-  "management>management_recruitment",
-  "management>management_workdays",
   "connections",
   "settings",
 ]

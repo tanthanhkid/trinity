@@ -31,12 +31,6 @@ describe("Báo cáo — cấu trúc nhóm/tab", () => {
     ])
   })
 
-  test("nhóm Tuyển dụng giữ đủ tab", () => {
-    const tabsOf = (key: string) =>
-      REPORT_TAB_GROUPS.find((g) => g.key === key)?.tabs.map((t) => t.value).sort()
-    expect(tabsOf("recruitment")).toEqual(["recruitment"])
-  })
-
   test("mọi tab khai quyền có trong danh mục", () => {
     for (const t of allTabs) {
       const perms = t.permission ? [t.permission] : (t.anyPermission ?? [])
@@ -56,7 +50,6 @@ describe("Báo cáo — tab theo quyền", () => {
     ["overview", "reports.overview"],
     ["customers", "reports.customers"],
     ["employee-performance", "reports.staff"],
-    ["recruitment", "reports.channels"],
   ] as const)("tab %s cần quyền %s", (tabValue, permission) => {
     const t = allTabs.find((x) => x.value === tabValue)
     expect(t?.permission).toBe(permission)

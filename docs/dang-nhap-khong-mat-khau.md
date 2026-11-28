@@ -30,6 +30,7 @@ Thiếu cấu hình nào thì màn đăng nhập ẩn luồng đó (`GET /api/v1
 | `PASSWORD_LOGIN_ENABLED` | `false` ⇒ tắt hẳn đăng nhập bằng mật khẩu (chỉ còn email/Google) |
 | `TURNSTILE_SECRET_KEY` | Có ⇒ bắt buộc token Cloudflare Turnstile ở các bước gửi thư và đăng nhập mật khẩu (mục [Chống spam bằng Cloudflare Turnstile](#chống-spam-bằng-cloudflare-turnstile)) |
 | `TURNSTILE_SITE_KEY` | Khoá công khai của widget, trả cho web qua `GET /auth/methods` (`turnstile_site_key`) để web nạp widget |
+| `TURNSTILE_HOSTNAMES` | Danh sách host (cách nhau bằng dấu phẩy) chấp nhận trong `hostname` Cloudflare trả về; mặc định host của `APP_PUBLIC_URL` |
 
 Cấu hình SMTP/Google sai (cổng, địa chỉ, redirect URI không phải https…) thì `trinity serve` từ chối khởi động và nói rõ
 biến nào sai, thay vì tắt lặng lẽ.
@@ -107,7 +108,13 @@ gắn token vào đó phải chạy JS trước khi điều hướng mà không 
 
 Máy chủ gọi `https://challenges.cloudflare.com/turnstile/v0/siteverify` với `secret`, `response` và `remoteip` (IP khách
 lấy theo lớp IP tin cậy như giới hạn tốc độ; IP không tin được thì không gửi), hạn 5 giây, rồi kiểm `success`, `hostname`
-(phải bằng host của `APP_PUBLIC_URL` nếu có biến này) và `action`. Thiếu token, token sai/hết hạn/đã dùng ⇒ `400` với một
+(phải nằm trong `TURNSTILE_HOSTNAMES`, mặc định host của `APP_PUBLIC_URL`; lệch thì log `warn` để vận hành thấy cấu hình
+sai) và `action` (bắt buộc có và đúng endpoint).
+
+Trước khi gọi Cloudflare, mỗi IP khách tin được chỉ được 100 lượt qua cổng Turnstile mỗi 10 phút (ba endpoint chung một
+xô, đếm cả lượt token thiếu/sai); IP không tin được dùng chung một xô 3000 lượt. Vượt ⇒ `429` kèm `retryAfter`, không gọi
+`siteverify` — token giả không làm máy chủ gọi Cloudflare vô hạn. Giới hạn riêng của từng endpoint (thư/email, start/IP…)
+vẫn áp dụng sau đó. Thiếu token, token sai/hết hạn/đã dùng ⇒ `400` với một
 câu chung «Không xác minh được, thử lại». Web lấy token ngay trước khi gọi API và gỡ widget sau mỗi lần gửi (token chỉ dùng
 một lần); script `api.js?render=explicit` chỉ nạp khi máy chủ trả site key; tải script lỗi thì form hiện một dòng nhỏ kèm
 nút **Thử lại**, không khoá form.
@@ -122,7 +129,15 @@ iframe), nếu không widget không tải được.
 từ chối vì hostname. Test tự động giả
 `siteverify` bằng wiremock (`mod-auth/tests/turnstile.rs`), không gọi Cloudflare thật.
 
-Không có tool MCP: đây là lớp chống bot cho màn đăng nhập của người dùng, không phải tính năng cho agent.
+Script vận hành gọi thẳng các endpoint này (không có trình duyệt) không lấy được token: dùng `POST /api/v1/public/auth/login`
+của bên thứ ba hoặc khoá API thay vì `/auth/login`. Không có ngoại lệ "IP loopback": lớp IP coi kết quả loopback là KHÔNG tin
+được (thường là proxy cùng máy chưa khai `TRUSTED_PROXY`), bỏ qua theo loopback sẽ mở cửa cho mọi request đi qua proxy đó.
+
+Web: `GET /auth/methods` lỗi mạng/5xx thì thử lại tối đa 3 lần; máy chủ vẫn trả 400 «Không xác minh được» khi web chưa có
+site key ⇒ web hỏi lại `/auth/methods` rồi gửi lại đúng một lần. Lấy token chờ tối đa 20 giây (dòng «Đang kiểm tra bảo
+mật...»); Cloudflare hiện ô kiểm cần bấm thì chờ tới 2 phút.
+
+Không có tool MCP thay đổi gì ở đây; tool chỉ đọc `auth_login_methods` trả thêm `install.turnstile_enabled`.
 
 ## Bảo mật
 

@@ -18,6 +18,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const SECRET: &str = "1x0000000000000000000000000000000AA";
 const HOST: &str = "crm.example.test";
+/// Khoá giới hạn tốc độ của [`ip`].
+const IPK: Option<&str> = Some("203.0.113.7");
 
 fn service(turnstile: Option<Turnstile>) -> AuthService<StaticGrants> {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -45,7 +47,7 @@ fn verifier(server: &MockServer) -> Turnstile {
     Turnstile::new(
         SECRET,
         Some("1x00000000000000000000AA".to_owned()),
-        Some(HOST.to_owned()),
+        vec![HOST.to_owned()],
         format!("{}/turnstile/v0/siteverify", server.uri()),
     )
 }
@@ -77,7 +79,7 @@ fn ip() -> Option<IpAddr> {
 #[tokio::test]
 async fn khong_cau_hinh_thi_bo_qua() {
     let svc = service(None);
-    svc.check_turnstile(None, None, action::EMAIL_START, OnUnavailable::Reject)
+    svc.check_turnstile(None, None, None, action::EMAIL_START, OnUnavailable::Reject)
         .await
         .unwrap();
     assert_eq!(svc.login_methods()["turnstile_site_key"], serde_json::Value::Null);
@@ -97,7 +99,7 @@ async fn token_dung_qua_va_gui_du_secret_response_remoteip() {
         .await;
     let svc = service(Some(verifier(&server)));
     assert_eq!(svc.login_methods()["turnstile_site_key"], "1x00000000000000000000AA");
-    svc.check_turnstile(Some("token-tot"), ip(), action::EMAIL_START, OnUnavailable::Reject)
+    svc.check_turnstile(Some("token-tot"), IPK, ip(), action::EMAIL_START, OnUnavailable::Reject)
         .await
         .unwrap();
 }
@@ -113,14 +115,14 @@ async fn thieu_token_khong_goi_cloudflare() {
     let svc = service(Some(verifier(&server)));
     for t in [None, Some(""), Some("   ")] {
         let e = svc
-            .check_turnstile(t, ip(), action::EMAIL_START, OnUnavailable::Reject)
+            .check_turnstile(t, IPK, ip(), action::EMAIL_START, OnUnavailable::Reject)
             .await
             .unwrap_err();
         assert_eq!(msg(&e), (400, FAILED_MESSAGE.to_owned()));
     }
     let long = "a".repeat(2049);
     let e = svc
-        .check_turnstile(Some(&long), ip(), action::EMAIL_START, OnUnavailable::Allow)
+        .check_turnstile(Some(&long), IPK, ip(), action::EMAIL_START, OnUnavailable::Allow)
         .await
         .unwrap_err();
     assert_eq!(msg(&e).0, 400);
@@ -138,7 +140,7 @@ async fn token_sai_het_han_dung_lai_bi_chan() {
     // Kể cả chế độ cho qua khi Cloudflare lỗi: token sai vẫn là 400.
     for mode in [OnUnavailable::Reject, OnUnavailable::Allow] {
         let e = svc
-            .check_turnstile(Some("token-xau"), ip(), action::PASSWORD_LOGIN, mode)
+            .check_turnstile(Some("token-xau"), IPK, ip(), action::PASSWORD_LOGIN, mode)
             .await
             .unwrap_err();
         assert_eq!(msg(&e), (400, FAILED_MESSAGE.to_owned()));
@@ -177,7 +179,12 @@ async fn hostname_hoac_action_khac_bi_chan() {
         .verify(Some("x"), None, action::INVITE_CODE)
         .await
         .unwrap();
-    let no_host = Turnstile::new(SECRET, None, None, format!("{}/turnstile/v0/siteverify", server.uri()));
+    let no_host = Turnstile::new(
+        SECRET,
+        None,
+        vec![],
+        format!("{}/turnstile/v0/siteverify", server.uri()),
+    );
     no_host.verify(Some("x"), None, action::INVITE_CODE).await.unwrap();
 }
 
@@ -190,11 +197,11 @@ async fn cloudflare_loi_dong_cho_gui_thu_mo_cho_mat_khau() {
         .await;
     let svc = service(Some(verifier(&server)));
     let e = svc
-        .check_turnstile(Some("x"), ip(), action::EMAIL_START, OnUnavailable::Reject)
+        .check_turnstile(Some("x"), IPK, ip(), action::EMAIL_START, OnUnavailable::Reject)
         .await
         .unwrap_err();
     assert_eq!(msg(&e), (400, FAILED_MESSAGE.to_owned()));
-    svc.check_turnstile(Some("x"), ip(), action::PASSWORD_LOGIN, OnUnavailable::Allow)
+    svc.check_turnstile(Some("x"), IPK, ip(), action::PASSWORD_LOGIN, OnUnavailable::Allow)
         .await
         .unwrap();
 
@@ -208,7 +215,7 @@ async fn cloudflare_loi_dong_cho_gui_thu_mo_cho_mat_khau() {
 
     // Không kết nối được (cổng đóng) ⇒ không treo, không panic.
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let dead = Arc::new(Turnstile::new(SECRET, None, None, "http://127.0.0.1:1/siteverify"));
+    let dead = Arc::new(Turnstile::new(SECRET, None, vec![], "http://127.0.0.1:1/siteverify"));
     assert!(matches!(
         dead.verify(Some("x"), None, action::EMAIL_START).await,
         Err(TurnstileError::Unavailable(_))
@@ -242,4 +249,65 @@ async fn cloudflare_cham_qua_5_giay_thi_bo() {
         Err(TurnstileError::Unavailable(_))
     ));
     assert!(started.elapsed() < std::time::Duration::from_secs(7));
+}
+
+#[tokio::test]
+async fn thieu_action_bi_chan() {
+    let server = MockServer::start().await;
+    answer(&server, json!({ "success": true, "hostname": HOST })).await;
+    assert!(matches!(
+        verifier(&server).verify(Some("x"), None, action::EMAIL_START).await,
+        Err(TurnstileError::Rejected(_))
+    ));
+}
+
+#[tokio::test]
+async fn gioi_han_theo_ip_chay_truoc_cloudflare() {
+    use mod_auth::login::MAX_TURNSTILE_PER_IP_WINDOW;
+    let server = MockServer::start().await;
+    // Token giả: Cloudflare chỉ được hỏi đúng bằng trần, sau đó 429 mà không gọi siteverify nữa.
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "success": false, "error-codes": ["invalid-input-response"] })),
+        )
+        .expect(u64::from(MAX_TURNSTILE_PER_IP_WINDOW) + 2)
+        .mount(&server)
+        .await;
+    let svc = service(Some(verifier(&server)));
+    for _ in 0..MAX_TURNSTILE_PER_IP_WINDOW {
+        let e = svc
+            .check_turnstile(Some("gia"), IPK, ip(), action::EMAIL_START, OnUnavailable::Reject)
+            .await
+            .unwrap_err();
+        assert_eq!(e.error().status(), 400);
+    }
+    // Mọi endpoint có Turnstile chung một xô theo IP, kể cả thiếu token.
+    for (t, a) in [(Some("gia"), action::PASSWORD_LOGIN), (None, action::INVITE_CODE)] {
+        let e = svc
+            .check_turnstile(t, IPK, ip(), a, OnUnavailable::Allow)
+            .await
+            .unwrap_err();
+        assert_eq!(e.error().status(), 429);
+        assert!(e.retry_after().is_some());
+    }
+    // IP khác vẫn đi tiếp.
+    let other: Option<IpAddr> = Some("198.51.100.9".parse().unwrap());
+    let e = svc
+        .check_turnstile(
+            Some("gia"),
+            Some("198.51.100.9"),
+            other,
+            action::EMAIL_START,
+            OnUnavailable::Reject,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(e.error().status(), 400);
+    // IP không tin được (remote_ip None): một xô chung, chưa đầy.
+    let e = svc
+        .check_turnstile(Some("gia"), IPK, None, action::EMAIL_START, OnUnavailable::Reject)
+        .await
+        .unwrap_err();
+    assert_eq!(e.error().status(), 400);
 }

@@ -22,7 +22,7 @@ import {
 } from "@/lib/auth-api"
 import { OtpInput, isCompleteCode } from "@/components/auth/otp-input"
 import { TurnstileSlot } from "@/components/auth/turnstile-slot"
-import { TURNSTILE_FAILED_MESSAGE, TurnstileError, useTurnstile } from "@/lib/turnstile"
+import { TURNSTILE_FAILED_MESSAGE, TurnstileError, callWithTurnstile, isTurnstileRejection, useTurnstile } from "@/lib/turnstile"
 import { describeError, serverSentence } from "@/lib/error-messages"
 import { setAccessToken, setRefreshToken, clearTokens } from "@/lib/token-storage"
 import { useRouteParams } from "@/lib/route-params"
@@ -154,6 +154,12 @@ export default function InvitePage() {
             <CodeJoin
               token={token}
               siteKey={siteKey}
+              refreshSiteKey={async () => {
+                const m = await getLoginMethods([])
+                const key = m?.turnstile_site_key ?? null
+                if (key) setSiteKey(key)
+                return key
+              }}
               invite={phase.invite}
               onDone={enter}
               onFail={onFail}
@@ -216,6 +222,7 @@ export default function InvitePage() {
 function CodeJoin({
   token,
   siteKey,
+  refreshSiteKey,
   invite,
   onDone,
   onFail,
@@ -225,6 +232,7 @@ function CodeJoin({
 }: {
   token: string
   siteKey: string | null
+  refreshSiteKey: () => Promise<string | null>
   invite: InvitationPreview
   onDone: (r: LoginResult) => void
   onFail: (err: unknown) => void
@@ -245,6 +253,8 @@ function CodeJoin({
   } = useForm<NameValues>({ resolver: zodResolver(nameSchema) })
   const turnstile = useTurnstile(siteKey)
   const [resending, setResending] = useState(false)
+  /** Lỗi chống spam để riêng: không tô đỏ ô nhập mã như mã sai. */
+  const [botError, setBotError] = useState<string | null>(null)
 
   useEffect(() => {
     if (left <= 0) return
@@ -254,16 +264,15 @@ function CodeJoin({
 
   async function send(values: NameValues) {
     setError(null)
+    setBotError(null)
     try {
-      const r = await sendInvitationCode(token, await turnstile.getToken("invite_code"))
+      const r = await callWithTurnstile(turnstile, "invite_code", (t) => sendInvitationCode(token, t), refreshSiteKey)
       setSent({ name: values.full_name.trim(), masked: r.email })
       setLeft(r.resend_after ?? 30)
       setCode("")
     } catch (err: unknown) {
-      if (err instanceof TurnstileError) setError(TURNSTILE_FAILED_MESSAGE)
+      if (err instanceof TurnstileError || isTurnstileRejection(err)) setBotError(TURNSTILE_FAILED_MESSAGE)
       else onFail(err)
-    } finally {
-      turnstile.reset()
     }
   }
 
@@ -279,6 +288,7 @@ function CodeJoin({
     inFlight.current = true
     setBusy(true)
     setError(null)
+    setBotError(null)
     try {
       onDone(await acceptInvitationWithCode({ token, full_name: sent.name, code: value }))
     } catch (err: unknown) {
@@ -308,6 +318,7 @@ function CodeJoin({
             <Input id="full_name" autoComplete="name" placeholder="Nguyễn Văn A" className="h-11 rounded-lg" {...register("full_name")} />
           </Field>
           {error && <InviteError message={error} />}
+          {botError && <InviteError message={botError} />}
           <TurnstileSlot turnstile={turnstile} />
           <Button type="submit" disabled={isSubmitting} className="h-11 w-full rounded-lg text-[15px]">
             {isSubmitting ? (
@@ -331,6 +342,7 @@ function CodeJoin({
         >
           <OtpInput value={code} onChange={setCode} onComplete={(v) => void join(v)} disabled={busy} invalid={!!error} autoFocus />
           {error && <InviteError message={error} />}
+          {botError && <InviteError message={botError} />}
           <Button type="submit" disabled={busy || !isCompleteCode(code)} className="h-11 w-full rounded-lg text-[15px]">
             {busy ? (
               <>

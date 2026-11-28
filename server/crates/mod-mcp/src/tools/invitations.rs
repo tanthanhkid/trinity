@@ -275,6 +275,8 @@ pub(crate) fn auth_login_methods<'a>(
                 "email_code_enabled": v.get("email_login_enabled"),
                 "google_enabled": v.get("google_enabled"),
                 "password_enabled": v.get("password_login_enabled"),
+                // Cloudflare Turnstile chống spam đang bật cho màn đăng nhập/gửi mã.
+                "turnstile_enabled": v.get("turnstile_enabled").and_then(Value::as_bool).unwrap_or(false),
             },
             "change_where": "Cài đặt › Hồ sơ › Cách đăng nhập",
         }))

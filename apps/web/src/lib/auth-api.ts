@@ -51,13 +51,20 @@ export interface LoginMethods {
   turnstile_site_key?: string | null
 }
 
-/** Máy chủ chưa có route (bản cũ) hoặc lỗi mạng ⇒ `null`: màn đăng nhập về form mật khẩu như cũ. */
-export async function getLoginMethods(): Promise<LoginMethods | null> {
-  try {
-    const { data } = await apiClient.get<LoginMethods>('/auth/methods')
-    return data && typeof data.email_login_enabled === 'boolean' ? data : null
-  } catch {
-    return null
+/**
+ * Máy chủ chưa có route (bản cũ, 404) ⇒ `null` ngay. Lỗi mạng/5xx ⇒ thử lại tối đa 3 lần (lùi 0,5 s rồi 1,5 s) — để một lần
+ * rớt mạng không làm web mất site key Turnstile cả phiên; vẫn hỏng ⇒ `null`: màn đăng nhập về form mật khẩu như cũ.
+ */
+export async function getLoginMethods(backoffMs: readonly number[] = [500, 1500]): Promise<LoginMethods | null> {
+  for (let i = 0; ; i++) {
+    try {
+      const { data } = await apiClient.get<LoginMethods>('/auth/methods')
+      return data && typeof data.email_login_enabled === 'boolean' ? data : null
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status
+      if ((status !== undefined && status < 500) || i >= backoffMs.length) return null
+      await new Promise((r) => setTimeout(r, backoffMs[i]))
+    }
   }
 }
 

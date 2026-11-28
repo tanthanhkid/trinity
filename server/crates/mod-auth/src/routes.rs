@@ -188,7 +188,7 @@ async fn input(c: &AuthCtx, req: Request) -> Result<Input, Response> {
 /// Cổng Turnstile của endpoint công khai (chưa cấu hình ⇒ cho qua). `remoteip` chỉ gửi IP khách tin được.
 async fn turnstile_gate(c: &AuthCtx, i: &Input, action: &str, on_unavailable: OnUnavailable) -> Result<(), Response> {
     c.auth
-        .check_turnstile(i.turnstile.as_deref(), i.client.ip, action, on_unavailable)
+        .check_turnstile(i.turnstile.as_deref(), i.ip(), i.client.ip, action, on_unavailable)
         .await
         .map_err(auth_fail)
 }

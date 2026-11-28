@@ -52,8 +52,9 @@ pub enum OnUnavailable {
 pub struct Turnstile {
     secret: String,
     pub site_key: Option<String>,
-    /// Host phải khớp `hostname` Cloudflare trả về (host của `APP_PUBLIC_URL`).
-    pub expected_hostname: Option<String>,
+    /// `hostname` Cloudflare trả về phải nằm trong danh sách này (`TURNSTILE_HOSTNAMES`, mặc định host của
+    /// `APP_PUBLIC_URL`); rỗng ⇒ không kiểm.
+    pub expected_hostnames: Vec<String>,
     /// Đổi được để test (wiremock).
     pub verify_url: String,
     /// Dựng lười ở lần gọi đầu (nhà cung cấp mã hoá của rustls được cài lúc máy chủ khởi động, sau khi đọc env).
@@ -65,7 +66,7 @@ impl std::fmt::Debug for Turnstile {
         f.debug_struct("Turnstile")
             .field("secret", &"[ẩn]")
             .field("site_key", &self.site_key)
-            .field("expected_hostname", &self.expected_hostname)
+            .field("expected_hostnames", &self.expected_hostnames)
             .field("verify_url", &self.verify_url)
             .finish_non_exhaustive()
     }
@@ -94,17 +95,21 @@ pub enum TurnstileError {
 }
 
 impl Turnstile {
-    /// Dựng trực tiếp (test). `expected_hostname` so không phân biệt hoa thường.
+    /// Dựng trực tiếp (test). Hostname so không phân biệt hoa thường.
     pub fn new(
         secret: impl Into<String>,
         site_key: Option<String>,
-        expected_hostname: Option<String>,
+        expected_hostnames: Vec<String>,
         verify_url: impl Into<String>,
     ) -> Self {
         Self {
             secret: secret.into(),
             site_key,
-            expected_hostname: expected_hostname.map(|h| h.to_ascii_lowercase()),
+            expected_hostnames: expected_hostnames
+                .into_iter()
+                .map(|h| h.trim().to_ascii_lowercase())
+                .filter(|h| !h.is_empty())
+                .collect(),
             verify_url: verify_url.into(),
             http: Arc::default(),
         }
@@ -138,10 +143,15 @@ impl Turnstile {
                 "[auth] có TURNSTILE_SECRET_KEY nhưng thiếu TURNSTILE_SITE_KEY: web không lấy được token, mọi lượt gửi mã sẽ bị chặn"
             );
         }
-        let expected_hostname = val("APP_PUBLIC_URL")
-            .and_then(|u| url::Url::parse(&u).ok())
-            .and_then(|u| u.host_str().map(str::to_owned));
-        Ok(Some(Self::new(secret, site_key, expected_hostname, SITEVERIFY_URL)))
+        let hostnames = match val("TURNSTILE_HOSTNAMES") {
+            Some(list) => list.split(',').map(str::to_owned).collect(),
+            None => val("APP_PUBLIC_URL")
+                .and_then(|u| url::Url::parse(&u).ok())
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .into_iter()
+                .collect(),
+        };
+        Ok(Some(Self::new(secret, site_key, hostnames, SITEVERIFY_URL)))
     }
 
     /// Thân form của `siteverify` (hàm đồng bộ: `Serializer` không `Send`, không được sống qua `await`).
@@ -192,15 +202,21 @@ impl Turnstile {
             }
             return Err(TurnstileError::Rejected(format!("error-codes {:?}", body.error_codes)));
         }
-        if let Some(want) = &self.expected_hostname {
+        if !self.expected_hostnames.is_empty() {
             let got = body.hostname.as_deref().unwrap_or("").to_ascii_lowercase();
-            if got != *want {
-                return Err(TurnstileError::Rejected(format!("hostname {got:?} khác {want:?}")));
+            if !self.expected_hostnames.contains(&got) {
+                // Thường là cấu hình lệch (web chạy ở host khác APP_PUBLIC_URL / TURNSTILE_HOSTNAMES): báo to để vận hành thấy.
+                tracing::warn!(
+                    "[auth] Turnstile: hostname {got:?} không nằm trong {:?} (đặt TURNSTILE_HOSTNAMES nếu web có nhiều host)",
+                    self.expected_hostnames
+                );
+                return Err(TurnstileError::Rejected(format!("hostname {got:?} lệch")));
             }
         }
+        // Web luôn gắn action; thiếu action ⇒ token không do màn của Trinity tạo.
         match body.action.as_deref() {
-            Some(a) if a != action => Err(TurnstileError::Rejected(format!("action {a:?} khác {action:?}"))),
-            _ => Ok(()),
+            Some(a) if a == action => Ok(()),
+            a => Err(TurnstileError::Rejected(format!("action {a:?} khác {action:?}"))),
         }
     }
 
@@ -269,7 +285,18 @@ mod tests {
         .unwrap();
         assert_eq!(t.secret, "0x4AAA-secret");
         assert_eq!(t.site_key.as_deref(), Some("0x4AAA-site"));
-        assert_eq!(t.expected_hostname.as_deref(), Some("crm.example.test"));
+        assert_eq!(t.expected_hostnames, vec!["crm.example.test".to_owned()]);
+        let many = Turnstile::from_lookup(env(&[
+            ("TURNSTILE_SECRET_KEY", "s"),
+            ("TURNSTILE_HOSTNAMES", "a.example.test, B.example.test,"),
+            ("APP_PUBLIC_URL", "https://crm.example.test"),
+        ]))
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            many.expected_hostnames,
+            vec!["a.example.test".to_owned(), "b.example.test".to_owned()]
+        );
         assert_eq!(t.verify_url, SITEVERIFY_URL);
         assert!(!format!("{t:?}").contains("0x4AAA-secret"));
     }

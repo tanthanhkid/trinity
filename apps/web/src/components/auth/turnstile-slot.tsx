@@ -1,6 +1,6 @@
 "use client"
 
-import { RotateCw } from "lucide-react"
+import { Loader2, RotateCw } from "lucide-react"
 import type { UseTurnstile } from "@/lib/turnstile"
 
 /**
@@ -9,10 +9,16 @@ import type { UseTurnstile } from "@/lib/turnstile"
  */
 export function TurnstileSlot({ turnstile }: { turnstile: UseTurnstile }) {
   const { status, retry, container } = turnstile
-  if (status === "off") return null
+  // Khung luôn có (kể cả chưa biết site key) để lượt thử lại sau khi tải lại `/auth/methods` có chỗ dựng widget.
   return (
-    <div className="space-y-2">
+    <div className="space-y-2 empty:hidden">
       <div ref={container} className="flex justify-center empty:hidden" data-testid="turnstile-slot" />
+      {(status === "checking" || status === "interactive") && (
+        <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground" role="status" aria-live="polite">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+          {status === "interactive" ? "Bấm vào ô kiểm phía trên để tiếp tục." : "Đang kiểm tra bảo mật..."}
+        </p>
+      )}
       {status === "error" && (
         <p className="flex items-center justify-between gap-3 text-xs text-muted-foreground" role="status">
           <span>Chưa tải được bước kiểm tra chống spam.</span>

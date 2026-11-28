@@ -5,7 +5,9 @@ import {
   TURNSTILE_SCRIPT_URL,
   TurnstileError,
   __resetTurnstileForTests,
+  callWithTurnstile,
   loadTurnstile,
+  renderForToken,
   useTurnstile,
   type TurnstileApi,
 } from '@/lib/turnstile'
@@ -74,7 +76,7 @@ describe('useTurnstile', () => {
     const send = vi.fn().mockResolvedValue(undefined)
     render(<Harness siteKey={null} send={send} />)
     expect(screen.getByTestId('status').textContent).toBe('off')
-    expect(screen.queryByTestId('turnstile-slot')).toBeNull()
+    expect(screen.getByTestId('turnstile-slot').childElementCount).toBe(0)
     fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
     await waitFor(() => expect(send).toHaveBeenCalledWith(undefined))
     expect(scripts()).toHaveLength(0)
@@ -157,5 +159,88 @@ describe('useTurnstile', () => {
     window.turnstile = api
     await expect(loadTurnstile()).resolves.toBe(api)
     expect(scripts()).toHaveLength(0)
+  })
+})
+
+describe('callWithTurnstile', () => {
+  const rejection = { response: { status: 400, data: { message: 'Không xác minh được, thử lại' } } }
+
+  it('chưa có site key mà máy chủ đòi token: tải lại site key rồi thử lại đúng một lần với token mới', async () => {
+    const { api, widgets } = fakeTurnstile()
+    window.turnstile = api
+    const call = vi.fn().mockRejectedValueOnce(rejection).mockResolvedValueOnce('ok')
+    const refresh = vi.fn().mockResolvedValue('khoa-moi')
+    let result: Promise<string> | undefined
+    function H() {
+      const t = useTurnstile(null)
+      return (
+        <>
+          <TurnstileSlot turnstile={t} />
+          <button onClick={() => (result = callWithTurnstile(t, 'email_start', call, refresh))}>Gửi</button>
+        </>
+      )
+    }
+    render(<H />)
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
+    await waitFor(() => expect(widgets).toHaveLength(1))
+    expect(call).toHaveBeenNthCalledWith(1, undefined)
+    expect(widgets[0].opts.sitekey).toBe('khoa-moi')
+    await act(async () => widgets[0].opts.callback?.('token-moi'))
+    await expect(result).resolves.toBe('ok')
+    expect(call).toHaveBeenNthCalledWith(2, 'token-moi')
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('đã có site key: lỗi 400 không tải lại, ném lỗi ra', async () => {
+    const { api, widgets } = fakeTurnstile()
+    window.turnstile = api
+    const call = vi.fn().mockRejectedValue(rejection)
+    const refresh = vi.fn()
+    let result: Promise<unknown> | undefined
+    function H() {
+      const t = useTurnstile('k')
+      return (
+        <>
+          <TurnstileSlot turnstile={t} />
+          <button onClick={() => (result = callWithTurnstile(t, 'invite_code', call, refresh).catch((e) => e))}>Gửi</button>
+        </>
+      )
+    }
+    render(<H />)
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi' }))
+    await waitFor(() => expect(widgets).toHaveLength(1))
+    await act(async () => widgets[0].opts.callback?.('t'))
+    await expect(result).resolves.toBe(rejection)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(api.remove).toHaveBeenCalledWith('w1')
+  })
+})
+
+describe('renderForToken', () => {
+  it('render ném lỗi ⇒ TurnstileError, không treo', async () => {
+    const api: TurnstileApi = { render: () => { throw new Error('sitekey sai') }, remove: vi.fn(), reset: vi.fn() }
+    const { token } = renderForToken(api, document.createElement('div'), 'k', 'email_start')
+    await expect(token).rejects.toBeInstanceOf(TurnstileError)
+  })
+
+  it('không có tương tác: hết 20 s thì bỏ; Cloudflare hiện ô kiểm thì cho thêm thời gian', async () => {
+    vi.useFakeTimers()
+    try {
+      const { api, widgets } = fakeTurnstile()
+      const a = renderForToken(api, document.createElement('div'), 'k', 'email_start')
+      const ra = a.token.catch((e) => e)
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(await ra).toBeInstanceOf(TurnstileError)
+
+      const onInteractive = vi.fn()
+      const b = renderForToken(api, document.createElement('div'), 'k', 'email_start', { onInteractive })
+      widgets[1].opts['before-interactive-callback']?.()
+      expect(onInteractive).toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(60_000)
+      widgets[1].opts.callback?.('bam-xong')
+      await expect(b.token).resolves.toBe('bam-xong')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

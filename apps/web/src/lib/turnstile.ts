@@ -29,6 +29,7 @@ interface RenderOptions {
   'expired-callback'?: () => void
   'timeout-callback'?: () => void
   'refresh-expired'?: 'auto' | 'manual' | 'never'
+  'before-interactive-callback'?: () => void
   retry?: 'auto' | 'never'
 }
 
@@ -87,49 +88,70 @@ export function __resetTurnstileForTests() {
   loading = null
 }
 
-/** Dựng một widget vào `container` và chờ token. Trả kèm id để gỡ sau khi dùng. */
+/** Chờ token khi Cloudflare không cần người dùng bấm (thường < 2 s). */
+export const TOKEN_TIMEOUT_MS = 20_000
+/** Cloudflare hiện ô kiểm cần người dùng bấm ⇒ cho thêm thời gian. */
+export const INTERACTIVE_TIMEOUT_MS = 120_000
+
+/** Dựng một widget vào `container` và chờ token. Trả kèm id để gỡ sau khi dùng. `render` ném lỗi ⇒ `TurnstileError`. */
 export function renderForToken(
   api: TurnstileApi,
   container: HTMLElement,
   siteKey: string,
   action: TurnstileAction,
-  timeoutMs = 120_000,
+  opts: { timeoutMs?: number; interactiveTimeoutMs?: number; onInteractive?: () => void } = {},
 ): { widgetId: string | undefined; token: Promise<string> } {
+  const { timeoutMs = TOKEN_TIMEOUT_MS, interactiveTimeoutMs = INTERACTIVE_TIMEOUT_MS, onInteractive } = opts
   let widgetId: string | undefined
   const token = new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new TurnstileError('timeout')), timeoutMs)
+    let timer = setTimeout(() => reject(new TurnstileError('timeout')), timeoutMs)
     const done = (fn: () => void) => {
       clearTimeout(timer)
       fn()
     }
-    widgetId = api.render(container, {
-      sitekey: siteKey,
-      action,
-      appearance: 'interaction-only',
-      size: 'flexible',
-      language: 'vi',
-      'refresh-expired': 'never',
-      retry: 'never',
-      callback: (t) => done(() => resolve(t)),
-      'error-callback': () => {
-        done(() => reject(new TurnstileError('challenge')))
-        return true
-      },
-      'expired-callback': () => done(() => reject(new TurnstileError('timeout'))),
-      'timeout-callback': () => done(() => reject(new TurnstileError('timeout'))),
-    })
+    try {
+      widgetId = api.render(container, {
+        sitekey: siteKey,
+        action,
+        appearance: 'interaction-only',
+        size: 'flexible',
+        language: 'vi',
+        'refresh-expired': 'never',
+        retry: 'never',
+        callback: (t) => done(() => resolve(t)),
+        'error-callback': () => {
+          done(() => reject(new TurnstileError('challenge')))
+          return true
+        },
+        'expired-callback': () => done(() => reject(new TurnstileError('timeout'))),
+        'timeout-callback': () => done(() => reject(new TurnstileError('timeout'))),
+        'before-interactive-callback': () => {
+          clearTimeout(timer)
+          timer = setTimeout(() => reject(new TurnstileError('timeout')), interactiveTimeoutMs)
+          onInteractive?.()
+        },
+      })
+    } catch {
+      done(() => reject(new TurnstileError('challenge')))
+    }
   })
   return { widgetId, token }
 }
 
-export type TurnstileStatus = 'off' | 'loading' | 'ready' | 'error'
+/** `checking`: đang lấy token (hiện dòng trạng thái); `interactive`: Cloudflare cần người dùng bấm ô kiểm. */
+export type TurnstileStatus = 'off' | 'loading' | 'ready' | 'error' | 'checking' | 'interactive'
 
 export interface UseTurnstile {
+  /** Có site key (máy chủ bắt buộc token). */
+  enabled: boolean
   /** Callback ref gắn vào `<div>` trong form: chỗ Cloudflare hiện ô kiểm khi cần người dùng bấm. */
   container: (el: HTMLDivElement | null) => void
   status: TurnstileStatus
-  /** Không có site key ⇒ `undefined` (máy chủ không bắt buộc). Lỗi ⇒ ném `TurnstileError`. */
-  getToken: (action: TurnstileAction) => Promise<string | undefined>
+  /**
+   * Không có site key ⇒ `undefined` (máy chủ không bắt buộc). Lỗi ⇒ ném `TurnstileError`. `siteKey` truyền vào dùng thay
+   * khoá của hook (vừa tải lại `/auth/methods`).
+   */
+  getToken: (action: TurnstileAction, siteKey?: string) => Promise<string | undefined>
   /** Gỡ widget sau mỗi lần gửi (token dùng một lần). */
   reset: () => void
   /** Nạp lại script sau khi tải lỗi. */
@@ -140,8 +162,10 @@ export function useTurnstile(siteKey: string | null | undefined): UseTurnstile {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const widgetRef = useRef<string | undefined>(undefined)
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [phase, setPhase] = useState<'idle' | 'checking' | 'interactive'>('idle')
   const [attempt, setAttempt] = useState(0)
-  const status: TurnstileStatus = siteKey ? loadState : 'off'
+  const status: TurnstileStatus =
+    phase !== 'idle' ? phase : siteKey ? loadState : 'off'
 
   useEffect(() => {
     if (!siteKey) return
@@ -170,26 +194,32 @@ export function useTurnstile(siteKey: string | null | undefined): UseTurnstile {
   useEffect(() => reset, [reset])
 
   const getToken = useCallback(
-    async (action: TurnstileAction) => {
-      if (!siteKey) return undefined
-      let api: TurnstileApi
+    async (action: TurnstileAction, override?: string) => {
+      const key = override ?? siteKey
+      if (!key) return undefined
+      setPhase('checking')
       try {
-        api = await loadTurnstile()
-      } catch (e) {
-        setLoadState('error')
-        throw e
-      }
-      setLoadState('ready')
-      reset()
-      const el = containerRef.current
-      if (!el) throw new TurnstileError('load')
-      const { widgetId, token } = renderForToken(api, el, siteKey, action)
-      widgetRef.current = widgetId
-      try {
-        return await token
-      } catch (e) {
+        let api: TurnstileApi
+        try {
+          api = await loadTurnstile()
+        } catch (e) {
+          setLoadState('error')
+          throw e
+        }
+        setLoadState('ready')
         reset()
-        throw e
+        const el = containerRef.current
+        if (!el) throw new TurnstileError('load')
+        const { widgetId, token } = renderForToken(api, el, key, action, { onInteractive: () => setPhase('interactive') })
+        widgetRef.current = widgetId
+        try {
+          return await token
+        } catch (e) {
+          reset()
+          throw e
+        }
+      } finally {
+        setPhase('idle')
       }
     },
     [siteKey, reset],
@@ -204,5 +234,37 @@ export function useTurnstile(siteKey: string | null | undefined): UseTurnstile {
     containerRef.current = el
   }, [])
 
-  return { container, status, getToken, reset, retry }
+  return { enabled: !!siteKey, container, status, getToken, reset, retry }
+}
+
+/** Lỗi 400 «Không xác minh được» của máy chủ (token thiếu/sai). */
+export function isTurnstileRejection(err: unknown): boolean {
+  const r = (err as { response?: { status?: number; data?: { message?: unknown } } })?.response
+  return r?.status === 400 && r.data?.message === TURNSTILE_FAILED_MESSAGE
+}
+
+/**
+ * Lấy token rồi gọi API; gọi xong (thành công hay lỗi) gỡ widget. Web chưa biết site key (`/auth/methods` lỗi lúc đầu)
+ * mà máy chủ đòi token ⇒ tải lại site key qua `refreshSiteKey` rồi thử lại MỘT lần.
+ */
+export async function callWithTurnstile<T>(
+  turnstile: UseTurnstile,
+  action: TurnstileAction,
+  call: (token: string | undefined) => Promise<T>,
+  refreshSiteKey?: () => Promise<string | null>,
+): Promise<T> {
+  try {
+    return await call(await turnstile.getToken(action))
+  } catch (err) {
+    if (!turnstile.enabled && refreshSiteKey && isTurnstileRejection(err)) {
+      const key = await refreshSiteKey()
+      if (key) {
+        turnstile.reset()
+        return await call(await turnstile.getToken(action, key))
+      }
+    }
+    throw err
+  } finally {
+    turnstile.reset()
+  }
 }

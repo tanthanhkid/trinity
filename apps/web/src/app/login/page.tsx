@@ -25,7 +25,7 @@ import { buttonVariants } from "@/components/ui/button-variants"
 import { OtpInput, isCompleteCode } from "@/components/auth/otp-input"
 import { GoogleMark } from "@/components/auth/google-mark"
 import { TurnstileSlot } from "@/components/auth/turnstile-slot"
-import { TURNSTILE_FAILED_MESSAGE, TurnstileError, useTurnstile } from "@/lib/turnstile"
+import { TURNSTILE_FAILED_MESSAGE, TurnstileError, callWithTurnstile, useTurnstile } from "@/lib/turnstile"
 import { cn } from "@/lib/utils"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { resetLogoutState } from "@/lib/api-client"
@@ -182,6 +182,12 @@ export default function LoginPage() {
   const passwordPrimary = methods === null || (methods !== undefined && !emailEnabled)
   const showPassword = passwordEnabled && (passwordPrimary || step.kind === "password")
   const siteKey = methods?.turnstile_site_key ?? null
+  /** Máy chủ đòi token mà web chưa có site key (`/auth/methods` lỗi lúc đầu) ⇒ hỏi lại một lần. */
+  async function refreshSiteKey() {
+    const m = await getLoginMethods([])
+    if (m) setMethods(m)
+    return m?.turnstile_site_key ?? null
+  }
 
   function finish(res: LoginResult) {
     setAccessToken(res.tokens.accessToken)
@@ -221,6 +227,7 @@ export default function LoginPage() {
               resendAfter={step.resendAfter}
               mounted={mounted}
               siteKey={siteKey}
+              refreshSiteKey={refreshSiteKey}
               onDone={finish}
               onBack={() => {
                 report(null)
@@ -254,6 +261,7 @@ export default function LoginPage() {
                 <EmailStep
                   mounted={mounted}
                   siteKey={siteKey}
+                  refreshSiteKey={refreshSiteKey}
                   onSent={(email, masked, resendAfter) => {
                     report(null)
                     setStep({ kind: "code", email, masked, resendAfter })
@@ -263,7 +271,7 @@ export default function LoginPage() {
               )}
 
               {showPassword && (
-                <PasswordForm mounted={mounted} siteKey={siteKey} onDone={finish} onError={report} />
+                <PasswordForm mounted={mounted} siteKey={siteKey} refreshSiteKey={refreshSiteKey} onDone={finish} onError={report} />
               )}
 
               {methods !== undefined && googleEnabled && (
@@ -341,11 +349,13 @@ function ErrorBox({ message }: { message: string }) {
 function EmailStep({
   mounted,
   siteKey,
+  refreshSiteKey,
   onSent,
   onError,
 }: {
   mounted: boolean
   siteKey: string | null
+  refreshSiteKey: () => Promise<string | null>
   onSent: (email: string, masked: string, resendAfter: number) => void
   onError: (m: string | null) => void
 }) {
@@ -360,7 +370,7 @@ function EmailStep({
     onError(null)
     const email = values.email.trim().toLowerCase()
     try {
-      const r = await startEmailLogin(email, await turnstile.getToken("email_start"))
+      const r = await callWithTurnstile(turnstile, "email_start", (t) => startEmailLogin(email, t), refreshSiteKey)
       onSent(email, r.email, r.resend_after ?? 30)
     } catch (err: unknown) {
       if (err instanceof TurnstileError) return onError(TURNSTILE_FAILED_MESSAGE)
@@ -370,8 +380,6 @@ function EmailStep({
         logFrontendError(err, { component: "login", context: "email-start", status })
         onError(describeError(err, "Chưa gửi được mã"))
       }
-    } finally {
-      turnstile.reset()
     }
   }
 
@@ -422,6 +430,7 @@ function CodeStep({
   resendAfter,
   mounted,
   siteKey,
+  refreshSiteKey,
   onDone,
   onBack,
 }: {
@@ -430,6 +439,7 @@ function CodeStep({
   resendAfter: number
   mounted: boolean
   siteKey: string | null
+  refreshSiteKey: () => Promise<string | null>
   onDone: (r: LoginResult) => void
   onBack: () => void
 }) {
@@ -483,7 +493,7 @@ function CodeStep({
     setError(null)
     setInfo(null)
     try {
-      const r = await startEmailLogin(email, await turnstile.getToken("email_start"))
+      const r = await callWithTurnstile(turnstile, "email_start", (t) => startEmailLogin(email, t), refreshSiteKey)
       setSentTo(r.email)
       setLeft(r.resend_after ?? 30)
       setCode("")
@@ -491,7 +501,6 @@ function CodeStep({
     } catch (err: unknown) {
       setError(err instanceof TurnstileError ? TURNSTILE_FAILED_MESSAGE : describeError(err, "Chưa gửi lại được mã"))
     } finally {
-      turnstile.reset()
       setResending(false)
     }
   }
@@ -566,11 +575,13 @@ function CodeStep({
 function PasswordForm({
   mounted,
   siteKey,
+  refreshSiteKey,
   onDone,
   onError,
 }: {
   mounted: boolean
   siteKey: string | null
+  refreshSiteKey: () => Promise<string | null>
   onDone: (r: LoginResult) => void
   onError: (m: string | null) => void
 }) {
@@ -593,7 +604,9 @@ function PasswordForm({
       // ngay tại FE (trim + lowercase) để tránh lớp lỗi này phát sinh ngay từ đầu
       // — KHÔNG thay cho fix BE, chỉ là hàng rào bổ sung cho đường web.
       const normalizedEmail = values.email.trim().toLowerCase()
-      onDone(await login(normalizedEmail, values.password, await turnstile.getToken("password_login")))
+      onDone(
+        await callWithTurnstile(turnstile, "password_login", (t) => login(normalizedEmail, values.password, t), refreshSiteKey),
+      )
     } catch (err: unknown) {
       if (err instanceof TurnstileError) return onError(TURNSTILE_FAILED_MESSAGE)
       const status = (err as { response?: { status?: number } })?.response?.status
@@ -613,8 +626,6 @@ function PasswordForm({
         // Mất mạng / máy chủ lỗi / bảo trì: mỗi loại một câu nói rõ + cách sửa (bảng thông điệp chung).
         onError(describeError(err, "Chưa đăng nhập được"))
       }
-    } finally {
-      turnstile.reset()
     }
   }
 

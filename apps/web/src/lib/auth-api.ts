@@ -1,6 +1,12 @@
 import apiClient from './api-client'
 import { clearTokens, setAccessToken, setRefreshToken, getAccessToken, getRefreshToken } from './token-storage'
 import type { AuthMe, AuthTokens } from '../types/auth'
+import { TURNSTILE_HEADER } from './turnstile'
+
+/** Token Cloudflare Turnstile (nếu có) đi trong header, không trộn vào body. */
+function turnstileHeaders(token?: string) {
+  return token ? { headers: { [TURNSTILE_HEADER]: token } } : undefined
+}
 
 // 🔴 RBAC quyền + phạm vi — BE trả `{ user, roles, permissions, isAdmin }`
 // cho CẢ `/auth/me` LẪN login/refresh (xem `services/auth/src/auth/auth.service.ts`
@@ -25,8 +31,8 @@ function toLoginResult(data: LoginResponseRaw): LoginResult {
   }
 }
 
-export async function login(email: string, password: string): Promise<LoginResult> {
-  const { data } = await apiClient.post<LoginResponseRaw>('/auth/login', { email, password })
+export async function login(email: string, password: string, turnstileToken?: string): Promise<LoginResult> {
+  const { data } = await apiClient.post<LoginResponseRaw>('/auth/login', { email, password }, turnstileHeaders(turnstileToken))
   return toLoginResult(data)
 }
 
@@ -41,15 +47,24 @@ export interface LoginMethods {
   code_length: number
   resend_after: number
   expires_in: number
+  /** Có ⇒ máy chủ bắt buộc token Cloudflare Turnstile ở gửi mã / gửi lại mã / mã lời mời / đăng nhập mật khẩu. */
+  turnstile_site_key?: string | null
 }
 
-/** Máy chủ chưa có route (bản cũ) hoặc lỗi mạng ⇒ `null`: màn đăng nhập về form mật khẩu như cũ. */
-export async function getLoginMethods(): Promise<LoginMethods | null> {
-  try {
-    const { data } = await apiClient.get<LoginMethods>('/auth/methods')
-    return data && typeof data.email_login_enabled === 'boolean' ? data : null
-  } catch {
-    return null
+/**
+ * Máy chủ chưa có route (bản cũ, 404) ⇒ `null` ngay. Lỗi mạng/5xx ⇒ thử lại tối đa 3 lần (lùi 0,5 s rồi 1,5 s) — để một lần
+ * rớt mạng không làm web mất site key Turnstile cả phiên; vẫn hỏng ⇒ `null`: màn đăng nhập về form mật khẩu như cũ.
+ */
+export async function getLoginMethods(backoffMs: readonly number[] = [500, 1500]): Promise<LoginMethods | null> {
+  for (let i = 0; ; i++) {
+    try {
+      const { data } = await apiClient.get<LoginMethods>('/auth/methods')
+      return data && typeof data.email_login_enabled === 'boolean' ? data : null
+    } catch (err) {
+      const status = (err as { response?: { status?: number } })?.response?.status
+      if ((status !== undefined && status < 500) || i >= backoffMs.length) return null
+      await new Promise((r) => setTimeout(r, backoffMs[i]))
+    }
   }
 }
 
@@ -62,8 +77,8 @@ export interface EmailStartResult {
 }
 
 /** Gửi mã 6 số + link tới email. Luôn trả như nhau dù email có tài khoản hay không. */
-export async function startEmailLogin(email: string): Promise<EmailStartResult> {
-  const { data } = await apiClient.post<EmailStartResult>('/auth/email/start', { email })
+export async function startEmailLogin(email: string, turnstileToken?: string): Promise<EmailStartResult> {
+  const { data } = await apiClient.post<EmailStartResult>('/auth/email/start', { email }, turnstileHeaders(turnstileToken))
   return data
 }
 
@@ -91,10 +106,14 @@ export function googleStartUrl(next?: string | null): string {
 }
 
 /** Gửi mã xác nhận tới email của lời mời. */
-export async function sendInvitationCode(token: string): Promise<{ email: string; expires_in: number; resend_after: number }> {
+export async function sendInvitationCode(
+  token: string,
+  turnstileToken?: string,
+): Promise<{ email: string; expires_in: number; resend_after: number }> {
   const { data } = await apiClient.post<{ email: string; expires_in: number; resend_after: number }>(
     '/auth/invitations/send-code',
     { token },
+    turnstileHeaders(turnstileToken),
   )
   return data
 }

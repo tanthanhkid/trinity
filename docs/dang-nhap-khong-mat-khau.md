@@ -28,6 +28,9 @@ Thiếu cấu hình nào thì màn đăng nhập ẩn luồng đó (`GET /api/v1
 | `APP_PUBLIC_URL` | Địa chỉ web công khai để dựng link trong thư (không có thì dùng `INTEGRATIONS_PUBLIC_BASE_URL`; không có cả hai thì thư chỉ có mã) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Đủ cả ba ⇒ hiện nút Google. Thiếu một ⇒ máy chủ báo lỗi lúc khởi động |
 | `PASSWORD_LOGIN_ENABLED` | `false` ⇒ tắt hẳn đăng nhập bằng mật khẩu (chỉ còn email/Google) |
+| `TURNSTILE_SECRET_KEY` | Có ⇒ bắt buộc token Cloudflare Turnstile ở các bước gửi thư và đăng nhập mật khẩu (mục [Chống spam bằng Cloudflare Turnstile](#chống-spam-bằng-cloudflare-turnstile)) |
+| `TURNSTILE_SITE_KEY` | Khoá công khai của widget, trả cho web qua `GET /auth/methods` (`turnstile_site_key`) để web nạp widget |
+| `TURNSTILE_HOSTNAMES` | Danh sách host (cách nhau bằng dấu phẩy) chấp nhận trong `hostname` Cloudflare trả về; mặc định host của `APP_PUBLIC_URL` |
 
 Cấu hình SMTP/Google sai (cổng, địa chỉ, redirect URI không phải https…) thì `trinity serve` từ chối khởi động và nói rõ
 biến nào sai, thay vì tắt lặng lẽ.
@@ -73,6 +76,68 @@ Dịch vụ khác (Postmark, Mailgun, SendGrid, Google Workspace…): dùng thô
 
 Thư Trinity gửi có bản chữ + HTML, `Message-ID`, `Date`, `Reply-To` (nếu đặt), tiêu đề rõ («Mã đăng nhập Trinity:
 123456»), link đầy đủ tên miền (không rút gọn), không ảnh ngoài.
+
+## Chống spam bằng Cloudflare Turnstile
+
+Không bắt buộc. Bật khi bản cài đặt công khai trên Internet và bị bot gửi mã hàng loạt (làm phiền hộp thư người khác, tốn
+quota SMTP).
+
+**Tạo widget**: Cloudflare dashboard › **Turnstile › Add widget** (không cần tên miền nằm trên Cloudflare): đặt tên, thêm
+hostname của web (đúng host của `APP_PUBLIC_URL`, ví dụ `crm.ten-mien.vn`; thêm `localhost` nếu muốn thử trên máy), *Widget
+mode* chọn **Invisible** hoặc **Managed** (web dùng `appearance: interaction-only`: bình thường không hiện gì, Cloudflare
+nghi ngờ thì hiện ô kiểm ngay trên form). Lấy **Site Key** và **Secret Key** đặt vào:
+
+```sh
+TURNSTILE_SITE_KEY=0x4AAAAAAA...      # công khai
+TURNSTILE_SECRET_KEY=0x4AAAAAAA...    # bí mật, chỉ máy chủ giữ
+```
+
+Khởi động lại `trinity serve`. Không đặt `TURNSTILE_SECRET_KEY` ⇒ máy chủ không kiểm gì (dev, bản tự cài trong mạng nội bộ).
+Có secret mà thiếu site key ⇒ máy chủ ghi cảnh báo lúc khởi động (web không lấy được token nên mọi lượt gửi mã bị chặn).
+
+**Endpoint được bảo vệ** (token trong header `CF-Turnstile-Response` hoặc trường `cf_turnstile_token` của body JSON):
+
+| Endpoint | `action` | Cloudflare không trả lời được (mạng, hết 5 giây, 5xx) |
+|---|---|---|
+| `POST /api/v1/auth/email/start` (gửi mã, gửi lại mã) | `email_start` | Chặn (fail-closed), ghi log `error` |
+| `POST /api/v1/auth/invitations/send-code` | `invite_code` | Chặn (fail-closed), ghi log `error` |
+| `POST /api/v1/auth/login` (mật khẩu) | `password_login` | Cho qua, ghi log `warn` (đã có giới hạn tốc độ, không gửi thư ra ngoài) |
+
+`GET /api/v1/auth/google/start` không kiểm: đó là điều hướng cả trang sang Google (không gửi thư, Google tự chống lạm dụng),
+gắn token vào đó phải chạy JS trước khi điều hướng mà không thêm được gì.
+
+Máy chủ gọi `https://challenges.cloudflare.com/turnstile/v0/siteverify` với `secret`, `response` và `remoteip` (IP khách
+lấy theo lớp IP tin cậy như giới hạn tốc độ; IP không tin được thì không gửi), hạn 5 giây, rồi kiểm `success`, `hostname`
+(phải nằm trong `TURNSTILE_HOSTNAMES`, mặc định host của `APP_PUBLIC_URL`; lệch thì log `warn` để vận hành thấy cấu hình
+sai) và `action` (bắt buộc có và đúng endpoint).
+
+Trước khi gọi Cloudflare, mỗi IP khách tin được chỉ được 100 lượt qua cổng Turnstile mỗi 10 phút (ba endpoint chung một
+xô, đếm cả lượt token thiếu/sai); IP không tin được dùng chung một xô 3000 lượt. Vượt ⇒ `429` kèm `retryAfter`, không gọi
+`siteverify` — token giả không làm máy chủ gọi Cloudflare vô hạn. Giới hạn riêng của từng endpoint (thư/email, start/IP…)
+vẫn áp dụng sau đó. Thiếu token, token sai/hết hạn/đã dùng ⇒ `400` với một
+câu chung «Không xác minh được, thử lại». Web lấy token ngay trước khi gọi API và gỡ widget sau mỗi lần gửi (token chỉ dùng
+một lần); script `api.js?render=explicit` chỉ nạp khi máy chủ trả site key; tải script lỗi thì form hiện một dòng nhỏ kèm
+nút **Thử lại**, không khoá form.
+
+**CSP**: Trinity không đặt `script-src`/`frame-src` (chỉ `frame-ancestors`). Nếu reverse proxy hoặc CDN phía trước có
+Content-Security-Policy riêng, thêm `https://challenges.cloudflare.com` vào `script-src` và `frame-src` (widget là một
+iframe), nếu không widget không tải được.
+
+**Thử trên máy**: Cloudflare có khoá thử luôn qua — site key `1x00000000000000000000AA`, secret
+`1x0000000000000000000000000000000AA` (luôn sai: `2x0000000000000000000000000000000AA`). Khoá thử có thể trả
+`hostname` khác host của web (ví dụ `example.com`), nên khi thử bằng khoá này đừng đặt `APP_PUBLIC_URL`, nếu không máy chủ
+từ chối vì hostname. Test tự động giả
+`siteverify` bằng wiremock (`mod-auth/tests/turnstile.rs`), không gọi Cloudflare thật.
+
+Script vận hành gọi thẳng các endpoint này (không có trình duyệt) không lấy được token: dùng `POST /api/v1/public/auth/login`
+của bên thứ ba hoặc khoá API thay vì `/auth/login`. Không có ngoại lệ "IP loopback": lớp IP coi kết quả loopback là KHÔNG tin
+được (thường là proxy cùng máy chưa khai `TRUSTED_PROXY`), bỏ qua theo loopback sẽ mở cửa cho mọi request đi qua proxy đó.
+
+Web: `GET /auth/methods` lỗi mạng/5xx thì thử lại tối đa 3 lần; máy chủ vẫn trả 400 «Không xác minh được» khi web chưa có
+site key ⇒ web hỏi lại `/auth/methods` rồi gửi lại đúng một lần. Lấy token chờ tối đa 20 giây (dòng «Đang kiểm tra bảo
+mật...»); Cloudflare hiện ô kiểm cần bấm thì chờ tới 2 phút.
+
+Không có tool MCP thay đổi gì ở đây; tool chỉ đọc `auth_login_methods` trả thêm `install.turnstile_enabled`.
 
 ## Bảo mật
 

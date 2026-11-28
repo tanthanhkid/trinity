@@ -52,6 +52,11 @@ pub const MAX_VERIFIES_PER_IP_EMAIL_HOUR: u32 = 30;
 pub const MAX_VERIFIES_PER_IP_HOUR: u32 = 600;
 pub const MAX_VERIFIES_UNTRUSTED_EMAIL_HOUR: u32 = 60;
 pub const MAX_VERIFIES_UNTRUSTED_HOUR: u32 = 10_000;
+/// Cổng Turnstile: số request tối đa mỗi IP tin được (mọi endpoint có Turnstile cộng lại) trong 10 phút, chạy TRƯỚC khi
+/// gọi Cloudflare; IP không tin được dùng chung một xô trần cao.
+pub const MAX_TURNSTILE_PER_IP_WINDOW: u32 = 100;
+pub const MAX_TURNSTILE_UNTRUSTED_WINDOW: u32 = 3000;
+const TURNSTILE_WINDOW_MS: u64 = 10 * 60 * 1000;
 /// Web cho bấm "Gửi lại" sau bao nhiêu giây.
 pub const RESEND_AFTER_SECS: u64 = 30;
 const HOUR_MS: u64 = 3600 * 1000;
@@ -76,6 +81,8 @@ pub struct LoginOptions {
     pub google: Option<GoogleConfig>,
     /// `PASSWORD_LOGIN_ENABLED` khác `false`.
     pub password_login: bool,
+    /// Cloudflare Turnstile (`TURNSTILE_SECRET_KEY`); `None` ⇒ không kiểm.
+    pub turnstile: Option<crate::turnstile::Turnstile>,
 }
 
 impl Default for LoginOptions {
@@ -85,6 +92,7 @@ impl Default for LoginOptions {
             public_url: None,
             google: None,
             password_login: true,
+            turnstile: None,
         }
     }
 }
@@ -96,6 +104,7 @@ impl std::fmt::Debug for LoginOptions {
             .field("public_url", &self.public_url)
             .field("google", &self.google.is_some())
             .field("password_login", &self.password_login)
+            .field("turnstile", &self.turnstile)
             .finish()
     }
 }
@@ -116,6 +125,7 @@ impl LoginOptions {
             public_url,
             google: GoogleConfig::from_lookup(&get)?,
             password_login: val("PASSWORD_LOGIN_ENABLED").as_deref() != Some("false"),
+            turnstile: crate::turnstile::Turnstile::from_lookup(&get)?,
         })
     }
 }
@@ -323,7 +333,42 @@ impl<G: GrantsSource> AuthService<G> {
             "code_length": 6,
             "resend_after": RESEND_AFTER_SECS,
             "expires_in": CHALLENGE_TTL_MINUTES * 60,
+            // Web nạp widget Turnstile khi có khoá này (máy chủ đang bắt buộc token).
+            "turnstile_site_key": self.login.opts.turnstile.as_ref().and_then(|t| t.site_key.clone()),
         })
+    }
+
+    /// Kiểm token Turnstile của một endpoint công khai; chưa cấu hình ⇒ cho qua.
+    ///
+    /// Trước khi gọi Cloudflare: một bộ đếm rẻ theo IP (`rate_key`, mọi endpoint có Turnstile chung một xô, đếm cả lần
+    /// token hỏng) để token giả không được gọi `siteverify` vô hạn. IP không tin được (`remote_ip = None`) ⇒ xô chung.
+    pub async fn check_turnstile(
+        &self,
+        token: Option<&str>,
+        rate_key: Option<&str>,
+        remote_ip: Option<std::net::IpAddr>,
+        action: &str,
+        on_unavailable: crate::turnstile::OnUnavailable,
+    ) -> Res<()> {
+        let Some(t) = &self.login.opts.turnstile else {
+            return Ok(());
+        };
+        let (key, cap) = match remote_ip {
+            Some(_) => (
+                format!("turnstile:{}", rate_key.unwrap_or("unknown")),
+                MAX_TURNSTILE_PER_IP_WINDOW,
+            ),
+            None => ("turnstile-untrusted-all".to_owned(), MAX_TURNSTILE_UNTRUSTED_WINDOW),
+        };
+        if let Some(retry) = lock(&self.login.limiter).hit(&key, cap, TURNSTILE_WINDOW_MS, Self::now()) {
+            return Err(AuthFail(Box::new(crate::AuthFailBody {
+                error: HttpError::new(429, "Quá nhiều lần thử, vui lòng thử lại sau"),
+                retry_after: Some(retry),
+            })));
+        }
+        t.check(token, remote_ip, action, on_unavailable)
+            .await
+            .map_err(AuthFail::from)
     }
 
     /// Giới hạn theo cặp IP + email và theo IP (IP tin được); IP không tin được: theo email + trần chung.
@@ -883,6 +928,7 @@ impl<G: GrantsSource> AuthService<G> {
             "has_password": has_password,
             "identities": identities,
             "email_login_enabled": self.email_login_enabled(),
+            "turnstile_enabled": self.login.opts.turnstile.is_some(),
             "google_enabled": self.login.opts.google.is_some(),
             "password_login_enabled": self.password_login_enabled(),
         }))

@@ -79,7 +79,7 @@ describe('Login Page', () => {
     fireEvent.click(screen.getByRole('button', { name: /đăng nhập/i }))
 
     await waitFor(() => {
-      expect(mockLogin).toHaveBeenCalledWith('admin@example.com', 'test-password')
+      expect(mockLogin).toHaveBeenCalledWith('admin@example.com', 'test-password', undefined)
     })
   })
 

@@ -398,3 +398,77 @@ async fn dem_khach_nhieu_cong_ty_mot_lan_goi_chi_platform_va_co_chi_muc_email() 
         .unwrap();
     assert_eq!(n, 1);
 }
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn khoi_phuc_hang_loat_kiem_theo_so_luong() {
+    let e = env("plan_add").await;
+    let r = provision_company(&e.db, &e.platform, &input("add@plan.test", "Add"))
+        .await
+        .unwrap();
+    let mut c0 = e.t.org_conn(r.company).await;
+    let have = plans::count_contacts(&mut c0).await.unwrap() as usize;
+    drop(c0);
+    them_khach(&e.t, r.company, 47 - have).await; // 47 khách
+    let mut c = e.t.org_conn(r.company).await;
+    assert_eq!(plans::count_contacts(&mut c).await.unwrap(), 47);
+    // Thêm 3 ⇒ vừa đủ 50 (không vượt); thêm 4 ⇒ vượt.
+    assert!(plans::contact_limit_hit_adding(&mut c, 3).await.unwrap().is_none());
+    assert!(plans::contact_limit_hit_adding(&mut c, 4).await.unwrap().is_some());
+    plans::assert_contact_capacity_for(&mut c, 3).await.unwrap();
+    assert_eq!(
+        plans::assert_contact_capacity_for(&mut c, 4)
+            .await
+            .unwrap_err()
+            .response(true)
+            .0,
+        403
+    );
+    // Đếm dừng ở trần: không quét cả bảng.
+    assert_eq!(plans::count_contacts_capped(&mut c, 10).await.unwrap(), 10);
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn khoa_email_thong_nhat_trim_va_chu_thuong_o_rust_va_sql() {
+    let e = env("plan_key").await;
+    // Người dùng có email thừa khoảng trắng/hoa thường (như dữ liệu cũ): mọi chỗ cùng ra một khoá `lower(btrim(email))`.
+    {
+        let mut o = e.t.owner().await;
+        exec(
+            &mut o,
+            "DELETE FROM user_plans;
+             INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES (' Khoa@Plan.Test ','x','K','active',now());",
+        )
+        .await;
+    }
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    // Ghi bằng chuỗi lệch (khoảng trắng + hoa) ⇒ khoá chuẩn; tra bằng mọi biến thể đều thấy.
+    plans::set_plan(&mut pc, "  KHOA@plan.test", Plan::Pro, true, "t")
+        .await
+        .unwrap();
+    for v in ["khoa@plan.test", " Khoa@Plan.Test ", "KHOA@PLAN.TEST"] {
+        assert_eq!(plans::plan_of_email(&mut pc, v).await.unwrap().plan, Plan::Pro, "{v}");
+    }
+    let keys: Vec<String> = sqlx::query_scalar("SELECT email FROM user_plans")
+        .fetch_all(&mut *pc)
+        .await
+        .unwrap();
+    assert_eq!(keys, vec!["khoa@plan.test".to_owned()]);
+    // Chuỗi chuẩn hoá bằng Rust khớp khoá do SQL tính.
+    let sql_key: String = sqlx::query_scalar("SELECT lower(btrim(' Khoa@Plan.Test '))")
+        .fetch_one(&mut *pc)
+        .await
+        .unwrap();
+    assert_eq!(plans::norm_email(" Khoa@Plan.Test "), sql_key);
+    // Backfill dùng cùng khoá: dòng đã có (khoá chuẩn) không bị nhân đôi.
+    plans::ensure_free(&mut pc, " KHOA@plan.test ").await.unwrap();
+    plans::backfill_legacy_users(&mut pc).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM user_plans")
+        .fetch_one(&mut *pc)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let st = plans::plan_of_email(&mut pc, " Khoa@Plan.Test ").await.unwrap();
+    assert_eq!(st.plan, Plan::Pro);
+}

@@ -203,18 +203,26 @@ impl From<PlanLimit> for HttpError {
     }
 }
 
-/// Chuẩn hoá email làm khoá `user_plans`.
+/// Chuẩn hoá email để SO SÁNH trong Rust (danh sách admin, khoá khoá-advisory): bỏ khoảng trắng hai đầu + chữ thường.
+///
+/// KHOÁ trong DB (`user_plans.email`, chỉ mục `users_lower_email_idx`, chính sách RLS, backfill) luôn do CHÍNH SQL tính bằng
+/// [`EMAIL_KEY_SQL`] = `lower(btrim(...))`; mọi truy vấn ở đây gắn email bằng biểu thức đó chứ không bind chuỗi đã chuẩn hoá bằng Rust,
+/// nên Rust và SQL không thể lệch nhau kể cả với ký tự ngoài ASCII.
 pub fn norm_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
+/// Biểu thức SQL chuẩn hoá email thành khoá gói: `lower(btrim(x))`. Dùng thống nhất ở mọi truy vấn, chỉ mục và migration.
+pub const EMAIL_KEY_SQL: &str = "lower(btrim($1))";
+
 /// Gói của một email (không có dòng ⇒ [`PlanState::FREE`]). Một câu SQL, chạy được trên kết nối tổ chức (chỉ thấy người cùng
 /// tổ chức) lẫn kết nối platform (thấy tất cả).
 pub async fn plan_of_email(conn: &mut PgConnection, email: &str) -> Result<PlanState, sqlx::Error> {
-    let row: Option<(String, bool)> = sqlx::query_as("SELECT plan, enabled FROM user_plans WHERE email = $1")
-        .bind(norm_email(email))
-        .fetch_optional(&mut *conn)
-        .await?;
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT plan, enabled FROM user_plans WHERE email = lower(btrim($1))")
+            .bind(email)
+            .fetch_optional(&mut *conn)
+            .await?;
     Ok(row
         .and_then(|(p, enabled)| Plan::parse(&p).map(|plan| PlanState { plan, enabled }))
         .unwrap_or(PlanState::FREE))
@@ -225,7 +233,7 @@ pub async fn org_plan(conn: &mut PgConnection) -> Result<PlanState, sqlx::Error>
     let row: Option<(String, bool)> = sqlx::query_as(
         "SELECT p.plan, p.enabled FROM org_members m
            JOIN users u ON u.id = m.user_id
-           JOIN user_plans p ON p.email = lower(u.email)
+           JOIN user_plans p ON p.email = lower(btrim(u.email))
           WHERE m.org_id = trinity_org_id() AND m.role = 'owner'",
     )
     .fetch_optional(&mut *conn)
@@ -242,10 +250,27 @@ pub async fn count_contacts(conn: &mut PgConnection) -> Result<i64, sqlx::Error>
         .await
 }
 
+/// Như [`count_contacts`] nhưng dừng đếm ở `cap` dòng (nhanh với công ty hàng nghìn khách): kết quả `≥ cap` nghĩa là "từ `cap` trở lên".
+pub async fn count_contacts_capped(conn: &mut PgConnection, cap: i64) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM contacts WHERE deleted_at IS NULL LIMIT $1) t")
+        .bind(cap)
+        .fetch_one(&mut *conn)
+        .await
+}
+
 /// Công ty của phiên đã đủ trần khách hàng của gói chủ sở hữu chưa? `Some` = đã chạm trần, KHÔNG được tạo thêm.
 ///
 /// Gọi TRƯỚC câu `INSERT INTO contacts` (trên cùng kết nối/giao dịch). Gói không giới hạn thì không đếm (một truy vấn nhẹ).
 pub async fn contact_limit_hit(conn: &mut PgConnection) -> Result<Option<PlanLimit>, sqlx::Error> {
+    contact_limit_hit_adding(conn, 1).await
+}
+
+/// Như [`contact_limit_hit`] nhưng cho việc thêm `add` khách một lúc (khôi phục hàng loạt): `Some` nếu số khách hiện có + `add` vượt trần.
+/// Tắt giới hạn ([`limits_enabled`] = false) ⇒ trả sớm, KHÔNG đụng DB.
+pub async fn contact_limit_hit_adding(conn: &mut PgConnection, add: i64) -> Result<Option<PlanLimit>, sqlx::Error> {
+    if !limits_enabled() || add <= 0 {
+        return Ok(None);
+    }
     let state = org_plan(conn).await?;
     let plan = state.for_limits();
     let Some(limit) = plan.limits().contacts_per_company else {
@@ -257,7 +282,7 @@ pub async fn contact_limit_hit(conn: &mut PgConnection) -> Result<Option<PlanLim
             .bind(limit)
             .fetch_one(&mut *conn)
             .await?;
-    Ok((n >= limit).then_some(PlanLimit {
+    Ok((n + add > limit).then_some(PlanLimit {
         kind: LimitKind::Contacts,
         plan,
         limit,
@@ -268,7 +293,13 @@ pub async fn contact_limit_hit(conn: &mut PgConnection) -> Result<Option<PlanLim
 /// Đường tạo khách do NGƯỜI DÙNG/API gọi: đã chạm trần ⇒ 403 [`PlanLimit::http`], không thì `Ok`.
 #[allow(clippy::result_large_err)] // `AppError` là kiểu lỗi chung của các mô-đun gọi (khớp `#![allow]` của họ)
 pub async fn assert_contact_capacity(conn: &mut PgConnection) -> Result<(), AppError> {
-    match contact_limit_hit(conn).await {
+    assert_contact_capacity_for(conn, 1).await
+}
+
+/// Như [`assert_contact_capacity`] cho việc thêm `add` khách một lúc (khôi phục hàng loạt).
+#[allow(clippy::result_large_err)]
+pub async fn assert_contact_capacity_for(conn: &mut PgConnection, add: i64) -> Result<(), AppError> {
+    match contact_limit_hit_adding(conn, add).await {
         Ok(None) => Ok(()),
         Ok(Some(limit)) => Err(limit.http().into()),
         Err(e) => Err(crate::pg_error::app_error(&e)),
@@ -341,18 +372,17 @@ pub async fn set_plan(
     enabled: bool,
     updated_by: &str,
 ) -> Result<Option<PlanState>, sqlx::Error> {
-    let email = norm_email(email);
     let before: Option<(String, bool)> =
-        sqlx::query_as("SELECT plan, enabled FROM user_plans WHERE email = $1 FOR UPDATE")
-            .bind(&email)
+        sqlx::query_as("SELECT plan, enabled FROM user_plans WHERE email = lower(btrim($1)) FOR UPDATE")
+            .bind(email)
             .fetch_optional(&mut *conn)
             .await?;
     sqlx::query(
-        "INSERT INTO user_plans (email, plan, enabled, updated_by) VALUES ($1, $2, $3, $4)
+        "INSERT INTO user_plans (email, plan, enabled, updated_by) VALUES (lower(btrim($1)), $2, $3, $4)
          ON CONFLICT (email) DO UPDATE SET plan = EXCLUDED.plan, enabled = EXCLUDED.enabled,
                                            updated_at = now(), updated_by = EXCLUDED.updated_by",
     )
-    .bind(&email)
+    .bind(email)
     .bind(plan.as_str())
     .bind(enabled)
     .bind(updated_by)
@@ -361,10 +391,62 @@ pub async fn set_plan(
     Ok(before.and_then(|(p, e)| Plan::parse(&p).map(|plan| PlanState { plan, enabled: e })))
 }
 
+/// Ghi một dòng nhật ký đổi gói (`platform_admin_audit`). Kết nối platform; `admin` là người/hệ thống gây ra thay đổi.
+pub async fn record_audit(
+    conn: &mut PgConnection,
+    admin: &str,
+    target_email: &str,
+    before: Option<PlanState>,
+    after: PlanState,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO platform_admin_audit (admin_email, target_email, old_plan, new_plan, old_enabled, new_enabled)
+         VALUES ($1, lower(btrim($2)), $3, $4, $5, $6)",
+    )
+    .bind(admin)
+    .bind(target_email)
+    .bind(before.map(|b| b.plan.as_str()))
+    .bind(after.plan.as_str())
+    .bind(before.map(|b| b.enabled))
+    .bind(after.enabled)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Người dùng ĐỔI EMAIL ⇒ gói đi theo người (khoá `user_plans` là email): ghi gói hiện có của email cũ (không dòng ⇒ Free) vào
+/// email mới, bỏ dòng email cũ nếu không còn tài khoản nào dùng nó, ghi nhật ký. Gọi SAU câu `UPDATE users SET email`, CÙNG giao dịch
+/// platform. Gói của người dùng thắng dòng sẵn có của email mới (không ai thừa hưởng gói đặt sẵn cho một email chưa dùng).
+pub async fn move_plan_on_email_change(
+    conn: &mut PgConnection,
+    old_email: &str,
+    new_email: &str,
+    changed_by: &str,
+) -> Result<(), sqlx::Error> {
+    let mine = plan_of_email(conn, old_email).await?;
+    let prior = set_plan(conn, new_email, mine.plan, mine.enabled, changed_by).await?;
+    sqlx::query(
+        "DELETE FROM user_plans WHERE email = lower(btrim($1)) AND email <> lower(btrim($2))
+            AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(btrim(u.email)) = lower(btrim($1)))",
+    )
+    .bind(old_email)
+    .bind(new_email)
+    .execute(&mut *conn)
+    .await?;
+    record_audit(
+        conn,
+        &format!("{changed_by}: {} -> {}", norm_email(old_email), norm_email(new_email)),
+        new_email,
+        prior.or(Some(PlanState::FREE)),
+        mine,
+    )
+    .await
+}
+
 /// Ghi dòng `free` cho một email mới đăng ký (không đè nếu đã có).
 pub async fn ensure_free(conn: &mut PgConnection, email: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO user_plans (email, plan, enabled, updated_by) VALUES ($1, 'free', true, 'signup') ON CONFLICT (email) DO NOTHING")
-        .bind(norm_email(email))
+    sqlx::query("INSERT INTO user_plans (email, plan, enabled, updated_by) VALUES (lower(btrim($1)), 'free', true, 'signup') ON CONFLICT (email) DO NOTHING")
+        .bind(email)
         .execute(&mut *conn)
         .await?;
     Ok(())
@@ -380,7 +462,7 @@ pub async fn backfill_legacy_users(conn: &mut PgConnection) -> Result<u64, sqlx:
         .await?;
     let r = sqlx::query(
         "INSERT INTO user_plans (email, plan, enabled, updated_by)
-         SELECT DISTINCT lower(u.email), 'enterprise', true, 'startup-backfill'
+         SELECT DISTINCT lower(btrim(u.email)), 'enterprise', true, 'startup-backfill'
            FROM users u, plan_rollout r
           WHERE r.id = 1 AND u.created_at < r.started_at
          ON CONFLICT (email) DO NOTHING",

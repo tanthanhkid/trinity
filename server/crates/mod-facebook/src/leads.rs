@@ -10,7 +10,7 @@
 
 use std::sync::LazyLock;
 
-use mod_public_api::service::{NewContact, Owner, create_contact_in_tx};
+use mod_public_api::service::{NewContact, Owner, insert_contact_in_tx};
 use regex::Regex;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -365,7 +365,7 @@ impl FacebookIngest {
                     return Ok(LeadResult::PlanLimit);
                 }
                 let source_id = pages::channel_source_id(&mut tx, "facebook_lead_ads", "Facebook Lead Ads").await?;
-                let (id, _) = create_contact_in_tx(
+                let (id, _) = insert_contact_in_tx(
                     &mut tx,
                     &NewContact {
                         phone,

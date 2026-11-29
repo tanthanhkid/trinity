@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use mod_contacts::third_party::{Owner, ThirdPartyContact, create_in_tx};
+use mod_contacts::third_party::{Owner, ThirdPartyContact, insert_in_tx};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
@@ -259,7 +259,7 @@ async fn contact_for(
         return Ok(None);
     }
     // Nhãn nguồn `connector:store` giữ như trước để báo cáo theo nguồn không đứt.
-    let id = create_in_tx(
+    let id = insert_in_tx(
         &mut tx,
         &ThirdPartyContact {
             phone,

@@ -17,7 +17,7 @@ use trinity_http::router::{Access, AccessDeps, ApiRouter, RouteSpec};
 use trinity_kernel::error::{AppError, HttpError};
 
 use crate::dto::{OtpRequest, OtpVerify, PlanChange, UsersQuery};
-use crate::service::{REQUEST_MESSAGE, SESSION_TTL_SECS, Service, UNAUTHORIZED};
+use crate::service::{NONCE_COOKIE, REQUEST_MESSAGE, SESSION_TTL_SECS, Service, UNAUTHORIZED};
 
 pub const BASE: &str = "/api/v1/platform-admin";
 /// Tên cookie phiên admin.
@@ -70,6 +70,16 @@ pub fn set_cookie(token: &str, max_age: i64, secure: bool) -> String {
     )
 }
 
+/// Cookie nonce của mã OTP (httpOnly, Strict, chỉ gửi tới `/api/v1/platform-admin`); `max_age = 0` để xoá.
+pub fn nonce_cookie(nonce: &str, max_age: i64, secure: bool) -> String {
+    format!(
+        "{NONCE_COOKIE}={nonce}; Path={BASE}; Max-Age={max_age}; HttpOnly; SameSite=Strict{}",
+        if secure { "; Secure" } else { "" }
+    )
+}
+
+const OTP_TTL_SECS: i64 = crate::service::OTP_TTL_MINUTES * 60;
+
 fn with_cookie(mut r: Response, value: &str) -> Response {
     if let Ok(v) = HeaderValue::from_str(value) {
         r.headers_mut().append(header::SET_COOKIE, v);
@@ -106,17 +116,26 @@ async fn otp_request(State(c): S, req: Request) -> Response {
         Ok(d) => d,
         Err(e) => return fail(e),
     };
-    match c.svc.request_otp(&dto.email, &ip).await {
-        Ok(()) => no_store(
-            Json(json!({ "message": REQUEST_MESSAGE, "expires_in": crate::service::OTP_TTL_MINUTES * 60 }))
-                .into_response(),
-        ),
+    // Nonce của mã: đặt cookie httpOnly cho MỌI email (trả lời không lộ email nào thuộc danh sách); mã chỉ nhập được từ trình duyệt này.
+    let nonce = match Service::new_nonce() {
+        Ok(n) => n,
+        Err(e) => return fail(e),
+    };
+    match c.svc.request_otp(&dto.email, &ip, &nonce).await {
+        Ok(()) => {
+            let cookie = nonce_cookie(&nonce, OTP_TTL_SECS, c.svc.config().cookie_secure);
+            no_store(with_cookie(
+                Json(json!({ "message": REQUEST_MESSAGE, "expires_in": OTP_TTL_SECS })).into_response(),
+                &cookie,
+            ))
+        }
         Err(e) => fail(e),
     }
 }
 
 async fn otp_verify(State(c): S, req: Request) -> Response {
     let ip = resolve_client_ip(&c.ip, &req).rate_key;
+    let nonce = cookie_value(req.headers(), NONCE_COOKIE).unwrap_or_default();
     let body = match read_body_strict(req).await {
         Ok(b) => b,
         Err(r) => return r,
@@ -125,13 +144,15 @@ async fn otp_verify(State(c): S, req: Request) -> Response {
         Ok(d) => d,
         Err(e) => return fail(e),
     };
-    match c.svc.verify_otp(&dto.email, &dto.code, &ip).await {
+    match c.svc.verify_otp(&dto.email, &dto.code, &nonce, &ip).await {
         Ok(s) => {
             let cookie = set_cookie(&s.token, SESSION_TTL_SECS, c.svc.config().cookie_secure);
-            no_store(with_cookie(
+            // Xong việc: xoá cookie nonce.
+            let resp = with_cookie(
                 Json(json!({ "email": s.email, "expires_in": SESSION_TTL_SECS })).into_response(),
                 &cookie,
-            ))
+            );
+            no_store(with_cookie(resp, &nonce_cookie("", 0, c.svc.config().cookie_secure)))
         }
         Err(e) => fail(e),
     }

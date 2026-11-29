@@ -51,3 +51,20 @@ async fn tat_cong_tac_thi_goi_free_khong_bi_chan_ma_bang_goi_van_chay() {
     plans::assert_contact_capacity(&mut c).await.unwrap();
     assert!(plans::has_contact_capacity(&mut c, "test").await.unwrap());
 }
+
+/// Tắt giới hạn ⇒ kiểm hạn mức trả sớm, KHÔNG đụng DB: chạy trên kết nối đang ở giao dịch bị huỷ (mọi câu SQL sẽ lỗi) mà vẫn `Ok`.
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn tat_cong_tac_thi_kiem_han_muc_khach_tra_som_khong_hoi_db() {
+    use sqlx::Connection;
+    plans::set_limits_enabled(false);
+    let t = TestDatabase::new("plan_off_early").await;
+    let mut c = t.owner().await;
+    let mut tx = c.begin().await.unwrap();
+    assert!(sqlx::query("SELECT 1/0").execute(&mut *tx).await.is_err()); // giao dịch hỏng: câu kế tiếp đều lỗi
+    assert!(sqlx::query("SELECT 1").execute(&mut *tx).await.is_err());
+    assert!(plans::contact_limit_hit(&mut tx).await.unwrap().is_none());
+    assert!(plans::contact_limit_hit_adding(&mut tx, 1000).await.unwrap().is_none());
+    plans::assert_contact_capacity(&mut tx).await.unwrap();
+    assert!(plans::has_contact_capacity(&mut tx, "test").await.unwrap());
+}

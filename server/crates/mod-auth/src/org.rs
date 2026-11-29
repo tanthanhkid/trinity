@@ -35,12 +35,19 @@ async fn service_plan_json(c: &mut sqlx::PgConnection) -> Res<Value> {
     let state = trinity_db::plans::org_plan(c)
         .await
         .map_err(|e| internal("gói dịch vụ", e))?;
-    let contacts = trinity_db::plans::count_contacts(c)
-        .await
-        .map_err(|e| internal("đếm khách hàng", e))?;
     // Công tắc `PLAN_LIMITS_ENABLED` tắt (bản tự cài): không giới hạn gì, web ẩn thẻ gói.
     let effective = state.for_limits();
     let limits = effective.limits();
+    // Chỉ đếm khi có trần khách: tắt giới hạn hoặc gói không giới hạn ⇒ `usage.contacts = null` (khỏi quét bảng khách); còn lại đếm
+    // dừng ở trần + 1 nên công ty hàng nghìn khách vẫn nhanh (mức dùng hiển thị tối đa trần + 1).
+    let contacts = match limits.contacts_per_company {
+        Some(cap) if trinity_db::plans::limits_enabled() => Some(
+            trinity_db::plans::count_contacts_capped(c, cap + 1)
+                .await
+                .map_err(|e| internal("đếm khách hàng", e))?,
+        ),
+        _ => None,
+    };
     Ok(json!({
         "limits_enabled": trinity_db::plans::limits_enabled(),
         "plan": state.plan.as_str(),

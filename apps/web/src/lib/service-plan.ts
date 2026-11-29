@@ -11,7 +11,8 @@ export interface ServicePlan {
   label: string
   /** `null` = không giới hạn. */
   limits: { companies: number | null; contacts_per_company: number | null }
-  usage: { contacts: number }
+  /** `null` = máy chủ không đếm (giới hạn tắt hoặc gói không giới hạn). Có số thì đếm dừng ở trần + 1. */
+  usage: { contacts: number | null }
 }
 
 export type PlanLimitKind = "companies" | "contacts"

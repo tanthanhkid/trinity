@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, Utc};
 use mod_channel_guard::{BlockCode, ChannelGuard, GuardError, OutboundMode, OutboundScope, QuotaKind};
-use mod_public_api::service::{NewContact, create_contact_in_tx};
+use mod_public_api::service::{NewContact, insert_contact_in_tx};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -546,7 +546,7 @@ async fn create_contact(
         .filter(|n| !n.is_empty())
         .map_or_else(|| placeholder_name(from_id), str::to_owned);
     let source_id = pages::channel_source_id(&mut *conn, "facebook_comment", "Facebook bình luận").await?;
-    let (id, _) = create_contact_in_tx(
+    let (id, _) = insert_contact_in_tx(
         &mut *conn,
         &NewContact {
             phone: phone.unwrap_or(""),

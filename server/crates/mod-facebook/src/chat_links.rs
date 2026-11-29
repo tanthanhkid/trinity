@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use mod_public_api::service::{NewContact, create_contact_in_tx};
+use mod_public_api::service::{NewContact, insert_contact_in_tx};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use trinity_db::CompanyRef;
@@ -542,7 +542,7 @@ async fn create_contact(
         return Ok(None);
     }
     let name = customer_name.map_or_else(|| placeholder_name(psid), str::to_owned);
-    let (id, _) = create_contact_in_tx(
+    let (id, _) = insert_contact_in_tx(
         &mut *conn,
         &NewContact {
             phone: "",

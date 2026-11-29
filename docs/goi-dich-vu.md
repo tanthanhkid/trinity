@@ -23,7 +23,13 @@ Ghi chú: mọi người dùng, kể cả Enterprise, vẫn chịu trần cứng
 
 Quy tắc:
 
-- Bảng `user_plans(email, plan, enabled, ...)`, khoá chính là **email chữ thường**. Không có dòng ⇒ coi là `free`.
+- Bảng `user_plans(email, plan, enabled, ...)`, khoá chính là **email chuẩn hoá**. Không có dòng ⇒ coi là `free`.
+- **Một cách chuẩn hoá email duy nhất: `lower(btrim(email))`**, do chính SQL tính ở mọi chỗ (tra gói, ghi gói, JOIN `users`→`user_plans`,
+  chính sách RLS, backfill migration/khởi động, chỉ mục `users_lower_email_idx`, tìm ở trang admin). Rust không tự chuẩn hoá rồi bind
+  mà truyền email thô cho SQL (`plans::EMAIL_KEY_SQL`), nên hai phía không thể lệch nhau kể cả ký tự ngoài ASCII hay khoảng trắng thừa.
+- **Đổi email tài khoản ⇒ gói đi theo người** (`PATCH /users/:id` có `email`, `plans::move_plan_on_email_change`): `UPDATE users`, dời
+  dòng gói sang email mới (người dùng mang gói CỦA MÌNH, không thừa hưởng dòng gói đặt sẵn cho email mới), bỏ dòng cũ nếu không còn
+  tài khoản nào dùng, ghi `platform_admin_audit` (`admin_email = "email-change:user#<id>: <cũ> -> <mới>"`), tất cả trong một giao dịch.
 - **Hạn mức của công ty tính theo gói của chủ sở hữu** (người có vai trò `owner` trong `org_members`). Thành viên và quản trị viên
   không có gói riêng ảnh hưởng tới công ty.
 - `enabled = false` ⇒ gói bị tắt, áp hạn mức của `free` (dữ liệu hiện có không bị xoá; chỉ chặn tạo thêm).
@@ -39,8 +45,11 @@ Quy tắc:
 - Việc kiểm là `COUNT` trước khi chèn, không khoá bảng: hai yêu cầu đồng thời có thể vượt trần vài khách. Riêng **tạo công ty** được
   tuần tự hoá bằng khoá tư vấn theo người dùng nên không vượt số công ty của gói.
 
-Mã nằm ở `server/crates/trinity-db/src/plans.rs`: một hàm đếm dùng chung cho mọi module (`contact_limit_hit`), cộng
-`assert_contact_capacity` (đường người dùng/API ⇒ lỗi 403) và `has_contact_capacity` (đường tự động ⇒ bỏ qua và ghi cảnh báo).
+Mã nằm ở `server/crates/trinity-db/src/plans.rs`: một hàm đếm dùng chung cho mọi module (`contact_limit_hit`, thêm nhiều khách một lúc
+thì `contact_limit_hit_adding`), cộng `assert_contact_capacity` (đường người dùng/API ⇒ lỗi 403) và `has_contact_capacity` (đường tự động
+⇒ bỏ qua và ghi cảnh báo). Tắt `PLAN_LIMITS_ENABLED` thì các hàm này **trả sớm, không đụng DB**. **Mỗi đường tạo khách kiểm hạn mức đúng
+một lần**: đường tự động đã gọi `has_contact_capacity` thì chèn bằng `insert_contact_in_tx` / `insert_in_tx` (không kiểm lại), đường người
+dùng dùng `create_contact_in_tx` / `create_in_tx` (có kiểm).
 
 ## Chỗ bị chặn
 
@@ -66,12 +75,23 @@ Mã nằm ở `server/crates/trinity-db/src/plans.rs`: một hàm đếm dùng c
 | Webhook nhận khách vào (`trinity-integrations::webhooks::inbound`) | Trả 200 như thường (không rollback, bên gửi không gửi lại), không tạo khách; dữ liệu giữ ở `webhook_inbound_receipts.payload` (biên nhận không có `external_id` thì sinh khoá `plan_limit:<uuid>`); nhật ký kiểm toán ghi `result = plan_limit`. Khách đã có (cùng SĐT) vẫn được ghép |
 | Trang bán hàng (`mod-store::shop`) | Đơn hàng vẫn nhận, không tạo khách và không ghi hoạt động khách |
 
-Không chặn: dữ liệu mẫu lúc thiết lập (`mod-setup`, 3 khách mẫu), lệnh `seed`, khôi phục khách đã xoá mềm.
+Cũng tính vào hạn mức:
+
+- **Khôi phục khách đã xoá mềm** (`POST /contacts/:id/restore`, `mod-contacts::write::restore`): thêm lại một khách còn hiệu lực nên bị
+  chặn 403 `plan_limit_contacts` như tạo mới (kiểm sau kiểm trùng SĐT). Khôi phục nhiều khách một lúc (nếu có) dùng
+  `assert_contact_capacity_for(conn, n)`: kiểm theo số lượng, `hiện có + n > trần` mới chặn.
+- **Chuyển quyền chủ** (`POST /org/transfer-owner`): người nhận thành chủ của THÊM một công ty nên phải còn chỗ theo số công ty của
+  gói người nhận (`org_limit_hit`), không thì 403 `plan_limit_companies`, không đổi gì.
+- **Gán tay hội thoại Zalo theo SĐT** (`threads::link`, lưu SĐT từ tin nhắn): chỉ báo 403 `plan_limit_contacts` khi THẬT SỰ cần tạo
+  khách mới mà hết chỗ (`contacts::Linked::PlanLimit`). SĐT sai hoặc chủ OA đã tắt vẫn báo đúng lỗi gốc (404), không bị che.
+
+Không chặn: dữ liệu mẫu lúc thiết lập (`mod-setup`, 3 khách mẫu), lệnh `seed`.
 
 ## Giao diện web
 
 - **Cài đặt › Tổ chức** hiện gói, số khách đã dùng (ví dụ 37 / 50, thanh tiến độ), số công ty tối đa và thông báo khi đủ trần.
-  Dữ liệu lấy từ trường `service_plan` của `GET /api/v1/org`.
+  Dữ liệu lấy từ trường `service_plan` của `GET /api/v1/org`. `usage.contacts` chỉ có số khi giới hạn đang bật VÀ gói có trần khách
+  (đếm dừng ở trần + 1, không quét cả bảng); tắt giới hạn hoặc gói Enterprise ⇒ `null` (không đếm), thẻ ghi «không giới hạn».
 - Khi tạo khách/công ty bị chặn, màn hình hiện câu tiếng Việt của máy chủ (mã `plan_limit_*` để giao diện nhận diện).
 
 ## Trang quản trị nền tảng
@@ -88,16 +108,21 @@ Không chặn: dữ liệu mẫu lúc thiết lập (`mod-setup`, 3 khách mẫu
 
 ### Đăng nhập
 
-1. Nhập email quản trị, máy chủ gửi **mã 6 số** (hết hạn sau 10 phút, DB chỉ lưu băm).
-2. Nhập mã. Sai tối đa 5 lần mỗi mã. Xin mã mới **không** vô hiệu mã còn hạn trước đó (chỉ giữ tối đa 2 mã sống, mã cũ hơn bị
-   dập), để người khác xin mã dồn không đá văng admin đang nhập; đăng nhập đúng thì mọi mã sống của email bị dùng hết. Gửi lại
-   cách nhau tối thiểu 30 giây, tối đa 3 mã mỗi 15 phút mỗi email.
-   **Giới hạn xuyên các mã (theo email, cửa sổ 24 giờ):** tổng 10 lần nhập sai hoặc xin quá 10 mã ⇒ email bị **khoá 1 giờ** (xin
-   mã không ra thư, nhập mã nào cũng 401 cùng một câu), rồi đếm lại từ 0 (hết khoá không bị khoá lại ngay vì số cũ). Bảng
-   `platform_admin_throttle`. Hệ quả cần biết: kẻ biết email admin có thể cố tình khiến admin bị khoá 1 giờ (đánh đổi chống đoán
-   mã); admin khác trong danh sách không bị ảnh hưởng.
-   Ngoài ra có trần theo IP (20 yêu cầu mã, 60 lần thử mã mỗi giờ) và trần **toàn cục** mọi IP/email (200 yêu cầu mã, 600 lần thử
-   mã mỗi giờ; vượt ⇒ 429, không phụ thuộc email nên không lộ email nào là admin).
+1. Nhập email quản trị, máy chủ gửi **mã 6 số** (hết hạn sau 10 phút, DB chỉ lưu băm). Cùng lúc máy chủ đặt cookie **nonce**
+   ngẫu nhiên (`trinity_pa_otp`, `HttpOnly`, `SameSite=Strict`, chỉ gửi tới `/api/v1/platform-admin`) cho trình duyệt đã xin mã, cho
+   MỌI email (kể cả email không phải admin, để phản hồi không lộ gì); DB chỉ giữ băm nonce (`platform_admin_otps.nonce_hash`).
+2. Nhập mã. **Mã chỉ nhập được từ đúng trình duyệt đã xin nó**: `otp/verify` đòi cookie nonce khớp mã; thiếu/sai nonce ⇒ 401 cùng một
+   câu dù mã đúng. Mỗi mã sai tối đa **5 lần là chết**; số lần sai đếm theo từng mã (theo nonce) và **KHÔNG khoá cả email**: kẻ lạ biết
+   email admin xin mã cũng chỉ nhận một nonce riêng của họ (mã gửi về hộp thư admin, họ không thấy), đoán sai chỉ đốt mã của chính họ,
+   không đụng mã của admin và không khoá được admin. Xin mã mới không vô hiệu mã nào khác (mỗi mã gắn nonce của trình duyệt xin
+   nó); đăng nhập đúng thì dùng hết mã đó. Gửi lại cách nhau tối thiểu 30 giây, tối đa 3 mã mỗi 15 phút mỗi email.
+   **Giới hạn gửi theo email: cửa sổ TRƯỢT 24 giờ, tối đa 20 mã** (đếm từ chính các dòng mã đã gửi, không có mốc đặt lại nên không có
+   khoảng "hết khoá thì được xin lại cả loạt"; mã già hơn 24 giờ trôi ra thì nhả đúng từng chỗ). Dòng mã giữ 2 ngày rồi dọn.
+   Đánh đổi cần biết: kẻ lạ vẫn có thể xin dồn để dùng hết hạn mức gửi của email admin (tối đa chặn xin mã trong lúc đó, tối đa 3 mã
+   mỗi 15 phút); admin không bị khoá đăng nhập bằng mã đã có và hạn mức tự trôi sau 24 giờ.
+   Ngoài ra có trần theo IP (20 yêu cầu mã, 60 lần thử mã mỗi giờ) và trần **toàn cục** mọi IP/email cho việc XIN mã (200 mỗi giờ;
+   vượt ⇒ 429, không phụ thuộc email nên không lộ email nào là admin). **Không có trần toàn cục cho việc nhập mã**, để kẻ lạ không
+   làm cạn một hạn mức dùng chung rồi chặn admin thật; chống dò mã dựa vào nonce + 5 lần/mã + trần theo IP.
 3. Đúng mã ⇒ phiên admin riêng khoảng **8 giờ** (cookie `trinity_pa`, `HttpOnly`, `SameSite=Strict`, chỉ gửi tới
    `/api/v1/platform-admin`). DB chỉ giữ băm của token. Gỡ email khỏi `PLATFORM_ADMIN_EMAILS` là mất quyền ngay ở yêu cầu kế.
 
@@ -130,8 +155,8 @@ Tất cả khai `public` trong bảng route (tự kiểm cookie admin ở handle
 
 ### Bảng dữ liệu
 
-`user_plans`, `plan_rollout` (mốc backfill khởi động), `platform_admin_otps`, `platform_admin_sessions`, `platform_admin_audit`,
-`platform_admin_throttle`. Các bảng admin và `plan_rollout` chỉ truy cập được từ kết nối platform (RLS `trinity_platform()`). `user_plans` cho tổ chức đọc gói của chính các thành viên của mình, chỉ platform được ghi.
+`user_plans`, `plan_rollout` (mốc backfill khởi động), `platform_admin_otps`, `platform_admin_sessions`, `platform_admin_audit`.
+Các bảng admin và `plan_rollout` chỉ truy cập được từ kết nối platform (RLS `trinity_platform()`). `user_plans` cho tổ chức đọc gói của chính các thành viên của mình, chỉ platform được ghi.
 
 ## Vận hành
 

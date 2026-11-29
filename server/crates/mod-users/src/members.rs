@@ -170,6 +170,13 @@ pub async fn transfer_owner(ctx: &Ctx, actor: &Actor, to: i32) -> R<Value> {
     if !ok {
         return Err(HttpError::bad_request("Người nhận quyền chủ phải là thành viên đang hoạt động").into());
     }
+    // Gói dịch vụ: người nhận thành chủ của THÊM một công ty ⇒ phải còn chỗ theo số công ty của gói người nhận (403 plan_limit_companies).
+    {
+        let mut p = ctx.db.platform().acquire().await.map_err(AppError::internal)?;
+        if let Some(limit) = trinity_db::plans::org_limit_hit(&mut p, Some(to)).await.map_err(db)? {
+            return Err(limit.http().into());
+        }
+    }
     // Hạ chủ cũ trước (chỉ một owner mỗi tổ chức: chỉ mục duy nhất).
     sqlx::query("UPDATE org_members SET role = 'admin' WHERE org_id = trinity_org_id() AND user_id = $1")
         .bind(actor.user_id)

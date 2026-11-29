@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use mod_contacts::third_party::{Owner, ThirdPartyContact, create_in_tx};
+use mod_contacts::third_party::{Owner, ThirdPartyContact, insert_in_tx};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use trinity_db::TenantDb;
@@ -416,7 +416,7 @@ async fn persist(
                 tx.commit().await.map_err(trinity_kernel::error::AppError::internal)?;
                 return Ok((Outcome::PlanLimit, None));
             }
-            create_in_tx(
+            insert_in_tx(
                 conn,
                 &ThirdPartyContact {
                     phone: &p.phone,

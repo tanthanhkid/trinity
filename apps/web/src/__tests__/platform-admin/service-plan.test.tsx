@@ -75,6 +75,21 @@ describe("gói dịch vụ: hiển thị trong Cài đặt", () => {
   })
 })
 
+describe("gói dịch vụ: máy chủ không đếm khách (usage.contacts = null)", () => {
+  it("hiện 'không giới hạn', không NaN và không báo đầy", () => {
+    render(<SettingsServicePlan plan={{ ...free, usage: { contacts: null } }} />)
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(screen.queryByText(/NaN/)).toBeNull()
+    expect(screen.getAllByText("không giới hạn").length).toBeGreaterThan(0)
+  })
+
+  it("máy chủ đếm dừng ở trần + 1: hiển thị không vượt trần (50 / 50)", () => {
+    render(<SettingsServicePlan plan={{ ...free, usage: { contacts: 51 } }} />)
+    expect(screen.getByText("50 / 50")).toBeTruthy()
+    expect(screen.getByRole("alert")).toBeTruthy()
+  })
+})
+
 describe("gói dịch vụ: lỗi chạm trần", () => {
   it("nhận diện mã plan_limit_* của máy chủ", () => {
     expect(planLimitKind(http403("plan_limit_contacts", "x"))).toBe("contacts")

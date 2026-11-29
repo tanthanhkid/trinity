@@ -23,7 +23,12 @@ use trinity_mail::MemoryMailer;
 const JWT: &str = "platform-admin-jwt-secret-0123456789abcdef0123456789";
 const ADMIN: &str = "quan-tri@example.test";
 
+/// "Trình duyệt": giữ cookie nonce của mã OTP vừa xin (cookie phiên truyền tay như trước).
+#[derive(Default)]
+struct Jar(std::sync::Mutex<Option<String>>);
+
 struct App {
+    jar: Jar,
     t: TestDatabase,
     db: Db,
     platform: Platform,
@@ -61,6 +66,7 @@ async fn app(admins: &str) -> App {
     let mail = MemoryMailer::default();
     let router = router_for(&db, &platform, admins, &mail);
     App {
+        jar: Jar::default(),
         t,
         db,
         platform,
@@ -76,9 +82,28 @@ async fn call(
     cookie: Option<&str>,
     body: Option<Value>,
 ) -> (StatusCode, Value, Option<String>) {
+    call_jar(app, &app.jar, method, path, cookie, body).await
+}
+
+/// Như [`call`] nhưng với một "trình duyệt" cụ thể: gửi kèm cookie nonce đang giữ, và cập nhật từ `Set-Cookie`.
+async fn call_jar(
+    app: &App,
+    jar: &Jar,
+    method: Method,
+    path: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value, Option<String>) {
     let mut b = Request::builder().method(method).uri(path);
+    let mut cookies = Vec::new();
     if let Some(c) = cookie {
-        b = b.header("cookie", format!("trinity_pa={c}"));
+        cookies.push(format!("trinity_pa={c}"));
+    }
+    if let Some(n) = jar.0.lock().unwrap().clone() {
+        cookies.push(format!("trinity_pa_otp={n}"));
+    }
+    if !cookies.is_empty() {
+        b = b.header("cookie", cookies.join("; "));
     }
     let req = match body {
         Some(v) => b
@@ -89,13 +114,24 @@ async fn call(
     };
     let resp = app.router.clone().oneshot(req).await.unwrap();
     let status = resp.status();
-    let set = resp
+    let sets: Vec<String> = resp
         .headers()
-        .get("set-cookie")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .collect();
+    for set in &sets {
+        if let Some(kv) = set.split(';').next().and_then(|kv| kv.strip_prefix("trinity_pa_otp=")) {
+            *jar.0.lock().unwrap() = (!kv.is_empty()).then(|| kv.to_owned());
+        }
+    }
     let raw = axum::body::to_bytes(resp.into_body(), 16 << 20).await.unwrap();
-    (status, serde_json::from_slice(&raw).unwrap_or(Value::Null), set)
+    (
+        status,
+        serde_json::from_slice(&raw).unwrap_or(Value::Null),
+        sets.into_iter().next(),
+    )
 }
 
 /// Mã 6 số trong thư mới nhất (thư gửi ở nền: chờ tối đa ~2 giây).
@@ -112,8 +148,13 @@ async fn code_from_mail(app: &App) -> String {
 }
 
 async fn request_code(app: &App, email: &str) -> (StatusCode, Value) {
-    let (s, v, _) = call(
+    request_code_jar(app, &app.jar, email).await
+}
+
+async fn request_code_jar(app: &App, jar: &Jar, email: &str) -> (StatusCode, Value) {
+    let (s, v, _) = call_jar(
         app,
+        jar,
         Method::POST,
         "/api/v1/platform-admin/otp/request",
         None,
@@ -151,8 +192,13 @@ async fn login(app: &App) -> String {
 }
 
 async fn verify(app: &App, email: &str, code: &str) -> StatusCode {
-    call(
+    verify_jar(app, &app.jar, email, code).await
+}
+
+async fn verify_jar(app: &App, jar: &Jar, email: &str, code: &str) -> StatusCode {
+    call_jar(
         app,
+        jar,
         Method::POST,
         "/api/v1/platform-admin/otp/verify",
         None,
@@ -480,97 +526,167 @@ async fn age_codes(app: &App) {
     .await;
 }
 
-async fn throttle(app: &App) -> Option<(i32, i32, bool)> {
-    sqlx::query_as(
-        "SELECT fails, sends, coalesce(locked_until > now(), false) FROM platform_admin_throttle WHERE email = $1",
-    )
-    .bind(ADMIN)
-    .fetch_optional(&mut app.t.owner().await)
-    .await
-    .unwrap()
+/// Số mã đã gửi (dòng `platform_admin_otps`) của email admin.
+async fn sent(app: &App) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM platform_admin_otps WHERE email = $1")
+        .bind(ADMIN)
+        .fetch_one(&mut app.t.owner().await)
+        .await
+        .unwrap()
 }
 
 #[tokio::test]
 #[ignore = "cần Postgres: xem đầu tệp"]
-async fn xin_ma_moi_khong_da_ma_cu_con_han_chi_giu_toi_da_2_ma_song() {
+async fn ma_chi_nhap_duoc_tu_trinh_duyet_da_xin_nonce() {
     let app = app(ADMIN).await;
-    let mut codes = Vec::new();
-    for _ in 0..3 {
-        request_code(&app, ADMIN).await;
-        codes.push(code_from_mail(&app).await);
-        age_codes(&app).await;
-    }
-    let live: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM platform_admin_otps WHERE consumed_at IS NULL AND expires_at > now()")
-            .fetch_one(&mut app.t.owner().await)
-            .await
-            .unwrap();
-    assert_eq!(live, 2, "tối đa 2 mã sống");
-    // Mã cũ nhất (A) bị dập, hai mã sau (B, C) còn dùng được: người khác xin mã dồn không đá admin đang nhập mã B.
-    let (a, b) = (&codes[0], &codes[1]);
-    if a != b {
-        assert_eq!(verify(&app, ADMIN, a).await, StatusCode::UNAUTHORIZED);
-    }
-    assert_eq!(verify(&app, ADMIN, b).await, StatusCode::OK);
-    // Đăng nhập xong thì mọi mã sống của email bị dùng hết.
-    assert_eq!(verify(&app, ADMIN, &codes[2]).await, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-#[ignore = "cần Postgres: xem đầu tệp"]
-async fn sai_qua_10_lan_xuyen_cac_ma_trong_24_gio_thi_khoa_1_gio() {
-    let app = app(ADMIN).await;
-    // Mỗi mã chỉ bị đoán sai 1 lần (không mã nào chạm 5), nhưng tổng 10 lần/24 giờ ⇒ khoá.
-    for i in 0..10 {
-        request_code(&app, ADMIN).await;
-        let code = code_from_mail(&app).await;
-        let wrong = if code == "000000" { "000001" } else { "000000" };
-        assert_eq!(verify(&app, ADMIN, wrong).await, StatusCode::UNAUTHORIZED, "lần {i}");
-        age_codes(&app).await;
-        if i < 9 {
-            assert_eq!(throttle(&app).await.map(|t| t.2), Some(false), "chưa khoá ở lần {i}");
-        }
-    }
-    let (_, _, locked) = throttle(&app).await.unwrap();
-    assert!(locked, "đủ 10 lần sai ⇒ khoá");
-    // Đang khoá: xin mã mới không ra thư, mã đúng cũng 401.
-    request_code(&app, ADMIN).await;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(app.mail.take().is_empty(), "đang khoá thì không gửi mã");
-    // Hết khoá (giả lập) ⇒ đăng nhập lại được và bộ đếm sai về 0.
-    sql(
-        &app,
-        "UPDATE platform_admin_throttle SET locked_until = now() - interval '1 second'",
-    )
-    .await;
     request_code(&app, ADMIN).await;
     let code = code_from_mail(&app).await;
+    // Cookie nonce là httpOnly + Strict, DB chỉ giữ băm.
+    let nonce = app.jar.0.lock().unwrap().clone().expect("cookie nonce");
+    let stored: String = sqlx::query_scalar("SELECT nonce_hash FROM platform_admin_otps WHERE email = $1")
+        .bind(ADMIN)
+        .fetch_one(&mut app.t.owner().await)
+        .await
+        .unwrap();
+    assert!(!stored.contains(&nonce) && stored.len() >= 32);
+    // Không có nonce / nonce của trình duyệt khác ⇒ 401 dù mã ĐÚNG.
+    let nobody = Jar::default();
+    assert_eq!(verify_jar(&app, &nobody, ADMIN, &code).await, StatusCode::UNAUTHORIZED);
+    let other = Jar::default();
+    request_code_jar(&app, &other, "la@example.test").await; // trình duyệt khác cũng nhận một nonce
+    assert!(
+        other.0.lock().unwrap().is_some(),
+        "email lạ cũng nhận cookie nonce (không lộ danh sách)"
+    );
+    assert_eq!(verify_jar(&app, &other, ADMIN, &code).await, StatusCode::UNAUTHORIZED);
+    // Đúng trình duyệt ⇒ vào được; nonce bị xoá sau khi dùng.
     assert_eq!(verify(&app, ADMIN, &code).await, StatusCode::OK);
-    assert_eq!(throttle(&app).await.map(|t| t.0), Some(0));
+    assert!(app.jar.0.lock().unwrap().is_none());
 }
 
 #[tokio::test]
 #[ignore = "cần Postgres: xem đầu tệp"]
-async fn xin_qua_10_ma_trong_24_gio_thi_khoa_va_khong_tu_khoa_lai_khi_het_khoa() {
+async fn ke_la_khong_khoa_duoc_admin_va_khong_dua_mat_ma_cua_admin() {
     let app = app(ADMIN).await;
-    for _ in 0..10 {
-        request_code(&app, ADMIN).await;
-        let _ = code_from_mail(&app).await;
-        age_codes(&app).await;
+    // Admin xin mã ở trình duyệt A.
+    request_code(&app, ADMIN).await;
+    let admin_code = code_from_mail(&app).await;
+    age_codes(&app).await;
+    // Kẻ lạ (trình duyệt B) xin mã cho email admin rồi nhập sai thật nhiều, dò cả mã của admin.
+    let attacker = Jar::default();
+    request_code_jar(&app, &attacker, ADMIN).await;
+    let _attacker_code = code_from_mail(&app).await; // thư tới hộp của admin, kẻ lạ không thấy
+    for _ in 0..30 {
+        assert_eq!(
+            verify_jar(&app, &attacker, ADMIN, &admin_code).await,
+            StatusCode::UNAUTHORIZED,
+            "mã của admin không nhập được từ trình duyệt của kẻ lạ"
+        );
     }
-    assert_eq!(throttle(&app).await.map(|t| (t.1, t.2)), Some((10, false)));
-    request_code(&app, ADMIN).await; // thứ 11: khoá
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(app.mail.take().is_empty(), "mã thứ 11 trong 24 giờ không được gửi");
-    assert_eq!(throttle(&app).await.map(|t| (t.1, t.2)), Some((0, true)));
-    // Hết khoá: đếm lại từ 0 nên xin được ngay (không bị khoá lại vì 10 mã cũ).
+    // Mã của kẻ lạ chết sau 5 lần sai; mã của admin không bị đụng tới.
+    let (dead, admin_attempts): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE attempts >= 5), coalesce(max(attempts) FILTER (WHERE attempts < 5), 0)::bigint
+           FROM platform_admin_otps WHERE email = $1",
+    )
+    .bind(ADMIN)
+    .fetch_one(&mut app.t.owner().await)
+    .await
+    .unwrap();
+    assert_eq!((dead, admin_attempts), (1, 0));
+    // Không có khoá theo email nào: admin vẫn vào được bằng mã của mình, và vẫn xin được mã mới.
+    assert_eq!(verify(&app, ADMIN, &admin_code).await, StatusCode::OK);
+    age_codes(&app).await;
+    request_code(&app, ADMIN).await;
+    let again = code_from_mail(&app).await;
+    assert_eq!(verify(&app, ADMIN, &again).await, StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn xin_ma_cua_so_truot_24_gio_khong_dat_lai_khi_het_han() {
+    let app = app(ADMIN).await;
+    // Gọi thẳng `issue_otp` (bỏ qua trần theo IP của route) để thử riêng trần theo email.
+    let cfg = Config::from_lookup(|k| (k == "PLATFORM_ADMIN_EMAILS").then(|| ADMIN.to_owned())).unwrap();
+    let svc = Service::new(app.db.clone(), cfg, Some(Arc::new(app.mail.clone())), JWT);
+    for i in 0..20 {
+        svc.issue_otp(ADMIN, &format!("nonce-{i}")).await.unwrap();
+        age_codes(&app).await; // lùi 1 giờ: bỏ qua trần 15 phút/30 giây, vẫn trong cửa sổ 24 giờ
+    }
+    assert_eq!((sent(&app).await, app.mail.take().len()), (20, 20));
+    svc.issue_otp(ADMIN, "nonce-21").await.unwrap(); // thứ 21: chặn lặng lẽ
+    assert_eq!(
+        (sent(&app).await, app.mail.take().len()),
+        (20, 0),
+        "mã thứ 21 trong 24 giờ không được gửi"
+    );
+    // Cửa sổ TRƯỢT: chỉ một mã già hơn 24 giờ trôi ra ⇒ đúng MỘT chỗ trống (không đặt lại cả bộ đếm).
     sql(
         &app,
-        "UPDATE platform_admin_throttle SET locked_until = now() - interval '1 second'",
+        "UPDATE platform_admin_otps SET created_at = now() - interval '25 hours' WHERE id = (SELECT min(id) FROM platform_admin_otps)",
     )
     .await;
-    request_code(&app, ADMIN).await;
-    let _ = code_from_mail(&app).await;
+    svc.issue_otp(ADMIN, "nonce-22").await.unwrap();
+    assert_eq!(app.mail.take().len(), 1);
+    age_codes(&app).await;
+    svc.issue_otp(ADMIN, "nonce-23").await.unwrap();
+    assert!(app.mail.take().is_empty(), "chỉ nhả đúng một chỗ");
+}
+
+async fn company_count(app: &App, tok: &str) -> (i64, usize) {
+    let (s, v, _) = call(
+        app,
+        Method::GET,
+        "/api/v1/platform-admin/users?q=chu%40x.test",
+        Some(tok),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    (
+        v["data"][0]["company_count"].as_i64().unwrap(),
+        v["data"][0]["companies"].as_array().unwrap().len(),
+    )
+}
+
+/// Danh sách công ty sở hữu cùng bộ lọc với `count_owned_orgs`: công ty đã xoá / thành viên bị gỡ không hiện (và không tính vào trần).
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn danh_sach_cong_ty_so_huu_bo_cong_ty_da_xoa_nhu_count_owned_orgs() {
+    let app = app(ADMIN).await;
+    let r = provision_company(
+        &app.db,
+        &app.platform,
+        &ProvisionInput {
+            company_name: "Cty X".into(),
+            admin_email: "chu@x.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ X".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let tok = login(&app).await;
+    assert_eq!(company_count(&app, &tok).await, (1, 1));
+    let mut pc = app.db.platform().acquire().await.unwrap();
+    assert_eq!(
+        trinity_db::plans::count_owned_orgs(&mut pc, r.admin_user_id)
+            .await
+            .unwrap(),
+        1
+    );
+    sqlx::query("UPDATE orgs SET status = 'deleted', deleted_at = now() WHERE id = $1")
+        .bind(i64::from(r.company.id()))
+        .execute(&mut *pc)
+        .await
+        .unwrap();
+    // Cùng một bộ lọc: danh sách và bộ đếm đều không còn công ty đã xoá.
+    assert_eq!(
+        trinity_db::plans::count_owned_orgs(&mut pc, r.admin_user_id)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(company_count(&app, &tok).await, (0, 0));
 }
 
 /// Thời gian đáp của `otp/request` không phụ thuộc DB/thư: giữ khoá của email admin ở một kết nối khác, yêu cầu vẫn trả 200 ngay

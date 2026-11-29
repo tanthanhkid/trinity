@@ -6,7 +6,7 @@
 // AppError/HttpError của kernel là kiểu lỗi chung của handler; giữ nguyên, không bọc Box.
 #![allow(clippy::result_large_err)]
 
-use mod_public_api::service::{NewContact, Owner, create_contact_in_tx};
+use mod_public_api::service::{NewContact, Owner, insert_contact_in_tx};
 use sqlx::{Acquire, PgConnection};
 use trinity_db::pg_error::app_error;
 use trinity_kernel::error::AppError;
@@ -65,17 +65,41 @@ pub async fn find_or_create(conn: &mut PgConnection, p: &LinkInput<'_>) -> Resul
     Ok(find_or_create_flagged(conn, p).await?.map(|(id, _)| id))
 }
 
+/// Kết quả chi tiết của [`find_or_create_detailed`]: phân biệt VÌ SAO không có khách để báo đúng lỗi gốc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Linked {
+    /// Khách đã có.
+    Found(i32),
+    /// Lần gọi này vừa tạo khách.
+    Created(i32),
+    /// Không có SĐT hợp lệ nên không tạo được.
+    InvalidPhone,
+    /// Người phụ trách không còn hoạt động (OA bị tắt/xoá người).
+    OwnerInactive,
+    /// Cần tạo khách mới nhưng công ty đã đủ trần khách của gói.
+    PlanLimit,
+}
+
 /// Như [`find_or_create`], kèm `true` nếu chính lần gọi này TẠO khách (quyết định trong giao dịch có khoá, nên đúng cả khi chạy
 /// song song).
 pub async fn find_or_create_flagged(
     conn: &mut PgConnection,
     p: &LinkInput<'_>,
 ) -> Result<Option<(i32, bool)>, AppError> {
+    Ok(match find_or_create_detailed(conn, p).await? {
+        Linked::Found(id) => Some((id, false)),
+        Linked::Created(id) => Some((id, true)),
+        _ => None,
+    })
+}
+
+/// Lõi của [`find_or_create`]: trả [`Linked`] nên người gọi biết lý do không có khách (SĐT sai / chủ OA tắt / hết hạn mức).
+pub async fn find_or_create_detailed(conn: &mut PgConnection, p: &LinkInput<'_>) -> Result<Linked, AppError> {
     if let Some(id) = find(&mut *conn, p.zalo_user_id, p.phone).await? {
-        return Ok(Some((id, false)));
+        return Ok(Linked::Found(id));
     }
     let Some(z) = p.phone.and_then(to_zalo_phone) else {
-        return Ok(None);
+        return Ok(Linked::InvalidPhone);
     };
     let owner: Option<OwnerRow> = sqlx::query_as("SELECT id, status, team_id, deleted_at FROM org_users WHERE id = $1")
         .bind(p.owner_user_id)
@@ -87,7 +111,7 @@ pub async fn find_or_create_flagged(
             "Không tạo khách từ Zalo OA: người phụ trách {} không còn hoạt động",
             p.owner_user_id
         );
-        return Ok(None);
+        return Ok(Linked::OwnerInactive);
     };
     let local = to_local_phone(&z);
     let mut tx = conn.begin().await.map_err(db)?;
@@ -103,13 +127,13 @@ pub async fn find_or_create_flagged(
             .await
             .map_err(db)?;
     if let Some(id) = dup {
-        return Ok(Some((id, false)));
+        return Ok(Linked::Found(id));
     }
     // Hạn mức khách hàng của gói: đủ trần thì không tạo khách mới, hội thoại vẫn lưu (gắn tay sau khi nâng gói).
     if !trinity_db::plans::has_contact_capacity(&mut tx, "Zalo OA").await? {
-        return Ok(None);
+        return Ok(Linked::PlanLimit);
     }
-    let (id, _) = create_contact_in_tx(
+    let (id, _) = insert_contact_in_tx(
         &mut tx,
         &NewContact {
             phone: &local,
@@ -128,7 +152,7 @@ pub async fn find_or_create_flagged(
     )
     .await?;
     tx.commit().await.map_err(db)?;
-    Ok(Some((id, true)))
+    Ok(Linked::Created(id))
 }
 
 /// Người được giao khách (`assigned_to`), hoặc `None`.

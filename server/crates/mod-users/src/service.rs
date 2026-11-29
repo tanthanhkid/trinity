@@ -593,6 +593,26 @@ pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Va
         assert_team(&mut conn, t).await?;
     }
     drop(conn);
+    // Đổi email: câu UPDATE `users` + dời gói dịch vụ (khoá `user_plans` là email) + nhật ký chạy trong MỘT giao dịch platform, làm
+    // TRƯỚC phần của tổ chức để email trùng/lỗi trigger dừng sớm, không để dở dang.
+    if let Some(e) = &new_email {
+        let mut ptx = ctx.db.platform().begin().await.map_err(AppError::internal)?;
+        sqlx::query("UPDATE users SET updated_at = now(), email = $2 WHERE id = $1")
+            .bind(id)
+            .bind(e)
+            .execute(&mut *ptx)
+            .await
+            .map_err(wr)?;
+        trinity_db::plans::move_plan_on_email_change(
+            &mut ptx,
+            &current.0,
+            e,
+            &format!("email-change:user#{}", actor.user_id),
+        )
+        .await
+        .map_err(db)?;
+        ptx.commit().await.map_err(AppError::internal)?;
+    }
     let mut tx = ctx.begin(actor.company).await?;
     if let Some(s) = &dto.status {
         set_member_status(&mut tx, actor, id, s).await?;
@@ -616,9 +636,6 @@ pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Va
         }
     }
     let mut qb = QueryBuilder::<Postgres>::new("UPDATE users SET updated_at = now()");
-    if let Some(e) = &new_email {
-        qb.push(", email = ").push_bind(e.clone());
-    }
     if let Some(n) = &dto.full_name {
         qb.push(", full_name = ").push_bind(n.clone());
     }

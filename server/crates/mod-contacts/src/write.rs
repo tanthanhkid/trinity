@@ -742,6 +742,8 @@ pub async fn restore(db_: &TenantDb, actor: &Actor, id: i32) -> Result<Done, App
             mask_phone(Some(&existing.phone)).unwrap_or_default()
         ))));
     }
+    // Khôi phục = thêm lại một khách còn hiệu lực: tính vào hạn mức gói như tạo mới (sau kiểm trùng để SĐT trùng vẫn báo 409).
+    trinity_db::plans::assert_contact_capacity(conn).await?;
     let restored = sqlx::query(
         "UPDATE contacts SET deleted_at = NULL, deleted_by_id = NULL, updated_at = now() WHERE id = $1 AND deleted_at IS NOT NULL",
     )

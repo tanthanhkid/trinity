@@ -2,7 +2,15 @@
 
 import { usagePercent, usageText, type ServicePlan } from "@/lib/service-plan"
 
-function Meter({ label, used, limit }: { label: string; used: number; limit: number | null }) {
+function Meter({ label, used, limit }: { label: string; used: number | null; limit: number | null }) {
+  if (used === null) {
+    return (
+      <div className="flex items-baseline justify-between gap-3 text-sm">
+        <span>{label}</span>
+        <span className="text-muted-foreground">không giới hạn</span>
+      </div>
+    )
+  }
   const pct = usagePercent(used, limit)
   const hot = limit !== null && pct >= 90
   return (
@@ -31,7 +39,10 @@ function Meter({ label, used, limit }: { label: string; used: number; limit: num
 export function SettingsServicePlan({ plan }: { plan: ServicePlan }) {
   if (plan.limits_enabled === false) return null
   const { limits, usage } = plan
-  const full = limits.contacts_per_company !== null && usage.contacts >= limits.contacts_per_company
+  const cap = limits.contacts_per_company
+  // Máy chủ đếm dừng ở trần + 1: hiển thị không vượt trần.
+  const used = usage.contacts === null ? null : cap === null ? usage.contacts : Math.min(usage.contacts, cap)
+  const full = cap !== null && used !== null && used >= cap
   const upgradable = plan.effective_plan !== "enterprise"
   return (
     <section
@@ -48,7 +59,7 @@ export function SettingsServicePlan({ plan }: { plan: ServicePlan }) {
           </p>
         )}
       </div>
-      <Meter label="Khách hàng của công ty" used={usage.contacts} limit={limits.contacts_per_company} />
+      <Meter label="Khách hàng của công ty" used={used} limit={cap} />
       <p className="text-sm text-muted-foreground">
         Số công ty chủ sở hữu được tạo:{" "}
         {limits.companies === null ? "không giới hạn" : `tối đa ${limits.companies.toLocaleString("vi-VN")}`}.

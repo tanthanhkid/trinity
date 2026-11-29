@@ -61,3 +61,64 @@ async fn du_tran_khach_khong_tao_khach_moi_nhung_van_tim_khach_co_san() {
     let found = find_or_create(&mut c, &new).await.unwrap();
     assert!(found.is_some(), "khách có sẵn vẫn ghép được");
 }
+
+/// Gán tay hội thoại theo SĐT: chỉ báo "hết hạn mức" (403) khi THẬT SỰ hết chỗ và cần tạo khách mới; SĐT sai hoặc chủ OA đã tắt
+/// vẫn báo lỗi gốc (404), không bị che bởi lỗi hạn mức.
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn gan_tay_chi_bao_het_han_muc_khi_that_su_can_tao_khach_moi() {
+    use mod_zalo::threads::link;
+    trinity_db::plans::set_limits_enabled(true);
+    let t = TestDatabase::new("plan_zalo_lk").await;
+    let db = t.db(6);
+    let platform = Platform::new(&db);
+    let r = provision_company(
+        &db,
+        &platform,
+        &ProvisionInput {
+            company_name: "Cty".into(),
+            admin_email: "chu@plan-zlk.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut c = t.org_conn(r.company).await;
+    sqlx::query(
+        "INSERT INTO contacts (phone, full_name, updated_at)
+         SELECT '07' || lpad(g::text, 8, '0'), 'Khách', now()
+           FROM generate_series(1, 50 - (SELECT count(*)::int FROM contacts WHERE deleted_at IS NULL)) g",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    let thread: i32 = sqlx::query_scalar(
+        "INSERT INTO zalo_oa_threads (oa_id, zalo_user_id, updated_at) VALUES ('oa', 'zalo-lk', now()) RETURNING id",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    let outcome = |e: trinity_kernel::error::AppError| e.response(true);
+    // Đủ chỗ cần tạo mới + SĐT hợp lệ + chủ OA còn hoạt động ⇒ hết hạn mức: 403.
+    let (s, b) = outcome(
+        link(&mut c, thread, None, Some("0912345678"), r.admin_user_id)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!((s, b.error.as_str()), (403, "plan_limit_contacts"));
+    // SĐT không hợp lệ: không cần tạo khách ⇒ lỗi gốc 404, không phải hạn mức.
+    let (s, b) = outcome(
+        link(&mut c, thread, None, Some("abc"), r.admin_user_id)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(s, 404, "{}", b.error);
+    // Chủ OA không còn hoạt động: không tạo khách được vì lý do khác ⇒ 404.
+    let (s, b) = outcome(
+        link(&mut c, thread, None, Some("0912345678"), 999_999)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(s, 404, "{}", b.error);
+}

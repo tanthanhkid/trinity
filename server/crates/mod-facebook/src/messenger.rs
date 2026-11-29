@@ -9,7 +9,7 @@
 #![allow(clippy::result_large_err)]
 
 use chrono::{DateTime, Utc};
-use mod_public_api::service::{NewContact, Owner, create_contact_in_tx};
+use mod_public_api::service::{NewContact, Owner, insert_contact_in_tx};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use trinity_db::models::FacebookPage;
@@ -204,7 +204,7 @@ async fn link_contact(
         }
         let name = customer_name.map_or_else(|| placeholder_name(psid), str::to_owned);
         let source_id = pages::channel_source_id(&mut *conn, "facebook_messenger", "Facebook Messenger").await?;
-        let (id, _) = create_contact_in_tx(
+        let (id, _) = insert_contact_in_tx(
             &mut *conn,
             &NewContact {
                 phone: phone.as_deref().unwrap_or(""),

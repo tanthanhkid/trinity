@@ -72,3 +72,61 @@ async fn goi_free_du_50_khach_thi_chan_403_nang_pro_thi_tao_tiep() {
     drop(pc);
     create(&tenant, &actor, &dto(9999)).await.unwrap();
 }
+
+/// Xoá mềm rồi tạo khách khác cho đủ trần: khôi phục khách đã xoá cũng là thêm một khách còn hiệu lực ⇒ phải bị chặn như tạo mới.
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn khoi_phuc_khach_da_xoa_cung_tinh_vao_tran_goi() {
+    use mod_contacts::write::{remove, restore};
+    trinity_db::plans::set_limits_enabled(true);
+    let t = TestDatabase::new("plan_ct_rs").await;
+    let db = t.db(6);
+    let platform = Platform::new(&db);
+    let r = provision_company(
+        &db,
+        &platform,
+        &ProvisionInput {
+            company_name: "Cty".into(),
+            admin_email: "chu@plan-rs.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let tenant = db.tenant(r.company).await.unwrap();
+    let actor = Actor {
+        user_id: r.admin_user_id,
+        is_admin: true,
+        email: Some("chu@plan-rs.test".into()),
+        mask_phones: false,
+    };
+    let source_id: i32 =
+        sqlx::query_scalar("SELECT id FROM setting_options WHERE group_key = 'contact_source' ORDER BY id LIMIT 1")
+            .fetch_one(&mut *tenant.acquire().await.unwrap())
+            .await
+            .unwrap();
+    let dto = |n: usize| -> CreateContact {
+        serde_json::from_value(json!({ "phone": format!("08{n:08}"), "full_name": "Khách", "source_id": source_id }))
+            .unwrap()
+    };
+    let have = plans::count_contacts(&mut tenant.acquire().await.unwrap())
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for n in 0..(50 - have) as usize {
+        ids.push(create(&tenant, &actor, &dto(n + 1)).await.unwrap());
+    }
+    let first = ids[0].contact.id;
+    remove(&tenant, &actor, first).await.unwrap();
+    create(&tenant, &actor, &dto(7777)).await.unwrap(); // lại đủ 50
+    let err = restore(&tenant, &actor, first).await.unwrap_err();
+    assert_eq!(status_and_label(err), (403, "plan_limit_contacts".to_owned()));
+    // Nâng Pro ⇒ khôi phục được.
+    let mut pc = db.platform().acquire().await.unwrap();
+    plans::set_plan(&mut pc, "chu@plan-rs.test", Plan::Pro, true, "test")
+        .await
+        .unwrap();
+    drop(pc);
+    restore(&tenant, &actor, first).await.unwrap();
+}

@@ -6,17 +6,13 @@ import { Check, Copy, Loader2 } from "lucide-react"
 import apiClient from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 
-/** Agent người dùng chọn — khớp `CONNECT_AGENTS` ở API (`services/crm/src/setup/connect-prompts.ts`). */
+/**
+ * Agent người dùng chọn — tập con của `CONNECT_AGENTS` ở API. Trinity chỉ hỗ trợ chính thức Claude: các trợ lý khác
+ * nối được nhưng chạy chưa ổn định nên không đưa ra màn hình (API vẫn nhận key cũ cho người đã quen dùng).
+ */
 export const AGENT_CHOICES = [
-  { key: "chatgpt", label: "ChatGPT", logo: "/brand/ai/chatgpt.svg" },
   { key: "claude", label: "Claude (web / Desktop)", logo: "/brand/ai/claude.svg" },
   { key: "claude_code", label: "Claude Code", logo: "/brand/ai/claude.svg" },
-  { key: "antigravity", label: "Antigravity", logo: null },
-  { key: "gemini_cli", label: "Gemini CLI", logo: "/brand/ai/gemini.svg" },
-  { key: "cursor", label: "Cursor", logo: null },
-  { key: "codex", label: "Codex CLI", logo: "/brand/ai/chatgpt.svg" },
-  { key: "vscode", label: "VS Code Copilot", logo: null },
-  { key: "other", label: "Agent khác", logo: null },
 ] as const
 
 export type AgentChoice = (typeof AGENT_CHOICES)[number]["key"]
@@ -42,7 +38,7 @@ export function useConnectPrompt(agent: AgentChoice, enabled = true) {
  * cách gắn đúng của agent đó, rule/skill nên tạo, việc đầu tiên cần làm). Dán vào agent là agent tự làm phần còn lại.
  */
 export function AgentConnect() {
-  const [agent, setAgent] = useState<AgentChoice>("chatgpt")
+  const [agent, setAgent] = useState<AgentChoice>("claude")
   const [copied, setCopied] = useState(false)
   const q = useConnectPrompt(agent)
   const label = AGENT_CHOICES.find((a) => a.key === agent)?.label ?? ""
@@ -60,8 +56,9 @@ export function AgentConnect() {
 
   return (
     <div className="space-y-3" data-testid="agent-connect">
-      <p className="text-sm font-medium">Bạn dùng trợ lý AI nào?</p>
-      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Chọn trợ lý AI">
+      <p className="text-sm font-medium">Bạn dùng Claude ở đâu?</p>
+      <p className="text-xs text-muted-foreground">Trinity hiện chỉ hỗ trợ Claude. Các trợ lý AI khác chưa chạy ổn định với Trinity.</p>
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Chọn nơi dùng Claude">
         {AGENT_CHOICES.map((a) => (
           <button
             key={a.key}

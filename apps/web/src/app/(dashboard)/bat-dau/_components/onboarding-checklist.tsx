@@ -33,8 +33,8 @@ const promptText = (key: string) => SETUP_PROMPTS.find((p) => p.key === key)?.te
 const STEPS: readonly Step[] = [
   {
     key: "ai",
-    title: "Kết nối trợ lý AI của bạn",
-    body: "Nối ChatGPT, Claude hoặc Gemini với Trinity, mất khoảng hai phút. Từ đó bạn ra lệnh cho Trinity ngay trong khung chat quen thuộc.",
+    title: "Kết nối Claude với Trinity",
+    body: "Nối Claude với Trinity, mất khoảng hai phút. Từ đó bạn ra lệnh cho Trinity ngay trong khung chat quen thuộc.",
     done: (p) => p.ai_connected,
     actions: [{ kind: "link", href: "#ket-noi-ai", label: "Xem cách kết nối" }],
   },

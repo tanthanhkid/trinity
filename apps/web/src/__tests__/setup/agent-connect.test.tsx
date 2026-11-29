@@ -21,20 +21,21 @@ describe("AgentConnect — bước 1 onboarding", () => {
     Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => undefined) } })
   })
 
-  it("đủ 9 lựa chọn; đổi agent thì tải đúng prompt của agent đó", async () => {
+  it("chỉ có lựa chọn Claude; đổi agent thì tải đúng prompt của agent đó", async () => {
     renderIt()
     expect(screen.getAllByRole("radio")).toHaveLength(AGENT_CHOICES.length)
-    fireEvent.click(screen.getByRole("radio", { name: /Antigravity/ }))
-    await waitFor(() => expect(screen.getByTestId("agent-prompt-text").textContent).toContain("PROMPT antigravity"))
-    expect(get).toHaveBeenCalledWith("/setup/connect-prompt", { params: { agent: "antigravity" } })
+    expect(screen.queryByRole("radio", { name: /ChatGPT|Gemini|Cursor|Codex|Antigravity|Copilot/ })).toBeNull()
+    fireEvent.click(screen.getByRole("radio", { name: /Claude Code/ }))
+    await waitFor(() => expect(screen.getByTestId("agent-prompt-text").textContent).toContain("PROMPT claude_code"))
+    expect(get).toHaveBeenCalledWith("/setup/connect-prompt", { params: { agent: "claude_code" } })
   })
 
   it("Copy prompt chép đúng nội dung và báo 'Đã copy'", async () => {
     renderIt()
-    await waitFor(() => expect(screen.getByTestId("agent-prompt-text").textContent).toContain("PROMPT chatgpt"))
+    await waitFor(() => expect(screen.getByTestId("agent-prompt-text").textContent).toContain("PROMPT claude"))
     fireEvent.click(screen.getByTestId("agent-prompt-copy"))
     await waitFor(() => expect(screen.getByTestId("agent-prompt-copy").textContent).toContain("Đã copy"))
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("PROMPT chatgpt — dùng MCP server")
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("PROMPT claude — dùng MCP server")
   })
 
   it("chữ trên giao diện (ngoài nội dung prompt) không có 'MCP'", async () => {

@@ -132,7 +132,7 @@ export function ConnectAiInvite() {
       </div>
       <div className="min-w-0 flex-1">
         <h2 id="home-ai-invite" className="text-[15px] font-semibold leading-tight text-[var(--foreground)]">Kết nối trợ lý AI (tuỳ chọn)</h2>
-        <p className="text-[14px] text-muted-foreground">Nối ChatGPT, Claude hoặc Gemini để thêm khách, giao việc bằng lời. Không nối vẫn dùng Trinity bình thường.</p>
+        <p className="text-[14px] text-muted-foreground">Nối Claude để thêm khách, giao việc bằng lời. Không nối vẫn dùng Trinity bình thường.</p>
       </div>
       <Link href={CONNECT_AI_HREF} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 text-[14px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)] max-sm:min-h-11">
         Kết nối trợ lý AI <ArrowRight className="size-4" aria-hidden />

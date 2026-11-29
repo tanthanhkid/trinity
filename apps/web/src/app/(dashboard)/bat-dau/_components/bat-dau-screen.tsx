@@ -68,7 +68,7 @@ export function BatDauScreen() {
         <CardContent className="space-y-3 py-4">
           <div className="flex flex-wrap items-center gap-2">
             <PlugZap className="size-4 text-primary" aria-hidden />
-            <p className="text-sm font-semibold">Kết nối Trinity với trợ lý AI của bạn</p>
+            <p className="text-sm font-semibold">Kết nối Trinity với Claude</p>
             {data?.ai_connected ? (
               <span className="inline-flex items-center gap-1 text-sm text-emerald-700" data-testid="ai-connected"><CheckCircle2 className="size-4" /> AI của bạn đang hoạt động</span>
             ) : data?.ai_granted ? (
@@ -84,7 +84,7 @@ export function BatDauScreen() {
             )}
           </div>
           {data?.mcp_url ? (
-            <p className="text-sm text-muted-foreground">Chọn trợ lý AI bạn đang dùng rồi bấm Copy prompt, dán vào trợ lý đó là nó tự nối với Trinity. Cần dán tay địa chỉ kết nối của công ty thì chép ở dòng dưới.</p>
+            <p className="text-sm text-muted-foreground">Chọn nơi bạn dùng Claude rồi bấm Copy prompt, dán vào Claude là Claude tự nối với Trinity. Cần dán tay địa chỉ kết nối của công ty thì chép ở dòng dưới.</p>
           ) : null}
           {data?.mcp_url ? (
             <div className="flex flex-wrap items-center gap-2">

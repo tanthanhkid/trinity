@@ -67,7 +67,7 @@ pub struct ActionDef {
     pub name: &'static str,
     /// Nhãn tiếng Việt ở màn duyệt.
     pub label: &'static str,
-    /// Khoá quyền cũ; chỉ khoá thuộc nhóm quản trị ([`crate::exec::ADMIN_KEYS`]) còn hiệu lực (cần Admin/Owner), kiểm lúc gọi tool VÀ lúc duyệt.
+    /// Khoá quyền cũ, CHỈ để hiển thị ở màn duyệt (`info`); quyền thật là `ToolAccess` của tool ở [`crate::access`].
     pub permissions: &'static [&'static str],
     pub prepare: PrepareFn,
     pub execute: ExecuteFn,
@@ -370,18 +370,6 @@ pub fn compact(m: Map<String, Value>) -> Value {
 /// Số nguyên dương trong khoảng int4 hoặc `null`.
 pub fn int_or_null(v: Option<&Value>) -> Value {
     opt_int(v).map_or(Value::Null, |n| json!(n))
-}
-
-/// Khoá thuộc nhóm quản trị ⇒ cần Admin/Owner; khoá khác ai trong tổ chức cũng có.
-pub fn require_perm(p: &Principal, perm: &str) -> Result<(), ToolError> {
-    if p.is_admin() || !crate::exec::ADMIN_KEYS.contains(&perm) {
-        Ok(())
-    } else {
-        Err(ToolError::Http {
-            status: 403,
-            message: format!("Bạn không có quyền thực hiện thao tác này (cần quyền {perm})."),
-        })
-    }
 }
 
 /// Ghi lỗi `HttpError` (< 500) cho AI: câu thông báo của một `AppError`.

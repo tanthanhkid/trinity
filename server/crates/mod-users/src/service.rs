@@ -556,7 +556,8 @@ async fn set_member_status(tx: &mut TenantTx, actor: &Actor, id: i32, status: &s
     .await
 }
 
-/// `PATCH /users/:id`: tên, SĐT, nhóm, trạng thái (khoá trong tổ chức). Đổi email chỉ khi tài khoản chỉ thuộc tổ chức này.
+/// `PATCH /users/:id`: tên, SĐT, nhóm, trạng thái (khoá trong tổ chức). Đổi email/tên/SĐT (hồ sơ của tài khoản) chỉ khi tài
+/// khoản chỉ thuộc tổ chức này; nhóm và trạng thái là của tư cách thành viên nên luôn sửa được.
 pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Value> {
     let mut conn = ctx.conn(actor.company).await?;
     assert_can_manage_user(&mut conn, actor, id, "sửa").await?;
@@ -583,6 +584,10 @@ pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Va
         {
             return Err(HttpError::conflict("Email đã tồn tại").into());
         }
+    }
+    // Tên, SĐT là hồ sơ của TÀI KHOẢN (dùng chung mọi tổ chức của người đó): chỉ sửa khi tài khoản chỉ thuộc tổ chức này.
+    if new_email.is_none() && (dto.full_name.is_some() || dto.phone != Patch::Keep) {
+        assert_account_only_here(&ctx.db, actor.company, id).await?;
     }
     if let Patch::Set(t) = dto.team_id {
         assert_team(&mut conn, t).await?;

@@ -4169,7 +4169,7 @@
                       "maxLength": 48
                     },
                     "roles": {
-                      "description": "Tên vai trò được thấy mục này (bỏ trống = mọi người có quyền xem dữ liệu). Đặt cho BẢNG là thu hẹp cả quyền thấy bảng.",
+                      "description": "Không còn tác dụng (vai trò tuỳ biến đã bỏ, mọi thành viên thấy menu như nhau): được nhận và bỏ qua / Ignored: custom roles no longer exist",
                       "maxItems": 20,
                       "type": "array",
                       "items": {
@@ -4887,7 +4887,7 @@
         },
         {
           "name": "set_menu",
-          "title": "Đặt menu (thứ tự, vai trò được thấy) / Set the menu",
+          "title": "Đặt menu (thứ tự hiển thị) / Set the menu",
           "description": "Đặt lại menu các bảng tuỳ biến và màn xem: mục liệt kê hiện theo ĐÚNG thứ tự; bảng/màn KHÔNG liệt kê sẽ ẩn khỏi menu (dữ liệu giữ nguyên). Module có sẵn (Khách hàng, Công việc, Lương…) bật/tắt bằng propose_workspace.features. CHỈ quản trị viên; chạy ngay. / Sets the menu order and visibility immediately. Cần scope crm.write; chạy ngay theo quyền của người dùng và trả về kết quả thật (nếu workspace bật chế độ duyệt thì trả action_id chờ duyệt — dùng get_action_status để hỏi lại).",
           "inputSchema": {
             "$schema": "http://json-schema.org/draft-07/schema#",
@@ -4913,7 +4913,7 @@
                       "maxLength": 48
                     },
                     "roles": {
-                      "description": "Tên vai trò được thấy mục này (bỏ trống = mọi người có quyền xem dữ liệu). Đặt cho BẢNG là thu hẹp cả quyền thấy bảng.",
+                      "description": "Không còn tác dụng (vai trò tuỳ biến đã bỏ, mọi thành viên thấy menu như nhau): được nhận và bỏ qua / Ignored: custom roles no longer exist",
                       "maxItems": 20,
                       "type": "array",
                       "items": {
@@ -4934,7 +4934,7 @@
             ]
           },
           "annotations": {
-            "title": "Đặt menu (thứ tự, vai trò được thấy) / Set the menu",
+            "title": "Đặt menu (thứ tự hiển thị) / Set the menu",
             "readOnlyHint": false,
             "destructiveHint": true,
             "idempotentHint": true,

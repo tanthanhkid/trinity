@@ -947,9 +947,9 @@ async fn user_bi_khoa_hoac_roi_to_chuc_thi_token_chet() {
     let t = full_tokens(&a, AIA, &cid, None).await;
     let at = t["access_token"].as_str().unwrap().to_owned();
     assert!(a.ctx.verify_access_token(&at).await.is_some());
-    exec("UPDATE users SET status = 'locked' WHERE id = 9701").await;
+    exec("UPDATE org_members SET status = 'locked' WHERE user_id = 9701").await;
     assert!(a.ctx.verify_access_token(&at).await.is_none());
-    exec("UPDATE users SET status = 'active' WHERE id = 9701").await;
+    exec("UPDATE org_members SET status = 'active' WHERE user_id = 9701").await;
     assert!(a.ctx.verify_access_token(&at).await.is_some());
     // Bị gỡ khỏi tổ chức ⇒ refresh bị từ chối.
     exec("UPDATE org_members SET removed_at = now() WHERE user_id = 9701").await;

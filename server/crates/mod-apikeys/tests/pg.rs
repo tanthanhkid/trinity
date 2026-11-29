@@ -59,10 +59,12 @@ async fn setup() -> Env {
             .await
             .unwrap();
     }
-    // Người tạo trên kết nối tổ chức 1 thành Member (trigger); 1 là chủ sở hữu.
+    // Người tạo trên kết nối tổ chức 1 thành Member (trigger); 1 là chủ sở hữu; 4 bị khoá trong tổ chức (khoá chỉ nằm ở
+    // tư cách thành viên, migration 0036).
     exec(
         &mut c,
-        "UPDATE org_members SET role = 'owner' WHERE org_id = 1 AND user_id = 1",
+        "UPDATE org_members SET role = 'owner' WHERE org_id = 1 AND user_id = 1;
+         UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 4;",
     )
     .await;
     // Id cố định ở trên làm sequence lệch: chỉnh lại để test khác (insert không chỉ id) không đụng `users_pkey`.

@@ -197,18 +197,11 @@ async fn feature_on(deps: &ToolDeps, p: &crate::auth::Principal, key: &str) -> R
     Ok(())
 }
 
-fn reg(
-    r: &mut ToolRegistry,
-    ports: &Arc<FanpagePorts>,
-    name: &'static str,
-    write: bool,
-    permissions: &'static [&'static str],
-    run: RunFn,
-) {
+fn reg(r: &mut ToolRegistry, ports: &Arc<FanpagePorts>, name: &'static str, write: bool, run: RunFn) {
     r.register(ToolSpec {
         name,
         scope: write.then_some("crm.write"),
-        admin_only: crate::exec::admin_only(permissions),
+        access: crate::access::of(name),
         runner: Arc::new(Tool {
             ports: ports.clone(),
             feature: if name == "cancel_scheduled_post" {
@@ -223,66 +216,23 @@ fn reg(
 
 /// Đăng ký 16 tool Fanpage vào `r` (mỗi tool một dòng riêng, không đụng nhóm khác).
 pub fn register_fanpage(r: &mut ToolRegistry, ports: Arc<FanpagePorts>) {
-    const WEBHOOKS: &[&str] = &["integrations.webhooks"];
     let p = &ports;
-    reg(r, p, "list_facebook_comments", false, WEBHOOKS, list_facebook_comments);
-    reg(
-        r,
-        p,
-        "list_facebook_comment_rules",
-        false,
-        WEBHOOKS,
-        list_facebook_comment_rules,
-    );
-    reg(r, p, "create_comment_rule", true, WEBHOOKS, create_comment_rule);
-    reg(r, p, "update_comment_rule", true, WEBHOOKS, update_comment_rule);
-    reg(r, p, "test_comment_rule", false, WEBHOOKS, test_comment_rule);
-    reg(r, p, "list_chat_links", false, WEBHOOKS, list_chat_links);
-    reg(r, p, "create_chat_link", true, WEBHOOKS, create_chat_link);
-    reg(r, p, "get_page_admin_guide", false, WEBHOOKS, get_page_admin_guide);
-    reg(r, p, "list_message_flows", false, WEBHOOKS, list_message_flows);
-    reg(r, p, "create_message_flow", true, WEBHOOKS, create_message_flow);
-    reg(r, p, "update_message_flow", true, WEBHOOKS, update_message_flow);
-    reg(
-        r,
-        p,
-        "list_messenger_broadcasts",
-        false,
-        WEBHOOKS,
-        list_messenger_broadcasts,
-    );
-    reg(
-        r,
-        p,
-        "send_messenger_broadcast",
-        true,
-        WEBHOOKS,
-        send_messenger_broadcast,
-    );
-    reg(
-        r,
-        p,
-        "update_messenger_broadcast",
-        true,
-        WEBHOOKS,
-        update_messenger_broadcast,
-    );
-    reg(
-        r,
-        p,
-        "cancel_messenger_broadcast",
-        true,
-        WEBHOOKS,
-        cancel_messenger_broadcast,
-    );
-    reg(
-        r,
-        p,
-        "cancel_scheduled_post",
-        true,
-        &["social.post"],
-        cancel_scheduled_post,
-    );
+    reg(r, p, "list_facebook_comments", false, list_facebook_comments);
+    reg(r, p, "list_facebook_comment_rules", false, list_facebook_comment_rules);
+    reg(r, p, "create_comment_rule", true, create_comment_rule);
+    reg(r, p, "update_comment_rule", true, update_comment_rule);
+    reg(r, p, "test_comment_rule", false, test_comment_rule);
+    reg(r, p, "list_chat_links", false, list_chat_links);
+    reg(r, p, "create_chat_link", true, create_chat_link);
+    reg(r, p, "get_page_admin_guide", false, get_page_admin_guide);
+    reg(r, p, "list_message_flows", false, list_message_flows);
+    reg(r, p, "create_message_flow", true, create_message_flow);
+    reg(r, p, "update_message_flow", true, update_message_flow);
+    reg(r, p, "list_messenger_broadcasts", false, list_messenger_broadcasts);
+    reg(r, p, "send_messenger_broadcast", true, send_messenger_broadcast);
+    reg(r, p, "update_messenger_broadcast", true, update_messenger_broadcast);
+    reg(r, p, "cancel_messenger_broadcast", true, cancel_messenger_broadcast);
+    reg(r, p, "cancel_scheduled_post", true, cancel_scheduled_post);
 }
 
 // ------------------------------------------------------------------ hàm dùng chung

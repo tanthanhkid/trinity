@@ -74,7 +74,8 @@ async fn env() -> Env {
         &mut c,
         "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES
            ('sale@m35.test', 'x', 'Sale', 'active', now()), ('other@m35.test', 'x', 'Người ngoài', 'active', now());
-         INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('off@m35.test', 'x', 'Nghỉ', 'locked', now());
+         INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('off@m35.test', 'x', 'Nghỉ', 'active', now());
+         UPDATE org_members SET status = 'locked' WHERE user_id = (SELECT id FROM users WHERE email = 'off@m35.test');
          INSERT INTO org_members (org_id, user_id, role)
            SELECT trinity_org_id(), id, 'member' FROM users WHERE email IN ('sale@m35.test', 'other@m35.test')
            ON CONFLICT (org_id, user_id) DO NOTHING",
@@ -763,7 +764,7 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
         0
     );
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE users SET status = 'locked' WHERE id = {}",
+        "UPDATE org_members SET status = 'locked' WHERE user_id = {}",
         e.sale
     )))
     .execute(&mut e.conn().await)
@@ -774,7 +775,7 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
         .unwrap_err();
     assert!(matches!(&err, InboundError::Unprocessable(m) if m.contains("Người nhận mặc định")));
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE users SET status = 'active' WHERE id = {}",
+        "UPDATE org_members SET status = 'active' WHERE user_id = {}",
         e.sale
     )))
     .execute(&mut e.conn().await)

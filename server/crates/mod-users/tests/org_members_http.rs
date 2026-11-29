@@ -564,3 +564,155 @@ async fn quan_tri_to_chuc_a_khong_dung_duoc_thanh_vien_to_chuc_b() {
     let (s, _) = call(&app, Method::GET, "/api/v1/org", Some((app.owner_b, a)), None).await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
 }
+
+/// Đặt mật khẩu cho người dùng thử để đi qua `POST /auth/login`.
+async fn set_password(app: &App, c: CompanyRef, id: i32, pw: &str) {
+    let hash = trinity_auth::password::hash(pw.to_owned()).await.unwrap();
+    tsql(
+        &app.db,
+        c,
+        &format!("UPDATE users SET password_hash = '{hash}' WHERE id = {id}"),
+    )
+    .await;
+}
+
+async fn login(app: &App, email: &str, pw: &str) -> (StatusCode, Value) {
+    call(
+        app,
+        Method::POST,
+        "/api/v1/auth/login",
+        None,
+        Some(json!({ "email": email, "password": pw })),
+    )
+    .await
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL)"]
+async fn khoa_mo_khoa_roi_dang_nhap_va_xoa_moi_lai_nhan_loi_moi() {
+    let app = app().await;
+    let a = app.a;
+    let owner = Some((app.owner_a, a));
+    let x = add_user(&app, a, "khoa@org.test", "member").await;
+    set_password(&app, a, x, "Matkhau@123").await;
+    assert_eq!(login(&app, "khoa@org.test", "Matkhau@123").await.0, StatusCode::OK);
+    // Khoá trong tổ chức: không đăng nhập được vào tổ chức, token cũ bị chặn.
+    let (s, b) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/org/members/{x}"),
+        owner,
+        Some(json!({ "status": "locked" })),
+    )
+    .await;
+    assert_eq!((s, b["status"].clone()), (StatusCode::OK, json!("locked")), "{b}");
+    assert_ne!(login(&app, "khoa@org.test", "Matkhau@123").await.0, StatusCode::OK);
+    assert_eq!(
+        call(&app, Method::GET, "/api/v1/org", Some((x, a)), None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    // Mở khoá: đăng nhập lại được, token mới dùng được.
+    let (s, b) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/org/members/{x}"),
+        owner,
+        Some(json!({ "status": "active" })),
+    )
+    .await;
+    assert_eq!((s, b["status"].clone()), (StatusCode::OK, json!("active")), "{b}");
+    let (s, b) = login(&app, "khoa@org.test", "Matkhau@123").await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["org"]["role"], "member");
+    // Xoá khỏi tổ chức rồi mời lại: nhận lời mời (tài khoản đã có, đúng mật khẩu) ⇒ vào lại tổ chức.
+    let (s, _) = call(
+        &app,
+        Method::DELETE,
+        &format!("/api/v1/org/members/{x}"),
+        owner,
+        Some(json!({ "reassign_to": app.owner_a })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_ne!(login(&app, "khoa@org.test", "Matkhau@123").await.0, StatusCode::OK);
+    let (s, inv) = call(
+        &app,
+        Method::POST,
+        "/api/v1/org/invitations",
+        owner,
+        Some(json!({ "emails": ["khoa@org.test"], "role": "admin" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{inv}");
+    let token = inv["invited"][0]["token"].as_str().unwrap().to_owned();
+    let (s, acc) = call(
+        &app,
+        Method::POST,
+        "/api/v1/auth/invitations/accept",
+        None,
+        Some(json!({ "token": token, "full_name": "Khoá", "password": "Matkhau@123" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{acc}");
+    assert_eq!(acc["org"]["role"], "admin");
+    let (s, b) = login(&app, "khoa@org.test", "Matkhau@123").await;
+    assert_eq!((s, b["org"]["role"].clone()), (StatusCode::OK, json!("admin")), "{b}");
+    let (_, l) = call(&app, Method::GET, "/api/v1/org/members", owner, None).await;
+    assert!(
+        l["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == json!(x) && m["status"] == "active")
+    );
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL)"]
+async fn quan_tri_khong_sua_ho_so_tai_khoan_dung_chung_to_chuc_khac() {
+    let app = app().await;
+    let (a, b) = (app.a, app.b);
+    let shared = add_user(&app, a, "chung@org.test", "member").await;
+    // Cùng tài khoản là thành viên tổ chức B.
+    tsql(
+        &app.db,
+        b,
+        &format!("INSERT INTO org_members (org_id, user_id, role) VALUES (trinity_org_id(), {shared}, 'member')"),
+    )
+    .await;
+    let owner_b = Some((app.owner_b, b));
+    let (s, body) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{shared}"),
+        owner_b,
+        Some(json!({ "full_name": "Đổi tên" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{body}");
+    // Nhóm/trạng thái là của tư cách thành viên: vẫn sửa được.
+    let (s, body) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{shared}"),
+        owner_b,
+        Some(json!({ "status": "locked" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    // Người chỉ thuộc tổ chức A: quản trị A sửa được tên.
+    let only = add_user(&app, a, "rieng@org.test", "member").await;
+    let (s, body) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{only}"),
+        Some((app.owner_a, a)),
+        Some(json!({ "full_name": "Tên mới" })),
+    )
+    .await;
+    assert_eq!(
+        (s, body["full_name"].clone()),
+        (StatusCode::OK, json!("Tên mới")),
+        "{body}"
+    );
+}

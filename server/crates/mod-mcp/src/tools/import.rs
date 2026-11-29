@@ -4,7 +4,6 @@
 //!
 //! Khác bản TS: ghi theo từng dòng (không tất-cả-hoặc-không) và chưa ghép liên kết bằng khoá nghiệp vụ `$key` (liên kết dùng id/mã).
 
-use crate::exec::can;
 use serde_json::{Map, Value, json};
 
 use super::structure::{app_msg, load_def};
@@ -225,11 +224,6 @@ async fn write_contacts(
     source_id: Option<i32>,
 ) -> Result<Value, ToolError> {
     let p = ctx.principal;
-    if !can(p, "contacts.create") {
-        return Err(ToolError::Forbidden(
-            "Bạn không còn quyền tạo khách hàng (contacts.create).".to_owned(),
-        ));
-    }
     let actor = ctx.deps.contacts_actor(p);
     let t = ctx
         .deps
@@ -348,15 +342,6 @@ pub(crate) static IMPORT_RECORDS: ActionDef = ActionDef {
     structure: false,
 };
 
-fn assert_can_create_contacts(ctx: &ActionCx<'_>) -> Result<(), ToolError> {
-    if !can(ctx.principal, "contacts.create") {
-        return Err(ToolError::Forbidden(
-            "Bạn không có quyền tạo khách hàng (contacts.create).".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 /// Phần của lời gọi được giữ trong đề xuất: dữ liệu thật (`rows`) phải nằm trong `params` để duyệt xong chạy đúng như đã xem.
 fn import_params(args: &Value) -> Value {
     let mut m = Map::new();
@@ -377,7 +362,6 @@ fn import_prepare<'a>(args: &'a Value, ctx: &'a ActionCx<'a>) -> BoxFuture<'a, R
         let summary;
         let contacts = tables.len() == 1 && tables[0].object == "contacts";
         if contacts {
-            assert_can_create_contacts(ctx)?;
             summary = format!("Nhập {total_rows} khách hàng từ {source}");
             details.extend(line("Bảng", "Khách hàng [contacts]", 600));
         } else {
@@ -407,7 +391,6 @@ fn import_execute<'a>(
     Box::pin(async move {
         let tables = read_tables(params)?;
         if tables.len() == 1 && tables[0].object == "contacts" {
-            assert_can_create_contacts(ctx)?;
             write_contacts(ctx, &tables[0].rows, opt_int(params.get("source_id"))).await
         } else {
             write_custom(ctx, &tables).await

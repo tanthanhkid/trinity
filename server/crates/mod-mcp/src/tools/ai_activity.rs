@@ -4,7 +4,6 @@
 
 use std::collections::HashMap;
 
-use crate::exec::can;
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder};
@@ -96,7 +95,7 @@ pub fn list_ai_activity<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<
     Box::pin(async move {
         let (p, deps) = (ctx.principal, ctx.deps);
         let all = args.get("all_users").and_then(Value::as_bool) == Some(true);
-        if all && !can(p, "integrations.ai_admin") {
+        if all && !p.is_admin() {
             return Err(forbidden(NEED_ADMIN));
         }
         let now = Utc::now();

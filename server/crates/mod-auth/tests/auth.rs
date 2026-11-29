@@ -104,9 +104,10 @@ async fn reset() {
     exec(&format!(
         "INSERT INTO users (id, email, password_hash, full_name, status, updated_at) VALUES
            (9001, 'NodeUser@Example.com', '{hash}', 'Người Một', 'active', now()),
-           (9002, 'khoa@example.com', '{hash}', 'Người Khoá', 'locked', now()),
+           (9002, 'khoa@example.com', '{hash}', 'Người Khoá', 'active', now()),
            (9003, 'lead@example.com', '{hash}', 'Trưởng', 'active', now());
-         UPDATE users SET id = id WHERE false;"
+         -- Khoá là trạng thái của tư cách thành viên (migration 0036).
+         UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 9002;"
     ))
     .await;
 }

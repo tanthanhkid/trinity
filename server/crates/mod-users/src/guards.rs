@@ -146,9 +146,9 @@ pub fn max_users(raw: Option<&str>, company: CompanyRef) -> Option<i64> {
 /// `mod_auth::USABLE_INVITATION_SQL`.
 const USABLE_INVITATION_SQL: &str = "i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
   AND EXISTS (
-    SELECT 1 FROM org_members m JOIN users u ON u.id = m.user_id
+    SELECT 1 FROM org_members m
      WHERE m.org_id = i.org_id AND m.user_id = i.invited_by AND m.role IN ('owner', 'admin')
-       AND m.removed_at IS NULL AND m.status = 'active' AND u.status = 'active' AND u.deleted_at IS NULL)";
+       AND m.removed_at IS NULL AND m.status = 'active')";
 
 /// Chặn thêm/kích hoạt người khi `người active + lời mời đang chờ` đã đạt `maxUsers` của gói. PHẢI chạy trong giao dịch và
 /// TRƯỚC khi ghi người mới (lấy khoá advisory của công ty đến hết giao dịch).

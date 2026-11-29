@@ -30,14 +30,19 @@ ALTER TABLE "org_members" ADD CONSTRAINT "org_members_team_id_fkey"
     FOREIGN KEY ("team_id") REFERENCES "teams"("id") ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS "org_members_team_idx" ON "org_members" ("org_id", "team_id");
 
+-- Dữ liệu cũ có thể có chủ sở hữu đã bị khoá/xoá (chọn theo setting cũ): sửa TRƯỚC khi thêm ràng buộc bên dưới. Không xảy
+-- ra với 0035 (chủ chỉ là người đang hoạt động), giữ cho chắc.
+UPDATE "org_members" SET "status" = 'active', "removed_at" = NULL WHERE "role" = 'owner';
+
 -- Chủ sở hữu không bị khoá hay xoá khỏi tổ chức (phải chuyển quyền chủ trước).
 ALTER TABLE "org_members" DROP CONSTRAINT IF EXISTS "org_members_owner_active_check";
 ALTER TABLE "org_members" ADD CONSTRAINT "org_members_owner_active_check"
     CHECK ("role" <> 'owner' OR ("status" = 'active' AND "removed_at" IS NULL));
 
--- Dữ liệu cũ có thể có chủ sở hữu đã bị khoá/xoá (chọn theo setting cũ): sửa trước khi ràng buộc trên bị vi phạm. Không xảy ra
--- với 0035 (chủ chỉ là người đang hoạt động), giữ cho chắc.
-UPDATE "org_members" SET "status" = 'active', "removed_at" = NULL WHERE "role" = 'owner';
+-- Trạng thái khoá/xoá giờ CHỈ nằm ở tư cách thành viên (đã chép ở trên): đặt lại tài khoản, không thì mở khoá/mời lại trong
+-- tổ chức không bao giờ có tác dụng với người bị khoá/xoá trước đây. Email đã đổi thành `deleted_…@removed.invalid` của tài
+-- khoản xoá cũ giữ nguyên (người đó vào lại bằng lời mời tới email thật, tạo tài khoản mới).
+UPDATE "users" SET "status" = 'active', "deleted_at" = NULL WHERE "status" <> 'active' OR "deleted_at" IS NOT NULL;
 
 -- Người dùng được tạo trên kết nối tổ chức (trigger của 0035) giữ nguyên; trạng thái mặc định 'active'.
 
@@ -48,9 +53,8 @@ ALTER TABLE "orgs" ADD COLUMN IF NOT EXISTS "created_by" INTEGER;
 -- ---------------------------------------------------------------------------------------------- org_users
 CREATE OR REPLACE VIEW "org_users" WITH (security_invoker = true) AS
 SELECT u."id", u."email", u."full_name", u."phone", u."avatar_url",
-       CASE WHEN u."status" = 'active' AND m."status" = 'active' AND m."removed_at" IS NULL AND u."deleted_at" IS NULL
-            THEN 'active' ELSE 'locked' END AS "status",
-       coalesce(m."removed_at", u."deleted_at") AS "deleted_at",
+       CASE WHEN m."status" = 'active' AND m."removed_at" IS NULL THEN 'active' ELSE 'locked' END AS "status",
+       m."removed_at" AS "deleted_at",
        m."team_id", m."role", m."joined_at", m."last_used_at",
        u."created_at", u."updated_at"
 FROM "users" u
@@ -70,8 +74,8 @@ DELETE FROM "settings" WHERE "key" = 'owner_user_id';
 
 ALTER TABLE "users" DROP COLUMN IF EXISTS "manager_id";
 ALTER TABLE "users" DROP COLUMN IF EXISTS "team_id";
-COMMENT ON COLUMN "users"."status" IS 'Trạng thái của TÀI KHOẢN trên cả bản cài (active | locked). Khoá trong một tổ chức: org_members.status.';
-COMMENT ON COLUMN "users"."deleted_at" IS 'Tài khoản bị xoá trên cả bản cài. Xoá khỏi một tổ chức: org_members.removed_at.';
+COMMENT ON COLUMN "users"."status" IS 'Không còn dùng cho quyền truy cập (luôn active). Khoá trong một tổ chức: org_members.status.';
+COMMENT ON COLUMN "users"."deleted_at" IS 'Không còn dùng cho quyền truy cập. Xoá khỏi một tổ chức: org_members.removed_at.';
 
 -- Nhật ký thay đổi thành viên (đổi vai trò, xoá khỏi tổ chức, chuyển quyền chủ, lời mời).
 COMMENT ON TABLE "rbac_audit_log" IS 'Nhật ký thay đổi thành viên tổ chức: member.role | member.remove | member.lock | org.owner | org.update | org.delete.';

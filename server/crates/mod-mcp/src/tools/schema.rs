@@ -13,7 +13,7 @@ use super::wrapped;
 use crate::ai_output::{DATA_NOTICE, sanitize_at, slice16};
 use crate::auth::Principal;
 use crate::deps::{ToolDeps, app_err};
-use crate::exec::{ToolCtx, ToolError, ToolOutput, can};
+use crate::exec::{ToolCtx, ToolError, ToolOutput};
 use crate::protocol::BoxFuture;
 
 fn internal(e: sqlx::Error) -> ToolError {
@@ -37,9 +37,6 @@ struct Core {
     key: &'static str,
     label: &'static str,
     prefix: &'static str,
-    view: &'static str,
-    create: &'static str,
-    update: &'static str,
     note: &'static str,
     filters: &'static [&'static str],
     extras: &'static [(&'static str, &'static str)],
@@ -50,10 +47,7 @@ const CORE: [Core; 3] = [
         key: "contacts",
         label: "Khách hàng",
         prefix: "KH",
-        view: "contacts.view",
-        create: "contacts.create",
-        update: "contacts.update",
-        note: "Khách hàng: Sale thấy khách mình phụ trách, Trưởng nhóm thấy thêm khách của cấp dưới. Khách tạo mới do chính người dùng phụ trách. Không có tuỳ biến cấu trúc cho bảng lõi — muốn thêm dữ liệu theo ngành hãy tạo bảng tuỳ biến có trường liên kết tới khách hàng.",
+        note: "Khách hàng: mọi thành viên thấy khách của cả tổ chức. Khách tạo mới do chính người dùng phụ trách. Không có tuỳ biến cấu trúc cho bảng lõi — muốn thêm dữ liệu theo ngành hãy tạo bảng tuỳ biến có trường liên kết tới khách hàng.",
         filters: &[
             "stage_id",
             "contact_status_id",
@@ -80,10 +74,7 @@ const CORE: [Core; 3] = [
         key: "deals",
         label: "Deal",
         prefix: "DL",
-        view: "deals.view",
-        create: "deals.manage",
-        update: "deals.manage",
-        note: "Thương vụ: Sale thấy deal của mình, Trưởng nhóm thấy thêm của cấp dưới.",
+        note: "Thương vụ: mọi thành viên thấy deal của cả tổ chức.",
         filters: &["status", "assigned_to"],
         extras: &[
             ("id", "ID bản ghi"),
@@ -97,9 +88,6 @@ const CORE: [Core; 3] = [
         key: "tasks",
         label: "Việc (Kanban)",
         prefix: "CV",
-        view: "kanban.view",
-        create: "kanban.manage",
-        update: "kanban.manage",
         note: "Việc Kanban: tạo mới luôn giao cho chính người dùng. Chỉ thấy thẻ trong board và phạm vi của bạn.",
         filters: &["board_id", "column_id", "contact_id", "assignee_id", "overdue"],
         extras: &[
@@ -196,11 +184,8 @@ fn core_fields(key: &str) -> Vec<Value> {
 }
 
 /// `CORE_TABLES[..].describe(user)`: `None` khi không có quyền xem.
-fn describe_core(c: &Core, g: &Principal) -> Option<Value> {
-    if !can(g, c.view) {
-        return None;
-    }
-    let (can_create, can_update) = (can(g, c.create), can(g, c.update));
+fn describe_core(c: &Core, _g: &Principal) -> Option<Value> {
+    let (can_create, can_update) = (true, true);
     let mut write: Vec<&str> = Vec::new();
     if can_create {
         write.push("create_record");
@@ -305,9 +290,6 @@ pub(super) async fn describe_custom_tables(
     p: &Principal,
     only: Option<&str>,
 ) -> Result<Vec<Value>, ToolError> {
-    if !can(p, "custom_records.view") {
-        return Ok(Vec::new());
-    }
     let actor = deps.custom_actor(p);
     let mut conn = deps.conn(p.company).await?;
     let access = load_access(&mut conn, &actor).await.map_err(app_err)?;
@@ -335,8 +317,7 @@ pub(super) async fn describe_custom_tables(
     .fetch_all(&mut *conn)
     .await
     .map_err(internal)?;
-    let can_write = can(p, "custom_records.manage");
-    let can_archive = can(p, "custom_records.delete");
+    let (can_write, can_archive) = (true, true);
     let data_scope = "all";
     let mut out = Vec::new();
     for o in picked {
@@ -377,7 +358,7 @@ pub(super) async fn describe_custom_tables(
 
 /// Phần AI cần để dựng cấu trúc (chỉ người có quyền quản trị tính năng tuỳ biến mới thấy chi tiết).
 fn describe_structure(g: &Principal) -> Value {
-    if !can(g, "custom_objects.manage") {
+    if !g.is_admin() {
         return json!({ "can_edit": false, "note": "Bạn không có quyền sửa cấu trúc bảng (chỉ quản trị viên). Hãy nhờ quản trị viên." });
     }
     json!({
@@ -494,7 +475,7 @@ pub fn list_screen_types<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture
             "create_with".into(),
             json!("create_view (một màn) hoặc propose_workspace.views (khi dựng cả gói); sửa: update_view; đưa lên menu: show_in_nav hoặc set_menu."),
         );
-        data.insert("can_create".into(), json!(can(p, "custom_objects.manage")));
+        data.insert("can_create".into(), json!(p.is_admin()));
         let key = args
             .get("object")
             .and_then(Value::as_str)

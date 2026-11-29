@@ -322,8 +322,26 @@ impl Security {
             .bind(ts(at + TOKEN_TTL_MS)),
         )
         .await;
+        // Báo cả người nghe trong chính tiến trình này (vd realtime ngắt socket của user ngay); tiến trình khác nhận qua kênh.
+        self.fire_local(&Message {
+            kind: "token".to_owned(),
+            company,
+            fields: json!({ "op": "block", "u": user, "t": at }),
+        });
         self.publish("token", company, json!({ "op": "block", "u": user, "t": at }))
             .await;
+    }
+
+    /// Gọi các hook `on_message` cho một tin phát ra từ chính tiến trình này.
+    fn fire_local(&self, m: &Message) {
+        let hooks: Vec<MessageHandler> = self
+            .handlers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for h in hooks {
+            h(m);
+        }
     }
 
     pub async fn remove_user(&self, company: i32, user: i32) {

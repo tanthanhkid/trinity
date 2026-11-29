@@ -100,6 +100,11 @@ async fn setup() -> (Db, TenantDb) {
             .await
             .unwrap();
     }
+    // Khoá là trạng thái của tư cách thành viên (migration 0036): người "inactive" bị khoá trong tổ chức.
+    sqlx::query("UPDATE org_members SET status = 'locked' WHERE org_id = trinity_org_id() AND user_id IN (SELECT id FROM users WHERE status <> 'active')")
+        .execute(&mut *c)
+        .await
+        .unwrap();
     drop(c);
     (db, t)
 }

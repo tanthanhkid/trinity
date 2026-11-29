@@ -63,7 +63,8 @@ async fn reset() {
         "INSERT INTO users (id, email, password_hash, full_name, status, updated_at) VALUES
            (9101, 'owner@m05.example.com', '{hash}', 'Chủ khoá', 'active', now()),
            (9102, 'khac@m05.example.com', '{hash}', 'Người khác', 'active', now()),
-           (9103, 'khoa@m05.example.com', '{hash}', 'Bị khoá', 'locked', now());
+           (9103, 'khoa@m05.example.com', '{hash}', 'Bị khoá', 'active', now());
+         UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 9103;
          UPDATE org_members SET team_id = 9101 WHERE org_id = 1 AND user_id = 9101;"
     ))
     .await;

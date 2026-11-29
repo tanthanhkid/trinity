@@ -3,7 +3,6 @@
 
 use std::sync::LazyLock;
 
-use crate::exec::can;
 use mod_contacts::filter::{ContactFilters, resolve};
 use mod_deals::deals::DealQuery;
 use mod_kanban::cards::ListCards;
@@ -11,10 +10,9 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use sqlx::{Postgres, QueryBuilder};
 
-use super::{done, forbidden, visible_contacts};
+use super::{done, visible_contacts};
 use crate::ai_output::{DATA_NOTICE, mask_phones_in_text, sanitize_for_ai, slice16};
 use crate::args::{opt_str, reject_digit_probe, s};
-use crate::auth::Principal;
 use crate::deps::{app_err, to_json};
 use crate::exec::{ToolCtx, ToolError, ToolOutput};
 use crate::protocol::BoxFuture;
@@ -28,10 +26,6 @@ fn internal(e: sqlx::Error) -> ToolError {
     ToolError::Internal(e.to_string())
 }
 
-fn has(p: &Principal, perm: &str) -> bool {
-    can(p, perm)
-}
-
 pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
     Box::pin(async move {
         let (p, deps) = (ctx.principal, ctx.deps);
@@ -40,17 +34,12 @@ pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result
             return Err(ToolError::Plain("query phải có ít nhất 2 ký tự".into()));
         };
         reject_digit_probe(&q)?;
-        let (can_contacts, can_deals, can_cards) =
-            (has(p, "contacts.view"), has(p, "deals.view"), has(p, "kanban.view"));
-        if !can_contacts && !can_deals && !can_cards {
-            return Err(forbidden("Bạn không có quyền xem khách hàng, deal hay công việc."));
-        }
         let base = ctx.base_url;
         // Người gọi lấy TRƯỚC khi giữ kết nối (không xin kết nối thứ hai khi đang giữ một).
-        let actor = if can_cards { Some(deps.kanban_actor(p)) } else { None };
+        let actor = deps.kanban_actor(p);
         let mut conn = deps.conn(p.company).await?;
         let mut results: Vec<Value> = Vec::new();
-        if can_contacts {
+        {
             let wh = resolve(&ContactFilters::default(), false);
             let mut qb = QueryBuilder::<Postgres>::new("SELECT c.id, c.full_name FROM contacts c WHERE ");
             wh.push_aliased(&mut qb);
@@ -66,7 +55,7 @@ pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result
                 }));
             }
         }
-        if can_deals {
+        {
             let res = mod_deals::deals::find_all(
                 &mut conn,
                 true,
@@ -96,7 +85,7 @@ pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result
                 }));
             }
         }
-        if let Some(actor) = actor {
+        {
             let res = mod_kanban::cards::list(
                 &mut conn,
                 &actor,
@@ -160,9 +149,6 @@ struct Fetched {
 
 async fn fetch_contact(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError> {
     let (p, deps) = (ctx.principal, ctx.deps);
-    if !has(p, "contacts.view") {
-        return Err(forbidden("Bạn không có quyền xem khách hàng (contacts.view)."));
-    }
     let mut conn = deps.conn(p.company).await?;
     let c = to_json(
         &mod_contacts::read::find_by_id(&mut conn, true, id)
@@ -242,9 +228,6 @@ async fn fetch_contact(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError>
 
 async fn fetch_deal(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError> {
     let (p, deps) = (ctx.principal, ctx.deps);
-    if !has(p, "deals.view") {
-        return Err(forbidden("Bạn không có quyền xem deal (deals.view)."));
-    }
     let mut conn = deps.conn(p.company).await?;
     let d = to_json(&mod_deals::deals::find_one(&mut conn, true, id).await.map_err(app_err)?)?;
     let cid = d["contact_id"].as_i64().and_then(|n| i32::try_from(n).ok());
@@ -293,9 +276,6 @@ async fn fetch_deal(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError> {
 
 async fn fetch_card(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError> {
     let (p, deps) = (ctx.principal, ctx.deps);
-    if !has(p, "kanban.view") {
-        return Err(forbidden("Bạn không có quyền xem công việc (kanban.view)."));
-    }
     let actor = deps.kanban_actor(p);
     let mut conn = deps.conn(p.company).await?;
     let c = to_json(

@@ -474,41 +474,19 @@ pub fn update_store_settings<'a>(
 /// Đăng ký 4 tool cài đặt vào `r`. Ba tool ghi cần scope `crm.write`.
 pub(crate) fn register(r: &mut crate::exec::ToolRegistry, d: Arc<SettingsDeps>) {
     use crate::exec::ToolSpec;
-    let reg = |r: &mut crate::exec::ToolRegistry,
-               name: &'static str,
-               scope: Option<&'static str>,
-               permissions: &'static [&'static str],
-               run: super::RunFn| {
-        r.register(ToolSpec {
-            name,
-            scope,
-            admin_only: crate::exec::admin_only(permissions),
-            runner: Arc::new(super::Tool(run)),
-        });
-    };
-    reg(
-        r,
-        "set_features",
-        Some("crm.write"),
-        &["settings.features"],
-        set_features,
-    );
-    reg(
-        r,
-        "save_crm_option",
-        Some("crm.write"),
-        &["contacts.catalog"],
-        save_crm_option,
-    );
-    reg(r, "get_store_settings", None, &["pos.manage"], get_store_settings);
-    super::reg_state(
-        r,
-        &d,
-        "update_store_settings",
-        Some("crm.write"),
-        &["pos.manage"],
-        update_store_settings,
-    );
+    let reg =
+        |r: &mut crate::exec::ToolRegistry, name: &'static str, scope: Option<&'static str>, run: super::RunFn| {
+            r.register(ToolSpec {
+                name,
+                scope,
+                access: crate::access::of(name),
+                runner: Arc::new(super::Tool(run)),
+            });
+        };
+    reg(r, "set_features", Some("crm.write"), set_features);
+    reg(r, "save_crm_option", Some("crm.write"), save_crm_option);
+    reg(r, "get_store_settings", None, get_store_settings);
+    super::reg_state(r, &d, "update_store_settings", Some("crm.write"), update_store_settings);
 }
 
 #[cfg(test)]

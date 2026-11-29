@@ -689,6 +689,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let (ws_layer, socket) = trinity_realtime::NotifSocket::new(trinity_realtime::RealtimeConfig {
         jwt_secret: &config.jwt_secret,
         security: Some(security.clone()),
+        check_membership: true,
     });
     if sync_on {
         match trinity_db::sync::listen_from_env() {

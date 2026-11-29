@@ -411,12 +411,8 @@ pub(super) fn parse_menu(raw: Option<&Value>) -> Result<Vec<MenuEntry>, ToolErro
         .map(|o| MenuEntry {
             object: clean_text(o.get("object"), 48),
             view: opt_clean(o.get("view"), 48),
-            roles: o.get("roles").and_then(Value::as_array).map(|a| {
-                a.iter()
-                    .map(|x| clean_text(Some(x), 100))
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            }),
+            // `roles` do client cũ gửi vẫn được nhận nhưng bỏ qua (vai trò tuỳ biến đã bỏ).
+            roles: None,
         })
         .collect())
 }
@@ -431,9 +427,6 @@ pub(super) fn menu_json(entries: &[MenuEntry]) -> Value {
                 m.insert("object".into(), json!(e.object));
                 if let Some(v) = &e.view {
                     m.insert("view".into(), json!(v));
-                }
-                if let Some(r) = &e.roles {
-                    m.insert("roles".into(), json!(r));
                 }
                 Value::Object(m)
             })
@@ -457,14 +450,12 @@ fn set_menu_prepare<'a>(args: &'a Value, ctx: &'a ActionCx<'a>) -> BoxFuture<'a,
             .iter()
             .enumerate()
             .filter_map(|(i, e)| {
-                let roles = e.roles.as_ref().map(|r| format!(" — vai trò: {}", r.join(", ")));
                 line(
                     &format!("Mục {}", i + 1),
                     format!(
-                        "{}{}{}",
+                        "{}{}",
                         e.object,
-                        e.view.as_ref().map(|v| format!(" / {v}")).unwrap_or_default(),
-                        roles.unwrap_or_default()
+                        e.view.as_ref().map(|v| format!(" / {v}")).unwrap_or_default()
                     ),
                     600,
                 )
@@ -564,10 +555,8 @@ mod tests {
             &json!([{ "object": "khach", "view": "kb", "roles": ["Quản lý", ""] }]),
         ))
         .unwrap();
-        assert_eq!(
-            (m[0].object.as_str(), m[0].roles.as_ref().map(Vec::len)),
-            ("khach", Some(1))
-        );
+        // `roles` của client cũ được nhận và bỏ qua.
+        assert_eq!((m[0].object.as_str(), m[0].roles.is_none()), ("khach", true));
     }
 
     #[test]
@@ -590,10 +579,7 @@ mod tests {
         .unwrap();
         let again = parse_menu(Some(&menu_json(&menu))).unwrap();
         assert_eq!(again.len(), 2);
-        assert_eq!(
-            (again[0].view.as_deref(), again[0].roles.as_deref().map(<[String]>::len)),
-            (Some("v"), Some(1))
-        );
+        assert_eq!((again[0].view.as_deref(), again[0].roles.is_none()), (Some("v"), true));
         assert_eq!((again[1].view.as_deref(), again[1].roles.is_none()), (None, true));
     }
 }

@@ -21,7 +21,8 @@ xoá, và việc công khai phải có `confirmed_by_user`.
 - Mỗi route khai mức truy cập `Access::Member | Admin | Owner | Public | Internal` (`server/crates/trinity-http/src/router`),
   cột `access` của `server/contracts/routes.json` ghi đúng mức đó (`trinity check-routes` so hai bên).
 - Guard đọc tài khoản **và** tư cách thành viên trong tổ chức của token ở mỗi request (không cache): bị xoá khỏi tổ chức hoặc
-  bị khoá trong tổ chức ⇒ 401 `Bạn không còn là thành viên của tổ chức này` ngay request kế tiếp.
+  bị khoá trong tổ chức ⇒ 401 `Bạn không còn là thành viên của tổ chức này` ngay request kế tiếp. Socket realtime cũng kiểm
+  tư cách thành viên lúc bắt tay và bị ngắt ngay khi người đó bị khoá/xoá (cùng tín hiệu chặn token).
 - Vai trò thấp hơn mức route ⇒ 403 `Chỉ Quản trị hoặc Chủ sở hữu của tổ chức làm được thao tác này` (route Admin) hoặc
   `Chỉ Chủ sở hữu của tổ chức làm được thao tác này` (route Owner).
 - Trong handler chỉ còn vài luật theo vai trò: bài/bình luận bảng tin của người khác (Admin), đối tượng tuỳ biến đã tắt (Admin
@@ -117,8 +118,9 @@ Tất cả dưới `/api/v1`. Mỗi route có tool AI tương ứng trừ route 
 
 ## Dữ liệu (migration `0036_ba_vai_tro_thanh_vien`)
 
-- `org_members` thêm `status` (`active`/`locked`), `removed_at`, `team_id` — trạng thái khoá/xoá và nhóm giờ theo **từng tổ chức**,
-  chép từ `users` lúc migrate. `users.status`/`users.deleted_at` chỉ còn nghĩa cho cả tài khoản.
+- `org_members` thêm `status` (`active`/`locked`), `removed_at`, `team_id` — trạng thái khoá/xoá và nhóm giờ **chỉ** nằm ở
+  tư cách thành viên của từng tổ chức, chép từ `users` lúc migrate; sau đó `users.status`/`users.deleted_at` được đặt lại
+  (không còn dùng cho quyền truy cập), nên mở khoá hay mời lại người bị khoá/xoá trước đây có tác dụng ngay.
 - View `org_users` (security_invoker): người của tổ chức trong phiên với `status`/`deleted_at`/`team_id`/`role` theo tư cách
   thành viên; mã đọc "người còn hoạt động" đọc view này.
 - Bỏ `roles`, `user_roles`, `role_permissions`, `org_invitations.role_id`, `users.team_id`, `users.manager_id` (cây quản lý),
@@ -127,7 +129,8 @@ Tất cả dưới `/api/v1`. Mỗi route có tool AI tương ứng trừ route 
   `member.remove`, `member.leave`, `org.owner`, `org.update`, `org.delete`.
 - `orgs` thêm `deleted_at`, `created_by`.
 - Xoá khỏi tổ chức không xoá tài khoản (có thể ở tổ chức khác): dòng `org_members` giữ `removed_at` để tên còn hiện trên bản
-  ghi cũ. Đổi email/đặt lại mật khẩu của người khác chỉ làm được khi tài khoản đó chỉ thuộc tổ chức này.
+  ghi cũ. Đổi email, tên, SĐT hay đặt lại mật khẩu của người khác (hồ sơ của tài khoản) chỉ làm được khi tài khoản đó chỉ thuộc
+  tổ chức này (409 nếu còn ở tổ chức khác); vai trò, nhóm, khoá là của tư cách thành viên nên luôn sửa được.
 
 ## Tests
 

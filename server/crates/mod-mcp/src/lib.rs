@@ -19,6 +19,7 @@
 #![allow(clippy::result_large_err)]
 #![allow(clippy::type_complexity)]
 
+pub mod access;
 pub mod actions;
 pub mod ai_output;
 pub mod args;

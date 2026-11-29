@@ -68,8 +68,9 @@ async fn reset() {
     exec(&format!(
         "INSERT INTO users (id, email, password_hash, full_name, status, updated_at) VALUES
            (9201, 'Mot@Login.example.org', '{hash}', 'Người Một', 'active', now()),
-           (9202, 'khoa@login.example.org', '{hash}', 'Người Khoá', 'locked', now()),
-           (9203, 'khongmk@login.example.org', '', 'Không Mật Khẩu', 'active', now());"
+           (9202, 'khoa@login.example.org', '{hash}', 'Người Khoá', 'active', now()),
+           (9203, 'khongmk@login.example.org', '', 'Không Mật Khẩu', 'active', now());
+         UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 9202;"
     ))
     .await;
 }

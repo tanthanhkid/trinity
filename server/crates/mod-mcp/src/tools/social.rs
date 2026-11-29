@@ -117,38 +117,27 @@ impl ToolRunner for SocialTool {
 
 /// Đăng ký 4 tool kênh/media cùng 12 tool đọc/ghi và 9 hành động đăng bài vào `r`.
 pub fn register_social(r: &mut ToolRegistry, deps: Arc<SocialDeps>) {
-    let mut reg =
-        |name: &'static str, scope: Option<&'static str>, permissions: &'static [&'static str], run: RunFn| {
-            r.register(ToolSpec {
-                name,
-                scope,
-                admin_only: crate::exec::admin_only(permissions),
-                runner: Arc::new(SocialTool {
-                    deps: deps.clone(),
-                    run,
-                }),
-            });
-        };
-    reg("list_social_accounts", None, &["social.post"], list_social_accounts);
-    reg("list_social_media", None, &["social.post"], list_social_media);
-    reg(
-        "upload_social_media",
-        Some("crm.write"),
-        &["social.post"],
-        upload_social_media,
-    );
-    reg(
-        "enable_social_account",
-        Some("crm.write"),
-        &["social.manage"],
-        enable_social_account,
-    );
+    let mut reg = |name: &'static str, scope: Option<&'static str>, run: RunFn| {
+        r.register(ToolSpec {
+            name,
+            scope,
+            access: crate::access::of(name),
+            runner: Arc::new(SocialTool {
+                deps: deps.clone(),
+                run,
+            }),
+        });
+    };
+    reg("list_social_accounts", None, list_social_accounts);
+    reg("list_social_media", None, list_social_media);
+    reg("upload_social_media", Some("crm.write"), upload_social_media);
+    reg("enable_social_account", Some("crm.write"), enable_social_account);
     social_read::register(&mut reg);
     for def in social_act::all() {
         r.register(ToolSpec {
             name: def.name,
             scope: Some("crm.write"),
-            admin_only: crate::exec::admin_only(def.permissions),
+            access: crate::access::of(def.name),
             runner: Arc::new(ActionTool(def)),
         });
     }

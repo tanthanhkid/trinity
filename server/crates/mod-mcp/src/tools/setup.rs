@@ -1,7 +1,6 @@
 //! `get_setup_guide`, `list_features` (`setup-tools.ts`, `setup-guide.ts`, `feature-tools.ts`). Chỉ đọc; bảng ẩn và vai trò chỉ lộ
 //! cho người có quyền tương ứng.
 
-use crate::exec::can;
 use mod_custom::access::{OBJ_COLS, is_object_visible, load_access};
 use serde_json::{Value, json};
 use trinity_db::models::CustomObject;
@@ -97,7 +96,7 @@ fn steps() -> Value {
 pub fn get_setup_guide<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
     Box::pin(async move {
         let (p, deps) = (ctx.principal, ctx.deps);
-        let can_build = can(p, "custom_objects.manage");
+        let can_build = p.is_admin();
         let actor = deps.custom_actor(p);
         let settings = deps.settings_ctx(p);
         let mut conn = deps.conn(p.company).await?;
@@ -119,11 +118,7 @@ pub fn get_setup_guide<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'
         let roles: Vec<String> = Vec::new();
         let access = load_access(&mut conn, &actor).await.map_err(app_err)?;
         // Cùng bộ lọc với describe_schema: bảng ẩn hoặc người không có custom_records.view thì không lộ tên/khoá/mã.
-        let objects: Vec<&CustomObject> = if can(p, "custom_records.view") || can_build {
-            all.iter().filter(|o| is_object_visible(o, &access)).collect()
-        } else {
-            Vec::new()
-        };
+        let objects: Vec<&CustomObject> = all.iter().filter(|o| is_object_visible(o, &access)).collect();
         let on: Vec<&str> = ORG_FEATURES
             .iter()
             .filter(|(k, _, _)| features.0.iter().any(|(fk, v)| fk == k && *v == Some(true)))

@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use crate::exec::can;
 use serde_json::{Value, json};
 use trinity_http::edge::client_ip::ClientIpResolver;
 
@@ -50,7 +49,7 @@ pub fn get_channel_limits<'a>(
     Box::pin(async move {
         let p = ctx.principal;
         // Như màn hình: quản trị (`settings.features`) xem đủ hạn mức, mức đã dùng, sự kiện; người khác chỉ thấy cảnh báo.
-        let data = if can(p, "settings.features") {
+        let data = if p.is_admin() {
             to_json(&state.guard.status(p.company).await.map_err(app_err)?)?
         } else {
             to_json(&state.guard.alerts(p.company).await.map_err(app_err)?)?

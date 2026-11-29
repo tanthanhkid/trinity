@@ -58,40 +58,41 @@ pub trait ToolRunner: Send + Sync {
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>>;
 }
 
-/// Khoá quyền cũ thuộc nhóm QUẢN TRỊ (Admin/Owner). `integrations.webhooks` KHÔNG nằm ở đây: hộp thư, bình luận, kịch bản và gửi hàng
-/// loạt của AI là việc của mọi thành viên (chỉ các route webhook của máy chủ mới dành cho Admin). Tool khai bất kỳ khoá nào trong nhóm này ⇒ `admin_only`; mọi khoá khác
-/// (xem/tạo/sửa dữ liệu nghiệp vụ…) ai trong tổ chức cũng có.
-pub const ADMIN_KEYS: &[&str] = &[
-    "contacts.export",
-    "contacts.catalog",
-    "custom_objects.manage",
-    "custom_records.export",
-    "users.manage",
-    "users.export",
-    "users.phone_full",
-    "roles.manage",
-    "org.manage",
-    "settings.integrations",
-    "settings.features",
-    "integrations.ai_admin",
-    "social.manage",
-];
-
-/// `true` nếu một trong các khoá thuộc nhóm quản trị ([`ADMIN_KEYS`]).
-pub fn admin_only(keys: &[&str]) -> bool {
-    keys.iter().any(|k| ADMIN_KEYS.contains(k))
+/// Mức truy cập của một tool, KHAI RÕ từng tool ở [`crate::access`] và khớp mức của route REST tương ứng (`routes.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolAccess {
+    /// Mọi thành viên đang hoạt động.
+    Member,
+    /// Quản trị hoặc Chủ sở hữu.
+    Admin,
+    /// Chỉ Chủ sở hữu.
+    Owner,
 }
 
-/// Người gọi có "quyền" `perm` không: khoá nhóm quản trị cần Admin/Owner, khoá khác ai trong tổ chức cũng có.
-pub fn can(p: &Principal, perm: &str) -> bool {
-    p.is_admin() || !ADMIN_KEYS.contains(&perm)
+impl ToolAccess {
+    pub fn allows(self, role: trinity_auth::OrgRole) -> bool {
+        match self {
+            Self::Member => true,
+            Self::Admin => role.is_admin(),
+            Self::Owner => role.is_owner(),
+        }
+    }
+
+    /// Chữ ghi ở cột `access` của `routes.json`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Member => "member",
+            Self::Admin => "admin",
+            Self::Owner => "owner",
+        }
+    }
 }
 
-/// Đăng ký một tool: `scope` (`crm.write` cho tool ghi) và `admin_only` (chỉ Admin/Owner được chạy).
+/// Đăng ký một tool: `scope` (`crm.write` cho tool ghi) và `access` (vai trò tối thiểu được chạy).
 pub struct ToolSpec {
     pub name: &'static str,
     pub scope: Option<&'static str>,
-    pub admin_only: bool,
+    pub access: ToolAccess,
     pub runner: Arc<dyn ToolRunner>,
 }
 
@@ -246,11 +247,13 @@ impl Executor {
                 "insufficient_scope: kết nối này chưa được cấp quyền ghi ({scope}). Người dùng cần kết nối lại và bật \"Cho phép AI thay đổi dữ liệu\" ở màn đồng ý (Cài đặt > Kết nối & AI > Kết nối AI). / This connection lacks the {scope} scope."
             ));
         }
-        if spec.admin_only && !p.is_admin() {
-            log(AuditStatus::Denied, Some("admin_only".into())).await;
-            return CallResult::error(
-                "Thao tác này chỉ dành cho quản trị viên của tổ chức. / Permission denied: admin role required.",
-            );
+        if !spec.access.allows(p.role) {
+            log(AuditStatus::Denied, Some(format!("access:{}", spec.access.as_str()))).await;
+            return CallResult::error(if spec.access == ToolAccess::Owner {
+                "Thao tác này chỉ dành cho chủ sở hữu của tổ chức. / Permission denied: owner role required."
+            } else {
+                "Thao tác này chỉ dành cho quản trị viên của tổ chức. / Permission denied: admin role required."
+            });
         }
         let ctx = ToolCtx {
             principal: p,

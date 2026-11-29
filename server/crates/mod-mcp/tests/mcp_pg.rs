@@ -128,7 +128,7 @@ async fn env() -> Env {
         r.register(ToolSpec {
             name: "get_setup_guide",
             scope: None,
-            admin_only: false,
+            access: mod_mcp::exec::ToolAccess::Member,
             runner: Arc::new(Probe),
         });
     })
@@ -403,7 +403,7 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
     // Người dùng bị khoá ⇒ token vô hiệu.
     exec(
         &mut e.conn().await,
-        &format!("UPDATE users SET status = 'locked' WHERE id = {}", e.staff),
+        &format!("UPDATE org_members SET status = 'locked' WHERE user_id = {}", e.staff),
     )
     .await;
     let (s, _, _) = e.call(Method::POST, Some(&staff), &call_tool()).await;

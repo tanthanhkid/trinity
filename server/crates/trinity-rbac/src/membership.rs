@@ -1,4 +1,5 @@
-//! Truy vấn thành viên tổ chức dùng chung (`org_members`). Mọi hàm chạy trên kết nối ĐÃ gắn tổ chức (`Db::tenant`): RLS của
+//! Truy vấn thành viên tổ chức dùng chung (`org_members`). Trạng thái khoá/xoá CHỈ nằm ở tư cách thành viên (migration 0036
+//! đặt lại `users.status`/`deleted_at`). Mọi hàm chạy trên kết nối ĐÃ gắn tổ chức (`Db::tenant`): RLS của
 //! `org_members` chỉ cho thấy dòng của tổ chức đó, và câu lệnh vẫn lọc `org_id = trinity_org_id()` cho rõ.
 
 use sqlx::PgConnection;
@@ -15,9 +16,8 @@ pub fn active_member_sql(user_col: &str) -> String {
 /// Vai trò của `user` nếu đang là thành viên hoạt động (không bị khoá, chưa bị xoá khỏi tổ chức).
 pub async fn role_of(conn: &mut PgConnection, user: i32) -> Result<Option<OrgRole>, sqlx::Error> {
     let r: Option<String> = sqlx::query_scalar(
-        "SELECT m.role FROM org_members m JOIN users u ON u.id = m.user_id
-         WHERE m.org_id = trinity_org_id() AND m.user_id = $1 AND m.removed_at IS NULL AND m.status = 'active'
-           AND u.deleted_at IS NULL AND u.status = 'active'",
+        "SELECT m.role FROM org_members m
+         WHERE m.org_id = trinity_org_id() AND m.user_id = $1 AND m.removed_at IS NULL AND m.status = 'active'",
     )
     .bind(user)
     .fetch_optional(&mut *conn)
@@ -35,8 +35,8 @@ pub async fn owner_id(conn: &mut PgConnection) -> Result<Option<i32>, sqlx::Erro
 /// Số thành viên đang hoạt động (tính vào hạn mức người của gói).
 pub async fn active_count(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT count(*) FROM org_members m JOIN users u ON u.id = m.user_id
-         WHERE m.org_id = trinity_org_id() AND m.removed_at IS NULL AND m.status = 'active' AND u.deleted_at IS NULL",
+        "SELECT count(*) FROM org_members m
+         WHERE m.org_id = trinity_org_id() AND m.removed_at IS NULL AND m.status = 'active'",
     )
     .fetch_one(&mut *conn)
     .await
@@ -45,9 +45,9 @@ pub async fn active_count(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
 /// Id các Admin/Owner đang hoạt động (người nhận thông báo quản trị), tăng dần.
 pub async fn admin_ids(conn: &mut PgConnection) -> Result<Vec<i32>, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT m.user_id FROM org_members m JOIN users u ON u.id = m.user_id
+        "SELECT m.user_id FROM org_members m
          WHERE m.org_id = trinity_org_id() AND m.role IN ('owner', 'admin') AND m.removed_at IS NULL
-           AND m.status = 'active' AND u.deleted_at IS NULL AND u.status = 'active' ORDER BY m.user_id",
+           AND m.status = 'active' ORDER BY m.user_id",
     )
     .fetch_all(&mut *conn)
     .await

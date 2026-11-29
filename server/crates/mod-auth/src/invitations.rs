@@ -39,9 +39,9 @@ pub const MAX_EMAILS_PER_INVITE: usize = 50;
 pub const USABLE_INVITATION_SQL: &str = "
   i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
   AND EXISTS (
-    SELECT 1 FROM org_members m JOIN users u ON u.id = m.user_id
+    SELECT 1 FROM org_members m
      WHERE m.org_id = i.org_id AND m.user_id = i.invited_by AND m.role IN ('owner', 'admin')
-       AND m.removed_at IS NULL AND m.status = 'active' AND u.status = 'active' AND u.deleted_at IS NULL)";
+       AND m.removed_at IS NULL AND m.status = 'active')";
 
 /// `unusable` = còn hạn nhưng không nhận được nữa (người mời không còn là quản trị / bị khoá).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -357,7 +357,7 @@ impl AuthService {
             .acquire()
             .await
             .map_err(|e| internal("platform", e))?;
-        sqlx::query_scalar("SELECT email FROM users WHERE id = $1 AND deleted_at IS NULL")
+        sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
             .bind(user_id)
             .fetch_optional(&mut *c)
             .await

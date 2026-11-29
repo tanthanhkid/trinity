@@ -465,7 +465,10 @@ async fn import_one(conn: &mut PgConnection, schema: &str, org_id: i64) -> Resul
                 CASE WHEN o.id = (SELECT id FROM owner) THEN NULL ELSE o.deleted_at END,
                 {team_expr}
            FROM {s}.users o JOIN trinity_user_map m ON m.old_id = o.id
-         ON CONFLICT (org_id, user_id) DO NOTHING;"
+         ON CONFLICT (org_id, user_id) DO NOTHING;
+         -- Khoá/xoá chỉ nằm ở tư cách thành viên (0036): tài khoản chép sang luôn hoạt động.
+         UPDATE public.users SET status = 'active', deleted_at = NULL
+          WHERE id IN (SELECT new_id FROM trinity_user_map) AND (status <> 'active' OR deleted_at IS NOT NULL);"
     )))
     .execute(&mut *conn)
     .await?;

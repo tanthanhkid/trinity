@@ -134,7 +134,7 @@ impl UserRow {
 }
 
 const USER_SELECT: &str = "SELECT u.id, u.email, u.password_hash, u.full_name, u.avatar_url, \
-     CASE WHEN u.status = 'active' AND u.deleted_at IS NULL AND m.status = 'active' AND m.removed_at IS NULL \
+     CASE WHEN m.status = 'active' AND m.removed_at IS NULL \
           THEN 'active' ELSE 'locked' END AS status, \
      u.tokens_valid_after, t.name AS team_name, m.role \
      FROM users u LEFT JOIN org_members m ON m.user_id = u.id AND m.org_id = trinity_org_id() \

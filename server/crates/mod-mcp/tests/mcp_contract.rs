@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use mod_mcp::auth::{AuthError, AuthFailure, Identity, Principal, Who};
 use mod_mcp::deps::ToolDeps;
 use mod_mcp::endpoint::{HttpIn, McpConfig, McpEndpoint};
-use mod_mcp::exec::{AuditSink, Executor, ToolCtx, ToolError, ToolOutput, ToolRegistry, ToolRunner, ToolSpec};
+use mod_mcp::exec::{
+    AuditSink, Executor, ToolAccess, ToolCtx, ToolError, ToolOutput, ToolRegistry, ToolRunner, ToolSpec,
+};
 use mod_mcp::frozen::{Frozen, INSTRUCTIONS, TOOLS_JSON, minify};
 use mod_mcp::limits::McpLimits;
 use mod_mcp::protocol::BoxFuture;
@@ -83,7 +85,7 @@ fn registry_all(run: Arc<Run>) -> ToolRegistry {
         r.register(ToolSpec {
             name,
             scope: None,
-            admin_only: false,
+            access: ToolAccess::Member,
             runner: Arc::new(FnRunner(run.clone())),
         });
     }
@@ -690,11 +692,11 @@ fn one(spec: ToolSpec) -> ToolRegistry {
     r
 }
 
-fn spec(scope: Option<&'static str>, admin_only: bool, run: Arc<Run>) -> ToolSpec {
+fn spec(scope: Option<&'static str>, access: ToolAccess, run: Arc<Run>) -> ToolSpec {
     ToolSpec {
         name: OK_TOOL,
         scope,
-        admin_only,
+        access,
         runner: Arc::new(FnRunner(run)),
     }
 }
@@ -711,7 +713,11 @@ async fn text_of(r: &Rig, call: &Value) -> (String, bool) {
 async fn scope_quyen_va_anh_xa_loi() {
     // Thiếu scope ghi.
     let (r, call) = call_with(
-        one(spec(Some("crm.write"), false, Arc::new(|_| Ok(ok_output())))),
+        one(spec(
+            Some("crm.write"),
+            ToolAccess::Member,
+            Arc::new(|_| Ok(ok_output())),
+        )),
         principal(&["crm.read"], OrgRole::Member),
     );
     let (t, e) = text_of(&r, &call).await;
@@ -725,20 +731,20 @@ async fn scope_quyen_va_anh_xa_loi() {
     );
     // Tool chỉ dành cho quản trị: member bị từ chối, admin chạy được.
     let (r, call) = call_with(
-        one(spec(None, true, Arc::new(|_| Ok(ok_output())))),
+        one(spec(None, ToolAccess::Admin, Arc::new(|_| Ok(ok_output())))),
         principal(&["crm.read"], OrgRole::Member),
     );
     let (t, e) = text_of(&r, &call).await;
     assert!(e && t.starts_with("Thao tác này chỉ dành cho quản trị viên"), "{t}");
-    assert_eq!(r.audit.0.lock().unwrap()[0].1.error.as_deref(), Some("admin_only"));
+    assert_eq!(r.audit.0.lock().unwrap()[0].1.error.as_deref(), Some("access:admin"));
     let (r, call) = call_with(
-        one(spec(None, true, Arc::new(|_| Ok(ok_output())))),
+        one(spec(None, ToolAccess::Admin, Arc::new(|_| Ok(ok_output())))),
         principal(&["crm.read"], OrgRole::Admin),
     );
     assert!(!text_of(&r, &call).await.1);
     // Tool thường: member chạy được.
     let (r, call) = call_with(
-        one(spec(None, false, Arc::new(|_| Ok(ok_output())))),
+        one(spec(None, ToolAccess::Member, Arc::new(|_| Ok(ok_output())))),
         principal(&["crm.read"], OrgRole::Member),
     );
     assert!(!text_of(&r, &call).await.1);
@@ -833,7 +839,7 @@ async fn scope_quyen_va_anh_xa_loi() {
         let (r, call) = call_with(
             one(spec(
                 None,
-                false,
+                ToolAccess::Member,
                 Arc::new(move |_| Err(c.lock().unwrap().take().unwrap())),
             )),
             principal(&["crm.read"], OrgRole::Member),
@@ -858,7 +864,7 @@ async fn cat_40000_utf16_va_ghi_nhat_ky_da_che_sdt() {
     let (r, call) = call_with(
         one(spec(
             None,
-            false,
+            ToolAccess::Member,
             Arc::new(move |_| {
                 Ok(ToolOutput {
                     text: Some(l.clone()),
@@ -876,7 +882,7 @@ async fn cat_40000_utf16_va_ghi_nhat_ky_da_che_sdt() {
     let (r, call) = call_with(
         one(spec(
             None,
-            false,
+            ToolAccess::Member,
             Arc::new(|_| {
                 Ok(ToolOutput {
                     text: None,
@@ -893,7 +899,7 @@ async fn cat_40000_utf16_va_ghi_nhat_ky_da_che_sdt() {
     );
     // Nhật ký: có người, client, thời lượng; `args` che SĐT.
     let (r, _) = call_with(
-        one(spec(None, false, Arc::new(|_| Ok(ok_output())))),
+        one(spec(None, ToolAccess::Member, Arc::new(|_| Ok(ok_output())))),
         principal(&["crm.read"], OrgRole::Member),
     );
     let call = rpc(

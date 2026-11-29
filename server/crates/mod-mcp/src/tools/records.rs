@@ -51,26 +51,6 @@ fn map_not_found(e: AppError, key: &str) -> ToolError {
     }
 }
 
-/// `requirePerm`: thiếu quyền ⇒ 403 `HttpException` (thành câu từ chối chung).
-fn require_perm(p: &Principal, perm: &str) -> Result<(), ToolError> {
-    if crate::exec::can(p, perm) {
-        Ok(())
-    } else {
-        Err(ToolError::Http {
-            status: 403,
-            message: format!("Bạn không có quyền thực hiện thao tác này (cần quyền {perm})."),
-        })
-    }
-}
-
-fn core_view_perm(key: &str) -> &'static str {
-    match key {
-        "contacts" => "contacts.view",
-        "deals" => "deals.view",
-        _ => "kanban.view",
-    }
-}
-
 /// `totalCounts`: total đếm gì, để AI không đọc nhầm số bản ghi khớp tìm kiếm thành số bản ghi của cả bảng.
 fn total_counts(search: Option<&str>, filter: Option<&str>, total: &Value) -> String {
     if total.is_null() {
@@ -296,7 +276,6 @@ async fn list_core(
     ctx: &ToolCtx<'_>,
 ) -> Result<CoreList, ToolError> {
     let p = ctx.principal;
-    require_perm(p, core_view_perm(key))?;
     let mut f = read_filter(key, filter)?;
     let cursor = cursor_of(cursor);
     match key {
@@ -365,7 +344,6 @@ async fn list_core(
 
 async fn get_core(key: &str, id: i32, ctx: &ToolCtx<'_>) -> Result<Value, ToolError> {
     let (p, deps) = (ctx.principal, ctx.deps);
-    require_perm(p, core_view_perm(key))?;
     match key {
         "contacts" => {
             let out = contacts::get_contact(&json!({ "id": id }), ctx).await?;
@@ -443,7 +421,6 @@ pub fn list_records<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, 
                 &json!({ "object": key, "total": null, "records": r.records, "next_cursor": r.next_cursor }),
             );
         }
-        require_perm(p, "custom_records.view")?;
         let filter = args
             .get("filter")
             .filter(|f| f.is_object() || f.is_array())
@@ -523,7 +500,6 @@ pub fn get_record<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Re
             }
             return wrapped(&rec);
         }
-        require_perm(p, "custom_records.view")?;
         let mut rec = mod_custom::records::get_one(&deps.custom_ctx(), &deps.custom_actor(p), &key, i64::from(id))
             .await
             .map_err(|e| map_not_found(e, &key))?;

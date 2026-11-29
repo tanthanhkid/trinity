@@ -38,21 +38,20 @@ pub(super) const WEEKDAYS: [&str; 7] = [
     "Thứ Bảy",
 ];
 
-pub(super) fn register(reg: &mut impl FnMut(&'static str, Option<&'static str>, &'static [&'static str], RunFn)) {
-    const P: &[&str] = &["social.post"];
+pub(super) fn register(reg: &mut impl FnMut(&'static str, Option<&'static str>, RunFn)) {
     const W: Option<&str> = Some("crm.write");
-    reg("list_social_posts", None, P, list_social_posts);
-    reg("get_social_post", None, P, get_social_post);
-    reg("get_social_post_stats", None, P, get_social_post_stats);
-    reg("list_social_drafts", None, P, list_social_drafts);
-    reg("list_queue_slots", None, P, list_queue_slots);
-    reg("list_social_snippets", None, P, list_social_snippets);
-    reg("preview_social_post", None, P, preview_social_post);
-    reg("list_recurring_posts", None, P, list_recurring_posts);
-    reg("refresh_social_post_metrics", W, P, refresh_social_post_metrics);
-    reg("save_social_draft", W, P, save_social_draft);
-    reg("set_queue_slots", W, P, set_queue_slots);
-    reg("save_social_snippet", W, P, save_social_snippet);
+    reg("list_social_posts", None, list_social_posts);
+    reg("get_social_post", None, get_social_post);
+    reg("get_social_post_stats", None, get_social_post_stats);
+    reg("list_social_drafts", None, list_social_drafts);
+    reg("list_queue_slots", None, list_queue_slots);
+    reg("list_social_snippets", None, list_social_snippets);
+    reg("preview_social_post", None, preview_social_post);
+    reg("list_recurring_posts", None, list_recurring_posts);
+    reg("refresh_social_post_metrics", W, refresh_social_post_metrics);
+    reg("save_social_draft", W, save_social_draft);
+    reg("set_queue_slots", W, set_queue_slots);
+    reg("save_social_snippet", W, save_social_snippet);
 }
 
 // ------------------------------------------------------------------ dùng chung với social_act

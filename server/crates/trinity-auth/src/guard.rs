@@ -82,14 +82,8 @@ pub struct Authenticator {
     service_secrets: Vec<String>,
 }
 
-/// `(users.deleted_at, users.status, org_members.role, org_members.status, org_members.removed_at)`.
-type AccountRow = (
-    Option<DateTime<Utc>>,
-    String,
-    Option<String>,
-    Option<String>,
-    Option<DateTime<Utc>>,
-);
+/// `(org_members.role, org_members.status, org_members.removed_at)` của người dùng trong tổ chức của kết nối.
+type AccountRow = (Option<String>, Option<String>, Option<DateTime<Utc>>);
 
 impl Authenticator {
     pub fn new(security: Arc<Security>, jwt_secret: &str, service_secrets: &[&str]) -> Self {
@@ -139,17 +133,15 @@ impl Authenticator {
         if !self.security.is_current_session(cid, user, claims.sid.as_deref()) {
             return Err(AuthError::SessionReplaced);
         }
-        // Mỗi request thêm một truy vấn: thu hồi tức thì khi xoá mềm, khoá user hoặc người dùng không còn là thành viên
-        // tổ chức (RLS của `users` chỉ cho thấy thành viên ⇒ không thấy dòng = `AccountMissing`).
+        // Mỗi request thêm một truy vấn: thu hồi tức thì khi người dùng bị khoá/xoá khỏi tổ chức (trạng thái này CHỈ nằm ở
+        // `org_members`, migration 0036; RLS của `users` chỉ cho thấy thành viên ⇒ không thấy dòng = `AccountMissing`).
         match self
             .account_status(company, user)
             .await
             .map_err(|_| AuthError::InvalidToken)?
         {
             None => Err(AuthError::AccountMissing),
-            Some((Some(_), ..)) => Err(AuthError::AccountDeleted),
-            Some((None, status, ..)) if status != "active" => Err(AuthError::AccountLocked),
-            Some((None, _, role, m_status, removed)) => {
+            Some((role, m_status, removed)) => {
                 let role = role.as_deref().and_then(OrgRole::parse);
                 match role {
                     Some(role) if removed.is_none() && m_status.as_deref() == Some("active") => Ok(AuthUser {
@@ -170,7 +162,7 @@ impl Authenticator {
         // `users` chỉ hiện với tổ chức khi người đó là (hoặc từng là) thành viên; `org_members` của kết nối tổ chức chỉ có dòng
         // của tổ chức đó.
         Ok(sqlx::query_as(
-            "SELECT u.deleted_at, u.status, m.role, m.status, m.removed_at
+            "SELECT m.role, m.status, m.removed_at
              FROM users u LEFT JOIN org_members m ON m.user_id = u.id AND m.org_id = trinity_org_id()
              WHERE u.id = $1",
         )

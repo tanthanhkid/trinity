@@ -26,7 +26,7 @@ use super::schema::is_core_key;
 use super::visible_contacts;
 use crate::actions::{
     ActionCx, ActionDef, Prepared, bad, clean_text, clean_value, compact, http_err, int_or_null, internal, line, lines,
-    load_contact, message_of, renamed, require_perm, shown, validate_dto,
+    load_contact, message_of, renamed, shown, validate_dto,
 };
 use crate::ai_output::slice16;
 use crate::args::opt_int;
@@ -354,22 +354,6 @@ async fn resolve_links(
 // ---------------------------------------------------------------------------------------------------------------
 // Bảng lõi (contacts, tasks)
 
-fn core_create_perm(key: &str) -> &'static str {
-    match key {
-        "contacts" => "contacts.create",
-        "deals" => "deals.manage",
-        _ => "kanban.manage",
-    }
-}
-
-fn core_update_perm(key: &str) -> &'static str {
-    match key {
-        "contacts" => "contacts.update",
-        "deals" => "deals.manage",
-        _ => "kanban.manage",
-    }
-}
-
 fn core_def(key: &str) -> Result<&'static ActionDef, ToolError> {
     match key {
         "contacts" => Ok(&CREATE_CONTACT),
@@ -448,7 +432,6 @@ async fn deal_create_execute(cx: &ActionCx<'_>, params: &Value) -> Result<Value,
 }
 
 async fn core_create_prepare(cx: &ActionCx<'_>, key: &str, vals: &Map<String, Value>) -> Result<Prepared, ToolError> {
-    require_perm(cx.principal, core_create_perm(key))?;
     if key == "deals" {
         let p = deal_create_prepare(cx, vals).await?;
         return Ok(Prepared {
@@ -521,7 +504,6 @@ async fn core_update_prepare(
     values: &Map<String, Value>,
 ) -> Result<Prepared, ToolError> {
     let p = cx.principal;
-    require_perm(p, core_update_perm(key))?;
     if key == "contacts" {
         only(values, &CONTACT_EDITABLE, "khách hàng")?;
         let params = clean_update(values);
@@ -619,7 +601,6 @@ async fn core_update_prepare(
 
 async fn core_update_execute(cx: &ActionCx<'_>, key: &str, id: i32, values: &Value) -> Result<Value, ToolError> {
     let p = cx.principal;
-    require_perm(p, core_update_perm(key))?;
     if key == "contacts" {
         let dto: UpdateContact = serde_json::from_value(values.clone()).map_err(|e| bad(e.to_string()))?;
         let tenant = cx.deps.db.tenant(p.company).await.map_err(internal)?;
@@ -663,13 +644,10 @@ pub(crate) static CREATE_RECORD: ActionDef = ActionDef {
 
 fn create_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Result<Prepared, ToolError>> {
     Box::pin(async move {
-        let p = cx.principal;
         let (key, values, owner_id) = parse_args(args)?;
         if is_core_key(&key) {
             return core_create_prepare(cx, &key, &values).await;
         }
-        require_perm(p, "custom_records.view")?;
-        require_perm(p, "custom_records.manage")?;
         assert_owner_ok(cx, owner_id).await?;
         let def = load_def(cx, &key).await?;
         let resolved = resolve_links(cx, &def, &values).await?;
@@ -709,7 +687,6 @@ fn create_execute<'a>(
         let p = cx.principal;
         let key = params.get("object").and_then(Value::as_str).unwrap_or("");
         if is_core_key(key) {
-            require_perm(p, core_create_perm(key))?;
             let inner = params.get("values").cloned().unwrap_or(Value::Null);
             let res = if key == "deals" {
                 deal_create_execute(cx, &inner).await?
@@ -723,7 +700,6 @@ fn create_execute<'a>(
             }
             return Ok(Value::Object(out));
         }
-        require_perm(p, "custom_records.manage")?;
         let mut body = Map::new();
         body.insert(
             "data".into(),
@@ -797,8 +773,6 @@ fn update_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Re
         if is_core_key(&key) {
             return core_update_prepare(cx, &key, id, &raw).await;
         }
-        require_perm(p, "custom_records.view")?;
-        require_perm(p, "custom_records.manage")?;
         assert_owner_ok(cx, owner_id).await?;
         let def = load_def(cx, &key).await?;
         let values = resolve_links(cx, &def, &raw).await?;
@@ -866,7 +840,6 @@ fn update_execute<'a>(
             let values = params.get("values").cloned().unwrap_or(Value::Null);
             return core_update_execute(cx, key, id, &values).await;
         }
-        require_perm(p, "custom_records.manage")?;
         let mut body = Map::new();
         body.insert(
             "data".into(),
@@ -971,7 +944,6 @@ pub(crate) static LINK_RECORDS: ActionDef = ActionDef {
 fn link_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Result<Prepared, ToolError>> {
     Box::pin(async move {
         let p = cx.principal;
-        require_perm(p, "custom_records.manage")?;
         let source = args.get("source").cloned().unwrap_or(Value::Null);
         let (key, id) = id_from_code(cx.deps, p, &source, None).await?;
         if is_core_key(&key) {
@@ -1124,7 +1096,6 @@ fn link_execute<'a>(
 ) -> BoxFuture<'a, Result<Value, ToolError>> {
     Box::pin(async move {
         let p = cx.principal;
-        require_perm(p, "custom_records.manage")?;
         let key = params.get("object").and_then(Value::as_str).unwrap_or("");
         let field = params.get("field").and_then(Value::as_str).unwrap_or("");
         let Some(id) = opt_int(params.get("id")) else {

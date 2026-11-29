@@ -64,6 +64,8 @@ pub struct RealtimeConfig<'a> {
     pub jwt_secret: &'a str,
     /// Có ⇒ handshake từ chối `sid` đã bị phiên đăng nhập khác thay (cùng `isCurrentSession` của guard HTTP).
     pub security: Option<Arc<Security>>,
+    /// `true` ⇒ handshake đọc `org_members` (cần DB): người bị khoá/xoá khỏi tổ chức không nối được. Chỉ test không DB đặt `false`.
+    pub check_membership: bool,
 }
 
 /// Cổng phát tới socket của tiến trình này. Rẻ để `clone`.
@@ -82,21 +84,25 @@ impl NotifSocket {
         // mà sự kiện phát ngay sau xác nhận bị mất. Vì vậy `join` nằm ở MIDDLEWARE (chạy xong mới gửi xác nhận). Middleware không từ
         // chối (từ chối ⇒ client nhận `connect_error`, khác `io server disconnect` của Nest); handler chạy sau xác nhận và
         // `disconnect()` khi xác thực hỏng, đúng hành vi cũ.
-        let v = Verifier { secret, security };
+        let v = Verifier {
+            secret,
+            security: security.clone(),
+            check_membership: cfg.check_membership,
+        };
         let (check_mw, check_h) = (v.clone(), v);
         let join = move |s: SocketRef, TryData(auth): TryData<serde_json::Value>| {
-            let verdict = check_mw.verdict(&auth);
+            let check = check_mw.clone();
             async move {
-                if let Some((company, user)) = verdict {
+                if let Some((company, user)) = check.admit(&auth).await {
                     s.join(user_room(company, user));
                 }
                 Ok::<(), std::convert::Infallible>(())
             }
         };
         let on_connect = move |s: SocketRef, TryData(auth): TryData<serde_json::Value>| {
-            let verdict = check_h.verdict(&auth);
+            let check = check_h.clone();
             async move {
-                match verdict {
+                match check.admit(&auth).await {
                     Some((company, user)) => tracing::info!(user, company, "WS connected"),
                     None => {
                         tracing::warn!("WS connection rejected");
@@ -106,6 +112,27 @@ impl NotifSocket {
             }
         };
         io.ns(NAMESPACE, on_connect.with(join));
+        // Người dùng bị chặn token (bị khoá/xoá khỏi tổ chức, đăng xuất, đổi mật khẩu — `Security::blacklist_user`, kể cả từ
+        // tiến trình khác qua `trinity_sync`): ngắt ngay mọi socket của họ trong tổ chức đó.
+        if let Some(sec) = &security {
+            let io2 = io.clone();
+            sec.on_message(move |m| {
+                if m.kind != "token" || m.company < 1 || m.fields.get("op").and_then(|v| v.as_str()) != Some("block") {
+                    return;
+                }
+                let Some(user) = m.fields.get("u").and_then(serde_json::Value::as_i64) else {
+                    return;
+                };
+                let (io, room) = (io2.clone(), user_room(i64::from(m.company), user));
+                if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                    rt.spawn(async move {
+                        if let Some(ns) = io.of(NAMESPACE) {
+                            let _ = ns.to(room).disconnect().await;
+                        }
+                    });
+                }
+            });
+        }
         (layer, Self { io })
     }
 
@@ -162,12 +189,40 @@ impl NotifSocket {
 struct Verifier {
     secret: Arc<str>,
     security: Option<Arc<Security>>,
+    check_membership: bool,
 }
 
 impl Verifier {
     /// Gói `auth` không đọc được (lỗi giải mã) ⇒ coi như không có token.
     fn verdict<E>(&self, auth: &Result<serde_json::Value, E>) -> Option<(i64, i64)> {
         authenticate(auth.as_ref().ok()?, &self.secret, self.security.as_deref())
+    }
+
+    /// Như [`Self::verdict`], cộng thêm (khi có `Security`): token chưa bị chặn và người dùng còn là thành viên hoạt động của tổ
+    /// chức (`org_members`, như guard HTTP). Lỗi DB ⇒ từ chối.
+    async fn admit<E>(&self, auth: &Result<serde_json::Value, E>) -> Option<(i64, i64)> {
+        let (company, user) = self.verdict(auth)?;
+        let Some(sec) = &self.security else {
+            return Some((company, user));
+        };
+        let (c, u) = (i32::try_from(company).ok()?, i32::try_from(user).ok()?);
+        if sec.is_blacklisted(c, u) {
+            return None;
+        }
+        if !self.check_membership {
+            return Some((company, user));
+        }
+        let org = CompanyRef::new(company).ok()?;
+        let mut conn = sec.db().tenant(org).await.ok()?.acquire().await.ok()?;
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM org_members WHERE org_id = trinity_org_id() AND user_id = $1
+                             AND removed_at IS NULL AND status = 'active')",
+        )
+        .bind(u)
+        .fetch_one(&mut *conn)
+        .await
+        .ok()?;
+        active.then_some((company, user))
     }
 }
 

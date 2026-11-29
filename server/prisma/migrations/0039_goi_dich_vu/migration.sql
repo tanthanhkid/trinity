@@ -18,10 +18,18 @@ CREATE TABLE IF NOT EXISTS "user_plans" (
 COMMENT ON TABLE "user_plans" IS 'Gói dịch vụ theo email (free/pro/enterprise). Không có dòng = free; enabled=false = rơi về free.';
 
 -- Khách hiện hữu: ghi sẵn enterprise (không chặn họ), quản trị nền tảng hạ gói sau.
-INSERT INTO "user_plans" ("email", "plan", "enabled", "updated_by")
-SELECT DISTINCT lower("email"), 'enterprise', true, 'migration-0039'
-FROM "users"
-ON CONFLICT ("email") DO NOTHING;
+-- `users` có FORCE ROW LEVEL SECURITY (ép cả chủ bảng): phải bật chế độ platform trong giao dịch thì SELECT mới thấy người dùng,
+-- không thì không ai được bù và mọi người dùng cũ rơi về Free. Đoạn giữa hai dấu BACKFILL được test pg chạy lại dưới role ứng dụng.
+-- BACKFILL-BEGIN
+DO $$
+BEGIN
+  PERFORM set_config('app.platform', 'on', true);
+  INSERT INTO "user_plans" ("email", "plan", "enabled", "updated_by")
+  SELECT DISTINCT lower("email"), 'enterprise', true, 'migration-0039'
+  FROM "users"
+  ON CONFLICT ("email") DO NOTHING;
+END $$;
+-- BACKFILL-END
 
 -- Tổ chức thấy gói của người cùng tổ chức (chủ sở hữu) để kiểm hạn mức; chỉ kết nối platform được ghi.
 ALTER TABLE "user_plans" ENABLE ROW LEVEL SECURITY;

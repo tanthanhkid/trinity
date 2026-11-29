@@ -356,6 +356,8 @@ pub async fn link(
         None
     };
     let Some(cid) = linked else {
+        // Người dùng bấm ghép tay: đủ trần khách của gói thì nói rõ lý do (không phải "SĐT không hợp lệ").
+        trinity_db::plans::assert_contact_capacity(&mut *conn).await?;
         return Err(HttpError::not_found("Không tìm/tạo được khách (SĐT không hợp lệ?)").into());
     };
     let zphone = phone.and_then(to_zalo_phone).or(t.phone.clone());
@@ -469,6 +471,7 @@ pub async fn save_phone(
     )
     .await?;
     let Some((cid, created)) = linked else {
+        trinity_db::plans::assert_contact_capacity(&mut tx).await?;
         return Err(HttpError::not_found("Không tìm/tạo được khách (SĐT không hợp lệ?)").into());
     };
     // `find` ưu tiên khách theo `zalo_account`: nếu đó là khách mang số khác thì không ghi đè số, báo xung đột.

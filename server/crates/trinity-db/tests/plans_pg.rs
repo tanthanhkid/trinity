@@ -212,24 +212,43 @@ async fn rls_user_plans_chi_thay_goi_cua_minh_ghi_chi_platform() {
     assert!(ins.is_err());
 }
 
+const MIGRATION_0039: &str = include_str!("../../../prisma/migrations/0039_goi_dich_vu/migration.sql");
+
 #[tokio::test]
 #[ignore = "cần Postgres: xem đầu tệp"]
-async fn migration_bu_enterprise_cho_nguoi_da_co_va_chan_gia_tri_la() {
+async fn migration_bu_enterprise_cho_nguoi_da_co_du_bi_rls_ep_ca_chu_bang() {
     let t = TestDatabase::new("plan_mig").await;
     let mut o = t.owner().await;
-    // Migration đã chạy trên DB trống: chạy lại đúng đoạn bù dòng với người dùng "cũ" chèn tay.
+    // Người dùng "cũ" (hai email chỉ khác hoa thường) và một dòng gói đã đặt tay: chạy lại không đè.
     exec(
         &mut o,
         "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('Cu@Plan.Test','x','Cũ','active',now());
-         INSERT INTO user_plans (email, plan, enabled, updated_by)
-           SELECT DISTINCT lower(email), 'enterprise', true, 'migration-0039' FROM users ON CONFLICT DO NOTHING;",
+         DELETE FROM user_plans;
+         INSERT INTO user_plans (email, plan, updated_by) VALUES ('da@plan.test', 'pro', 'tay');
+         INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('da@plan.test','x','Đã','active',now());",
     )
     .await;
-    let plan: String = sqlx::query_scalar("SELECT plan FROM user_plans WHERE email = 'cu@plan.test'")
-        .fetch_one(&mut o)
+    // Đoạn bù dòng của migration, chạy dưới role ứng dụng (chịu RLS như chủ bảng bị FORCE), chưa bật platform từ ngoài.
+    let (a, b) = (
+        MIGRATION_0039.find("-- BACKFILL-BEGIN").expect("dấu BACKFILL-BEGIN"),
+        MIGRATION_0039.find("-- BACKFILL-END").expect("dấu BACKFILL-END"),
+    );
+    let backfill = &MIGRATION_0039[a..b];
+    let mut app = t.org_conn(OrgRef::new(1).unwrap()).await;
+    exec(&mut app, "SELECT set_config('app.org_id', '', false)").await;
+    exec(&mut app, backfill).await;
+    exec(&mut app, backfill).await; // chạy lại cho cùng kết quả
+    let rows: Vec<(String, String)> = sqlx::query_as("SELECT email, plan FROM user_plans ORDER BY email")
+        .fetch_all(&mut o)
         .await
         .unwrap();
-    assert_eq!(plan, "enterprise");
+    assert_eq!(
+        rows,
+        vec![
+            ("cu@plan.test".to_owned(), "enterprise".to_owned()),
+            ("da@plan.test".to_owned(), "pro".to_owned())
+        ]
+    );
     assert!(
         sqlx::query("INSERT INTO user_plans (email, plan) VALUES ('Hoa@Plan.Test', 'free')")
             .execute(&mut o)

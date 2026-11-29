@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 /// Tên đoạn giữ chỗ.
 const PLACEHOLDER: &str = "_";
 
-/// Đuôi tệp payload RSC do Next xuất (`<route>.txt`; Next export chỉ sinh `.txt`).
-const RSC_EXTS: [&str; 1] = ["txt"];
-
 /// Kho tệp tĩnh trên đĩa.
 #[derive(Debug, Clone)]
 pub struct WebAssets {
@@ -55,16 +52,19 @@ fn find_in(dir: &Path, segs: &[String]) -> Option<PathBuf> {
         let index = dir.join("index.html");
         return index.is_file().then_some(index);
     };
-    // Đoạn cuối có đuôi RSC/Next (`37.txt`, Next xin payload RSC): placeholder là `_` kèm đúng đuôi (`_.txt`), chỉ tệp, không
-    // rơi về `_.html` (trả HTML cho request RSC làm Next nạp lại cả trang). Đoạn có dấu chấm khác (`shop.vn`, `v1.2`) đi đường cũ.
+    // Đoạn cuối `<stem>.txt` (payload RSC): tệp đúng tên; không có thì `_.txt`, nhưng CHỈ khi không có route tên thật cùng
+    // thư mục (`<stem>.html` hoặc `<stem>/`) — tránh trả dữ liệu route `[id]` cho route tĩnh. Không rơi về `_.html`.
     if rest.is_empty()
-        && let Some(ext) = rsc_ext(first)
+        && let Some(stem) = rsc_txt_stem(first)
     {
         let exact = dir.join(first);
         if exact.is_file() {
             return Some(exact);
         }
-        let ph = dir.join(format!("{PLACEHOLDER}.{ext}"));
+        if stem != PLACEHOLDER && (dir.join(format!("{stem}.html")).is_file() || dir.join(stem).is_dir()) {
+            return None;
+        }
+        let ph = dir.join(format!("{PLACEHOLDER}.txt"));
         return ph.is_file().then_some(ph);
     }
     let names: [&str; 2] = [first.as_str(), PLACEHOLDER];
@@ -95,13 +95,9 @@ fn find_in(dir: &Path, segs: &[String]) -> Option<PathBuf> {
     None
 }
 
-/// Đuôi RSC của đoạn cuối (`37.txt` → `txt`, so không phân biệt hoa thường); `None` với mọi đuôi khác.
-fn rsc_ext(seg: &str) -> Option<&'static str> {
-    let (stem, ext) = seg.rsplit_once('.')?;
-    if stem.is_empty() {
-        return None;
-    }
-    RSC_EXTS.iter().copied().find(|e| ext.eq_ignore_ascii_case(e))
+/// `37.txt` → `Some("37")`: chỉ đuôi `.txt` thường (phân biệt hoa thường), thân không rỗng.
+fn rsc_txt_stem(seg: &str) -> Option<&str> {
+    seg.strip_suffix(".txt").filter(|s| !s.is_empty())
 }
 
 /// Giải mã `%XX`. `None` khi sai cú pháp hoặc không phải UTF-8.
@@ -175,6 +171,7 @@ mod tests {
             "contacts.html",
             "contacts/_.html",
             "contacts/_.txt",
+            "contacts/new.html",
             "contacts/_/__next._tree.txt",
             "contacts/_/__next.contacts.$d$id.__PAGE__.txt",
             "x/_.html",
@@ -213,7 +210,9 @@ mod tests {
                 Some("contacts/_/__next.contacts.$d$id.__PAGE__.txt"),
             ),
             ("/contacts/123.txt", Some("contacts/_.txt")),
-            ("/contacts/123.TXT", Some("contacts/_.txt")),
+            ("/contacts/new.txt", None),
+            ("/contacts/new.TXT", Some("contacts/_.html")),
+            ("/contacts/37.txt", Some("contacts/_.txt")),
             ("/s/shop.vn", Some("s/_.html")),
             ("/s/john.doe", Some("s/_.html")),
             ("/s/a%40b.com", Some("s/_.html")),

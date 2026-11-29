@@ -21,6 +21,9 @@ fn out_dir(tag: &str) -> PathBuf {
         ("404.html", page("het")),
         ("s/_.html", page("cua-hang")),
         ("contacts/_.html", page("contact")),
+        ("contacts/_.txt", "1:rsc".to_owned()),
+        ("terms.txt", "1:rsc".to_owned()),
+        ("brand/a.txt", "x".to_owned()),
         ("oauth/authorize.html", page("authorize")),
         ("_next/static/a.js", "console.log(1)".to_owned()),
         ("logo.svg", "<svg/>".to_owned()),
@@ -145,6 +148,13 @@ async fn tai_nguyen_tinh_cache_dung_loai() {
         header(&r, CACHE_CONTROL.as_str()),
         Some("public, max-age=86400, stale-while-revalidate=604800")
     );
+    // Payload RSC (.txt): phải hỏi lại, không giữ bản build cũ.
+    let r = svc
+        .serve(get("/contacts/42.txt", "app.test", Some("access_token=t")))
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(header(&r, CACHE_CONTROL.as_str()), Some("no-cache"));
+    assert_eq!(header(&r, "content-type"), Some("text/plain; charset=utf-8"));
     // Tài nguyên thiếu: 404 trơn; trang thiếu: trang 404 của Next, mã 404.
     let r = svc.serve(get("/_next/static/none.js", "app.test", None)).await;
     assert_eq!(r.status(), StatusCode::NOT_FOUND);

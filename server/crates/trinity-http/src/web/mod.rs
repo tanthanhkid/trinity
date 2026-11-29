@@ -238,6 +238,9 @@ impl WebService {
             set(h, CACHE_CONTROL, IMMUTABLE);
         } else if is_image_or_font(original) {
             set(h, CACHE_CONTROL, IMAGE_CACHE);
+        } else if original.ends_with(".txt") {
+            // Payload RSC của Next: phải hỏi lại (tránh giữ payload build cũ ⇒ ChunkLoadError sau deploy).
+            set(h, CACHE_CONTROL, "no-cache");
         } else if is_html && !skipped {
             set(h, CACHE_CONTROL, NO_STORE);
             set(h, VARY, "Cookie");

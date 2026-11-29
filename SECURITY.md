@@ -4,7 +4,7 @@ Trinity holds business data: customers, orders. We take security reports serious
 
 ## Reporting a vulnerability
 - **Do not** open a public issue.
-- Use GitHub's **"Report a vulnerability"** button ([Security tab → Report a vulnerability](../../security/advisories/new)). Reports stay private between you and the maintainers.
+- Use GitHub's **"Report a vulnerability"** button ([Security tab → Report a vulnerability](https://github.com/tanthanhkid/trinity/security/advisories/new)). Reports stay private between you and the maintainers.
 - Include steps to reproduce, affected version, and impact.
 
 We aim to acknowledge reports within **3 working days** and to ship a fix for critical issues within **14 days**. We will credit you in the release notes unless you prefer otherwise.

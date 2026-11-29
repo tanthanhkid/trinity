@@ -14,7 +14,7 @@ ARG NODE_VERSION=22
 # ---------------------------------------------------------------------------
 # web-build: chỉ cài và dựng những gì apps/web cần (gói workspace mà web phụ thuộc), kết quả ở apps/web/out.
 # ---------------------------------------------------------------------------
-FROM node:${NODE_VERSION}-bookworm-slim AS web-build
+FROM node:${NODE_VERSION}-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS web-build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH CI=true NEXT_TELEMETRY_DISABLED=1
 RUN npm install -g pnpm@10.6.5
 WORKDIR /app
@@ -32,7 +32,7 @@ RUN pnpm --filter web build
 # rust-build: binary Rust. Dựng từ nguồn trên máy người vận hành; bản chạy bằng trình quản lý tiến trình tải binary từ
 # artifact CI thay vì dựng ở đây.
 # ---------------------------------------------------------------------------
-FROM rust:1.100.0-slim-bookworm AS rust-build
+FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS rust-build
 ENV SQLX_OFFLINE=true CARGO_TERM_COLOR=never
 RUN apt-get update \
  && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates \
@@ -50,7 +50,7 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
 # trinity: image chạy. Tương thích bản cài cũ: uid 1000 (volume cũ do user `node` uid 1000 sở hữu), giữ
 # /app/uploads và /var/lib/trinity/storage, cổng 3000.
 # ---------------------------------------------------------------------------
-FROM debian:bookworm-slim AS trinity
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS trinity
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \

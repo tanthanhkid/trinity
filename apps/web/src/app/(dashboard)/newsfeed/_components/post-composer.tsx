@@ -21,6 +21,7 @@ import {
   type NewsfeedPost,
 } from './types'
 import { htmlToPlain } from './plain-text'
+import { safeBlobUrl } from './safe-blob-url'
 
 export const MAX_IMAGES = 10
 export const MAX_VIDEOS = 5
@@ -127,11 +128,11 @@ export function PostComposer() {
 
   // Blob URLs preview — tạo lại khi danh sách thay đổi, revoke khi cleanup.
   const imagePreviews = useMemo(
-    () => images.map((f) => URL.createObjectURL(f)),
+    () => images.map((f) => safeBlobUrl(URL.createObjectURL(f))),
     [images],
   )
   const videoPreviews = useMemo(
-    () => videos.map((f) => URL.createObjectURL(f)),
+    () => videos.map((f) => safeBlobUrl(URL.createObjectURL(f))),
     [videos],
   )
   useEffect(() => {

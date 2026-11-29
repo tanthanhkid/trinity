@@ -284,7 +284,7 @@ pub fn register_group1(r: &mut ToolRegistry) {
     reg(r, "list_interactions", interactions::list_interactions);
 }
 
-/// Đăng ký 3 tool đọc về kênh: `get_connected_channels`, `get_channel_limits`, `get_client_ip_status`. Quyền như route tương ứng:
+/// Đăng ký 4 tool đọc về kênh: `get_connected_channels`, `get_marketing_summary`, `get_channel_limits`, `get_client_ip_status`. Quyền như route tương ứng:
 /// `get_client_ip_status` cần `settings.integrations`; `get_channel_limits` mở cho mọi người (người không có `settings.features`
 /// chỉ thấy cảnh báo); `get_connected_channels` lọc nhóm kênh theo quyền ngay trong hàm báo cáo.
 pub fn register_channels(r: &mut ToolRegistry, deps: Arc<ChannelsDeps>) {
@@ -295,6 +295,7 @@ pub fn register_channels(r: &mut ToolRegistry, deps: Arc<ChannelsDeps>) {
         None,
         channels::get_connected_channels,
     );
+    reg_state(r, &deps, "get_marketing_summary", None, channels::get_marketing_summary);
     reg_state(r, &deps, "get_channel_limits", None, channels::get_channel_limits);
     reg_state(r, &deps, "get_client_ip_status", None, channels::get_client_ip_status);
 }

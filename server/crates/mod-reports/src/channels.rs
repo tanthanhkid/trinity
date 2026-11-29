@@ -242,7 +242,8 @@ async fn social(c: &mut PgConnection, t: VnRange) -> R<Section> {
         .map(|a| (a.0, a.1.clone(), a.2.clone(), a.3.clone()))
         .collect();
     if all.is_empty() {
-        available.push(json!({ "kind": "social", "label": "Kênh đăng bài (Fanpage)", "href": "/social?tab=channels" }));
+        available
+            .push(json!({ "kind": "social", "label": "Kênh đăng bài (Fanpage)", "href": "/marketing/noi-dung/kenh" }));
     }
     let ids: Vec<i32> = accounts.iter().map(|a| a.0).collect();
     let published: Vec<(i32, i64)> = sqlx::query_as(
@@ -274,7 +275,7 @@ async fn social(c: &mut PgConnection, t: VnRange) -> R<Section> {
         channels.push(json!({
             "key": format!("social:{id}"), "kind": "social", "network": network, "name": name, "state": state, "note": note,
             "today": { "label": "bài đã đăng", "value": published.iter().find(|x| x.0 == id).map_or(0, |x| x.1) },
-            "href": "/social?tab=channels",
+            "href": "/marketing/noi-dung/kenh",
         }));
     }
     Ok((channels, available))

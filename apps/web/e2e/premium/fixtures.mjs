@@ -75,7 +75,7 @@ const DASHBOARD_CHANNELS = {
   channels: [
     { key: "fb-1", kind: "facebook_page", network: "facebook", name: "Trinity Coffee", state: "ok", note: "Đang nhận tin nhắn", today: { label: "tin nhắn", value: 12 }, href: "/connections" },
     { key: "zalo-1", kind: "zalo_oa", network: "zalo", name: "Trinity Coffee OA", state: "attention", note: "Cần kết nối lại", today: null, href: "/connections" },
-    { key: "fb-2", kind: "social", network: "facebook", name: "Trinity Coffee Q3", state: "ok", note: "Đã đăng 1 bài tuần này", today: { label: "bài đăng", value: 0 }, href: "/social" },
+    { key: "fb-2", kind: "social", network: "facebook", name: "Trinity Coffee Q3", state: "ok", note: "Đã đăng 1 bài tuần này", today: { label: "bài đăng", value: 0 }, href: "/marketing/noi-dung/kenh" },
   ],
   available: [],
 }
@@ -353,6 +353,7 @@ export const ROUTES = [
 
   // Tổng quan
   ["GET /reports/dashboard-channels", () => DASHBOARD_CHANNELS],
+  ["GET /reports/marketing-summary", () => ({ period: "week", from: "2026-11-22T17:00:00.000Z", to: "2026-11-29T17:00:00.000Z", posts_scheduled: 3, posts_failed: 1, drafts: 1, broadcasts_running: 0, new_contacts: 9, new_contacts_from_pages: 6, by_source: [{ channel: "facebook", page_id: 1, name: "Trinity Coffee Q3", count: 6 }, { channel: "other", page_id: null, name: null, count: 3 }], automations: { comment_rules: 0, comment_rules_test: 0, flows: 0, chat_links: 0, chat_link_clicks: 0 }, pages_without_rules: 1 })],
   ["GET /reports/dashboard-overview", () => DASHBOARD_OVERVIEW],
   ["GET /reports/dashboard-tasks", () => DASHBOARD_TASKS],
   ["GET /reports/dashboard-filter-roster", () => ({ dept_heads: [{ id: 1, full_name: "Chị Lan", manager_id: null }], team_leads: [], sales: [{ id: 2, full_name: "Anh Tuấn", manager_id: 1 }] })],

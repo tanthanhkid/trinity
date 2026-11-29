@@ -33,7 +33,7 @@ describe("nhóm menu theo nghiệp vụ", () => {
     expect(sections.map((s) => s.title)).toEqual(["Bán hàng", "Chăm sóc", "Vận hành", "Hệ thống"])
     expect(Object.fromEntries(sections.map((s) => [s.key, keys(s.items)]))).toEqual({
       ban_hang: ["contacts", "products", "pos"],
-      cham_soc: ["inbox", "social", "newsfeed"],
+      cham_soc: ["inbox", "marketing_hub", "newsfeed"],
       van_hanh: ["kanban", "reports"],
       he_thong: ["connections"],
     })

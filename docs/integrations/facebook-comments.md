@@ -3,6 +3,8 @@
 Crate `server/crates/mod-facebook` (comments, Messenger, webhook) and the combined timeline of interactions.
 Connection status per feature: [status.md](status.md). AI tools: [mcp.md](mcp.md#facebook-page--messenger).
 
+Screens: Connections › Facebook Page only connects and configures Pages (plus an "Mở Hộp thư" button and a link to Marketing). Comment rules, message flows, chat links/QR and Messenger broadcasts live in Marketing (`/marketing/tu-dong/binh-luan`, `kich-ban`, `link-chat`, `/marketing/chien-dich/messenger`), usable by every member; old `/connections?muc=facebook&tab=…` links redirect there ([marketing.md](../marketing.md)).
+
 ## Webhook: one Meta app, one deployment
 A Meta app has **one** callback URL for its Page webhooks. Comments and Messenger messages therefore reach only the deployment that URL
 points to. If you run several deployments (production, a demo, a test instance) with the same Meta app, only one of them receives events;

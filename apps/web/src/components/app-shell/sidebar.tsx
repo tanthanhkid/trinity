@@ -80,7 +80,7 @@ export function ShellSidebar() {
     () =>
       baseItems.filter(
         (item) =>
-          !(featuresLoading && item.feature) &&
+          !(featuresLoading && (item.feature || item.anyFeature)) &&
           isItemVisible(item, grants, features),
       ),
     [baseItems, grants, features, featuresLoading],

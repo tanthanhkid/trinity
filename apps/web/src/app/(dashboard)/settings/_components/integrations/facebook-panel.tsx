@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { AlertTriangle, ChevronRight, Inbox, Loader2, MessagesSquare, Plus } from "lucide-react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { AlertTriangle, ChevronRight, Inbox, Loader2, Megaphone, MessagesSquare, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -12,33 +12,12 @@ import { ErrorState } from "@/components/ui/error-state"
 import { cn } from "@/lib/utils"
 import { usePermissions } from "@/lib/rbac"
 import { useAuthStore } from "@/store/auth"
-import { FacebookChatLinks } from "./facebook-chat-links"
-import { FacebookFlows } from "./facebook-flows"
-import { FacebookBroadcasts } from "./facebook-broadcasts"
-import { FacebookComments } from "./facebook-comments"
 import { FacebookPageDesktop, FacebookPageMobile, useIsWide } from "./facebook-page-view"
 import { STATE_LABEL, STATE_TONE, pageState } from "./facebook-page-state"
 import { facebookResultMessage, goToFacebookDialog, useFacebookPageMutations, useFacebookPages, useFacebookStatus } from "./use-facebook"
 import { useAssignableUsers, useContactSourceOptions } from "./use-webhooks"
 import { apiErrorMessage, type SimpleOption } from "./webhook-types"
-
-type FbView = "pages" | "comments" | "links" | "flows" | "broadcasts"
-
-/** Giá trị `?tab=` của từng mục (giữ tên tiếng Việt như `?xem=` cũ; `?xem=` vẫn đọc được cho link cũ). */
-export const FB_VIEW_PARAM: Record<FbView, string> = {
-  pages: "fanpage",
-  comments: "binh-luan",
-  links: "link-chat",
-  flows: "kich-ban",
-  broadcasts: "gui-hang-loat",
-}
-
-/** `?tab=` (hoặc `?xem=` cũ) → mục đang mở; sai/thiếu ⇒ Fanpage. */
-export function fbViewFromParams(params: URLSearchParams): FbView {
-  const v = params.get("tab") ?? params.get("xem")
-  const hit = (Object.keys(FB_VIEW_PARAM) as FbView[]).find((k) => FB_VIEW_PARAM[k] === v)
-  return hit ?? "pages"
-}
+import { legacyFacebookHref } from "@/app/(dashboard)/marketing/_components/marketing-nav"
 
 function Row({ k, v }: { k: string; v: string }) {
   return <div className="flex flex-wrap gap-x-2 text-xs"><span className="text-muted-foreground">{k}</span><code className="break-all rounded bg-muted px-1">{v}</code></div>
@@ -85,7 +64,7 @@ function SetupHelp({ s, admin }: { s: FbStatus; admin: boolean }) {
   )
 }
 
-/** Cài đặt > Kết nối & AI > Fanpage Facebook: kết nối Page, nhận lead, hộp thư Messenger, bình luận tự động, link/QR mở chat. */
+/** Kết nối › Fanpage Facebook: kết nối Page, cấu hình nhận khách, nút mở Hộp thư; công cụ marketing nằm ở Marketing. */
 export function FacebookPanel() {
   const params = useSearchParams()
   const { can } = usePermissions()
@@ -98,22 +77,13 @@ export function FacebookPanel() {
   const roster = useAssignableUsers(canTransfer)
   const sources = useContactSourceOptions(true)
   const router = useRouter()
-  const pathname = usePathname()
   const wide = useIsWide()
   const [selId, setSelId] = useState<number | null>(null)
-  // Mục đang mở nằm trên URL (`?muc=facebook&tab=…`): đổi mục không rời trang, Back/F5 giữ đúng mục.
-  const view = fbViewFromParams(new URLSearchParams(params.toString()))
-  const setView = (v: FbView) => {
-    if (v === view) return
-    const next = new URLSearchParams(params.toString())
-    next.set("muc", "facebook")
-    next.delete("xem")
-    for (const k of ["facebook", "reason", "pages", "posting", "failed", "link", "kich-ban", "luot"]) next.delete(k)
-    if (v === "pages") next.delete("tab")
-    else next.set("tab", FB_VIEW_PARAM[v])
-    router.push(`${pathname}?${next.toString()}`, { scroll: false })
-  }
-  const livePages = (pages.data ?? []).filter((p) => !p.disconnected)
+  // Công cụ marketing (bình luận tự động, link/QR, kịch bản, gửi hàng loạt) đã về Marketing: link cũ `?tab=…` chuyển sang đó.
+  const legacy = legacyFacebookHref(new URLSearchParams(params.toString()))
+  useEffect(() => {
+    if (legacy) router.replace(legacy)
+  }, [legacy, router])
   const assignees: SimpleOption[] = canTransfer ? (roster.data ?? []) : me ? [{ id: me.id, label: me.full_name }] : []
 
   const result = params.get("facebook")
@@ -138,18 +108,11 @@ export function FacebookPanel() {
 
   const allPages = pages.data ?? []
   const selected = allPages.find((p) => p.id === selId) ?? allPages[0]
-  const VIEWS: Array<{ key: FbView; label: string }> = [
-    { key: "pages", label: "Fanpage" },
-    { key: "comments", label: "Bình luận tự động" },
-    { key: "links", label: "Link / QR mở chat" },
-    { key: "flows", label: "Kịch bản nhắn tin" },
-    { key: "broadcasts", label: "Gửi hàng loạt" },
-  ]
-  // Trang này chỉ là cấu hình. Tin Messenger đọc và trả lời ở Hộp thư (màn làm việc hằng ngày) — một nút mở riêng, không phải tab.
-  const subNav = (
-    <nav aria-label="Mục quản lý Fanpage" className="flex gap-2 overflow-x-auto pb-1">
-      {VIEWS.map((v) => <Button key={v.key} variant="ax-ghost" size="ax" aria-current={view === v.key ? "page" : undefined} onClick={() => setView(v.key)} className={cn("shrink-0", view === v.key && "bg-ax-primary-soft text-ax-primary-ink")}>{v.label}</Button>)}
-    </nav>
+  // Trang này chỉ là cấu hình. Tin Messenger đọc và trả lời ở Hộp thư; công cụ marketing nằm ở Marketing — hai nút mở riêng.
+  const marketingLink = (
+    <Link href="/marketing" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-ax-primary-ink hover:underline" data-testid="fb-marketing-link">
+      <Megaphone className="size-4" aria-hidden />Công cụ marketing (bình luận tự động, link/QR, kịch bản, gửi hàng loạt) → Marketing
+    </Link>
   )
   const openInbox = (
     <Link href="/inbox?kenh=facebook" className={buttonVariants({ variant: "ax-secondary", size: "ax" })}>
@@ -158,7 +121,7 @@ export function FacebookPanel() {
   )
   const detailProps = selected && { page: selected, assignees, sources: sources.data ?? [], canPickAssignee: canTransfer || assignees.length > 1, onReconnect: connect, reconnecting: m.connect.isPending }
   const connectDisabled = !status.data?.configured || !status.data.secret_key_configured || m.connect.isPending
-  const mobilePages = !wide && view === "pages"
+  const mobilePages = !wide
 
   return (
     <div className="space-y-4">
@@ -174,19 +137,14 @@ export function FacebookPanel() {
             </div>
             <div className="flex flex-wrap gap-2">
               {openInbox}
-              {view === "pages" && <Button variant="ax-secondary" size="ax" onClick={connect} disabled={connectDisabled}>{m.connect.isPending && <Loader2 className="size-4 animate-spin" />}Thêm Fanpage</Button>}
+              <Button variant="ax-secondary" size="ax" onClick={connect} disabled={connectDisabled}>{m.connect.isPending && <Loader2 className="size-4 animate-spin" />}Thêm Fanpage</Button>
             </div>
           </div>
         </header>
       )}
-      {!mobilePages && subNav}
+      {!mobilePages && marketingLink}
 
-      {view === "links" && <FacebookChatLinks pages={livePages} sources={sources.data ?? []} highlight={Number(params.get("link")) || undefined} />}
-      {view === "flows" && <FacebookFlows pages={livePages} highlight={Number(params.get("kich-ban")) || undefined} />}
-      {view === "broadcasts" && <FacebookBroadcasts pages={livePages} sources={sources.data ?? []} highlight={Number(params.get("luot")) || undefined} />}
-      {view === "comments" && <FacebookComments pages={livePages} enabled={!!status.data?.comment_automation} />}
-
-      {view === "pages" && (
+      {legacy ? null : (
         <>
           {status.isLoading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang kiểm tra cấu hình...</div>}
           {status.isError && <ErrorState compact title="Không đọc được cấu hình Facebook" error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />}
@@ -221,9 +179,7 @@ export function FacebookPanel() {
               )}
               <FacebookPageMobile key={detailProps.page.id} {...detailProps} backHref="/connections" />
               <div className="mx-4 rounded-ax-card bg-ax-surface px-4 shadow-ax-card">
-                {VIEWS.slice(1).map((v, i) => (
-                  <button key={v.key} type="button" onClick={() => setView(v.key)} className={cn("flex min-h-14 w-full cursor-pointer items-center text-left text-[15px] font-semibold outline-none focus-visible:shadow-[var(--ax-focus-ring)]", i > 0 && "border-t border-ax-divider")}><span className="flex-1">{v.label}</span><ChevronRight className="size-4 text-ax-ink-3" aria-hidden /></button>
-                ))}
+                <Link href="/marketing" className="flex min-h-14 w-full items-center text-left text-[15px] font-semibold outline-none focus-visible:shadow-[var(--ax-focus-ring)]"><span className="flex-1">Công cụ marketing → Marketing</span><ChevronRight className="size-4 text-ax-ink-3" aria-hidden /></Link>
                 {/* Thiết kế điện thoại không vẽ «Thêm Fanpage» — giữ chức năng nối thêm Page ở cuối danh sách công cụ. */}
                 <button type="button" onClick={connect} disabled={connectDisabled} className="flex min-h-14 w-full cursor-pointer items-center gap-2 border-t border-ax-divider text-left text-[15px] font-semibold text-ax-primary-ink outline-none focus-visible:shadow-[var(--ax-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60">
                   {m.connect.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}<span className="flex-1">Thêm Fanpage</span>

@@ -99,12 +99,12 @@ describe("ô soạn: Vào hàng đợi", () => {
     await vi.waitFor(() => expect(state.create).toHaveBeenCalled())
     expect(state.create.mock.calls[0][0]).toMatchObject({ content: "Xin chào", scheduled_at: null, use_queue: true })
   })
-  it("chưa có khung ⇒ lựa chọn bị khoá kèm lời dẫn tới tab Lịch", () => {
+  it("chưa có khung ⇒ lựa chọn bị khoá kèm lời dẫn tới mục Lịch", () => {
     state.slots = []
     const go = vi.fn()
     render(<SocialComposer onCreated={vi.fn()} onGoChannels={vi.fn()} onGoCalendar={go} />)
     expect(screen.getByRole("radio", { name: "Vào hàng đợi" })).toBeDisabled()
-    fireEvent.click(screen.getByRole("button", { name: /Đặt khung giờ ở tab Lịch/ }))
+    fireEvent.click(screen.getByRole("button", { name: /Đặt khung giờ ở mục Lịch/ }))
     expect(go).toHaveBeenCalled()
   })
   it("Đăng ngay vẫn không gửi use_queue", async () => {

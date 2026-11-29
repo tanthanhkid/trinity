@@ -2,7 +2,7 @@ import {
   Gauge, ContactRound,
   Settings, ChartPie, Newspaper, PlugZap,
   Briefcase,
-  KanbanSquare, Share2,
+  KanbanSquare, Megaphone,
 } from "lucide-react"
 import type { OrgFeatureKey, Permission } from "@trinity/rbac"
 
@@ -23,7 +23,7 @@ export type NavGroupKey = "ban_hang" | "cham_soc" | "van_hanh" | "he_thong"
 /** Thứ tự + tiêu đề các nhóm trên sidebar; `order` = thứ tự mục trong nhóm (mục không liệt kê xếp cuối, giữ thứ tự gốc). */
 export const NAV_GROUPS: readonly { key: NavGroupKey; title: string; order: readonly string[] }[] = [
   { key: "ban_hang", title: "Bán hàng", order: ["contacts", "products", "pos"] },
-  { key: "cham_soc", title: "Chăm sóc", order: ["inbox", "social", "newsfeed"] },
+  { key: "cham_soc", title: "Chăm sóc", order: ["inbox", "marketing_hub", "newsfeed"] },
   { key: "van_hanh", title: "Vận hành", order: ["kanban", "reports"] },
   { key: "he_thong", title: "Hệ thống", order: ["connections"] },
 ]
@@ -45,6 +45,8 @@ export interface MenuItem {
   anyOf?: readonly Permission[]
   /** Tính năng tổ chức quản mục này — tắt ở Cài đặt > Tính năng thì ẩn với MỌI người, kết hợp AND với quyền. */
   feature?: OrgFeatureKey
+  /** Mục gom nhiều tính năng: hiện khi ÍT NHẤT MỘT tính năng trong danh sách đang bật (tắt hết ⇒ ẩn). */
+  anyFeature?: readonly OrgFeatureKey[]
   children?: readonly ChildMenuItem[]
   // Ẩn hoàn toàn khỏi sidebar (override mọi thứ, kể cả admin) — page vẫn truy
   // cập được qua URL, chỉ giấu link khỏi điều hướng. KHÔNG liên quan RBAC.
@@ -86,7 +88,9 @@ export const menuItems: readonly MenuItem[] = [
   // "Bảng tin" — mở cho mọi role đã đăng nhập (mirror @AuthOnly phía BE).
   { key: "newsfeed", group: "cham_soc", title: "Bảng tin", icon: Newspaper, href: "/newsfeed", iconColor: "text-pink-500 dark:text-pink-400", feature: "newsfeed" },
   { key: "kanban", group: "van_hanh", title: "Công việc", icon: KanbanSquare, href: "/kanban", iconColor: "text-orange-600 dark:text-orange-400", permission: "kanban.view", feature: "kanban" },
-  { key: "social", group: "cham_soc", title: "Đăng đa kênh", icon: Share2, href: "/social", iconColor: "text-sky-600 dark:text-sky-400", permission: "social.post", feature: "social_posting" },
+  // Marketing (thiết kế «Phương án B»): một mục, bên trong là trung tâm 4 nhóm Nội dung · Tự động · Chiến dịch · Hiệu quả
+  // (gộp «Đăng đa kênh», công cụ marketing của Fanpage, ZNS). Hiện khi bật ít nhất một trong các tính năng đăng bài / Fanpage / Zalo OA.
+  { key: "marketing_hub", group: "cham_soc", title: "Marketing", icon: Megaphone, href: "/marketing", iconColor: "text-sky-600 dark:text-sky-400", badgeLabel: "Mới", anyOf: ["social.post", "integrations.webhooks", "contacts.update"], anyFeature: ["social_posting", "facebook_page", "zalo_oa"] },
   // Kết nối: trợ lý AI, Fanpage, Zalo OA, thanh toán, bán hàng, dữ liệu — tách khỏi Cài đặt cho gọn (nhóm theo loại bên trong).
   { key: "connections", group: "he_thong", title: "Kết nối", icon: PlugZap, href: "/connections", iconColor: "text-violet-600 dark:text-violet-400", anyOf: ["integrations.webhooks", "integrations.ai_connect", "integrations.ai_admin", "contacts.update", "deals.view", "pos.manage"], feature: "integrations" },
   { key: "settings", title: "Cài đặt", icon: Settings, href: "/settings", iconColor: "text-slate-600 dark:text-slate-400" },

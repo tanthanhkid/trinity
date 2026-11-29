@@ -423,7 +423,7 @@ export function FacebookFlows({ pages, highlight }: { pages: FacebookPageView[];
         Tự trả lời khách trên Messenger theo kịch bản nhiều bước: chào khách, cho khách bấm nút chọn nhu cầu, xin số điện thoại hoặc email rồi lưu vào khách hàng, nhắc lại sau vài phút. Kịch bản mới tạo đang tắt — xem lại rồi bật.
       </p>
       <Button onClick={() => setOpen(true)} disabled={!active.length} className="max-sm:h-11"><Plus className="size-4" /> Tạo kịch bản</Button>
-      {!active.length && <p className="text-xs text-muted-foreground">Cần kết nối một Fanpage trước (mục Fanpage).</p>}
+      {!active.length && <p className="text-xs text-muted-foreground">Cần một Fanpage đã nối và đang bật.</p>}
       {flows.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
       {flows.isError && <p className="text-sm text-destructive">Không tải được danh sách kịch bản.</p>}
       {flows.isSuccess && flows.data.length === 0 && <EmptyState icon={MessageSquareText} message="Chưa có kịch bản nhắn tin nào." action={<Button variant="outline" onClick={() => setOpen(true)} disabled={!active.length}><Plus className="size-4" /> Soạn kịch bản</Button>} />}

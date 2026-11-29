@@ -63,7 +63,7 @@ async fn app() -> App {
         guards: Default::default(),
     });
     let (router, table) = api_router(deps).into_parts();
-    assert_eq!(table.len(), 19);
+    assert_eq!(table.len(), 20);
     App {
         router: router.with_state(ctx.clone()),
         ctx,
@@ -166,6 +166,8 @@ async fn teardown() {
           DELETE FROM facebook_pages WHERE page_id = 'm20-page';
           DELETE FROM social_post_targets WHERE post_id IN (SELECT id FROM social_posts WHERE content LIKE 'm20%');
           DELETE FROM social_posts WHERE content LIKE 'm20%';
+          DELETE FROM facebook_broadcasts WHERE name LIKE 'm20%';
+          DELETE FROM facebook_chat_links WHERE code LIKE 'm20%';
           DELETE FROM social_accounts WHERE external_id = 'm20-page';
           DELETE FROM zalo_oa_messages WHERE thread_id IN (SELECT id FROM zalo_oa_threads WHERE oa_id = 'm20-oa');
           DELETE FROM zalo_oa_threads WHERE oa_id = 'm20-oa';
@@ -564,5 +566,67 @@ async fn kenh_da_ket_noi() {
             .iter()
             .all(|c| c["kind"] != "facebook_page")
     );
+    teardown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "cần Postgres"]
+async fn tom_tat_marketing() {
+    setup().await;
+    let a = app().await;
+    let p = "/api/v1/reports/marketing-summary";
+    // Kỳ lạ ⇒ 400; chưa đăng nhập ⇒ 401.
+    assert_eq!(get(&a, &format!("{p}?period=year"), Some(SALE_A)).await.status, 400);
+    assert_eq!(get(&a, p, None).await.status, 401);
+    let before = ok(&a, p, SALE_A).await;
+    let n = |v: &Value, k: &str| v[k].as_i64().unwrap();
+    exec(
+        "INSERT INTO facebook_pages (page_id, name, token_enc, token_status, subscribed, connected_by, contact_source_id, default_assignee_id)
+           VALUES ('m20-page', 'Trang m20', 'x', 'valid', true, 9601, 1, 9601);
+         INSERT INTO social_posts (content, created_by, scheduled_at, status) VALUES
+           ('m20 hẹn', 9601, now(), 'scheduled'), ('m20 huỷ', 9601, now(), 'cancelled');
+         INSERT INTO facebook_broadcasts (name, page_id, text, status, created_by) VALUES
+           ('m20 gửi', 'm20-page', 'x', 'sending', 9601), ('m20 xong', 'm20-page', 'x', 'done', 9601);
+         INSERT INTO facebook_chat_links (code, name, page_id, clicks, created_by, updated_at) VALUES ('m20-qr', 'QR m20', 'm20-page', 7, 9601, now())",
+    )
+    .await;
+    let page: i32 = scalar("SELECT id FROM facebook_pages WHERE page_id = 'm20-page'").await;
+    exec(&format!(
+        "INSERT INTO contacts (phone, full_name, created_at, updated_at, source_channel, source_page_id) VALUES
+           ('m20-mk1', 'Khách Page', now(), now(), 'facebook', {page}),
+           ('m20-mk2', 'Khách Page 2', now(), now(), 'facebook', {page}),
+           ('m20-mk3', 'Khách Zalo', now(), now(), 'zalo_oa', NULL),
+           ('m20-mk4', 'Khách cũ', now() - interval '40 days', now(), 'facebook', {page})"
+    ))
+    .await;
+    let r = ok(&a, p, SALE_A).await;
+    assert_eq!(r["period"], "week");
+    assert_eq!(n(&r, "posts_scheduled") - n(&before, "posts_scheduled"), 1);
+    assert_eq!(n(&r, "broadcasts_running") - n(&before, "broadcasts_running"), 1);
+    assert_eq!(n(&r, "new_contacts") - n(&before, "new_contacts"), 3);
+    assert_eq!(
+        n(&r, "new_contacts_from_pages") - n(&before, "new_contacts_from_pages"),
+        2
+    );
+    assert_eq!(
+        r["automations"]["chat_link_clicks"].as_i64().unwrap()
+            - before["automations"]["chat_link_clicks"].as_i64().unwrap(),
+        7
+    );
+    let row = r["by_source"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["page_id"] == json!(page))
+        .cloned()
+        .unwrap();
+    assert_eq!(
+        row,
+        json!({ "channel": "facebook", "page_id": page, "name": "Trang m20", "count": 2 })
+    );
+    // Page vừa nối chưa có luật bình luận nào.
+    assert!(n(&r, "pages_without_rules") >= 1);
+    let m = ok(&a, &format!("{p}?period=month"), ADMIN).await;
+    assert_eq!(m["period"], "month");
     teardown().await;
 }

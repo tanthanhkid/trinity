@@ -1,5 +1,5 @@
 {
-  "tool_count": 113,
+  "tool_count": 114,
   "tools": [
     {
       "name": "get_setup_guide",
@@ -6623,6 +6623,56 @@
       },
       "annotations": {
         "title": "Kênh đã kết nối / Connected channels",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "notice",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_marketing_summary",
+      "title": "Tóm tắt Marketing / Marketing summary",
+      "description": "Số liệu của trung tâm Marketing trong tuần này (period=week, thứ Hai tới Chủ nhật giờ Việt Nam, mặc định) hoặc tháng này (period=month): posts_scheduled = số bài đã lên lịch trong kỳ, posts_failed = bài đăng lỗi trong kỳ, drafts = bản nháp chưa đăng, broadcasts_running = lượt gửi Messenger hàng loạt đang gửi hoặc đã hẹn, new_contacts = khách mới trong kỳ, new_contacts_from_pages = khách mới đến từ Fanpage, by_source = khách mới theo kênh và Page (channel facebook kèm page_id và tên Page, zalo_oa, other = nhập tay hoặc nguồn khác), automations = số luật trả lời bình luận đang chạy thật (comment_rules) và đang chạy thử (comment_rules_test), kịch bản nhắn tin đang bật (flows), link/QR mở chat đang bật và tổng lượt mở (chat_links, chat_link_clicks), pages_without_rules = Fanpage chưa có luật bình luận nào. Dùng khi người dùng hỏi tuần này marketing thế nào, khách mới từ Page nào. Chi tiết từng bài dùng list_social_posts. Chỉ đọc. / Marketing hub numbers for this week or month: scheduled posts, failed posts, drafts, running broadcasts, new customers by channel and Facebook Page, active automations. Read-only.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "period": {
+            "description": "week = tuần này (mặc định), month = tháng này / This week or this month",
+            "type": "string",
+            "enum": [
+              "week",
+              "month"
+            ]
+          }
+        }
+      },
+      "annotations": {
+        "title": "Tóm tắt Marketing / Marketing summary",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,

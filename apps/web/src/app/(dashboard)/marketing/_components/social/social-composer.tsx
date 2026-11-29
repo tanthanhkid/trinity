@@ -35,6 +35,7 @@ import { SnippetMenu, SocialSnippetsDialog, insertSnippet, signaturePrefill } fr
 import { EMPTY_UTM_CHOICE, defaultCampaign, firstLinkWithUtm, utmPayload, withUtm, type UtmChoice } from "./social-utm"
 import { composerStateFrom, type ComposerState } from "./social-draft-state"
 import { RecurrenceFields } from "./social-recurrence"
+import { NeedChannel } from "../need-channel"
 import { emptyRecurrence, recurrenceError, recurrenceSchedule } from "./social-recurrence-rules"
 import { todayVn } from "@/lib/format"
 import { STATUS_LABEL } from "@/components/ui/status-tag"
@@ -78,7 +79,7 @@ function Counter({ text, limit }: { text: string; limit: number }) {
 }
 
 /** Soạn một lần, chọn kênh, sửa nội dung riêng từng kênh, đăng ngay. */
-export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, draft, onClose }: { onCreated: (kind?: "recurring") => void; onGoChannels: () => void; onGoCalendar?: () => void; preset?: { at: string; n: number }; draft?: SocialDraft; onClose?: () => void }) {
+export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, draft, onClose }: { onCreated: (kind?: "recurring") => void; onGoChannels?: () => void; onGoCalendar?: () => void; preset?: { at: string; n: number }; draft?: SocialDraft; onClose?: () => void }) {
   const offline = useOffline()
   const accountsQ = useSocialAccounts()
   const { data: accounts = [], isLoading } = accountsQ
@@ -290,7 +291,10 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
     )
   }
 
+  // Chỉ chọn được kênh đã nối. Chưa có kênh: Quản trị được dẫn tới Kết nối, Thành viên được nhắn nhờ Quản trị nối
+  // (wizard bắt đầu truyền `onGoChannels` để mở bước nối kênh ngay trong wizard).
   if (!isLoading && active.length === 0) {
+    if (!onGoChannels) return <NeedChannel channel="Fanpage để đăng bài" href="/connections?muc=facebook" what="soạn và đăng bài" />
     return (
       <EmptyState
         variant="ax"
@@ -536,7 +540,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
             {noSlots && (
               <p className="text-[13px] text-ax-ink-2 max-lg:px-4" data-testid="queue-hint">
                 Chưa có khung giờ hàng đợi.{" "}
-                {onGoCalendar ? <button type="button" className="relative cursor-pointer font-semibold text-ax-primary hover:underline after:absolute after:-inset-x-1 after:top-1/2 after:h-11 after:-translate-y-1/2" onClick={onGoCalendar}>Đặt khung giờ ở tab Lịch</button> : "Đặt khung giờ ở tab Lịch."}
+                {onGoCalendar ? <button type="button" className="relative cursor-pointer font-semibold text-ax-primary hover:underline after:absolute after:-inset-x-1 after:top-1/2 after:h-11 after:-translate-y-1/2" onClick={onGoCalendar}>Đặt khung giờ ở mục Lịch</button> : "Đặt khung giờ ở mục Lịch."}
               </p>
             )}
             {mode === "queue" && !noSlots && (

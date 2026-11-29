@@ -17,8 +17,8 @@ use trinity_kernel::error::{AppError, HttpError};
 use crate::customers::Uncontacted;
 use crate::filter::Filter;
 use crate::{
-    Actor, Ctx, channels, command_center, custom, customers, dashboard, overview, performance, roster, stats_today,
-    tasks, trend,
+    Actor, Ctx, channels, command_center, custom, customers, dashboard, marketing, overview, performance, roster,
+    stats_today, tasks, trend,
 };
 
 const OVERVIEW: Access = Access::Member;
@@ -26,7 +26,7 @@ const CUSTOMERS: Access = Access::Member;
 const STAFF: Access = Access::Member;
 const CONFIG: Access = Access::Admin;
 
-/// 20 dòng của bảng route, so với `routes.json` bởi `trinity check-routes`.
+/// 21 dòng của bảng route, so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
     let s = |p: &'static str, a: Access| RouteSpec::new(Method::GET, p, a).status_ok(200);
     let custom = |m: Method, p: &'static str, a: Access, ok: u16| RouteSpec::new(m, p, a).status_ok(ok);
@@ -39,6 +39,7 @@ pub fn specs() -> Vec<RouteSpec> {
         s("/api/v1/reports/dashboard-stats-today", OVERVIEW),
         s("/api/v1/reports/dashboard-trend-14d", OVERVIEW),
         s("/api/v1/reports/dashboard-command-center", OVERVIEW),
+        s("/api/v1/reports/marketing-summary", Access::Member),
         s("/api/v1/reports/customers/overview", CUSTOMERS),
         s("/api/v1/reports/customers/uncontacted", CUSTOMERS),
         s("/api/v1/reports/employee-performance", STAFF),
@@ -133,6 +134,15 @@ async fn get_roster(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUs
 
 async fn get_channels(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>) -> Response {
     ok(channels::get(&c, &ac!(u)).await)
+}
+
+async fn get_marketing(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>, uri: Uri) -> Response {
+    let a = ac!(u);
+    let q = query_to_json(uri.query().unwrap_or(""));
+    match marketing::MarketingPeriod::parse(q.get("period").and_then(Value::as_str)) {
+        Ok(p) => ok(marketing::get(&c, &a, p).await),
+        Err(e) => fail(e),
+    }
 }
 
 async fn get_command_center(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>, uri: Uri) -> Response {
@@ -313,6 +323,7 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<Ctx>> {
         .route(get("/api/v1/reports/dashboard-stats-today"), get_stats)
         .route(get("/api/v1/reports/dashboard-trend-14d"), get_trend)
         .route(get("/api/v1/reports/dashboard-command-center"), get_command_center)
+        .route(get("/api/v1/reports/marketing-summary"), get_marketing)
         .route(get("/api/v1/reports/customers/overview"), customers_overview)
         .route(get("/api/v1/reports/customers/uncontacted"), customers_uncontacted)
         .route(get("/api/v1/reports/employee-performance"), employee_performance)

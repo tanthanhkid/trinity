@@ -17,7 +17,7 @@ Note: the docs.zalo site is an SPA, so the full text cannot be read automaticall
 3. `ZALO_OA_REDIRECT_URI` = `https://<CRM domain>/api/v1/zalo-oa/oauth/callback` — declare the same URL under App settings > Official Account > Callback URL.
 4. Webhook URL declared on Zalo: `https://<CRM domain>/api/v1/zalo-oa/webhook`; enable the events user_send_*, follow, oa_send_*. Zalo requires domain verification (meta tag/file).
 5. `INTEGRATIONS_SECRET_KEY` (32 byte base64) — tokens are stored encrypted; without it, connecting fails.
-6. The OA id + the OA admin clicks "Kết nối Zalo OA" ("Connect Zalo OA") under Connections (Kết nối) > Zalo OA.
+6. The OA id + the OA admin clicks "Kết nối Zalo OA" ("Connect Zalo OA") under Connections (Kết nối) > Zalo OA. Sending ZNS is in Marketing › Chiến dịch › Gửi ZNS (`/marketing/chien-dich/zns`, any member, needs the OA connected); Connections › Zalo OA links there ([marketing.md](../marketing.md)).
 7. A ZNS template approved by Zalo (template_id + parameter names) and the OA's ZNS permission.
 8. Optional, for tests only: `ZALO_OAUTH_BASE_URL`, `ZALO_OPENAPI_BASE_URL`, `ZALO_ZNS_BASE_URL` replace the base URLs
    (`https://oauth.zaloapp.com`, `https://openapi.zalo.me`, `https://business.openapi.zalo.me`) so calls go to a local fake

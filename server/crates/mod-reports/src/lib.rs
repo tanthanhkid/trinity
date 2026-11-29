@@ -9,6 +9,7 @@
 //! | `GET /reports/dashboard-channels` | [`channels::get`] |
 //! | `GET /reports/dashboard-stats-today` | [`stats_today::get`] (cache 15 giây) |
 //! | `GET /reports/dashboard-trend-14d` | [`trend::get`] (cache 120 giây) |
+//! | `GET /reports/marketing-summary` | [`marketing::get`] (trung tâm Marketing) |
 //! | `GET /reports/dashboard-command-center` | [`command_center::get`] (cache 120 giây; chỉ có ở Rust, #606) |
 //!
 //! Mỗi hàm nhận [`Ctx`] và [`Actor`] (do guard của router điền), trả `Value` đúng hình dạng bản TS. Router nối ở [`routes`].
@@ -26,6 +27,7 @@ pub mod custom_sources;
 pub mod customers;
 pub mod dashboard;
 pub mod filter;
+pub mod marketing;
 pub mod overview;
 pub mod performance;
 pub mod period;

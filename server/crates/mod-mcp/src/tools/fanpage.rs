@@ -662,7 +662,7 @@ fn link_of(post_id: Option<&str>) -> Value {
 
 // ------------------------------------------------------------------ bình luận
 
-const RULES_URL: &str = "/connections?muc=facebook&xem=binh-luan";
+const RULES_URL: &str = "/marketing/tu-dong/binh-luan";
 const COMMENT_STATUSES: [&str; 5] = ["received", "done", "test", "skipped", "failed"];
 
 fn rule_for_ai(r: &Value, names: &[PageRef]) -> Value {
@@ -1045,7 +1045,7 @@ fn test_comment_rule<'a>(
 
 // ------------------------------------------------------------------ link chat
 
-const CHAT_MANAGE: &str = "/connections?muc=facebook&xem=link-chat";
+const CHAT_MANAGE: &str = "/marketing/tu-dong/link-chat";
 
 fn link_for_ai(l: &Value, base: &str) -> Value {
     let id = l.get("id").and_then(Value::as_i64).unwrap_or(0);
@@ -1060,7 +1060,7 @@ fn link_for_ai(l: &Value, base: &str) -> Value {
         "active": json_field(l, "is_active"),
         "clicks": json_field(l, "clicks"),
         "chats": json_field(l, "chats"),
-        "qr_url": format!("{base}{CHAT_MANAGE}&link={id}"),
+        "qr_url": format!("{base}{CHAT_MANAGE}?link={id}"),
     })
 }
 
@@ -1126,7 +1126,7 @@ fn get_page_admin_guide<'a>(
 
 // ------------------------------------------------------------------ kịch bản
 
-const FLOW_MANAGE: &str = "/connections?muc=facebook&xem=kich-ban";
+const FLOW_MANAGE: &str = "/marketing/tu-dong/kich-ban";
 
 fn trigger_vi(t: &str) -> &str {
     match t {
@@ -1161,7 +1161,7 @@ fn flow_for_ai(f: &Value, base: &str) -> Value {
     m.insert("started".into(), json_field(f, "starts"));
     m.insert("completed".into(), json_field(f, "completes"));
     m.insert("running_now".into(), json_field(f, "running"));
-    m.insert("edit_url".into(), json!(format!("{base}{FLOW_MANAGE}&kich-ban={id}")));
+    m.insert("edit_url".into(), json!(format!("{base}{FLOW_MANAGE}?kich-ban={id}")));
     Value::Object(m)
 }
 
@@ -1265,7 +1265,7 @@ fn update_message_flow<'a>(
 
 // ------------------------------------------------------------------ gửi hàng loạt
 
-const BC_MANAGE: &str = "/connections?muc=facebook&xem=gui-hang-loat";
+const BC_MANAGE: &str = "/marketing/chien-dich/messenger";
 
 fn status_vi(s: &str) -> &str {
     match s {
@@ -1294,7 +1294,7 @@ fn broadcast_for_ai(b: &Value, base: &str) -> Value {
         "failed": json_field(b, "failed"),
         "skipped_outside_24h": json_field(b, "skipped"),
         "filter": json_field(b, "audience"),
-        "url": format!("{base}{BC_MANAGE}&luot={id}"),
+        "url": format!("{base}{BC_MANAGE}?luot={id}"),
     })
 }
 

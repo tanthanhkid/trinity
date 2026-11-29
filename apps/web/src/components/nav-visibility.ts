@@ -35,6 +35,7 @@ export function isItemVisible(
   // cha có `children` mang `feature` thì tắt cả nhóm. Không truyền `features`
   // (test cũ/đang tải) = bật hết.
   if (item.feature && features && !isOrgFeatureOn(features, item.feature)) return false
+  if (item.anyFeature && features && !item.anyFeature.some((f) => isOrgFeatureOn(features, f))) return false
   if (item.children) {
     return item.children.some((child) => isChildVisible(child, grants))
   }

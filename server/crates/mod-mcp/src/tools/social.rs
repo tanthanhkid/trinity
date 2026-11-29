@@ -187,7 +187,7 @@ pub(crate) fn vn_iso(t: &Timestamp) -> String {
 }
 
 fn manage_url(base: &str) -> String {
-    format!("{base}/social?tab=channels")
+    format!("{base}/marketing/noi-dung/kenh")
 }
 
 fn media_for_ai(m: &LibraryItem, base: &str) -> Value {
@@ -198,7 +198,7 @@ fn media_for_ai(m: &LibraryItem, base: &str) -> Value {
         "name": m.name,
         "size_kb": (f64::from(m.size) / 1024.0).round() as i64,
         "uploaded_at": vn_iso(&m.created_at),
-        "preview_url": format!("{base}/social?tab=library&media={}", m.id),
+        "preview_url": format!("{base}/marketing/noi-dung/thu-vien?media={}", m.id),
     })
 }
 
@@ -359,6 +359,6 @@ mod tests {
         assert_eq!(v["size_kb"], 2);
         assert_eq!(v["media_key"], "social/u1_1_abc.png");
         assert_eq!(v["uploaded_at"], "2026-10-12T07:00:00+07:00");
-        assert_eq!(v["preview_url"], "https://x.test/social?tab=library&media=7");
+        assert_eq!(v["preview_url"], "https://x.test/marketing/noi-dung/thu-vien?media=7");
     }
 }

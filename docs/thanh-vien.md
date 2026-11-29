@@ -124,7 +124,9 @@ Danh sách sinh từ `routes.json` (route không ghi ở đây là mức Thành 
 - `GET /contacts/export`, `GET /custom-objects/:key/records/export`, `GET /users/export`
 
 Hộp thư Facebook/Zalo (đọc, trả lời tin nhắn và bình luận), gửi tin hàng loạt, kịch bản, link chat, đăng bài, POS, sản phẩm,
-báo cáo (kể cả xuất báo cáo) và nối AI của chính mình là mức Thành viên.
+báo cáo (kể cả xuất báo cáo) và nối AI của chính mình là mức Thành viên. Cả trung tâm **Marketing** (`/marketing`: đăng bài, trả lời
+bình luận, kịch bản, link/QR, gửi Messenger hàng loạt, ZNS, khách theo kênh) là mức Thành viên; nối/ngắt kênh vẫn ở Kết nối và chỉ
+Quản trị làm được — trong Marketing, chưa có kênh thì Quản trị thấy nút sang Kết nối, Thành viên thấy lời nhờ Quản trị ([marketing.md](marketing.md)).
 
 ## API tổ chức
 

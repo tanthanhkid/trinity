@@ -856,6 +856,102 @@ impl AuthService {
         self.complete_login(company, user, ip, method).await
     }
 
+    /// Đăng nhập Google của email CHƯA có tài khoản mà đang có lời mời (#692). Email đã được Google xác minh (người gọi kiểm
+    /// `email_verified`) và phải đúng email của lời mời. Có `token` (từ `next=/invite/<token>`) thì nhận đúng lời mời đó; token
+    /// không còn hiệu lực hoặc không có token thì nhận lời mời còn hiệu lực MỚI NHẤT của email này. Không có lời mời nào ⇒
+    /// `Ok(None)` (không tự tạo tài khoản). Tạo tài khoản + nhận lời mời + gắn danh tính Google trong cùng đường nhận như
+    /// mã email (chỗ của gói, một lần dùng đều do `accept_tx`).
+    pub(crate) async fn accept_invitation_via_google(
+        &self,
+        claims: &crate::google::IdClaims,
+        token: Option<&str>,
+        ip: Option<&str>,
+    ) -> Res<Option<Value>> {
+        let email = Self::norm_email(&claims.email);
+        let mut found: Option<(CompanyRef, InvRow)> = None;
+        if let Some(token) = token.map(str::trim).filter(|t| !t.is_empty())
+            && let Some(company) = self.invite_token_company(token).await?
+            && let Ok(inv) = self.find_pending_invitation(company, token).await
+        {
+            if Self::norm_email(&inv.email) != email {
+                return Err(HttpError::forbidden(format!(
+                    "Lời mời này dành cho {}. Hãy đăng nhập Google bằng đúng email đó.",
+                    mask_email(&inv.email)
+                ))
+                .into());
+            }
+            found = Some((company, inv));
+        }
+        if found.is_none() {
+            let orgs: Vec<i64> = {
+                let mut c = self
+                    .db
+                    .platform()
+                    .acquire()
+                    .await
+                    .map_err(|e| internal("platform", e))?;
+                sqlx::query_scalar(
+                    "SELECT org_id FROM org_invitations
+                      WHERE lower(email) = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+                      ORDER BY created_at DESC, id DESC",
+                )
+                .bind(&email)
+                .fetch_all(&mut *c)
+                .await
+                .map_err(|e| fail_sql("lời mời theo email", e))?
+            };
+            for org in orgs {
+                let Some(company) = self
+                    .platform
+                    .active_company(org)
+                    .await
+                    .map_err(|e| internal("tổ chức của lời mời", e))?
+                else {
+                    continue;
+                };
+                let mut c = self.conn(company).await?;
+                let inv: Option<InvRow> = sqlx::query_as(AssertSqlSafe(format!(
+                    "SELECT {INV_COLS} FROM org_invitations i
+                      WHERE lower(i.email) = $1 AND {USABLE_INVITATION_SQL}
+                      ORDER BY i.created_at DESC, i.id DESC LIMIT 1"
+                )))
+                .bind(&email)
+                .fetch_optional(&mut *c)
+                .await
+                .map_err(|e| fail_sql("lời mời", e))?;
+                if let Some(inv) = inv {
+                    found = Some((company, inv));
+                    break;
+                }
+            }
+        }
+        let Some((company, inv)) = found else { return Ok(None) };
+        let existing = self
+            .platform
+            .user_id_by_email(&email)
+            .await
+            .map_err(|e| internal("tài khoản", e))?;
+        let name = claims.name.as_deref().unwrap_or("");
+        let user_id = self.accept_tx(company, &inv, existing, name, "", None).await?;
+        let mut c = self.conn(company).await?;
+        sqlx::query(
+            "INSERT INTO user_identities (user_id, provider, subject, email) VALUES ($1, 'google', $2, $3)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(user_id)
+        .bind(&claims.sub)
+        .bind(&email)
+        .execute(&mut *c)
+        .await
+        .map_err(|e| fail_sql("gắn danh tính Google", e))?;
+        drop(c);
+        let user = self
+            .find_by_id(company, user_id)
+            .await?
+            .ok_or_else(|| HttpError::nest(500, Some("Chưa nhận được lời mời, vui lòng thử lại".into())))?;
+        self.complete_login(company, user, ip, "google").await.map(Some)
+    }
+
     async fn accept_tx(
         &self,
         company: CompanyRef,

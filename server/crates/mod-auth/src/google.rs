@@ -6,7 +6,8 @@
 //!   chữ ký RS256 theo JWKS của Google (`ring`, có bộ nhớ đệm, kid lạ thì tải lại), `iss`, `aud`/`azp`, `exp`, `iat`,
 //!   `nonce`, `email_verified = true`.
 //! - Liên kết: tìm `user_identities (google, sub)`; chưa có thì email đã xác minh khớp tài khoản sẵn có ⇒ gắn danh tính vào
-//!   tài khoản đó. Không có tài khoản ⇒ không tự tạo (theo luật hiện tại: đăng ký công ty hoặc nhận lời mời).
+//!   tài khoản đó. Không có tài khoản: có lời mời còn hiệu lực cho đúng email (token trong `next=/invite/<token>`, hoặc lời mời mới nhất của
+//!   email) ⇒ tạo tài khoản + nhận lời mời (#692); không có lời mời ⇒ không tự tạo.
 //! - Phiên trao cho web qua vé một lần trong fragment `/auth/complete#ticket=…` (token không nằm trên URL máy chủ thấy).
 
 use std::collections::HashMap;
@@ -298,6 +299,13 @@ fn fail_text(e: &crate::AuthFail) -> String {
     }
 }
 
+/// Token trong `next=/invite/<token>` (bỏ query/fragment); đường khác ⇒ `None`.
+fn invite_token_of_next(next: &str) -> Option<&str> {
+    let rest = next.strip_prefix("/invite/")?;
+    let tok = rest.split(['?', '#', '/']).next()?;
+    (!tok.is_empty()).then_some(tok)
+}
+
 fn with_query(path: &str, key: &str, value: &str) -> String {
     let sep = if path.contains('?') { '&' } else { '?' };
     let q = form_urlencoded::Serializer::new(String::new())
@@ -487,6 +495,8 @@ impl AuthService {
     }
 
     async fn google_login(&self, claims: &IdClaims, next: Option<&str>, ip: Option<&str>) -> GoogleOutcome {
+        // Vừa nhận lời mời ⇒ bỏ `next=/invite/…` (lời mời đã dùng), web vào thẳng tổ chức mới.
+        let joined = std::sync::atomic::AtomicBool::new(false);
         let res = async {
             // Danh tính đã liên kết (bảng toàn cục) quyết định người dùng, rồi tổ chức dùng gần nhất của họ; chưa liên kết thì
             // chọn theo email Google.
@@ -559,6 +569,12 @@ impl AuthService {
                 },
             };
             let Some(user) = user else {
+                // Chưa có tài khoản nhưng có lời mời còn hiệu lực cho đúng email Google đã xác minh ⇒ nhận lời mời (#692).
+                let token = next.and_then(invite_token_of_next);
+                if let Some(value) = self.accept_invitation_via_google(claims, token, ip).await? {
+                    joined.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(Some(value));
+                }
                 self.log_login_via(company, None, &claims.email, false, ip, LoginReason::NoAccount, "google")
                     .await;
                 return Ok(None);
@@ -582,7 +598,7 @@ impl AuthService {
                 Ok(ticket) => {
                     let mut frag = form_urlencoded::Serializer::new(String::new());
                     frag.append_pair("ticket", &ticket);
-                    if let Some(n) = next {
+                    if let Some(n) = next.filter(|_| !joined.load(std::sync::atomic::Ordering::Relaxed)) {
                         frag.append_pair("next", n);
                     }
                     GoogleOutcome::Redirect(format!("/auth/complete#{}", frag.finish()))
@@ -744,6 +760,14 @@ mod tests {
             verify_id_token(&format!("{h}.{p}.x"), &[], "c", "n", 0),
             Err(VerifyError::UnknownKid(Some("k9".into())))
         );
+    }
+
+    #[test]
+    fn token_trong_next_cua_trang_moi() {
+        assert_eq!(invite_token_of_next("/invite/abc123"), Some("abc123"));
+        assert_eq!(invite_token_of_next("/invite/abc123?x=1#y"), Some("abc123"));
+        assert_eq!(invite_token_of_next("/invite/"), None);
+        assert_eq!(invite_token_of_next("/contacts"), None);
     }
 
     #[test]

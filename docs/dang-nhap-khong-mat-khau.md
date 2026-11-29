@@ -7,8 +7,9 @@ Từ #675, Trinity đăng nhập giống claude.ai:
 - Nhập email ⇒ máy chủ gửi một thư có **mã 6 số** và **link đăng nhập một lần** (dùng cái nào cũng được: link cho máy đang
   mở thư, mã cho trường hợp đọc thư trên điện thoại khác máy). Mã/link hết hạn sau 10 phút và chỉ dùng được một lần.
 - Google: OpenID Connect, chỉ xin `openid email profile`. Email Google đã xác minh trùng tài khoản sẵn có ⇒ vào đúng tài
-  khoản đó (và gắn Google vào tài khoản). Email chưa có tài khoản ⇒ không tự tạo: theo luật cũ (đăng ký công ty mới nếu bản
-  cài đặt mở đăng ký, hoặc nhận lời mời).
+  khoản đó (và gắn Google vào tài khoản). Email chưa có tài khoản mà đang có lời mời còn hiệu lực ⇒ tạo tài
+  khoản, nhận lời mời, gắn Google rồi vào thẳng tổ chức đó (xem `docs/thanh-vien.md`). Không có lời mời ⇒ không tự tạo: báo
+  lỗi, theo luật cũ (đăng ký công ty mới nếu bản cài đặt mở đăng ký, hoặc nhận lời mời).
 - Nhận lời mời (`/invite/<token>`): nhập họ tên ⇒ nhận mã ở email được mời ⇒ vào công ty, không bắt đặt mật khẩu.
 - **Cài đặt › Hồ sơ cá nhân**: liên kết / gỡ Google, đặt / đổi / bỏ mật khẩu (không cho bỏ đường đăng nhập cuối cùng).
 

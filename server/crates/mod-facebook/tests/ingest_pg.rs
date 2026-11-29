@@ -282,3 +282,103 @@ async fn tin_nhan_vao_va_lead_ads() {
     );
     clean(&mut c).await;
 }
+
+/// Lead Ads khi công ty đủ trần khách của gói: KHÔNG tạo khách, Meta không phải gửi lại (không lỗi), biên nhận `plan_limit` giữ nguyên
+/// dữ liệu lead và `list_plan_limit` đọc ra được để ghép tay sau khi nâng gói (docs/goi-dich-vu.md).
+#[tokio::test]
+#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
+async fn lead_ads_du_tran_giu_du_lieu_de_ghep_tay() {
+    let _g = serial().lock().await;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    // Công tắc là trạng thái toàn tiến trình: bật cho ca này rồi tự tắt lại (kể cả khi panic) để ca kia không bị trần Free chặn.
+    struct LimitsOn;
+    impl Drop for LimitsOn {
+        fn drop(&mut self) {
+            trinity_db::plans::set_limits_enabled(false);
+        }
+    }
+    trinity_db::plans::set_limits_enabled(true);
+    let _on = LimitsOn;
+    let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
+    let mut cfg = DbConfig::new(url);
+    cfg.pool_size = 1;
+    cfg.acquire_timeout = Duration::from_secs(3);
+    let db = Db::connect(&cfg).await.expect("nối DB");
+    let company = CompanyRef::DEFAULT;
+    let server = MockServer::start().await;
+    let env = env_for(&server.uri());
+    let key = load_secret_key(&|k: &str| env(k)).unwrap();
+
+    let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+    clean(&mut c).await;
+    let user = one_i32(&mut c, "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('m47bb@test.local', 'x', 'M47b', 'active', now()) RETURNING id").await;
+    let src = one_i32(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', 'm47b_fb', 'Facebook', now()) RETURNING id").await;
+    sqlx::query(
+        "INSERT INTO facebook_pages (page_id, name, token_enc, subscribed, token_status, is_active, default_assignee_id, contact_source_id, connected_by, updated_at) \
+         VALUES ('m47bp', 'Quán M47b', $1, true, 'active', true, $2, $3, $2, now())",
+    )
+    .bind(encrypt_secret("PTOKEN", &key))
+    .bind(user)
+    .bind(src)
+    .execute(&mut *c)
+    .await
+    .unwrap();
+    // Đủ trần Free: điền cho đủ 50 khách còn hiệu lực (khách có sẵn của DB thử cũng được tính).
+    exec(
+        &mut c,
+        "INSERT INTO contacts (phone, full_name, updated_at)
+         SELECT '0911' || lpad(g::text, 6, '0'), 'm47b cap ' || g, now() FROM generate_series(1, 50) g",
+    )
+    .await;
+    drop(c);
+    Mock::given(method("GET"))
+        .and(path("/v25.0/9101"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "x", "field_data": [
+            { "name": "full_name", "values": ["m47b Lead Cap"] }, { "name": "phone_number", "values": ["+84912470003"] },
+            { "name": "email", "values": ["cap@x.vn"] }, { "name": "dich_vu", "values": ["Spa"] }
+        ] })))
+        .mount(&server)
+        .await;
+    let env2 = env.clone();
+    let ingest = FacebookIngest::new(
+        db.clone(),
+        env.clone(),
+        Arc::new(move |_| GraphClient::new(env2.clone(), Arc::new(|_| {}))),
+    );
+    // Không lỗi (Meta không gửi lại), nhưng không tạo khách.
+    ingest.process(company, &[lead("m47bp", "9101")]).await.unwrap();
+    let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+    assert_eq!(
+        count(&mut c, "SELECT count(*) FROM contacts WHERE phone = '0912470003'").await,
+        0
+    );
+    assert_eq!(
+        count(&mut c, "SELECT count(*) FROM facebook_lead_receipts WHERE leadgen_id = '9101' AND result = 'plan_limit' AND contact_id IS NULL").await,
+        1
+    );
+    // Dữ liệu lead còn nguyên để ghép tay.
+    let rows = mod_facebook::leads::list_plan_limit(&mut c, 50).await.unwrap();
+    let mine = rows
+        .iter()
+        .find(|r| r["leadgen_id"] == "9101")
+        .expect("lead bị giữ lại");
+    assert_eq!(mine["lead"]["phone"], "0912470003");
+    assert_eq!(mine["lead"]["full_name"], "m47b Lead Cap");
+    assert_eq!(mine["lead"]["email"], "cap@x.vn");
+    assert_eq!(mine["lead"]["others"][0]["question"], "dich_vu");
+    assert_eq!(mine["form_id"], "f1");
+    // Meta gửi lại cùng leadgen_id: vẫn không tạo khách, không ghi thêm biên nhận.
+    drop(c); // pool chỉ 1 kết nối
+    ingest.process(company, &[lead("m47bp", "9101")]).await.unwrap();
+    let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+    assert_eq!(
+        count(
+            &mut c,
+            "SELECT count(*) FROM facebook_lead_receipts WHERE leadgen_id = '9101'"
+        )
+        .await,
+        1
+    );
+    exec(&mut c, "DELETE FROM contacts WHERE full_name LIKE 'm47b cap %'").await;
+    clean(&mut c).await;
+}

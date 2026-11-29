@@ -178,6 +178,8 @@ pub const ENV_VARS: &[EnvVar] = &[
     server("MAIL_REPLY_TO"),
     server("SES_CONFIGURATION_SET"),
     server("APP_PUBLIC_URL"),
+    server("PLATFORM_ADMIN_EMAILS"),
+    server("PLAN_LIMITS_ENABLED"),
     server("GOOGLE_CLIENT_ID"),
     server("GOOGLE_CLIENT_SECRET"),
     server("GOOGLE_REDIRECT_URI"),

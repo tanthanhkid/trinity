@@ -197,6 +197,19 @@ pub fn new_code() -> Result<String, String> {
     }
 }
 
+/// Mã 8 số đều nhau (cho OTP quản trị nền tảng: 10^8 khả năng, mỗi mã tối đa 5 lần thử).
+pub fn new_code8() -> Result<String, String> {
+    const LIMIT: u32 = 4_200_000_000; // bội của 100_000_000 nhỏ hơn u32::MAX
+    loop {
+        let mut b = [0u8; 4];
+        getrandom::fill(&mut b).map_err(|e| format!("không đọc được nguồn ngẫu nhiên: {e}"))?;
+        let n = u32::from_le_bytes(b);
+        if n < LIMIT {
+            return Ok(format!("{:08}", n % 100_000_000));
+        }
+    }
+}
+
 /// Token của link (32 byte ngẫu nhiên, base64url). Tổ chức nằm ở dòng `login_challenges` (tra theo mã băm).
 pub fn new_link_token() -> Result<String, String> {
     let mut b = [0u8; 32];

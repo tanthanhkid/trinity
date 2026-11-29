@@ -25,6 +25,7 @@ import {
   updateOrg,
   type OrgDetail,
 } from "@/lib/org-api"
+import { SettingsServicePlan } from "./settings-service-plan"
 
 /** Cài đặt › Tổ chức: Quản trị sửa tên/logo, Thành viên chỉ xem; vùng nguy hiểm chỉ Chủ sở hữu. */
 export function SettingsOrg() {
@@ -42,6 +43,7 @@ export function SettingsOrg() {
   return (
     <div className="space-y-6">
       <OrgInfoCard org={org.data} editable={isAdmin} />
+      {org.data.service_plan && <SettingsServicePlan plan={org.data.service_plan} />}
       {isOwner && <DangerZone org={org.data} />}
     </div>
   )

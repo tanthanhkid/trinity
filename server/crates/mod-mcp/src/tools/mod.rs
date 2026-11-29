@@ -213,6 +213,8 @@ pub fn register_inbox_invitations(r: &mut ToolRegistry, inbox: Arc<InboxDeps>, o
     for (name, scope, run) in [
         ("list_my_orgs", None, org::list_my_orgs as OrgRun),
         ("get_org", None, org::get_org as OrgRun),
+        // Chỉ đọc: gói dịch vụ + mức dùng của công ty hiện tại; không có tool đổi gói.
+        ("get_service_plan", None, org::get_service_plan as OrgRun),
         ("create_org", Some("crm.write"), org::create_org as OrgRun),
         ("update_org", Some("crm.write"), org::update_org as OrgRun),
         ("list_org_members", None, org::list_org_members as OrgRun),

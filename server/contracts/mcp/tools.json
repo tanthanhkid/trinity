@@ -1,5 +1,5 @@
 {
-  "tool_count": 115,
+  "tool_count": 116,
   "tools": [
     {
       "name": "get_setup_guide",
@@ -9789,6 +9789,47 @@
       },
       "annotations": {
         "title": "Thông tin tổ chức / Organisation info",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "outputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "notice",
+          "data"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_service_plan",
+      "title": "Gói dịch vụ / Service plan",
+      "description": "Gói dịch vụ của công ty đang dùng (gói của chủ sở hữu): gói đăng ký (free/pro/enterprise), gói đang áp dụng, hạn mức số công ty và số khách hàng mỗi công ty, kèm số khách hàng đã dùng (tối đa trần + 1). limits_enabled=false nghĩa là bản cài không giới hạn gói. Chỉ đọc; không đổi được gói qua MCP. / The current company's service plan (the owner's plan): plan, effective plan, company and per-company contact limits and contact usage. Read-only.",
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "title": "Gói dịch vụ / Service plan",
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,

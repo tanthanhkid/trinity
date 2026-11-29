@@ -7,6 +7,7 @@
 
 use sqlx::PgConnection;
 
+use crate::plans::{self, PlanLimit};
 use crate::platform::{Platform, SIGNUP_LOCK};
 use crate::{Db, DbError, OrgRef};
 
@@ -43,6 +44,9 @@ pub enum ProvisionError {
     /// Email đã là tài khoản (409).
     #[error("Email này đã được dùng trên Trinity")]
     EmailTaken,
+    /// Chủ sở hữu đã đủ số công ty của gói (403, câu tiếng Việt trong [`PlanLimit::message`]).
+    #[error("{}", .0.message())]
+    PlanLimit(PlanLimit),
     #[error(transparent)]
     Db(#[from] DbError),
     #[error(transparent)]
@@ -152,6 +156,7 @@ async fn provision_inner(
     .bind(&admin_name)
     .fetch_one(&mut *tx)
     .await?;
+    plans::ensure_free(&mut tx, &email).await?;
     sqlx::query("INSERT INTO org_members (org_id, user_id, role, last_used_at) VALUES ($1, $2, 'owner', now())")
         .bind(org_id)
         .bind(user_id)
@@ -180,6 +185,15 @@ async fn provision_inner(
 pub async fn create_org(db: &Db, platform: &Platform, user_id: i32, name: &str) -> Result<OrgRef, ProvisionError> {
     let name = js_slice(js_trim(name), 200).to_owned();
     let mut tx = db.platform().begin().await?;
+    // Khoá theo người dùng: hai lượt tạo công ty đồng thời của cùng một chủ nối tiếp nhau nên không vượt số công ty của gói.
+    sqlx::query("SELECT pg_advisory_xact_lock($1::int, $2::int)")
+        .bind(SIGNUP_LOCK)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(limit) = plans::org_limit_hit(&mut tx, Some(user_id)).await? {
+        return Err(ProvisionError::PlanLimit(limit));
+    }
     let org_id: i64 = sqlx::query_scalar("INSERT INTO orgs (name, plan, created_by) VALUES ($1, $2, $3) RETURNING id")
         .bind(&name)
         .bind(DEFAULT_SIGNUP_PLAN)

@@ -55,6 +55,8 @@ async fn tscalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::
 }
 
 async fn setup_env(signup: bool) -> Env {
+    // Giới hạn gói mặc định TẮT (bản tự cài); ca này kiểm trần công ty của gói khi BẬT.
+    trinity_db::plans::set_limits_enabled(true);
     let t = TestDatabase::new("m02").await;
     let db = t.db(6);
     let platform = Platform::new(&db);
@@ -321,6 +323,20 @@ async fn nguoi_cua_to_chuc_khac_nhan_loi_moi_thanh_thanh_vien_hai_noi_va_chuyen_
     assert_eq!(nope.error().status(), 404);
     let mine = e.svc.my_orgs(e.b, e.owner_b).await.unwrap();
     assert_eq!(mine["data"].as_array().unwrap().len(), 2);
+    // Gói Free chỉ được một công ty (docs/goi-dich-vu.md): chặn rõ ràng, rồi nâng lên Pro mới tạo được.
+    let limited = e.svc.create_my_org(e.owner_a, "Chi nhánh 2", None).await.unwrap_err();
+    assert_eq!(limited.error().status(), 403);
+    {
+        let mut pc = e.db.platform().acquire().await.unwrap();
+        let email: String = sqlx::query_scalar("SELECT lower(email) FROM users WHERE id = $1")
+            .bind(e.owner_a)
+            .fetch_one(&mut *pc)
+            .await
+            .unwrap();
+        trinity_db::plans::set_plan(&mut pc, &email, trinity_db::plans::Plan::Pro, true, "test")
+            .await
+            .unwrap();
+    }
     // Tạo tổ chức thứ ba: tôi là chủ, token mới ký cho nó.
     let c = e.svc.create_my_org(e.owner_a, "Chi nhánh 2", None).await.unwrap();
     let cid = org_of(&c);

@@ -342,7 +342,7 @@ pub async fn link(
             .map_err(db)?;
         Some(c.ok_or_else(|| HttpError::not_found("Không có khách này"))?)
     } else if let Some(p) = phone {
-        contacts::find_or_create(
+        match contacts::find_or_create_detailed(
             &mut *conn,
             &LinkInput {
                 zalo_user_id: &t.zalo_user_id,
@@ -352,6 +352,12 @@ pub async fn link(
             },
         )
         .await?
+        {
+            contacts::Linked::Found(id) | contacts::Linked::Created(id) => Some(id),
+            // Chỉ báo "hết hạn mức" khi thật sự cần tạo khách mới mà hết chỗ; SĐT sai/chủ OA tắt báo lỗi gốc bên dưới.
+            contacts::Linked::PlanLimit => return Err(plan_limit_error(&mut *conn).await),
+            contacts::Linked::InvalidPhone | contacts::Linked::OwnerInactive => None,
+        }
     } else {
         None
     };
@@ -458,7 +464,7 @@ pub async fn save_phone(
         }
     }
 
-    let linked = contacts::find_or_create_flagged(
+    let (cid, created) = match contacts::find_or_create_detailed(
         &mut tx,
         &LinkInput {
             zalo_user_id: &t.zalo_user_id,
@@ -467,9 +473,14 @@ pub async fn save_phone(
             owner_user_id: user_id,
         },
     )
-    .await?;
-    let Some((cid, created)) = linked else {
-        return Err(HttpError::not_found("Không tìm/tạo được khách (SĐT không hợp lệ?)").into());
+    .await?
+    {
+        contacts::Linked::Found(id) => (id, false),
+        contacts::Linked::Created(id) => (id, true),
+        contacts::Linked::PlanLimit => return Err(plan_limit_error(&mut tx).await),
+        contacts::Linked::InvalidPhone | contacts::Linked::OwnerInactive => {
+            return Err(HttpError::not_found("Không tìm/tạo được khách (SĐT không hợp lệ?)").into());
+        }
     };
     // `find` ưu tiên khách theo `zalo_account`: nếu đó là khách mang số khác thì không ghi đè số, báo xung đột.
     let cur: Option<String> = sqlx::query_scalar("SELECT phone FROM contacts WHERE id = $1")
@@ -511,6 +522,14 @@ async fn set_thread_phone(
     .fetch_one(conn)
     .await
     .map_err(db)
+}
+
+/// Lỗi cho ca "cần tạo khách mới mà hết chỗ" (403 `plan_limit_contacts`). Nếu lúc đo lại đã có chỗ (chạy song song) ⇒ 409 bảo thử lại.
+async fn plan_limit_error(conn: &mut PgConnection) -> AppError {
+    match trinity_db::plans::assert_contact_capacity(conn).await {
+        Err(e) => e,
+        Ok(()) => HttpError::conflict("Hạn mức khách hàng vừa thay đổi, hãy thử lại").into(),
+    }
 }
 
 #[cfg(test)]

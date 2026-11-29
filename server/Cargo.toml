@@ -52,6 +52,7 @@ mod-kanban = { path = "crates/mod-kanban" }
 mod-pos = { path = "crates/mod-pos" }
 mod-notify = { path = "crates/mod-notify" }
 mod-newsfeed = { path = "crates/mod-newsfeed" }
+mod-platform-admin = { path = "crates/mod-platform-admin" }
 mod-teams = { path = "crates/mod-teams" }
 mod-briefings = { path = "crates/mod-briefings" }
 mod-leads = { path = "crates/mod-leads" }

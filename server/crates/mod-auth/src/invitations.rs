@@ -1077,6 +1077,18 @@ impl AuthService {
         .await
         .map_err(|e| fail_sql("nhật ký thành viên", e))?;
         tx.commit().await.map_err(|e| internal("commit", e))?;
+        // Người dùng mới (nhận lời mời qua mật khẩu/mã/Google): ghi dòng gói Free; idempotent, không đè gói có sẵn. Lỗi chỉ ghi log
+        // (sau mốc `plan_rollout`, người không có dòng vẫn là Free).
+        let r = async {
+            let mut p = self.db.platform().acquire().await.map_err(|e| e.to_string())?;
+            trinity_db::plans::ensure_free(&mut p, &inv.email)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        .await;
+        if let Err(e) = r {
+            tracing::warn!("[invitation] ghi gói Free lỗi: {e}");
+        }
         Ok(user_id)
     }
 

@@ -1155,6 +1155,8 @@ model WebhookInboundReceipt {
   source_id   Int
   external_id String   @db.VarChar(128)
   contact_id  Int?
+  /// Dữ liệu khách khi công ty đủ trần khách của gói (không tạo khách): để ghép tay sau khi nâng gói
+  payload     Json?
   created_at  DateTime @default(now()) @db.Timestamptz(3)
 
   @@unique([source_id, external_id], map: "webhook_inbound_receipts_source_ext_uniq")
@@ -1691,8 +1693,10 @@ model FacebookLeadReceipt {
   page_id    String   @db.VarChar(40)
   form_id    String?  @db.VarChar(40)
   contact_id Int?
-  /// 'created' | 'duplicate' | 'no_contact_info'
+  /// 'created' | 'duplicate' | 'no_contact_info' | 'plan_limit'
   result     String   @db.VarChar(20)
+  /// Dữ liệu lead khi `plan_limit` (tên/SĐT/email/câu trả lời form) để ghép tay sau khi nâng gói
+  payload    Json?
   created_at DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([created_at], map: "facebook_lead_receipts_created_idx")

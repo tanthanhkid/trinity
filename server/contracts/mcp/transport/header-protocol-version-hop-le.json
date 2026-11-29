@@ -9825,6 +9825,47 @@
           }
         },
         {
+          "name": "get_service_plan",
+          "title": "Gói dịch vụ / Service plan",
+          "description": "Gói dịch vụ của công ty đang dùng (gói của chủ sở hữu): gói đăng ký (free/pro/enterprise), gói đang áp dụng, hạn mức số công ty và số khách hàng mỗi công ty, kèm số khách hàng đã dùng (tối đa trần + 1). limits_enabled=false nghĩa là bản cài không giới hạn gói. Chỉ đọc; không đổi được gói qua MCP. / The current company's service plan (the owner's plan): plan, effective plan, company and per-company contact limits and contact usage. Read-only.",
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {}
+          },
+          "annotations": {
+            "title": "Gói dịch vụ / Service plan",
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "outputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {
+              "notice": {
+                "type": "string"
+              },
+              "data": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "notice",
+              "data"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
           "name": "create_org",
           "title": "Tạo tổ chức mới / Create an organization",
           "description": "Tạo thêm một tổ chức mới cho CHÍNH người dùng đang kết nối (họ là chủ sở hữu, gói mặc định). Không đổi tổ chức của kết nối này: muốn làm việc trong tổ chức mới, người dùng tự chuyển ở màn Tổ chức. Chỉ tạo khi CHÍNH người dùng yêu cầu. Bước 1: gọi KHÔNG có confirmed_by_user ⇒ chưa làm gì, trả bản xem trước; đưa người dùng xem. Bước 2: người dùng đồng ý thì gọi lại y hệt, thêm confirmed_by_user = câu đồng ý chép nguyên văn. Cần scope crm.write. / Creates another organisation owned by the connected user; this connection stays bound to the current one. Call once without confirmed_by_user for a preview, then again with the user approval verbatim.",

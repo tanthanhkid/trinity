@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use mod_contacts::third_party::{Owner, ThirdPartyContact, create_in_tx};
+use mod_contacts::third_party::{Owner, ThirdPartyContact, insert_in_tx};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection, Row};
@@ -231,7 +231,12 @@ fn rand_code() -> String {
 }
 
 /// Khách theo SĐT (trùng khách cũ ⇒ khách đó), chưa có thì tạo. Cùng khoá tư vấn theo SĐT với tạo khách tay / webhook vào.
-async fn contact_for(conn: &mut PgConnection, name: &str, phone: &str, owner: Option<Owner>) -> Result<i32, AppError> {
+async fn contact_for(
+    conn: &mut PgConnection,
+    name: &str,
+    phone: &str,
+    owner: Option<Owner>,
+) -> Result<Option<i32>, AppError> {
     let mut tx = conn.begin().await.map_err(db)?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
         .bind(phone)
@@ -247,10 +252,14 @@ async fn contact_for(conn: &mut PgConnection, name: &str, phone: &str, owner: Op
     .map_err(db)?;
     if let Some(id) = dup {
         tx.commit().await.map_err(db)?;
-        return Ok(id);
+        return Ok(Some(id));
+    }
+    // Hạn mức khách hàng của gói: đủ trần thì vẫn nhận đơn, chỉ không tạo khách mới.
+    if !trinity_db::plans::has_contact_capacity(&mut tx, "trang bán hàng").await? {
+        return Ok(None);
     }
     // Nhãn nguồn `connector:store` giữ như trước để báo cáo theo nguồn không đứt.
-    let id = create_in_tx(
+    let id = insert_in_tx(
         &mut tx,
         &ThirdPartyContact {
             phone,
@@ -275,7 +284,7 @@ async fn contact_for(conn: &mut PgConnection, name: &str, phone: &str, owner: Op
     .await
     .map_err(db)?;
     tx.commit().await.map_err(db)?;
-    Ok(id)
+    Ok(Some(id))
 }
 
 /// Ảnh chụp đơn cho sự kiện webhook (`store_order.*`) — chỉ trường lõi.
@@ -462,7 +471,7 @@ pub async fn place_order(
                 );
                 let r = sqlx::query(
                     "INSERT INTO activities (contact_id, action, details, metadata, created_by)
-                     VALUES ($1, 'note', $2::text::jsonb, $3::text::jsonb, NULL)",
+                     SELECT $1::int, 'note', $2::text::jsonb, $3::text::jsonb, NULL WHERE $1::int IS NOT NULL",
                 )
                 .bind(contact_id)
                 .bind(trinity_kernel::json::js_json(

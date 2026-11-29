@@ -236,6 +236,21 @@ fn check_config() -> ExitCode {
         let _ = writeln!(err, "{e}");
         return ExitCode::FAILURE;
     }
+    // Email admin nền tảng (docs/goi-dich-vu.md): giá trị sai thì `serve` không khởi động, nên báo ngay ở đây.
+    if let Err(e) = mod_platform_admin::Config::from_lookup(|k| env.get(k).cloned()) {
+        let _ = writeln!(err, "{e}");
+        return ExitCode::FAILURE;
+    }
+    if let Some(v) = env.get(trinity_db::plans::LIMITS_ENV)
+        && trinity_db::plans::parse_limits_flag(v).is_none()
+    {
+        let _ = writeln!(
+            err,
+            "{}: \"{v}\" không hợp lệ (true/false)",
+            trinity_db::plans::LIMITS_ENV
+        );
+        return ExitCode::FAILURE;
+    }
     for w in client_ip::startup_warnings(&env) {
         let _ = writeln!(err, "cảnh báo: {w}");
     }

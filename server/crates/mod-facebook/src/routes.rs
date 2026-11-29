@@ -39,7 +39,7 @@ use crate::{chat_links, comments};
 
 const ID: &[&str] = &["param.id:ParseIntPipe"];
 
-/// Mọi route Facebook đã có service (36): kết nối và hộp thư (19), bình luận (7), gửi hàng loạt (9), `tick`. 6 route `flows` ở `flows::flow_routes`
+/// Mọi route Facebook đã có service (37): kết nối và hộp thư (20), bình luận (7), gửi hàng loạt (9), `tick`. 6 route `flows` ở `flows::flow_routes`
 /// (M50b). `trinity-bin` khai bảng này.
 pub fn routes() -> Vec<RouteSpec> {
     let mut v = connect_routes();
@@ -67,6 +67,8 @@ pub fn connect_routes() -> Vec<RouteSpec> {
         r(Method::GET, "/api/v1/facebook/status", 200),
         manage(Method::POST, "/api/v1/facebook/connect-url", 200),
         r(Method::GET, "/api/v1/facebook/pages", 200),
+        // Lead Ads bị giữ lại vì công ty đủ trần khách của gói (docs/goi-dich-vu.md): có tên/SĐT/email nên chỉ quản trị công ty xem.
+        manage(Method::GET, "/api/v1/facebook/lead-receipts", 200),
         manage(Method::PATCH, "/api/v1/facebook/pages/:id", 200).param_pipes(ID),
         manage(Method::POST, "/api/v1/facebook/pages/:id/check", 200).param_pipes(ID),
         manage(Method::POST, "/api/v1/facebook/pages/:id/admin-guide", 200).param_pipes(ID),
@@ -306,6 +308,17 @@ async fn list(State(s): State<Arc<FacebookState>>, Extension(u): Extension<Curre
     let rows = async {
         let mut conn = tenant_conn(&s.db, company).await?;
         pages::list(&mut conn).await
+    }
+    .await;
+    ok(rows.map(|data| json!({ "data": data })))
+}
+
+/// `GET /facebook/lead-receipts`: lead Lead Ads chưa thành khách vì đủ trần gói (kèm tên/SĐT/email/câu trả lời).
+async fn lead_receipts(State(s): State<Arc<FacebookState>>, Extension(u): Extension<CurrentUser>) -> Response {
+    let company = company!(u);
+    let rows = async {
+        let mut conn = tenant_conn(&s.db, company).await?;
+        crate::leads::list_plan_limit(&mut conn, 200).await
     }
     .await;
     ok(rows.map(|data| json!({ "data": data })))
@@ -951,7 +964,7 @@ async fn tick(State(s): State<Arc<FacebookState>>, Extension(u): Extension<Curre
     ok(s.ingest.facebook_tick(company, chrono::Utc::now()).await)
 }
 
-/// Router của module: 36 route, quyền và mã thành công khớp `routes.json`.
+/// Router của module: 37 route, quyền và mã thành công khớp `routes.json`.
 pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<FacebookState>> {
     let table = routes();
     let spec = |m: &Method, p: &str| {
@@ -965,6 +978,7 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<FacebookState>> {
         .route(spec(&Method::GET, "/api/v1/facebook/status"), status)
         .route(spec(&Method::POST, "/api/v1/facebook/connect-url"), connect_url)
         .route(spec(&Method::GET, "/api/v1/facebook/pages"), list)
+        .route(spec(&Method::GET, "/api/v1/facebook/lead-receipts"), lead_receipts)
         .route(spec(&Method::PATCH, "/api/v1/facebook/pages/:id"), update)
         .route(spec(&Method::POST, "/api/v1/facebook/pages/:id/check"), check)
         .route(spec(&Method::POST, "/api/v1/facebook/pages/:id/admin-guide"), admin_guide)
@@ -1011,9 +1025,9 @@ mod tests {
     #[test]
     fn khop_hop_dong_routes_json() {
         let table = routes();
-        assert_eq!(table.len(), 36);
+        assert_eq!(table.len(), 37);
         let rep = trinity_http::router::check::check_embedded(&table, false);
         assert!(rep.ok(), "{:#?}", rep.problems);
-        assert_eq!(rep.declared, 36);
+        assert_eq!(rep.declared, 37);
     }
 }

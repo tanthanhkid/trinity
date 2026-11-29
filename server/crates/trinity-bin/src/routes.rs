@@ -43,6 +43,7 @@ pub fn declared_routes() -> Vec<RouteSpec> {
     v.extend(mod_notify::routes::specs());
     v.extend(mod_settings::routes::routes());
     v.extend(mod_newsfeed::routes::specs());
+    v.extend(mod_platform_admin::specs());
     v
 }
 

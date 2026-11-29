@@ -29,7 +29,16 @@ pub enum Nav {
 
 /// Trang công khai (khớp tiền tố, như `PUBLIC_PATHS` của `proxy.ts`).
 /// `/auth/` = trang nhận phiên của đăng nhập không mật khẩu (#675: `/auth/email`, `/auth/complete`).
-const PUBLIC_PREFIXES: [&str; 6] = ["/login", "/register", "/invite/", "/.well-known", "/s/", "/auth/"];
+/// `/platform-admin` = trang quản trị nền tảng: đăng nhập riêng bằng mã OTP, không dùng phiên công ty (docs/goi-dich-vu.md).
+const PUBLIC_PREFIXES: [&str; 7] = [
+    "/login",
+    "/register",
+    "/invite/",
+    "/.well-known",
+    "/s/",
+    "/auth/",
+    "/platform-admin",
+];
 /// Trang công khai khớp nguyên đường dẫn.
 const PUBLIC_EXACT: [&str; 2] = ["/privacy", "/terms"];
 /// Đoạn đầu mà `config.matcher` của `proxy.ts` loại ra: `/((?!api|_next/static|_next/image|favicon.ico|uploads|logo|brand).*)`.
@@ -169,7 +178,7 @@ mod tests {
         }
     }
 
-    /// Bảng 18 ca, đối chiếu từng dòng với `proxy.ts`.
+    /// Bảng 19 ca (18 của proxy.ts + /platform-admin), đối chiếu từng dòng với `proxy.ts`.
     #[test]
     fn bang_18_ca_khop_proxy_ts() {
         let app = "app.example.com";
@@ -206,6 +215,11 @@ mod tests {
             (
                 "8 /s/<slug> công khai",
                 req(app, "/s/cua-hang", false, false),
+                pass.clone(),
+            ),
+            (
+                "8b /platform-admin công khai (đăng nhập OTP riêng)",
+                req(app, "/platform-admin", false, false),
                 pass.clone(),
             ),
             (
@@ -261,7 +275,7 @@ mod tests {
                 skip.clone(),
             ),
         ];
-        assert_eq!(cases.len(), 18);
+        assert_eq!(cases.len(), 19);
         for (name, r, want) in cases {
             assert_eq!(decide(&r, DOMAIN), want, "{name}");
         }

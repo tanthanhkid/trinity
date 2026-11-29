@@ -125,7 +125,7 @@ Three organisation roles (`org_members.role`, see [thanh-vien.md](../thanh-vien.
 | Approve a draft (approval mode only) | the draft's own creator, in the `?ai_action=N` panel with the web JWT | same (AI/OAuth token: 401) |
 | Edit structure (`create_objects`, `create_object`, `update_object`, `add_field`, `update_field`, `archive_field`, `list_object_templates`, `install_object_template`, views/menu, `set_features`, `setup_build`) | yes, runs directly | **no** (rejected: "only for the organisation's admins") |
 | Organisation and admin-only: `update_org`, `update_org_member_role`, `list_org_invitations`, `invite_org_members`, `resend_org_invitation`, `enable_social_account`, `get_page_admin_guide`, `update_store_settings`, `set_features`, `save_crm_option`, `complete_setup`, `list_ai_activity` with `all_users=true` (inner check) | yes (`confirmed_by_user` where listed) | **no** |
-| Organisation: `list_my_orgs`, `get_org`, `list_org_members`, `create_org`, `auth_login_methods` | yes | yes |
+| Organisation: `list_my_orgs`, `get_org`, `get_service_plan`, `list_org_members`, `create_org`, `auth_login_methods` | yes | yes |
 
 * Parameters are validated by the **exact DTO (class-validator)** of the business service before executing (unknown fields are rejected — the AI cannot smuggle in `assigned_to`…); in approval mode they are validated again at approval.
 * Approval mode only — at approval: the draft is claimed with an ATOMIC `UPDATE … SET status='approved' WHERE status='pending' AND expires_at>now()` **before** execution ⇒ approving twice/in parallel runs only once (at-most-once); role lowered ⇒ 403 + the draft `failed` with a reason; record already deleted ⇒ 404 + `failed`.
@@ -216,6 +216,7 @@ Thin wrappers over `mod_auth::AuthService` (organisations of the user, current o
 |---|---|---|
 | `list_my_orgs` | read (Member) | Organisations the connected user belongs to (id, name, role) and `current_org_id` |
 | `get_org` | read (Member) | Current organisation: name, logo, plan, active member count, owner, the caller's role |
+| `get_service_plan` | read (Member) | The company's service plan (owner's plan): plan, effective plan, company / per-company contact limits and contact usage. No tool changes the plan |
 | `create_org` (name) | write · preview → `confirmed_by_user` (Member) | Creates another organisation owned by the user (default plan). The connection does not switch to it |
 | `update_org` (name?, logo_url?) | write · preview → `confirmed_by_user` (**Admin**) | Renames the organisation / sets or clears the logo |
 | `list_org_members` | read (Member) | Members with role (owner/admin/member), status, join date, plan seat limit; no phone numbers |

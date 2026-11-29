@@ -1657,6 +1657,7 @@ pub struct WebhookInboundReceipt {
     pub source_id: i32,
     pub external_id: String,
     pub contact_id: Option<i32>,
+    pub payload: Option<JsonValue>,
     pub created_at: Timestamp,
 }
 
@@ -1669,6 +1670,7 @@ impl Model for WebhookInboundReceipt {
             Column { name: "source_id", pg_type: "int4", nullable: false },
             Column { name: "external_id", pg_type: "varchar", nullable: false },
             Column { name: "contact_id", pg_type: "int4", nullable: true },
+            Column { name: "payload", pg_type: "jsonb", nullable: true },
             Column { name: "created_at", pg_type: "timestamptz", nullable: false },
         ],
     };
@@ -2523,6 +2525,7 @@ pub struct FacebookLeadReceipt {
     pub form_id: Option<String>,
     pub contact_id: Option<i32>,
     pub result: String,
+    pub payload: Option<JsonValue>,
     pub created_at: Timestamp,
 }
 
@@ -2537,6 +2540,7 @@ impl Model for FacebookLeadReceipt {
             Column { name: "form_id", pg_type: "varchar", nullable: true },
             Column { name: "contact_id", pg_type: "int4", nullable: true },
             Column { name: "result", pg_type: "varchar", nullable: false },
+            Column { name: "payload", pg_type: "jsonb", nullable: true },
             Column { name: "created_at", pg_type: "timestamptz", nullable: false },
         ],
     };

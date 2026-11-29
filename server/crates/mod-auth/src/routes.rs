@@ -152,6 +152,26 @@ fn actor_of(u: &CurrentUser, company: CompanyRef) -> Actor {
     }
 }
 
+/// Như [`read_body`] nhưng ĐÒI `Content-Type: application/json` (415 nếu không): cho route ghi dùng cookie `SameSite`, chặn form
+/// chéo trang gửi thân không phải JSON.
+pub async fn read_body_strict(req: Request) -> Result<Value, Response> {
+    let is_json = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| {
+            ct.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("application/json")
+        });
+    if !is_json {
+        return Err(fail(HttpError::new(415, "Content-Type phải là application/json")));
+    }
+    read_body(req).await
+}
+
 /// Body JSON như `body-parser` của Express: không phải JSON hoặc rỗng ⇒ `{}`, hỏng ⇒ 400.
 pub async fn read_body(req: Request) -> Result<Value, Response> {
     let is_json = req

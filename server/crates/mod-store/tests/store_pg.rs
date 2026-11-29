@@ -574,3 +574,48 @@ async fn gioi_han_dat_don_tra_cuu_va_trang_thai_don() {
     .unwrap_err();
     assert_eq!(describe(err), "Tổng đơn quá lớn.");
 }
+
+/// Gói Free đủ 50 khách (docs/goi-dich-vu.md): đơn của khách mua hàng VẪN được nhận, chỉ không tạo hồ sơ khách mới.
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL)"]
+async fn du_tran_khach_cua_goi_van_nhan_don_khong_tao_khach() {
+    trinity_db::plans::set_limits_enabled(true);
+    let e = env().await;
+    let a = e.a;
+    let p = product(&e, a, "SPG", "Áo", Some(100_000), true).await;
+    save(
+        &e,
+        a,
+        json!({ "slug": "shop-goi", "name": "Shop", "published": true, "product_ids": [p] }),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO contacts (phone, full_name, updated_at) SELECT '08' || lpad(g::text, 8, '0'), 'Khách', now() FROM generate_series(1, 50) g",
+    )
+    .execute(&mut e.conn(a).await)
+    .await
+    .unwrap();
+    let item = json!([{ "product_id": p, "quantity": 1 }]);
+    let body = json!({ "name": "Khách mới", "phone": "0911222333", "address": "x", "items": item });
+    let placed = order(&e, &OrderLimits::default(), a, "shop-goi", "7.7.7.7", &body)
+        .await
+        .expect("đơn vẫn được nhận khi công ty đủ trần khách");
+    assert_eq!(
+        e.scalar(a, "SELECT count(*) FROM contacts WHERE deleted_at IS NULL")
+            .await,
+        50
+    );
+    assert_eq!(
+        e.scalar(a, "SELECT count(*) FROM store_orders WHERE contact_id IS NULL")
+            .await,
+        1,
+        "đơn lưu không gắn khách ({})",
+        placed.code
+    );
+    assert_eq!(
+        e.scalar(a, "SELECT count(*) FROM contacts WHERE phone = '0911222333'")
+            .await,
+        0
+    );
+}

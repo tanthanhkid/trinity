@@ -14,7 +14,8 @@ import {
 import { useAuth } from "@/hooks/use-auth"
 import { useAuthStore } from "@/store/auth"
 import { logout } from "@/lib/auth-api"
-import { useRoleNames } from "@/lib/rbac"
+import { useOrgRole } from "@/lib/rbac"
+import { OrgMenuItems, useOrgMenu } from "@/components/org/org-menu"
 import { useTheme } from "@/lib/theme"
 import { getUserDisplayName, getUserEmailTooltip } from "@/lib/user-identity"
 
@@ -30,7 +31,8 @@ export function ShellSidebarUser() {
   const queryClient = useQueryClient()
   const { clearAuth } = useAuthStore()
   const { user } = useAuth()
-  const roleLabel = useRoleNames()
+  const { roleLabel } = useOrgRole()
+  const { setDialog, dialogs } = useOrgMenu()
   const { theme, toggleTheme } = useTheme()
 
   const displayName = user ? getUserDisplayName(user, "...") : "..."
@@ -68,6 +70,7 @@ export function ShellSidebarUser() {
           </span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="w-56">
+          <OrgMenuItems setDialog={setDialog} />
           <DropdownMenuItem render={<Link href="/settings?tab=profile" />}>
             <UserIcon className="mr-2 size-4" /> Hồ sơ
           </DropdownMenuItem>
@@ -89,6 +92,7 @@ export function ShellSidebarUser() {
       >
         {dark ? <Sun className="size-[18px]" aria-hidden /> : <Moon className="size-[18px]" aria-hidden />}
       </button>
+      {dialogs}
     </div>
   )
 }

@@ -19,8 +19,8 @@ import {
   Sparkles,
   Newspaper,
 } from "lucide-react"
-import type { OrgFeatureKey, OrgFeatures, Permission } from "@trinity/rbac"
-import { usePermissions } from "@/lib/rbac"
+import type { OrgFeatureKey, OrgFeatures } from "@trinity/rbac"
+import { AdminRequired, useOrgRole } from "@/lib/rbac"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { useSetupStatus } from "@/hooks/use-setup-status"
 import { SETUP_SETTINGS_TABS } from "@/lib/setup-routes"
@@ -40,8 +40,12 @@ const SettingsProfile = dynamic(
   () => import("./_components/settings-profile").then((m) => ({ default: m.SettingsProfile })),
   { loading: TabSkeleton },
 )
+const SettingsOrg = dynamic(
+  () => import("./_components/org/settings-org").then((m) => ({ default: m.SettingsOrg })),
+  { loading: TabSkeleton },
+)
 const SettingsMembers = dynamic(
-  () => import("./_components/members/settings-members").then((m) => ({ default: m.SettingsMembers })),
+  () => import("./_components/org/settings-members").then((m) => ({ default: m.SettingsMembers })),
   { loading: TabSkeleton },
 )
 const SettingsNotifications = dynamic(
@@ -81,24 +85,19 @@ const SettingsBriefings = dynamic(
 )
 
 
-// Exported để test đọc trực tiếp permission từng tab mà không cần render component client.
-// RBAC theo quyền + phạm vi — `permission`/`anyOf` quyết định tab nào hiện. Không khai gì
-// (cả 2 field `undefined`) = mở cho MỌI người đã đăng nhập (`@AuthOnly`, vd "Hồ sơ cá nhân"/
-// "Thông báo"). Bảng map: members→`users.manage` ·
-// departments/job-titles→`org.manage` · contact-sources/stages/statuses (cùng
-// nhóm catalog)→`contacts.catalog` · api-keys→`settings.integrations` ·
-// projects (Dự án)→`products.manage`.
+// Exported để test đọc trực tiếp mức truy cập từng tab mà không cần render component client.
+// `access: "admin"` = chỉ Quản trị viên / Chủ sở hữu thấy (Thành viên không thấy tab, mở thẳng URL thì gặp
+// "Chỉ Quản trị viên chỉnh được mục này"). Không khai `access` = mọi thành viên (Hồ sơ, Thông báo, Tổ chức, Thành viên).
 export const ALL_TABS = [
   { value: "profile", label: "Hồ sơ cá nhân", icon: User, description: "Thông tin tài khoản, mật khẩu" },
-  { value: "members", label: "Thành viên", icon: Users, description: "Mời, đổi vai trò, khoá và xoá thành viên (Chủ sở hữu, Quản trị, Thành viên)", permission: "users.manage" as Permission },
-  { value: "departments", label: "Phòng ban", icon: Building2, description: "Danh sách phòng ban dùng để nhóm các team", permission: "org.manage" as Permission },
-  { value: "customer-lists", label: "Danh mục khách hàng", icon: Tag, description: "Nguồn khách, giai đoạn và trạng thái chăm sóc: tự đặt theo cách công ty bạn làm việc", permission: "contacts.catalog" as Permission, feature: "contacts" as OrgFeatureKey },
-  { value: "sales-assistant", label: "Trợ lý bán hàng", icon: Sparkles, description: "Quy tắc chấm điểm khách tiềm năng và ngưỡng nhắc việc treo", permission: "contacts.catalog" as Permission, feature: "contacts" as OrgFeatureKey },
-  { value: "api-keys", label: "Khoá API bên thứ 3", icon: KeyRound, description: "Cấp khoá cho landing page / đối tác tạo khách hàng", permission: "settings.integrations" as Permission },
-  { value: "features", label: "Tính năng", icon: ToggleRight, description: "Bật/tắt từng chức năng (menu, báo cáo...) cho toàn công ty — độc lập với phân quyền", permission: "settings.features" as Permission },
-  // khung "Kết nối & AI" — hiện với người có BẤT KỲ quyền nào trong nhóm (`anyOf`); từng mục con
-  // lọc tiếp theo quyền riêng + cờ máy chủ (xem settings-integrations.tsx). `feature` = công tắc tổ chức "integrations".
-  { value: "briefings", label: "Bản tin sáng/chiều", icon: Newspaper, description: "Bản tin số liệu tự động gửi trong app; trợ lý AI của bạn có thể viết thay", permission: "settings.integrations" as Permission, feature: "ai_briefing" as OrgFeatureKey },
+  { value: "org", label: "Tổ chức", icon: Building2, description: "Tên, logo; chuyển chủ sở hữu hoặc xoá tổ chức (Chủ sở hữu)" },
+  { value: "members", label: "Thành viên", icon: Users, description: "Danh sách thành viên, lời mời, vai trò (Chủ sở hữu, Quản trị viên, Thành viên)" },
+  { value: "departments", label: "Phòng ban", icon: Building2, description: "Danh sách phòng ban dùng để nhóm các team", access: "admin" as const },
+  { value: "customer-lists", label: "Danh mục khách hàng", icon: Tag, description: "Nguồn khách, giai đoạn và trạng thái chăm sóc: tự đặt theo cách công ty bạn làm việc", access: "admin" as const, feature: "contacts" as OrgFeatureKey },
+  { value: "sales-assistant", label: "Trợ lý bán hàng", icon: Sparkles, description: "Quy tắc chấm điểm khách tiềm năng và ngưỡng nhắc việc treo", access: "admin" as const, feature: "contacts" as OrgFeatureKey },
+  { value: "api-keys", label: "Khoá API bên thứ 3", icon: KeyRound, description: "Cấp khoá cho landing page / đối tác tạo khách hàng", access: "admin" as const },
+  { value: "features", label: "Tính năng", icon: ToggleRight, description: "Bật/tắt từng chức năng (menu, báo cáo...) và cấu trúc đối tượng tuỳ biến cho cả tổ chức", access: "admin" as const },
+  { value: "briefings", label: "Bản tin sáng/chiều", icon: Newspaper, description: "Bản tin số liệu tự động gửi trong app; trợ lý AI của bạn có thể viết thay", access: "admin" as const, feature: "ai_briefing" as OrgFeatureKey },
   { value: "notifications", label: "Thông báo", icon: Bell, description: "Cài đặt thông báo" },
 ] as const
 
@@ -116,12 +115,8 @@ export const TAB_GROUPS = [
     tabs: ["customer-lists", "sales-assistant"],
   },
   {
-    label: "Công ty",
-    tabs: ["members"],
-  },
-  {
-    label: "Nhân sự (HR)",
-    tabs: ["departments"],
+    label: "Tổ chức",
+    tabs: ["org", "members", "departments"],
   },
   {
     label: "Cá nhân",
@@ -131,6 +126,7 @@ export const TAB_GROUPS = [
 
 const tabComponents: Record<TabValue, React.ComponentType> = {
   profile: SettingsProfile,
+  org: SettingsOrg,
   members: SettingsMembers,
   departments: SettingsDepartments,
   "customer-lists": SettingsCustomerLists,
@@ -142,19 +138,17 @@ const tabComponents: Record<TabValue, React.ComponentType> = {
 }
 
 /**
- * Tab có được hiện không: `permission` (1 quyền) → `anyOf` (có ÍT NHẤT một) → không khai gì = mở cho mọi người đã
- * đăng nhập; `feature` (nếu có) = công tắc tổ chức — tắt thì ẩn tab với MỌI người. Exported để test khoá đúng logic
- * đang chạy (không mirror lại trong test).
+ * Tab có được hiện không: `access: "admin"` cần Quản trị viên/Chủ sở hữu; `feature` (nếu có) = công tắc tổ chức — tắt thì ẩn
+ * tab với MỌI người. Exported để test khoá đúng logic đang chạy (không mirror lại trong test).
  */
 export function isSettingsTabVisible(
   t: (typeof ALL_TABS)[number],
-  can: (p: Permission) => boolean,
+  isAdmin: boolean,
   features?: OrgFeatures,
 ): boolean {
   if ("hidden" in t && t.hidden) return false
   if ("feature" in t && features && features[t.feature] === false) return false
-  if ("permission" in t) return can(t.permission)
-  if ("anyOf" in t) return (t.anyOf as readonly Permission[]).some((p) => can(p))
+  if ("access" in t && t.access === "admin") return isAdmin
   return true
 }
 
@@ -167,6 +161,7 @@ const LEGACY_TAB_ALIASES: Record<string, TabValue> = {
   users: "members",
   roles: "members",
   teams: "members",
+  plan: "features",
 }
 
 function isValidTabValue(value: string): value is TabValue {
@@ -176,7 +171,7 @@ function isValidTabValue(value: string): value is TabValue {
 function SettingsPageContent() {
   const searchParams = useSearchParams()
   const router = useRouter()
-  const { can } = usePermissions()
+  const { isAdmin } = useOrgRole()
   const { features } = useOrgFeatures()
 
   // Không khai `permission`/`anyOf` → mở cho mọi người đã đăng nhập (vd "Hồ sơ cá nhân", "Thông báo").
@@ -186,8 +181,8 @@ function SettingsPageContent() {
   const settingsTabs = ALL_TABS.filter(
     (t) =>
       (setupStatus === "chua_dung"
-        ? (SETUP_SETTINGS_TABS as readonly string[]).includes(t.value) && isSettingsTabVisible(t, can)
-        : isSettingsTabVisible(t, can, features)),
+        ? (SETUP_SETTINGS_TABS as readonly string[]).includes(t.value) && isSettingsTabVisible(t, isAdmin)
+        : isSettingsTabVisible(t, isAdmin, features)),
   )
 
   // Mục cũ đã gộp: link cũ (?tab=contact-sources…) vẫn mở đúng chỗ mới.
@@ -209,6 +204,9 @@ function SettingsPageContent() {
     tabParam && isValidTabValue(tabParam) && settingsTabs.some((t) => t.value === tabParam)
       ? tabParam
       : null
+  // Thành viên mở thẳng URL của mục chỉ Quản trị viên chỉnh được ⇒ báo rõ thay vì rơi về Hồ sơ.
+  const adminOnlyBlocked =
+    !isAdmin && !!tabParam && isValidTabValue(tabParam) && ALL_TABS.some((t) => t.value === tabParam && "access" in t && t.access === "admin")
   const initialTab = validTabParam ?? "profile"
 
   const [activeTab, setActiveTab] = useState<TabValue>(initialTab)
@@ -278,6 +276,8 @@ function SettingsPageContent() {
   return (
     <div className="space-y-4">
       <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-foreground max-sm:sr-only">Cài đặt</h1>
+
+      {adminOnlyBlocked && <AdminRequired />}
 
       {/* Desktop: sidebar dọc bên trái + nội dung bên phải */}
       <div className="hidden md:flex gap-6 items-start">

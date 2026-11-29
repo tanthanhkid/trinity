@@ -16,6 +16,39 @@ chức với nhau, xem [multi-tenant.md](multi-tenant.md)).
 Người dùng (giao diện, API) luôn thấy SĐT đầy đủ. Dữ liệu trả cho AI (công cụ cho trợ lý AI) luôn che SĐT, không có công cụ
 xoá, và việc công khai phải có `confirmed_by_user`.
 
+## Giao diện web
+
+Hướng dẫn cho người dùng; mọi màn có bản máy tính và bản điện thoại (bảng thành viên thành danh sách thẻ).
+
+**Cài đặt › Tổ chức.** Quản trị viên sửa tên và logo (địa chỉ ảnh); Thành viên chỉ xem. Chủ sở hữu có thêm «Vùng nguy hiểm»:
+*Chuyển quyền chủ* (chọn thành viên, xác nhận; người nhận thành Chủ sở hữu, bạn thành Quản trị viên) và *Xoá tổ chức* (gõ đúng
+tên tổ chức để xác nhận).
+
+**Cài đặt › Thành viên.** Bảng gồm tên, email, vai trò, ngày tham gia. Dòng Chủ sở hữu ghi «Chủ sở hữu» và không đổi được.
+- Quản trị viên: nút *Mời thành viên* (dán nhiều email, ngăn cách bằng dấu phẩy hoặc xuống dòng; chọn Thành viên hoặc Quản trị
+  viên), danh sách *Lời mời đang chờ* (Gửi lại, Thu hồi), menu mỗi dòng: *Đổi vai trò*, *Xoá khỏi tổ chức* (chọn người nhận lại
+  khách, deal, việc của người bị xoá).
+- Thành viên: chỉ xem danh sách và có nút *Rời tổ chức* (Chủ sở hữu phải chuyển quyền chủ trước).
+
+**Menu tài khoản** (chân thanh bên, góc phải thanh trên cùng): tên tổ chức đang dùng, danh sách tổ chức của bạn để chuyển (trang
+nạp lại ở Tổng quan của tổ chức đó), *Tạo tổ chức mới* (đặt tên, bạn là Chủ sở hữu và vào luôn), *Rời tổ chức*.
+
+**Trang nhận lời mời `/invite/<token>`** (công khai): hiện tên tổ chức, người mời và vai trò.
+- Đã đăng nhập đúng email được mời: bấm *Tham gia*.
+- Chưa đăng nhập: *Tiếp tục với Google* hoặc nhập họ tên (nếu email chưa có tài khoản) rồi nhận mã 6 số qua email.
+- Đăng nhập bằng email khác: báo rõ email được mời (đã che) và nút *Đăng xuất và dùng email được mời*.
+- Link hết hạn, đã dùng hoặc đã thu hồi: «Lời mời không dùng được».
+Nhận xong, web chuyển thẳng vào tổ chức vừa tham gia. Bản xuất tĩnh dùng trang giữ chỗ `/invite/_`, token đọc từ đường dẫn sau
+khi trang nạp (`useRouteParams`).
+
+**Mục Quản trị viên mới thấy.** Với Thành viên, các mục sau ẩn khỏi Cài đặt/Kết nối: Phòng ban, Danh mục khách hàng, Trợ lý bán
+hàng, Khoá API, Tính năng (gồm cấu trúc đối tượng tuỳ biến), Bản tin, webhook, nút kết nối Fanpage Facebook/Zalo OA và nút xuất
+dữ liệu. Mở thẳng đường dẫn của mục đó thì thấy «Chỉ Quản trị viên chỉnh được mục này». Máy chủ vẫn là cổng thật (403).
+
+**Mã nguồn.** Vai trò đọc qua `useOrgRole()` (`isAdmin`, `isOwner`, `roleLabel`) và khối `<AdminOnly>`, `<OwnerOnly>`,
+`<AdminGate>` ở `apps/web/src/lib/rbac/use-org-role.tsx`. `usePermissions()`/`<Can>` còn lại là lớp tương thích suy từ vai trò
+(`grantsForRole`) cho các màn cũ; màn mới không dùng khoá quyền.
+
 ## Cách thực thi
 
 - Mỗi route khai mức truy cập `Access::Member | Admin | Owner | Public | Internal` (`server/crates/trinity-http/src/router`),

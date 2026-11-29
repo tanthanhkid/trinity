@@ -11,9 +11,17 @@ const ADMIN_GRANTS = Object.fromEntries(ALL_PERMISSIONS.map((p) => [p, PERMISSIO
 
 export const ME = {
   user: { id: 1, email: "demo@example.com", full_name: "Chị Lan", avatar_url: null, manager_id: null },
-  roles: [{ id: 1, name: "Quản trị", is_system: true }],
-  permissions: ADMIN_GRANTS,
+  role: "owner",
   isAdmin: true,
+  isOwner: true,
+  org: { id: 1, name: "Cửa hàng An", role: "owner", role_name: "Chủ sở hữu" },
+  orgs: [
+    { id: 1, name: "Cửa hàng An", role: "owner", role_name: "Chủ sở hữu" },
+    { id: 2, name: "Studio Bình", role: "member", role_name: "Thành viên" },
+  ],
+  // Bản máy chủ cũ còn trả `roles`/`permissions`; web mới suy quyền từ `role`.
+  roles: [{ id: 1, name: "Chủ sở hữu", is_system: true }],
+  permissions: ADMIN_GRANTS,
 }
 
 // ─── Khung ứng dụng (mọi trang) ───────────────────────────────
@@ -356,6 +364,22 @@ export const ROUTES = [
   ["GET /settings/options", (req) => ({ data: OPTIONS[req.query.group] ?? [] })],
   ["GET /projects", () => []],
   ["GET /users", () => ({ data: USERS })],
+  ["GET /orgs", () => ({ data: ME.orgs, current_org_id: 1 })],
+  ["GET /org", () => ({ id: 1, name: "Cửa hàng An", logo_url: null, plan: "free", member_count: 2, owner_user_id: 1, role: "owner", role_name: "Chủ sở hữu" })],
+  [
+    "GET /org/members",
+    () => ({
+      members: [
+        { id: 1, user_id: 1, full_name: "Chị Lan", email: "demo@example.com", avatar_url: null, role: "owner", status: "active", joined_at: "2026-10-01T02:00:00Z" },
+        { id: 2, user_id: 2, full_name: "Anh Bình", email: "binh@example.com", avatar_url: null, role: "member", status: "active", joined_at: "2026-10-05T02:00:00Z" },
+      ],
+      me: { id: 1, role: "owner" },
+      owner_id: 1,
+      max_users: null,
+      active_count: 2,
+    }),
+  ],
+  ["GET /org/invitations", () => ({ data: [] })],
 
   // Công việc
   ["GET /kanban/boards", () => [BOARD]],

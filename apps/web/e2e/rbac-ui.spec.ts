@@ -55,9 +55,7 @@ const ACTIONS: Action[] = [
   { where: '/products', perm: 'products.manage', name: 'Quản lý danh mục', pageNeed: 'products.view' },
   { where: '/kanban', perm: 'kanban.boards', name: 'Cấu hình board', kind: 'link', pageNeed: 'kanban.view' },
   { where: '/newsfeed', perm: 'newsfeed.post', name: 'Đăng bài' },
-  { where: '/settings?tab=users', perm: 'users.manage', name: 'Thêm người dùng', pageNeed: 'users.view' },
-  { where: '/settings?tab=users', perm: 'users.export', name: 'Xuất Excel', pageNeed: 'users.view' },
-  { where: '/settings?tab=roles', perm: 'roles.manage', name: 'Tạo vai trò', pageNeed: 'roles.manage' },
+  { where: '/settings?tab=members', perm: 'users.manage', name: 'Mời thành viên', pageNeed: 'users.view' },
 ]
 
 for (const role of ROLES) {

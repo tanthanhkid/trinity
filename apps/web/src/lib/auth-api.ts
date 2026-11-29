@@ -10,7 +10,7 @@ function turnstileHeaders(token?: string) {
 
 // BE trả `{ company, org, orgs, user, role, isAdmin, isOwner }` cho CẢ `/auth/me` LẪN login/refresh; quyền giao diện
 // suy từ `role` trong `useAuthStore.setAuth`.
-interface LoginResponseRaw extends AuthMe {
+export interface LoginResponseRaw extends AuthMe {
   access_token: string
   refresh_token: string
 }
@@ -19,7 +19,7 @@ export interface LoginResult extends AuthMe {
   tokens: AuthTokens
 }
 
-function toLoginResult(data: LoginResponseRaw): LoginResult {
+export function toLoginResult(data: LoginResponseRaw): LoginResult {
   return {
     user: data.user,
     role: data.role,
@@ -121,12 +121,6 @@ export async function sendInvitationCode(
   return data
 }
 
-/** Nhận lời mời bằng mã email (không cần mật khẩu). */
-export async function acceptInvitationWithCode(input: { token: string; full_name: string; code: string }): Promise<LoginResult> {
-  const { data } = await apiClient.post<LoginResponseRaw>('/auth/invitations/accept', input)
-  return toLoginResult(data)
-}
-
 /** Cài đặt › Tài khoản. */
 export interface AccountOverview {
   has_password: boolean
@@ -173,36 +167,6 @@ export interface RegisterInput {
 export async function registerCompany(input: RegisterInput): Promise<LoginResult> {
   const { data } = await apiClient.post<LoginResponseRaw>('/auth/register', input)
   return toLoginResult(data)
-}
-
-export interface InvitationPreview {
-  company_name: string
-  email: string
-  role_name: string | null
-  expires_at: string
-}
-
-/** Trang nhận lời mời (công khai): ai mời, vào công ty nào, vai trò gì. 410 = link hết hạn/đã dùng/đã huỷ. */
-export async function previewInvitation(token: string): Promise<InvitationPreview> {
-  const { data } = await apiClient.post<InvitationPreview>('/auth/invitations/preview', { token })
-  return data
-}
-
-/** Nhận lời mời: tạo tài khoản trong công ty của lời mời và đăng nhập luôn. */
-export async function acceptInvitation(input: { token: string; full_name: string; password: string }): Promise<LoginResult> {
-  const { data } = await apiClient.post<LoginResponseRaw>('/auth/invitations/accept', input)
-  return {
-    user: data.user,
-    role: data.role,
-    org: data.org,
-    orgs: data.orgs,
-    roles: data.roles,
-    permissions: data.permissions,
-    isAdmin: data.isAdmin,
-    isOwner: data.isOwner,
-    company: data.company,
-    tokens: { accessToken: data.access_token, refreshToken: data.refresh_token },
-  }
 }
 
 export async function isSignupEnabled(): Promise<boolean> {

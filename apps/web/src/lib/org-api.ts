@@ -1,0 +1,159 @@
+import type { OrgRole } from "@trinity/rbac"
+import apiClient from "./api-client"
+import { toLoginResult, type LoginResponseRaw, type LoginResult } from "./auth-api"
+import { clearTokens, setAccessToken, setRefreshToken } from "./token-storage"
+import { queryClient } from "./query-client"
+import { useAuthStore } from "@/store/auth"
+
+/** Một tổ chức của tôi (`GET /orgs`). */
+export interface MyOrg {
+  id: number
+  name: string
+  role: OrgRole
+  role_name?: string
+  last_used_at?: string | null
+}
+
+export interface OrgDetail {
+  id: number
+  name: string
+  logo_url: string | null
+  plan: string | null
+  member_count: number
+  owner_user_id: number | null
+  role: OrgRole
+  role_name: string
+}
+
+export interface OrgMember {
+  id: number
+  full_name: string
+  email: string | null
+  avatar_url: string | null
+  role: OrgRole
+  status: "active" | "locked"
+  joined_at: string | null
+}
+
+export interface OrgMembersPayload {
+  members: OrgMember[]
+  me: { id: number; role: OrgRole }
+  owner_id: number | null
+  max_users: number | null
+  active_count: number
+}
+
+export type InviteStatus = "pending" | "accepted" | "revoked" | "expired" | "unusable"
+
+export interface OrgInvitation {
+  id: number
+  email: string
+  role: OrgRole
+  role_name: string
+  status: InviteStatus
+  invited_by_name?: string | null
+  expires_at: string
+  created_at: string
+}
+
+export interface InviteResult {
+  invited: Array<{ id: number; email: string; role: OrgRole; path: string; email_sent?: boolean }>
+  errors: Array<{ email: string; error: string }>
+}
+
+export interface InvitePreview {
+  org: { id: number; name: string }
+  inviter_name: string | null
+  email_masked: string
+  role: OrgRole
+  role_name: string
+  expires_at: string
+  has_account: boolean
+}
+
+export const orgKeys = {
+  org: ["org"] as const,
+  orgs: ["orgs"] as const,
+  members: ["org", "members"] as const,
+  invitations: ["org", "invitations"] as const,
+}
+
+export async function getOrg(): Promise<OrgDetail> {
+  return (await apiClient.get<OrgDetail>("/org")).data
+}
+export async function updateOrg(body: { name?: string; logo_url?: string | null }): Promise<void> {
+  await apiClient.patch("/org", body)
+}
+export async function deleteOrg(confirm_name: string): Promise<{ orgs: MyOrg[] }> {
+  return (await apiClient.delete<{ orgs: MyOrg[] }>("/org", { data: { confirm_name } })).data
+}
+export async function listMyOrgs(): Promise<MyOrg[]> {
+  return (await apiClient.get<{ data: MyOrg[] }>("/orgs")).data.data
+}
+export async function createOrg(name: string): Promise<LoginResult> {
+  return toLoginResult((await apiClient.post<LoginResponseRaw>("/orgs", { name })).data)
+}
+export async function switchOrg(id: number): Promise<LoginResult> {
+  return toLoginResult((await apiClient.post<LoginResponseRaw>(`/orgs/${id}/switch`)).data)
+}
+export async function leaveOrg(): Promise<{ orgs: MyOrg[] }> {
+  return (await apiClient.post<{ orgs: MyOrg[] }>("/org/members/leave")).data
+}
+export async function listOrgMembers(): Promise<OrgMembersPayload> {
+  return (await apiClient.get<OrgMembersPayload>("/org/members")).data
+}
+export async function updateOrgMember(uid: number, body: { role?: "admin" | "member"; status?: "active" | "locked" }) {
+  await apiClient.patch(`/org/members/${uid}`, body)
+}
+export async function removeOrgMember(uid: number, reassign_to: number) {
+  await apiClient.delete(`/org/members/${uid}`, { data: { reassign_to } })
+}
+export async function transferOwner(user_id: number) {
+  await apiClient.post("/org/transfer-owner", { user_id })
+}
+export async function listInvitations(): Promise<OrgInvitation[]> {
+  return (await apiClient.get<{ data: OrgInvitation[] }>("/org/invitations")).data.data
+}
+export async function inviteMembers(emails: string[], role: "admin" | "member"): Promise<InviteResult> {
+  return (await apiClient.post<InviteResult>("/org/invitations", { emails, role })).data
+}
+export async function revokeInvitation(id: number) {
+  await apiClient.delete(`/org/invitations/${id}`)
+}
+export async function resendInvitation(id: number) {
+  await apiClient.post(`/org/invitations/${id}/resend`)
+}
+export async function getInvitePreview(token: string): Promise<InvitePreview> {
+  return (await apiClient.get<InvitePreview>(`/invite/${encodeURIComponent(token)}`)).data
+}
+/** Nhận lời mời: đang đăng nhập (đúng email) thì không cần `code`; chưa đăng nhập thì gửi mã đã nhận qua email. */
+export async function acceptInvite(token: string, body: { code?: string; full_name?: string } = {}): Promise<LoginResult> {
+  return toLoginResult((await apiClient.post<LoginResponseRaw>(`/invite/${encodeURIComponent(token)}/accept`, body)).data)
+}
+
+/** Tách danh sách email dán vào ô nhập (dấu phẩy, chấm phẩy, xuống dòng, khoảng trắng). */
+export function parseEmails(raw: string): string[] {
+  const seen = new Set<string>()
+  for (const part of raw.split(/[\s,;]+/)) {
+    const e = part.trim().toLowerCase()
+    if (e) seen.add(e)
+  }
+  return [...seen]
+}
+
+/** Che email như máy chủ (`a***@domain`) để so với email đã che của lời mời. */
+export function maskEmail(email: string): string {
+  const [local, domain] = email.split("@")
+  if (!local || !domain) return "***"
+  return `${[...local][0]}***@${domain}`
+}
+
+/** Lưu phiên của tổ chức mới rồi nạp lại thẳng Tổng quan (dữ liệu cache của tổ chức cũ không được sót). */
+export function enterOrgSession(res: LoginResult, to = "/dashboard") {
+  queryClient.clear()
+  clearTokens()
+  setAccessToken(res.tokens.accessToken)
+  setRefreshToken(res.tokens.refreshToken)
+  useAuthStore.getState().setAuth(res, res.tokens)
+  if (typeof window !== "undefined") window.location.assign(to)
+}

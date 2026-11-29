@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 /// Tên đoạn giữ chỗ.
 const PLACEHOLDER: &str = "_";
 
+/// Đuôi tệp payload RSC do Next xuất (`<route>.txt`).
+const RSC_EXTS: [&str; 2] = ["txt", "rsc"];
+
 /// Kho tệp tĩnh trên đĩa.
 #[derive(Debug, Clone)]
 pub struct WebAssets {
@@ -52,11 +55,10 @@ fn find_in(dir: &Path, segs: &[String]) -> Option<PathBuf> {
         let index = dir.join("index.html");
         return index.is_file().then_some(index);
     };
-    // Đoạn cuối có đuôi tệp (vd `37.txt` — Next xin payload RSC): placeholder là `_` kèm đúng đuôi (`_.txt`), chỉ tệp,
-    // không rơi về `_.html` (trả HTML cho request RSC làm Next nạp lại cả trang).
+    // Đoạn cuối có đuôi RSC/Next (`37.txt`, Next xin payload RSC): placeholder là `_` kèm đúng đuôi (`_.txt`), chỉ tệp, không
+    // rơi về `_.html` (trả HTML cho request RSC làm Next nạp lại cả trang). Đoạn có dấu chấm khác (`shop.vn`, `v1.2`) đi đường cũ.
     if rest.is_empty()
-        && first != PLACEHOLDER
-        && let Some(ext) = file_ext(first)
+        && let Some(ext) = rsc_ext(first)
     {
         let exact = dir.join(first);
         if exact.is_file() {
@@ -93,11 +95,13 @@ fn find_in(dir: &Path, segs: &[String]) -> Option<PathBuf> {
     None
 }
 
-/// Đuôi tệp của đoạn cuối (`37.txt` → `txt`); `None` khi không có đuôi (không tính tên bắt đầu bằng dấu chấm).
-fn file_ext(seg: &str) -> Option<&str> {
-    let i = seg.rfind('.')?;
-    let ext = &seg[i + 1..];
-    (i > 0 && !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(ext)
+/// Đuôi RSC của đoạn cuối (`37.txt` → `txt`, so không phân biệt hoa thường); `None` với mọi đuôi khác.
+fn rsc_ext(seg: &str) -> Option<&'static str> {
+    let (stem, ext) = seg.rsplit_once('.')?;
+    if stem.is_empty() {
+        return None;
+    }
+    RSC_EXTS.iter().copied().find(|e| ext.eq_ignore_ascii_case(e))
 }
 
 /// Giải mã `%XX`. `None` khi sai cú pháp hoặc không phải UTF-8.
@@ -178,6 +182,7 @@ mod tests {
             "x/_/_.html",
             "x/_/v/_.html",
             "s/_.html",
+            "docs/v1.2.html",
             "settings/index.html",
             "_next/static/chunks/a.js",
         ] {
@@ -208,9 +213,16 @@ mod tests {
                 Some("contacts/_/__next.contacts.$d$id.__PAGE__.txt"),
             ),
             ("/contacts/123.txt", Some("contacts/_.txt")),
+            ("/contacts/123.TXT", Some("contacts/_.txt")),
+            ("/s/shop.vn", Some("s/_.html")),
+            ("/s/john.doe", Some("s/_.html")),
+            ("/s/a%40b.com", Some("s/_.html")),
+            ("/docs/v1.2.html", Some("docs/v1.2.html")),
+            ("/docs/v1.2", Some("docs/v1.2.html")),
             ("/contacts.txt", None),
             ("/x/person.txt", None),
-            ("/x/person/99.json", None),
+            ("/x/person/99.txt", None),
+            ("/x/person/99.json", Some("x/_/_.html")),
             ("/x/person", Some("x/_.html")),
             ("/x/person/new", Some("x/_/new.html")),
             ("/x/person/99", Some("x/_/_.html")),

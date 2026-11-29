@@ -1,8 +1,8 @@
 "use client"
 
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import apiClient from "@/lib/api-client"
-import { loadKanbanOverview } from "@/lib/kanban-overview"
+import { KANBAN_BOARDS_KEY, kanbanBoardsQueryOptions } from "@/lib/kanban-overview"
 import type {
   CreateKanbanBoardPayload,
   KanbanBoard,
@@ -15,27 +15,11 @@ import type {
  * Data-layer "Board". Mirror quy ước `hooks/products/use-products.ts`
  * — queryKey mảng, `apiClient` trực tiếp, invalidate theo prefix key.
  */
-const BOARDS_KEY = "kanban-boards"
-
-/** Nạp danh sách board; `overview` (chỉ trang Kanban): lượt nạp đầu lấy cả board, thẻ từng cột, roster bằng `GET /kanban/overview`. */
-export async function fetchKanbanBoards(qc: QueryClient, overview: boolean): Promise<KanbanBoard[]> {
-  if (overview) {
-    const boards = await loadKanbanOverview(qc)
-    if (boards) return boards
-  }
-  const res = await apiClient.get<KanbanBoard[]>("/kanban/boards")
-  return Array.isArray(res.data) ? res.data : []
-}
-
-export const KANBAN_BOARDS_STALE_MS = 30_000
+const BOARDS_KEY = KANBAN_BOARDS_KEY
 
 export function useKanbanBoards(opts: { overview?: boolean } = {}) {
   const qc = useQueryClient()
-  return useQuery<KanbanBoard[]>({
-    queryKey: [BOARDS_KEY],
-    queryFn: () => fetchKanbanBoards(qc, !!opts.overview),
-    staleTime: KANBAN_BOARDS_STALE_MS,
-  })
+  return useQuery<KanbanBoard[]>(kanbanBoardsQueryOptions(qc, { overview: opts.overview }))
 }
 
 export function useKanbanBoardDetail(boardId: number | null) {

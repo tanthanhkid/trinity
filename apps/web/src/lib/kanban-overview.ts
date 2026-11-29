@@ -27,9 +27,12 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 const isPage = (v: unknown): v is ListKanbanCardsResult => isObj(v) && Array.isArray(v.cards) && typeof v.has_more === "boolean"
 
 /** Nạp overview và ghi cache; trả danh sách board, hoặc `null` nếu không dùng được. */
-export async function loadKanbanOverview(qc: QueryClient): Promise<KanbanBoard[] | null> {
-  if (used) return null
-  used = true
+export async function loadKanbanOverview(qc: QueryClient, opts: { prefetch?: boolean } = {}): Promise<KanbanBoard[] | null> {
+  // Nạp trước (rê chuột) không đốt lượt một-lần của trang: sau staleTime, vào trang vẫn đi `/kanban/overview` một request.
+  if (!opts.prefetch) {
+    if (used) return null
+    used = true
+  }
   try {
     const d = (await apiClient.get<Overview>("/kanban/overview")).data
     if (!isObj(d) || !Array.isArray(d.boards)) return null
@@ -52,6 +55,24 @@ export async function loadKanbanOverview(qc: QueryClient): Promise<KanbanBoard[]
     return boards
   } catch {
     return null
+  }
+}
+
+export const KANBAN_BOARDS_STALE_MS = 30_000
+
+/** Tuỳ chọn query danh sách board DÙNG CHUNG cho trang (`overview`) và nạp trước khi rê chuột (`prefetch`): cùng khoá, cùng staleTime. */
+export function kanbanBoardsQueryOptions(qc: QueryClient, opts: { overview?: boolean; prefetch?: boolean } = {}) {
+  return {
+    queryKey: [KANBAN_BOARDS_KEY],
+    queryFn: async (): Promise<KanbanBoard[]> => {
+      if (opts.overview) {
+        const boards = await loadKanbanOverview(qc, { prefetch: opts.prefetch })
+        if (boards) return boards
+      }
+      const res = await apiClient.get<KanbanBoard[]>("/kanban/boards")
+      return Array.isArray(res.data) ? res.data : []
+    },
+    staleTime: KANBAN_BOARDS_STALE_MS,
   }
 }
 

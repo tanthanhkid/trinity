@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { fetchKanbanBoards, KANBAN_BOARDS_STALE_MS } from '@/hooks/kanban/use-kanban-boards'
+import { kanbanBoardsQueryOptions } from './kanban-overview'
 import { EMPTY_FILTER, INTERACTION_STATS_KEY, fetchInteractionStats, fetchInteractions, interactionListKey } from './inbox-queries'
 
 /**
@@ -22,14 +22,10 @@ export function prefetchRouteData(qc: QueryClient, href: string): void {
       void qc.prefetchQuery({ queryKey: interactionListKey(EMPTY_FILTER), queryFn: () => fetchInteractions(EMPTY_FILTER), staleTime: WARM_STALE_MS })
       return
     case '/kanban':
-      // Một lượt `GET /kanban/overview` (boards + board đầu + thẻ từng cột + roster), ghi cache như trang tự nạp: lúc bấm
+      // Cùng query options với trang (`kanbanBoardsQueryOptions`), không đốt lượt một-lần của trang; một lượt `/kanban/overview`: lúc bấm
       // vào Kanban với cache trống không còn đợt boards → cards nối tiếp.
       warmed.set(path, Date.now())
-      void qc.prefetchQuery({
-        queryKey: ['kanban-boards'],
-        queryFn: () => fetchKanbanBoards(qc, true),
-        staleTime: KANBAN_BOARDS_STALE_MS,
-      })
+      void qc.prefetchQuery(kanbanBoardsQueryOptions(qc, { overview: true, prefetch: true }))
       return
     default:
       return

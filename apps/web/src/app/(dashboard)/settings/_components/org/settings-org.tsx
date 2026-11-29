@@ -13,13 +13,13 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { errorMessage } from "@/lib/error-messages"
 import { useOrgRole } from "@/lib/rbac"
 import { useAuthStore } from "@/store/auth"
+import { endSessionAfterOrgExit } from "@/components/org/org-dialogs"
 import {
   deleteOrg,
   enterOrgSession,
   getOrg,
   listOrgMembers,
   orgKeys,
-  switchOrg,
   transferOwner,
   updateOrg,
   type OrgDetail,
@@ -178,14 +178,13 @@ function TransferDialog({ onClose }: { onClose: () => void }) {
 }
 
 function DeleteOrgDialog({ org, onClose }: { org: OrgDetail; onClose: () => void }) {
+  const clearAuth = useAuthStore((s) => s.clearAuth)
   const [typed, setTyped] = useState("")
   const del = useMutation({
     mutationFn: () => deleteOrg(typed.trim()),
-    onSuccess: async (res) => {
+    onSuccess: async () => {
       toast.success("Đã xoá tổ chức")
-      const next = res.orgs?.[0]
-      if (next) enterOrgSession(await switchOrg(next.id))
-      else window.location.assign("/login")
+      await endSessionAfterOrgExit(clearAuth)
     },
     onError: (e) => toast.error(errorMessage(e, "Chưa xoá được tổ chức")),
   })

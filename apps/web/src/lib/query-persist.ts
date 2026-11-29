@@ -46,6 +46,14 @@ export function persistKey(id: PersistIdentity): string {
   return `rq:${id.companyId ?? 0}:${id.userId}`
 }
 
+/**
+ * Tổ chức, thành viên, vai trò (`['org', …]`, `['orgs']`) luôn lấy tươi: bản lưu cũ khiến bảng thành viên hiện vai trò trước khi
+ * chuyển quyền chủ/đổi vai trò (nạp lại trang vẫn hydrate bản cũ còn trong `staleTime`). Cũng loại khi nạp lại cache cũ đã lưu.
+ */
+export function isOrgScopedKey(key: readonly unknown[]): boolean {
+  return key[0] === 'org' || key[0] === 'orgs'
+}
+
 /** Query nào được lưu: thành công, có dữ liệu, khoá không thuộc nhóm nhạy cảm. Xuất để test. */
 export function shouldPersistQuery(query: Pick<Query, 'queryKey' | 'state'>): boolean {
   if (query.state.status !== 'success' || query.state.data === undefined) return false
@@ -61,6 +69,7 @@ export function shouldPersistQuery(query: Pick<Query, 'queryKey' | 'state'>): bo
   // Phiên/quyền luôn lấy tươi từ máy chủ (không hydrate `['auth', …]`): người dùng không thấy quyền cũ, và
   // luồng đăng nhập không phụ thuộc dữ liệu cache.
   if (query.queryKey[0] === 'auth') return false
+  if (isOrgScopedKey(query.queryKey)) return false
   let k: string
   try {
     k = JSON.stringify(query.queryKey)
@@ -93,7 +102,9 @@ export async function restoreQueries(
       void idbDelete(persistKey(id))
       return false
     }
-    const fresh = saved.state.queries.filter((q) => Date.now() - (q.state.dataUpdatedAt ?? 0) <= PERSIST_MAX_AGE_MS)
+    const fresh = saved.state.queries.filter(
+      (q) => Date.now() - (q.state.dataUpdatedAt ?? 0) <= PERSIST_MAX_AGE_MS && !isOrgScopedKey(q.queryKey),
+    )
     hydrate(client, { ...saved.state, queries: fresh })
     return true
   } catch {

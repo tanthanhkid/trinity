@@ -95,6 +95,8 @@ export default function LoginPage() {
   /** `undefined` = đang hỏi máy chủ; `null` = máy chủ không trả (bản cũ / lỗi) ⇒ chỉ mật khẩu như trước. */
   const [methods, setMethods] = useState<LoginMethods | null | undefined>(undefined)
   const [step, setStep] = useState<Step>({ kind: "start" })
+  /** Email đang gõ: giữ khi đổi qua lại giữa «mã gửi qua email» và «mật khẩu» (mỗi form mount lại từ đầu). */
+  const [draftEmail, setDraftEmail] = useState("")
 
   /**
    * 🔴 Chống RÒ MẬT KHẨU QUA URL.
@@ -259,6 +261,8 @@ export default function LoginPage() {
 
               {methods !== undefined && emailEnabled && !showPassword && (
                 <EmailStep
+                  draftEmail={draftEmail}
+                  onDraftEmail={setDraftEmail}
                   mounted={mounted}
                   siteKey={siteKey}
                   refreshSiteKey={refreshSiteKey}
@@ -271,7 +275,7 @@ export default function LoginPage() {
               )}
 
               {showPassword && (
-                <PasswordForm mounted={mounted} siteKey={siteKey} refreshSiteKey={refreshSiteKey} onDone={finish} onError={report} />
+                <PasswordForm draftEmail={draftEmail} onDraftEmail={setDraftEmail} mounted={mounted} siteKey={siteKey} refreshSiteKey={refreshSiteKey} onDone={finish} onError={report} />
               )}
 
               {methods !== undefined && googleEnabled && (
@@ -347,12 +351,16 @@ function ErrorBox({ message }: { message: string }) {
 
 /** Bước 1: nhập email, máy chủ gửi mã + link. */
 function EmailStep({
+  draftEmail,
+  onDraftEmail,
   mounted,
   siteKey,
   refreshSiteKey,
   onSent,
   onError,
 }: {
+  draftEmail: string
+  onDraftEmail: (v: string) => void
   mounted: boolean
   siteKey: string | null
   refreshSiteKey: () => Promise<string | null>
@@ -363,7 +371,7 @@ function EmailStep({
     register,
     handleSubmit,
     formState: { errors, isSubmitting },
-  } = useForm<EmailFormValues>({ resolver: zodResolver(emailOnlySchema) })
+  } = useForm<EmailFormValues>({ resolver: zodResolver(emailOnlySchema), defaultValues: { email: draftEmail } })
   const turnstile = useTurnstile(siteKey)
 
   async function onSubmit(values: EmailFormValues) {
@@ -397,7 +405,7 @@ function EmailStep({
           inputMode="email"
           placeholder="email@congty.vn"
           className="h-11 rounded-lg"
-          {...register("email")}
+          {...register("email", { onChange: (e) => onDraftEmail(e.target.value) })}
         />
         {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
       </div>
@@ -573,12 +581,16 @@ function CodeStep({
 
 /** Đường phụ: email + mật khẩu (tài khoản cũ). */
 function PasswordForm({
+  draftEmail,
+  onDraftEmail,
   mounted,
   siteKey,
   refreshSiteKey,
   onDone,
   onError,
 }: {
+  draftEmail: string
+  onDraftEmail: (v: string) => void
   mounted: boolean
   siteKey: string | null
   refreshSiteKey: () => Promise<string | null>
@@ -592,6 +604,7 @@ function PasswordForm({
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
+    defaultValues: { email: draftEmail, password: "" },
   })
   const turnstile = useTurnstile(siteKey)
 
@@ -645,7 +658,7 @@ function PasswordForm({
           inputMode="email"
           placeholder="email@congty.vn"
           className="h-11 rounded-lg"
-          {...register("email")}
+          {...register("email", { onChange: (e) => onDraftEmail(e.target.value) })}
         />
         {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
       </div>

@@ -736,13 +736,15 @@ impl AuthService {
         let claims = self.verify_refresh(refresh_token)?;
         let cid = claims.company_id();
         // Token quyết định tổ chức, bất kể gợi ý nào ở route công khai.
-        let company = self
+        let expired = || unauthorized("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại");
+        let Some(company) = self
             .platform
             .active_company(cid)
             .await
             .map_err(|e| internal("công ty", e))?
-            .ok_or_else(|| unauthorized("Công ty của tài khoản này không còn hoạt động"))?;
-        let expired = || unauthorized("Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại");
+        else {
+            return self.refresh_after_org_gone(&claims, cid).await;
+        };
         let user = i32::try_from(claims.sub).ok();
         let user = match user {
             Some(id) => self.find_by_id(company, id).await?,
@@ -784,6 +786,45 @@ impl AuthService {
         // Giữ nguyên `sid` của phiên: làm mới chỉ gia hạn token, không phải đăng nhập mới.
         let session = claims.jti.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         self.token_response(company, &user, claims.sid, session).await
+    }
+
+    /// Làm mới khi tổ chức của token không còn hoạt động (đã bị xoá): người dùng còn là thành viên hoạt động của tổ chức khác
+    /// thì vào tổ chức dùng gần nhất của họ (phản hồi như đăng nhập, thêm `org_switched: true` để web nạp lại sạch cache);
+    /// không còn tổ chức nào ⇒ 401. Chỉ áp cho tổ chức đã xoá: người bị xoá/khoá khỏi tổ chức VẪN hoạt động thì không tới đây
+    /// (tìm người dùng trong tổ chức đó thất bại ⇒ 401). Phiên đã đăng xuất (blacklist theo tổ chức cũ) không dùng được.
+    async fn refresh_after_org_gone(&self, claims: &Claims, old_org: i64) -> Res<Value> {
+        let gone = || unauthorized("Công ty của tài khoản này không còn hoạt động");
+        let Ok(user_id) = i32::try_from(claims.sub) else {
+            return Err(gone());
+        };
+        let Some(next) = self
+            .platform
+            .default_org_for_user(user_id)
+            .await
+            .map_err(|e| internal("tổ chức của tôi", e))?
+        else {
+            return Err(gone());
+        };
+        if let Ok(old) = i32::try_from(old_org)
+            && self.security.is_blacklisted(old, user_id)
+        {
+            return Err(gone());
+        }
+        let user = self
+            .find_by_id(next, user_id)
+            .await?
+            .filter(|u| u.status == "active")
+            .ok_or_else(gone)?;
+        if let Some(after) = user.tokens_valid_after
+            && claims.iat.unwrap_or(0.0).floor() < after.timestamp() as f64
+        {
+            return Err(gone());
+        }
+        let mut v = self.complete_login(next, user, None, "org_fallback").await?;
+        if let Some(o) = v.as_object_mut() {
+            o.insert("org_switched".into(), Value::Bool(true));
+        }
+        Ok(v)
     }
 
     /// `POST /auth/logout`: thu hồi theo id phiên (mọi token đã xoay vòng của phiên cũng chết).

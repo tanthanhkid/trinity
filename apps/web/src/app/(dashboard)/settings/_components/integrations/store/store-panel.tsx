@@ -13,7 +13,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { ConnectionGroup, StatusPill, type ConnectionTone } from "@/components/ui/connection-row"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { useProducts } from "@/hooks/products/use-products"
-import { usePermissions } from "@/lib/rbac"
+import { useOrgRole, usePermissions } from "@/lib/rbac"
 import { cn } from "@/lib/utils"
 import { CopyButton } from "../secret-reveal-dialog"
 import { apiErrorMessage } from "../webhook-types"
@@ -240,10 +240,12 @@ function StoreOrders() {
 /** Cài đặt › Kết nối & AI › Trang bán hàng. */
 export function StorePanel() {
   const { can } = usePermissions()
-  const settings = useQuery<StoreSettings>({ queryKey: ["store", "settings"], enabled: can("pos.manage"), queryFn: async () => (await apiClient.get<StoreSettings>("/store/settings")).data })
+  // Cấu hình trang bán hàng là của tổ chức (PUT /store/settings chỉ Quản trị): Thành viên chỉ thấy đơn hàng.
+  const { isAdmin } = useOrgRole()
+  const settings = useQuery<StoreSettings>({ queryKey: ["store", "settings"], enabled: isAdmin && can("pos.manage"), queryFn: async () => (await apiClient.get<StoreSettings>("/store/settings")).data })
   return (
     <div className="flex flex-col gap-6">
-      {can("pos.manage") && (settings.isLoading ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải…</div>
+      {isAdmin && can("pos.manage") && (settings.isLoading ? <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải…</div>
         : settings.isError ? <p role="alert" className="text-sm text-destructive">{apiErrorMessage(settings.error, "Không đọc được cấu hình trang")}</p>
         : settings.data ? <StoreSettingsForm key={JSON.stringify(settings.data)} initial={settings.data} /> : null)}
       {can("deals.view") && <StoreOrders />}

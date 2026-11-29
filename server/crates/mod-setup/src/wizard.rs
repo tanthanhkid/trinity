@@ -1,7 +1,8 @@
 //! Wizard bắt đầu (`onboarding-wizard.service.ts`): người dùng đi hết các bước (máy chủ KIỂM THẬT từng bước) mới vào được ứng dụng:
 //! chọn loại doanh nghiệp → chọn phân hệ rồi "Dựng hệ thống" (không cần AI) → dữ liệu đầu tiên → (tuỳ chọn) kênh, đăng bài. Các bước
-//! tính theo công ty; người có tài khoản tạo SAU lúc công ty đã dựng vào thẳng ứng dụng. Xong một lần thì ghi
-//! `onboarding_done:user:<id>` và không bao giờ khoá lại.
+//! tính theo công ty; người có tài khoản tạo SAU lúc công ty đã dựng, và mọi người được mời vào tổ chức đã có người xong wizard
+//! (chủ/quản trị đã đi hết hoặc bỏ qua), vào thẳng ứng dụng. Xong một lần thì ghi `onboarding_done:user:<id>` và không bao giờ
+//! khoá lại.
 
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -285,6 +286,15 @@ async fn joined_after_build(c: &mut PgConnection, user_id: i32) -> R<bool> {
     Ok(created_at(c, user_id).await?.is_some_and(|u| u > at))
 }
 
+/// Tổ chức đã có người xong wizard (dấu `onboarding_done:user:*` của bất kỳ ai).
+async fn org_setup_done(c: &mut PgConnection) -> R<bool> {
+    exists(
+        c,
+        "SELECT 1 FROM settings WHERE key LIKE 'onboarding\\_done:user:%' LIMIT 1",
+    )
+    .await
+}
+
 async fn skipped(c: &mut PgConnection, user_id: i32) -> R<Vec<&'static str>> {
     let raw = read_setting(c, &skip_key(user_id)).await?;
     let v: Option<Value> = raw.as_deref().and_then(|s| serde_json::from_str(s).ok());
@@ -321,7 +331,9 @@ pub async fn view(ctx: &Ctx, actor: &Actor) -> R<View> {
     let mut c = ctx.conn(actor.company).await?;
     let done_flag = read_setting(&mut c, &done_key(actor.user_id)).await?;
     let exempt = is_exempt(&mut c, actor.user_id, &cfg).await?;
-    let later = joined_after_build(&mut c, actor.user_id).await?;
+    // Cài đặt là của TỔ CHỨC: chủ/quản trị đã đi hết hoặc bỏ qua wizard (có dấu xong của bất kỳ ai) thì người được mời vào sau,
+    // kể cả người đã có tài khoản từ trước ở tổ chức khác, vào thẳng ứng dụng.
+    let later = joined_after_build(&mut c, actor.user_id).await? || org_setup_done(&mut c).await?;
     let steps = applicable(ctx, &mut c, actor).await?;
     let ck = checks(&mut c).await?;
     let skip = skipped(&mut c, actor.user_id).await?;

@@ -34,6 +34,18 @@ describe("query-persist", () => {
     expect(shouldPersistQuery(q(["auth", "token"]))).toBe(false)
   })
 
+  it("tổ chức, thành viên, vai trò luôn lấy tươi: không lưu và không nạp lại bản cũ", async () => {
+    expect(shouldPersistQuery(q(["org"]))).toBe(false)
+    expect(shouldPersistQuery(q(["org", "members"]))).toBe(false)
+    expect(shouldPersistQuery(q(["orgs"]))).toBe(false)
+    const c = new QueryClient()
+    const stale = (queryKey: unknown[]) => ({ queryKey, queryHash: JSON.stringify(queryKey), state: { status: "success", data: { r: "cũ" }, dataUpdatedAt: Date.now(), dataUpdateCount: 1, error: null, errorUpdateCount: 0, errorUpdatedAt: 0, fetchFailureCount: 0, fetchFailureReason: null, fetchMeta: null, isInvalidated: false, fetchStatus: "idle" } })
+    store.set(persistKey({ userId: 1, companyId: 1 }), { buster: PERSIST_BUSTER, savedAt: Date.now(), state: { mutations: [], queries: [stale(["org", "members"]), stale(["contacts", "recent"])] } })
+    await restoreQueries(c, { userId: 1, companyId: 1 })
+    expect(c.getQueryData(["org", "members"])).toBeUndefined()
+    expect(c.getQueryData(["contacts", "recent"])).toEqual({ r: "cũ" })
+  })
+
   it("loại blob:, gcTime/staleTime Infinity, meta.persist=false và dữ liệu quá hạn từng query", () => {
     const base = (extra: object, data: unknown = { a: 1 }) =>
       ({ queryKey: ["x"], state: { status: "success", data, dataUpdatedAt: Date.now() }, ...extra }) as never

@@ -33,16 +33,33 @@ tên tổ chức để xác nhận).
 **Menu tài khoản** (chân thanh bên, góc phải thanh trên cùng): tên tổ chức đang dùng, danh sách tổ chức của bạn để chuyển (trang
 nạp lại ở Tổng quan của tổ chức đó), *Tạo tổ chức mới* (đặt tên, bạn là Chủ sở hữu và vào luôn), *Rời tổ chức*.
 
+**Rời hoặc xoá tổ chức mà còn tổ chức khác.** Web xin sẵn phiên của tổ chức kế (`POST /orgs/:id/switch`, tổ chức dùng gần nhất) *trước*
+khi gọi `POST /org/members/leave` hoặc `DELETE /org`, vì token của tổ chức cũ chết ngay sau lệnh; xong thì vào thẳng tổ chức đó,
+không phải đăng nhập lại. Không còn tổ chức nào mới về trang đăng nhập.
+
+**Tổ chức bị xoá khi bạn đang dùng.** Các thành viên khác đang mở tổ chức đó: request kế tiếp 401, web gọi `POST /auth/refresh`;
+nếu tổ chức của token đã xoá mà người đó còn là thành viên hoạt động của tổ chức khác, máy chủ cấp phiên cho tổ chức dùng gần nhất
+của họ (phản hồi như đăng nhập, thêm `org_switched: true`) và web nạp lại Tổng quan. Chỉ áp cho tổ chức **đã xoá**: bị xoá/khoá khỏi
+một tổ chức còn sống thì vẫn 401 ở tổ chức đó, không rơi sang tổ chức khác; phiên đã đăng xuất hoặc cấp trước lần đổi mật khẩu
+cũng không dùng để rơi sang tổ chức khác.
+
+**Dữ liệu tổ chức luôn lấy tươi.** Truy vấn `['org', …]`/`['orgs']` (thông tin tổ chức, thành viên, lời mời, danh sách tổ chức) không
+vào cache IndexedDB (`query-persist.ts`), nên nạp lại trang sau khi đổi vai trò/chuyển quyền chủ không hiện vai trò cũ. Mọi thao tác
+đổi vai trò, chuyển quyền chủ, xoá thành viên làm mới `org`, `orgs` và `/auth/me`.
+
+**Cài đặt bắt đầu (wizard) là của tổ chức.** Chủ sở hữu/Quản trị đã đi hết hoặc bỏ qua wizard (có dấu `onboarding_done:user:*` của
+bất kỳ ai) thì người được mời vào sau, kể cả người đã có tài khoản từ trước, vào thẳng ứng dụng, không thấy lại các bước.
+
 **Trang nhận lời mời `/invite/<token>`** (công khai): hiện tên tổ chức, người mời và vai trò.
 - Đã đăng nhập đúng email được mời: bấm *Tham gia*.
 - Chưa đăng nhập: *Tiếp tục với Google* hoặc nhập họ tên (nếu email chưa có tài khoản) rồi nhận mã 6 số qua email.
 - Đăng nhập bằng email khác: báo rõ email được mời (đã che) và nút *Đăng xuất và dùng email được mời*.
 - Link hết hạn, đã dùng hoặc đã thu hồi: «Lời mời không dùng được».
-Nhận xong, web chuyển thẳng vào tổ chức vừa tham gia. Bản xuất tĩnh dùng trang giữ chỗ `/invite/_`, token đọc từ đường dẫn sau
+Nhận xong, web chuyển thẳng vào tổ chức vừa tham gia (chặn request của trang cũ rồi ghi token mới một lần, không `clearTokens()` giữa chừng nên không còn 401 thoáng qua trên `/bootstrap`). Bản xuất tĩnh dùng trang giữ chỗ `/invite/_`, token đọc từ đường dẫn sau
 khi trang nạp (`useRouteParams`).
 
 **Mục Quản trị viên mới thấy.** Với Thành viên, các mục sau ẩn khỏi Cài đặt/Kết nối: Phòng ban, Danh mục khách hàng, Trợ lý bán
-hàng, Khoá API, Tính năng (gồm cấu trúc đối tượng tuỳ biến), Bản tin, webhook, nút kết nối Fanpage Facebook/Zalo OA và nút xuất
+hàng, Khoá API, Tính năng (gồm cấu trúc đối tượng tuỳ biến), Bản tin, webhook, nút kết nối Fanpage Facebook/Zalo OA (ở trang tổng quan Kết nối nút của Fanpage/Zalo OA chỉ là «Mở» với Thành viên), cấu hình trang bán hàng và nút xuất
 dữ liệu. Mở thẳng đường dẫn của mục đó thì thấy «Chỉ Quản trị viên chỉnh được mục này». Máy chủ vẫn là cổng thật (403).
 
 **Mã nguồn.** Vai trò đọc qua `useOrgRole()` (`isAdmin`, `isOwner`, `roleLabel`) và khối `<AdminOnly>`, `<OwnerOnly>`,

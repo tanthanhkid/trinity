@@ -92,7 +92,7 @@ export interface TeamLeadForFilter {
  * được tạo dòng `teams` sẽ biến mất khỏi bộ lọc.
  * Endpoint này trả HỢP 2 nguồn nên là SIÊU TẬP của danh sách cũ.
  *
- * Các màn khác (Lương/Nhân viên/HĐ/Chấm công) GIỮ `useTeamsForFilter()` —
+ * Các màn khác lọc theo thực thể `teams` GIỮ `useTeamsForFilter()` —
  * chúng lọc theo đúng thực thể `teams`.
  */
 export function useTeamLeadsForFilter(options?: { enabled?: boolean }) {

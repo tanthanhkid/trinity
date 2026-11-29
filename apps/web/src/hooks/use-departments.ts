@@ -16,7 +16,7 @@ const DEPARTMENTS_KEY = ["settings", "departments"] as const
 
 /**
  * Danh sách phòng ban cấu hình chung (cấu hình tại Cài đặt → Phòng ban).
- * Mọi dropdown (NV / hợp đồng / tuyển dụng / lọc thống kê) đọc từ đây để nhất quán.
+ * Mọi dropdown phòng ban đọc từ đây để nhất quán.
  * Trả mảng phòng ban; fallback DEFAULT_DEPARTMENTS khi đang tải hoặc lỗi.
  */
 export function useDepartments(): string[] {

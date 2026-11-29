@@ -1,5 +1,7 @@
 # Kế hoạch viết lại backend Trinity bằng Rust
 
+> **Tài liệu lịch sử (29/11/2026).** Viết trong đợt viết lại backend bằng Rust (11/2026) và giữ để tham khảo, không cập nhật theo mã. Nó có thể mô tả như đang dùng những thứ đã gỡ hoặc thay: bản Node, lương/nhân sự/chấm công/KPI (#686), schema riêng mỗi công ty và `MULTI_TENANT` (#687), ma trận quyền và phạm vi own/team/subtree (#688). Hiện hành: [architecture.md](../architecture.md), [multi-tenant.md](../multi-tenant.md), [thanh-vien.md](../thanh-vien.md).
+
 Trạng thái: **plan chốt (26/11/2026)**, sau phản biện lượt 1 tới 8 và quyết định của chủ dự án · Ngày: 26/11/2026 · Cơ sở đo: `origin/main` tại commit `fef6dab`.
 Danh sách issue: [ISSUES.md](ISSUES.md).
 

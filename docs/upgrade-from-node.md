@@ -24,7 +24,7 @@ kéo bản mới ([rust/PLAN.md](rust/PLAN.md) mục 4.13 và 8). Kịch bản t
 | Healthcheck | `node -e fetch(...)` | `trinity healthcheck` (gọi `GET /api/v1/health` trên loopback) |
 | Cơ sở dữ liệu | PostgreSQL 16, schema Prisma | không đổi; migration Rust và Prisma dùng chung bảng `_prisma_migrations`, checksum khớp |
 
-Dữ liệu, tài khoản, phiên đăng nhập, tệp tải lên và khóa `INTEGRATIONS_SECRET_KEY` giữ nguyên; không có bước chuyển dữ liệu.
+Dữ liệu, tài khoản, phiên đăng nhập, tệp tải lên và khóa `INTEGRATIONS_SECRET_KEY` giữ nguyên; không có bước chuyển dữ liệu riêng cho việc đổi image. **Nhưng** các migration đi kèm bản mới còn gỡ lương/nhân sự/chấm công (`0034`, xoá bảng và dữ liệu) và chuyển mọi công ty sang bảng chung có `org_id` (`0035`): làm theo [danh sách nâng cấp trong multi-tenant.md](multi-tenant.md#upgrading-an-existing-install), đặc biệt bước sao lưu và dừng máy chủ.
 
 ## Hành động bắt buộc
 
@@ -33,8 +33,8 @@ Dữ liệu, tài khoản, phiên đăng nhập, tệp tải lên và khóa `INT
    là giá trị cũ, nếu không phiên đăng nhập và bí mật webhook đã lưu sẽ không đọc được. Ở production binary từ chối khởi
    động khi còn giá trị `change-me-*` hoặc bí mật ngắn hơn 32 ký tự; chạy `trinity check-config` để biết trước.
 3. **Đặt `TRUSTED_PROXY`** theo bảng ở [deployment.md](deployment.md#client-ip-trusted_proxy). Từ nay tiến trình Rust là tiến
-   trình biên (trước đây là `web`), nên giá trị áp lên kết nối TCP tới nó. Quên bước này thì kiểm tra IP đăng nhập và chấm
-   công không chạy theo IP thật, và quản trị viên thấy biểu ngữ cảnh báo.
+   trình biên (trước đây là `web`), nên giá trị áp lên kết nối TCP tới nó. Quên bước này thì giới hạn tốc độ và nhật ký không chạy
+   theo IP thật, và quản trị viên thấy biểu ngữ cảnh báo.
 4. **Sửa reverse proxy**: gỡ luật `/notif-ws/*` trỏ cổng 4000, trỏ mọi thứ về cổng chính
    ([deployment.md](deployment.md#reverse-proxy-one-port)). Chưa kịp sửa thì chuông realtime vẫn chạy nhờ cổng
    tương thích, nhưng cổng đó sẽ bị gỡ (xem dưới).

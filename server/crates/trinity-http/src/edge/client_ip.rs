@@ -9,8 +9,7 @@
 //! 1. Có `x-trinity-client-ip` (do tiến trình biên Trinity ký): kiểm HMAC-SHA256 trên `<giá trị>\n<thời điểm Unix>`,
 //!    khoá dẫn bằng HKDF-SHA256 từ `INTERNAL_SERVICE_SECRET` rồi `SERVICE_SECRET`, hạn ±60 giây. Sai hoặc quá hạn ⇒ 400.
 //! 2. Không có header ⇒ tiến trình này là biên, áp `TRUSTED_PROXY` lên peer TCP.
-//! 3. Kết quả cuối là loopback, cổng mặc định của container, hoặc dấu "không tin được" ⇒ KHÔNG tin được: kiểm Wi-Fi và
-//!    chấm công cho qua (không khoá ai) + ghi lỗi cấu hình + dải cảnh báo quản trị; giới hạn tốc độ dùng IP peer.
+//! 3. Kết quả cuối là loopback, cổng mặc định của container, hoặc dấu "không tin được" ⇒ KHÔNG tin được: ghi lỗi cấu hình + dải cảnh báo quản trị; giới hạn tốc độ dùng IP peer.
 
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
@@ -711,7 +710,7 @@ impl ClientIpResolver {
         };
         let peer = p.peer.map(canonical);
         // Dấu `untrusted` KHÔNG chữ ký (web thiếu bí mật nội bộ): chỉ nhận khi peer là loopback hoặc proxy khai trong
-        // TRUSTED_PROXY. Ai gọi thẳng API mà gửi dấu này (để tắt kiểm Wi-Fi/chấm công) thì header bị bỏ qua.
+        // TRUSTED_PROXY. Ai gọi thẳng API mà gửi dấu này (để giả IP khách) thì header bị bỏ qua.
         if signed.trim() == UNTRUSTED_CLIENT_IP {
             let own_proxy =
                 peer.is_some_and(|ip| is_loopback(ip) || self.proxy_entries().is_some_and(|e| self.entries_has(e, ip)));
@@ -790,7 +789,7 @@ impl ClientIpResolver {
             };
             self.log_once(
                 "untrusted",
-                &format!("[client-ip] LỖI CẤU HÌNH: {reason}. Kiểm Wi-Fi đăng nhập và kiểm IP chấm công đang CHO QUA (không khoá ai), giới hạn tốc độ dùng chung một xô theo IP peer. Sửa TRUSTED_PROXY (TRUSTED_PROXY={shown})."),
+                &format!("[client-ip] LỖI CẤU HÌNH: {reason}. Giới hạn tốc độ dùng chung một xô theo IP peer. Sửa TRUSTED_PROXY (TRUSTED_PROXY={shown})."),
             );
         }
         client
@@ -804,7 +803,7 @@ impl ClientIpResolver {
             return None;
         }
         Some(format!(
-            "Máy chủ không xác định được IP thật của người dùng ({reason}). Kiểm IP văn phòng khi đăng nhập và chấm công đang tạm cho qua. Người vận hành cần đặt TRUSTED_PROXY đúng cách triển khai (xem docs/deployment.md, mục \"Client IP\")."
+            "Máy chủ không xác định được IP thật của người dùng ({reason}). Giới hạn tốc độ đang dùng chung một xô theo IP của proxy. Người vận hành cần đặt TRUSTED_PROXY đúng cách triển khai (xem docs/deployment.md, mục \"Client IP\")."
         ))
     }
 }

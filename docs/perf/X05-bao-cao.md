@@ -1,5 +1,7 @@
 # X05 — báo cáo hiệu năng (#263)
 
+> **Tài liệu lịch sử (29/11/2026).** Viết trong đợt viết lại backend bằng Rust (11/2026) và giữ để tham khảo, không cập nhật theo mã. Nó có thể mô tả như đang dùng những thứ đã gỡ hoặc thay: bản Node, lương/nhân sự/chấm công/KPI (#686), schema riêng mỗi công ty và `MULTI_TENANT` (#687), ma trận quyền và phạm vi own/team/subtree (#688). Hiện hành: [architecture.md](../architecture.md), [multi-tenant.md](../multi-tenant.md), [thanh-vien.md](../thanh-vien.md).
+
 Phạm vi lượt này: **thông lượng và RAM của `GET /api/v1/contacts` có token** trên e2-micro (số do chủ dự án đo) và trên Mac
 (đo lại cho bản Rust release). Chưa có: máy 2 GB, ca "10 request treo ở Graph", tệp xuất lớn nhất, tải lên 95 MB, so
 bộ cấp phát (xem cuối). Các ca đó dùng `tests/load/rust-perf.sh` + `perf.mjs` trên Linux thật; số ghi vào

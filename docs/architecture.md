@@ -16,9 +16,9 @@ run time, no separate migrate container. TLS is terminated by Cloudflare or a re
 |---|---|
 | `server/` | The backend: a Cargo workspace producing the `trinity` binary. Details below and in [../server/README.md](../server/README.md). |
 | `server/prisma/migrations/` | SQL migrations (the history started under Prisma; no Prisma tooling is used), embedded in the binary and applied by `trinity migrate`. |
-| `server/contracts/` | The frozen HTTP contract: `openapi.json`, `routes.json`, `rbac.json` (permission catalog), `schema.sql`, golden responses. |
+| `server/contracts/` | The frozen HTTP contract: `openapi.json`, `routes.json`, `rbac.json` (roles, plans and feature switches), `mcp/tools.json`, golden responses. `schema.sql` is a historical snapshot from before #371 and is not regenerated; the migrations are the source of truth. |
 | `apps/web` | The web UI: Next.js 16, built with `build:export` into a static site that `trinity` serves (`WEB_DIR`). |
-| `packages/rbac` | TypeScript view of the permission catalog (`server/contracts/rbac.json`), imported by the web app. |
+| `packages/rbac` | TypeScript view of `server/contracts/rbac.json` (roles, plans, feature switches, industry presets), imported by the web app. The old permission vocabulary (`catalog.ts`) is still in the package but deprecated. |
 | `tests/contract` | Contract tests: the same requests against a running server, compared with the golden responses. |
 | `tests/mcp-e2e`, `tests/load` | End-to-end script for the MCP/OAuth flow; load and performance scripts. |
 | `deploy/` | Deployment samples (Cloudflare Tunnel, ownership file used by the migration runbooks). |
@@ -28,11 +28,12 @@ run time, no separate migrate container. TLS is terminated by Cloudflare or a re
 
 - **One process, many modules.** Each domain is a `mod-*` crate; they are linked into one binary and call each other as
   ordinary functions, not over HTTP.
-- **RBAC = permission + scope.** Every route declares its permission (`RouteSpec`); `trinity check-routes` compares the
-  declared routes with the frozen `server/contracts/routes.json`. Scopes (`own`, `team`, `subtree`, `all`) follow the manager tree.
+- **Three roles per organization.** Every route declares the minimum role (`public`, `member`, `admin`, `owner` or `internal`) in its
+  `RouteSpec`; `trinity check-routes` compares the declared routes with the frozen `server/contracts/routes.json`. Everyone in an org sees
+  all of its business data; there is no permission matrix and no data scope. See [thanh-vien.md](thanh-vien.md).
 - **AI is bring-your-own.** Trinity does not call an AI vendor with a server-side key. Assistants connect through the
-  MCP server (`/api/v1/mcp`, OAuth 2.1 + PKCE) and act with the permissions of the connected user; writes execute right away within
-  that user's permissions and scope (the `crm.write` OAuth scope gates them). An admin setting, *Require approval for AI changes*
+  MCP server (`/api/v1/mcp`, OAuth 2.1 + PKCE) and act with the role of the connected user (each tool declares member or admin access, never wider than its REST route); writes execute right away within
+  that role (the `crm.write` OAuth scope gates them). An admin setting, *Require approval for AI changes*
   (default off), switches to the draft-then-approve flow where writes are *proposals* a human approves.
 - **Multi-organization, always.** Every org (organization) shares the same tables; business rows carry `org_id` and
   PostgreSQL Row Level Security limits every connection to the org in its `app.org_id` session setting (fail-closed when it
@@ -57,7 +58,7 @@ crates so that they compile in parallel and each change touches few of them.
 | Crates | Role |
 |---|---|
 | `trinity-bin` | The `trinity` binary: `serve`, `migrate`, `seed`, `check-config`, `check-routes`, `check-invariants`, `channel-lock`, `healthcheck`. `serve.rs` assembles the server. |
-| `trinity-kernel`, `trinity-db`, `trinity-auth`, `trinity-rbac` | Configuration, errors, Vietnam-time helpers; pool, org binding (`app.org_id` + RLS, app role), embedded migrations; JWT, sessions, API keys; permission catalog, scopes and cache. |
+| `trinity-kernel`, `trinity-db`, `trinity-auth`, `trinity-rbac` | Configuration, errors, Vietnam-time helpers; pool, org binding (`app.org_id` + RLS, app role), embedded migrations; JWT, sessions, API keys; roles, membership, plans and feature catalog. |
 | `trinity-http`, `trinity-realtime`, `trinity-jobs`, `trinity-storage`, `trinity-docgen`, `trinity-obs`, `trinity-ops` | Router and edge layer (client IP by `TRUSTED_PROXY`, CORS, body limits, TLS, static web); `/notif-ws`; scheduler and queue worker on Postgres only; local disk or S3 storage; xlsx/pdf/image generation; logs, Sentry, product events; operational checks. |
 | `mod-*` (one per domain) | Routes and logic of one module (`mod-users`, `mod-contacts`, `mod-teams`, `mod-pos`, `mod-mcp`, …). Each declares its routes (`RouteSpec`). |
 

@@ -10,7 +10,7 @@ import type { OrgFeatureKey, Permission } from "@trinity/rbac"
  * RBAC quyền + phạm vi — mỗi mục khai `permission` (cần ĐÚNG
  * quyền đó) hoặc `anyOf` (cần ÍT NHẤT MỘT trong các quyền liệt kê). Không khai
  * gì cả = mở cho MỌI người đã đăng nhập (mirror `@AuthOnly` phía BE — vd
- * "Bảng tin", "Cài đặt", "Chấm công" cá nhân). Mục cha có `children` tự ẩn khi
+ * "Bảng tin", "Cài đặt"). Mục cha có `children` tự ẩn khi
  * KHÔNG con nào hiện (`nav-visibility.ts`) — bản thân mục cha không cần khai
  * `permission` riêng.
  *

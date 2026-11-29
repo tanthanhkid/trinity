@@ -9,7 +9,7 @@ image or into the release binary). It ships two ways:
   under a process manager ([Without Docker](#without-docker)).
 
 Subcommands: `trinity serve` (HTTP server and background jobs), `trinity migrate` (database migrations, embedded in the
-binary), `trinity seed` (first admin, roles, setting options, default boards; `--sample` adds demo data),
+binary), `trinity seed` (first admin, setting options, default boards; `--sample` adds demo data),
 `trinity check-config` (checks the environment and exits 0 when the binary would start), `trinity healthcheck`
 (used by the container health check). `trinity --help` lists the rest (operations checks, channel lock).
 
@@ -129,7 +129,7 @@ local disk. To move:
 
 1. Download every object of the Blob store, keeping its key.
 2. Keys that start with `uploads/` (avatars, product images) go to `<UPLOADS_LOCAL_ROOT>/<rest of the key>`
-   (default `<cwd>/uploads`); every other key (documents, newsfeed and social media, per company under `c<id>/`) goes to
+   (default `<cwd>/uploads`); every other key (documents, newsfeed and social media, under `org_<id>/` or the older `c<id>/`) goes to
    `<STORAGE_LOCAL_ROOT>/<key>`. Alternatively copy all keys unchanged into an S3 bucket and use `STORAGE_DRIVER=s3`.
 3. Set `STORAGE_DRIVER=local` (or `s3`), remove `BLOB_READ_WRITE_TOKEN` and `BLOB_ACCESS`, then start `trinity`.
 
@@ -144,6 +144,8 @@ docker compose up -d --build   # the one-shot migrate step applies new migration
 
 With a binary install: stop the service, replace the binary with the one from the new Release, run `trinity migrate`, start it
 again. Copy `.env` first and dump the database when the release contains a migration (a rollback does not undo migrations).
+
+**Existing installs moving to the shared-table organization model** (migrations `0035` and `0036`): follow the ordered checklist in [multi-tenant.md](multi-tenant.md#upgrading-an-existing-install). In short: dump, stop the server, and when the table owner is not a superuser run `GRANT SET ON PARAMETER app.platform, app.org_id TO <owner>` (plus the `trinity_app` role grants) before `trinity migrate`, otherwise it fails with `permission denied to set parameter "app.platform"`.
 
 ## Backups
 
@@ -169,7 +171,7 @@ same `DATABASE_URL` but runs every session as the app role (`DB_APP_ROLE`, defau
 `BYPASSRLS`) so Row Level Security isolates the organizations; it refuses to start when the role is missing (run `trinity migrate`
 first) or when the session would bypass RLS. See [multi-tenant.md](multi-tenant.md#database-roles-operations).
 
-**Multi-process state.** `trinity serve` is a single process; it keeps permission/role caches, the token blacklist and active
+**Multi-process state.** `trinity serve` is a single process; it keeps role and plan caches, the token blacklist and active
 sessions in memory (the blacklist and sessions are also stored in the database and reloaded on restart). The same
 Postgres `LISTEN/NOTIFY` channel that kept several processes in step is still used, so a second process on the same database stays
 consistent ([sync-notify.md](sync-notify.md)). The listener needs a direct (session-mode) Postgres connection: set

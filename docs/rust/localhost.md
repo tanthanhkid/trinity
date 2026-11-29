@@ -24,16 +24,16 @@ Chạy tay từng bước: `cargo run -p trinity-bin -- migrate`, `-- seed --sam
 | `DATABASE_URL` | bắt buộc |
 | `JWT_SECRET` | bắt buộc (ngoài production chỉ cần đặt; nên >= 32 ký tự) |
 | `INTERNAL_SERVICE_SECRET` | nên đặt, >= 32 ký tự |
-| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | tài khoản Quản trị; không đặt mật khẩu thì sinh ngẫu nhiên và in một lần |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | tài khoản Chủ sở hữu của tổ chức 1; không đặt mật khẩu thì sinh ngẫu nhiên và in một lần |
 | `SAMPLE_PASSWORD` | mật khẩu tài khoản mẫu (mặc định `Demo@12345`) |
 
 ## Tài khoản mẫu
 | Email | Vai trò | Mật khẩu |
 |---|---|---|
-| `admin@example.com` (hoặc `SEED_ADMIN_EMAIL`) | Quản trị | `SEED_ADMIN_PASSWORD` (script mặc định `Admin@12345`) |
-| `truongnhom@demo.local` | Trưởng nhóm (phạm vi nhóm) | `Demo@12345` |
-| `sale1@demo.local` | Sale (phạm vi của mình) | `Demo@12345` |
-| `sale2@demo.local` | Sale (phạm vi của mình) | `Demo@12345` |
+| `admin@example.com` (hoặc `SEED_ADMIN_EMAIL`) | Chủ sở hữu | `SEED_ADMIN_PASSWORD` (script mặc định `Admin@12345`) |
+| `truongnhom@demo.local` | Quản trị (nhóm 1) | `Demo@12345` |
+| `sale1@demo.local` | Thành viên (nhóm 1) | `Demo@12345` |
+| `sale2@demo.local` | Thành viên (nhóm 2) | `Demo@12345` |
 
 Dữ liệu mẫu: 2 nhóm, 3 tài khoản mẫu, 8 khách hàng, 4 cơ hội, 5 thẻ việc trên bảng "Việc của tôi", 2 sản phẩm.
 `seed --sample` chạy lặp lại không nhân đôi và không đổi mật khẩu tài khoản đã có.

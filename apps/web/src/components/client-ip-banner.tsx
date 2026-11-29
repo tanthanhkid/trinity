@@ -5,7 +5,7 @@ import { useClientIpAlert } from "@/hooks/use-client-ip-alert"
 
 /**
  * Dải cảnh báo cho quản trị viên khi máy chủ không xác định được IP thật của người dùng (TRUSTED_PROXY chưa khớp cách
- * triển khai): kiểm IP văn phòng khi đăng nhập và chấm công đang tạm cho qua. Hiện ở mọi trang tới khi sửa xong.
+ * triển khai): giới hạn tốc độ đang dùng chung một xô theo IP của proxy. Hiện ở mọi trang tới khi sửa xong.
  */
 export function ClientIpBanner() {
   const { data } = useClientIpAlert()

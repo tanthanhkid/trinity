@@ -1,5 +1,7 @@
 # Tiếng Việt, số điện thoại, giờ và định dạng Việt Nam ở bản Rust (K26)
 
+> **Tài liệu lịch sử (29/11/2026).** Viết trong đợt viết lại backend bằng Rust (11/2026) và giữ để tham khảo, không cập nhật theo mã. Nó có thể mô tả như đang dùng những thứ đã gỡ hoặc thay: bản Node, lương/nhân sự/chấm công/KPI (#686), schema riêng mỗi công ty và `MULTI_TENANT` (#687), ma trận quyền và phạm vi own/team/subtree (#688). Hiện hành: [architecture.md](../architecture.md), [multi-tenant.md](../multi-tenant.md), [thanh-vien.md](../thanh-vien.md).
+
 Hàm chung nằm ở crate `trinity-kernel` (`server/crates/trinity-kernel/src/`): `vi` (bỏ dấu, `translate`, so sánh chuỗi),
 `phone`, `vn_time`, `number`. Hành vi khớp từng byte với bản TS qua **bảng ca dùng chung**
 `server/contracts/cases/kernel.json`:

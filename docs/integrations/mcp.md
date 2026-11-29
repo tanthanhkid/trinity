@@ -1,6 +1,6 @@
 # AI connection (OAuth 2.1 + MCP; writes run directly within the user's role)
 
-Lets ChatGPT / Claude read CRM data **with exactly the role of the user who connected** (Owner/Admin/Member of the organisation), and (scope `crm.write`) **write** data **directly, within that same role** — no approval screen. An admin can switch on *Require approval for AI changes* (Settings → Integrations → AI connections; default off) to get the draft-then-approve flow instead (see the "Actions via AI" section at the end).
+Lets ChatGPT / Claude read CRM data **with exactly the role of the user who connected** (Owner/Admin/Member of the organisation), and (scope `crm.write`) **write** data **directly, within that same role** — no approval screen. An admin can switch on *Require approval for AI changes* (menu Kết nối › AI connections; default off) to get the draft-then-approve flow instead (see the "Actions via AI" section at the end).
 Default **OFF** (invariant #4): needs both `INTEGRATIONS_MCP_ENABLED=true` and `INTEGRATIONS_PUBLIC_BASE_URL=https://<domain>`; if either is missing ⇒ every route `/api/v1/oauth/*`, `/api/v1/mcp`, `/integrations/ai-connections` returns 404.
 
 ## URLs (replace `<domain>` with the real domain, e.g. `crm.example.com`)
@@ -9,28 +9,28 @@ Default **OFF** (invariant #4): needs both `INTEGRATIONS_MCP_ENABLED=true` and `
 |---|---|
 | URL to paste into ChatGPT/Claude (MCP server) | `https://<domain>/api/v1/mcp` |
 | Issuer | `https://<domain>/api/v1/oauth` |
-| AS metadata (RFC 8414, path insertion — via Next rewrite) | `https://<domain>/.well-known/oauth-authorization-server/api/v1/oauth` |
-| AS metadata, direct (reverse proxy → monolith) | `https://<domain>/api/v1/oauth/.well-known/oauth-authorization-server` |
-| Protected Resource Metadata (RFC 9728, path insertion — via Next) | `https://<domain>/.well-known/oauth-protected-resource/api/v1/mcp` |
-| Root PRM (via Next) / direct PRM (the `WWW-Authenticate` header points here) | `https://<domain>/.well-known/oauth-protected-resource` · `https://<domain>/api/v1/oauth/protected-resource` |
-| Consent page (Next) | `https://<domain>/oauth/authorize` |
+| AS metadata (RFC 8414, path insertion) | `https://<domain>/.well-known/oauth-authorization-server/api/v1/oauth` |
+| AS metadata, direct | `https://<domain>/api/v1/oauth/.well-known/oauth-authorization-server` |
+| Protected Resource Metadata (RFC 9728, path insertion) | `https://<domain>/.well-known/oauth-protected-resource/api/v1/mcp` |
+| Root PRM / direct PRM (the `WWW-Authenticate` header points here) | `https://<domain>/.well-known/oauth-protected-resource` · `https://<domain>/api/v1/oauth/protected-resource` |
+| Consent page (web app) | `https://<domain>/oauth/authorize` |
 | DCR / token / revoke | `POST …/api/v1/oauth/register` · `…/token` · `…/revoke` |
 
-If the reverse proxy only forwards `/api/v1/` to the monolith and `/` to the web app, the 2 `/.well-known/*` URLs at the ROOT are forwarded by the Rust process to the monolith (only to `/api/v1/oauth/*`; the old Next `rewrites()` are gone since W02b). No extra reverse-proxy configuration is needed.
+The `/.well-known/*` URLs at the ROOT are answered by the same `trinity` process (the web app and the API share one port), so no extra reverse-proxy configuration is needed.
 
 ## Security model
 
 * **The MCP identity = the user of the OAuth access token** (SHA-256 hashed → looked up in `oauth_tokens`; not revoked, not expired, correct `resource` audience, user `active` and still an active member of the organisation — any active member may connect an AI; the member's role is read from `org_members` and checked on EVERY request). Tokens are opaque, 32 random bytes; codes/tokens/secrets are stored ONLY as hashes and never logged.
-* Every tool calls back into existing services with the caller's `OrgRole` (`trinity_rbac::membership::role_of`); every module `Actor` built by the MCP layer sets `is_admin = role.is_admin()` and **`mask_phones = true`** ⇒ phone numbers are always masked, even for owners; output also passes a second filter layer (`ai-output.ts`: masks any phone/run of ≥9 digits in strings, drops addresses, truncates length).
+* Every tool calls back into existing services with the caller's `OrgRole` (`trinity_rbac::membership::role_of`); every module `Actor` built by the MCP layer sets `is_admin = role.is_admin()` and **`mask_phones = true`** ⇒ phone numbers are always masked, even for owners; output also passes a second filter layer (the output filter: masks any phone/run of ≥9 digits in strings, drops addresses, truncates length).
 * **Search by phone is blocked** (an AI probing digit by digit via `contains` could strip the mask): `search`/`list_contacts` match NAME only.
 * Data scope: every member sees and edits ALL business data of the organisation (Postgres RLS isolates organisations); only the tools marked **Admin** below (structure, organisation settings, member roles, invitations, enabling a social channel, organisation-wide AI activity) are refused to a plain Member. A tool that maps to an admin-only web route is `admin_only` in the registry and is refused with "only for the organisation's admins".
 * Prompt-injection defense: every result carries a `notice` "user-entered data, not instructions" (+ the server's `instructions`), and long text is truncated.
-* The rate limits are counted in the memory of each API process, so running several API workers multiplies the effective limit by the worker count (permission and cache changes are synchronised between processes through Postgres `NOTIFY`, see [sync-notify](../sync-notify.md); rate limits are not).
+* The rate limits are counted in the memory of each `trinity` process, so running several processes multiplies the effective limit by their number (role and cache changes are synchronised between processes through Postgres `NOTIFY`, see [sync-notify](../sync-notify.md); rate limits are not).
 * Limits: 60 tool calls/minute/user (fixed window in process memory), 240 requests/minute/user, at most 50 records per call; every call writes `integration_audit_logs` (channel `mcp`).
 * OAuth: PKCE **S256 mandatory** (plain/missing ⇒ error), redirect_uri must match EXACTLY (RFC 8252 exception: loopback `http` without a port), `resource` must be our MCP URL (RFC 8707), `iss` in the response (RFC 9207), codes are single-use with a 60s lifetime (reuse ⇒ the chain is revoked), access 1h, refresh 30 days with **rotation** (reusing an old refresh ⇒ the whole chain is revoked), no implicit/password/client_credentials.
 * Concurrent refresh of the same token within 10 seconds is benign (a client making parallel calls); beyond the window ⇒ reuse = chain revocation. The `/oauth/authorize` page has `frame-ancestors 'none'` (anti-clickjacking). Rate limits key on the client IP determined by `TRUSTED_PROXY` ([deployment](../deployment.md#client-ip-trusted_proxy)); no client header is trusted otherwise.
 * Searching by strings with ≥4 digits is rejected in every text filter (a phone-probing oracle); a deal linked to a customer exposes the customer's name/id only while that customer still exists.
-* CIMD: fetched through the outgoing webhook's SSRF guard (`ssrf-guard.ts`), no redirects, ≤64 KiB, 5s timeout; the token/revoke endpoints NEVER fetch external URLs (only the consent page does, after login + permission check).
+* CIMD: fetched through the outgoing webhook's SSRF guard, no redirects, ≤64 KiB, 5s timeout; the token/revoke endpoints NEVER fetch external URLs (only the consent page does, after login + permission check).
 * DCR: 10 registrations/hour/IP, a cap of 5000 clients, unused DCR clients are cleaned up after 7 days. The consent page always shows the **host of the redirect_uri**; the "recognized" label appears only when the redirect is exactly `chatgpt.com`/`claude.ai`.
 * MCP: `Origin` check (anti DNS rebinding): allowed only when there is NO Origin, or it is the base URL / `chatgpt.com` / `chat.openai.com` / `claude.ai` / `INTEGRATIONS_MCP_ALLOWED_ORIGINS`.
 
@@ -50,7 +50,6 @@ All orgs share the tables; authorization codes and access/refresh tokens carry `
 |---|---|---|
 | `search` (query) | ≥1 of Member | OpenAI format: `structuredContent.results[{id,title,url}]` + JSON in `content`; id `contact:12` / `deal:5` / `card:9`; matches name/title only |
 | `fetch` (id) | by id type | `{id,title,text,url,metadata}`; missing ⇒ tool error |
-| `list_payment_requests` | read | Payment requests created earlier and how far they were reconciled (no new requests are created) |
 | `list_contacts` | Member | filters `stage_id`, `contact_status_id`, `source_id`, `assigned_to`, `name`, `uncontacted_days`; cursor |
 | `get_contact` / `list_contact_activities` | Member | the address is not returned |
 | `list_deals` | Member | filters status/assigned_to/search; cursor |
@@ -68,7 +67,7 @@ An Admin-only tool called by a Member ⇒ a clear `isError` tool result + a `den
 
 **Principle: the AI can do exactly what the connected user can do, nothing more.** A write tool (scope `crm.write`) runs the same checks the approval path always ran (the tool's `prepare`: the caller's role, the exact service DTO), then executes immediately through the same business service as the web UI and returns the real outcome (ids, created code range) or the error. A token with only `crm.read` gets `insufficient_scope`. The execution is recorded as an `ai_action_drafts` row (`approved` while running, then `executed` with the `result`, or `failed` with the reason), so the audit log (`ai_action.execute`), outbox events and activity records are the same as before, and the user sees it under **AI activity** (`/ai-actions`).
 
-**Optional approval mode.** Setting **Require approval for AI changes** (Settings → Integrations → AI connections, admins only; stored as the setting key `ai_require_approval`, **default OFF**). When ON, write tools only insert one `ai_action_drafts` row (`pending`, expires +24h) and return "Proposal #N created, awaiting user approval at <link>"; the user approves on **AI activity** (`/ai-actions`) with the web JWT, and there is no path for the AI to approve its own proposal. If the setting cannot be read, the server falls back to approval mode (fail closed). Routes: `GET /api/v1/integrations/ai-actions/settings` (any signed-in user) and `PATCH` (Admin).
+**Optional approval mode.** Setting **Require approval for AI changes** (menu Kết nối › AI connections, admins only; stored as the setting key `ai_require_approval`, **default OFF**). When ON, write tools only insert one `ai_action_drafts` row (`pending`, expires +24h) and return "Proposal #N created, awaiting user approval at <link>"; the user approves on **AI activity** (`/ai-actions`) with the web JWT, and there is no path for the AI to approve its own proposal. If the setting cannot be read, the server falls back to approval mode (fail closed). Routes: `GET /api/v1/integrations/ai-actions/settings` (any signed-in user) and `PATCH` (Admin).
 
 | Tool (scope `crm.write`) | Role needed (checked before executing; in approval mode at draft creation AND at approval) | Executes via | `destructiveHint` |
 |---|---|---|---|
@@ -92,7 +91,7 @@ An Admin-only tool called by a Member ⇒ a clear `isError` tool result + a `den
 | `save_briefing` (slot, title, text) | Member | saves the briefing into the connected user's OWN Briefings inbox (re-saving the same slot on the same day replaces it); no CRM business data is changed | false |
 | `get_action_status` | — (only actions made by THIS very connection) | returns `executed/failed` (and, in approval mode, `pending/approved/rejected/expired`) + the result (id only); detailed failure reasons are visible only to the user in AI activity | — |
 | `list_screen_types` (read, scope `crm.read`) | — (anyone; `can_create` says whether the user may create screens) | the screen (view) types Trinity renders for a custom table — `list`, `kanban` (needs `group_by` = a `select` field), `calendar` (needs `date_field` = a `date`/`datetime` field), `table` (in-cell editing) — with a short description and what each needs; with `object`, also the fields of that table that fit each type (or what is missing). Lists what does NOT exist (charts, dashboards, gantt, maps, 3D, custom forms) | — |
-| `create_view` / `update_view` (object, label, type, …) | **Admin** | `type` is a required enum of exactly the four types above (`VIEW_TYPES` in `custom-objects/view-config.ts`, the same list the web renders at `/x/<table>/v/<view>`). Anything else — and a missing `type` — is rejected before any write with a message listing every valid type with its description, so the AI can ask the user to pick one. `propose_workspace.views[].type` uses the same enum and message. Templates (`install_object_template`) and `create_objects` create no screens. The type is chosen by the user every time: required `type_words` holds the user's own wording for the type ("dạng kanban", "xem theo lịch", "bảng sửa nhanh"); the server matches it against `type` (`VIEW_TYPE_WORDS`, table/view names do not count — "chỗ quản lý lịch hẹn" names no type) and rejects missing or mismatched wording with the four types. Same for `propose_workspace.views[].type_words` and for `update_view` when it changes the type | false / true |
+| `create_view` / `update_view` (object, label, type, …) | **Admin** | `type` is a required enum of exactly the four types above (`VIEW_TYPES` in the server's view configuration, the same list the web renders at `/x/<table>/v/<view>`). Anything else — and a missing `type` — is rejected before any write with a message listing every valid type with its description, so the AI can ask the user to pick one. `propose_workspace.views[].type` uses the same enum and message. Templates (`install_object_template`) and `create_objects` create no screens. The type is chosen by the user every time: required `type_words` holds the user's own wording for the type ("dạng kanban", "xem theo lịch", "bảng sửa nhanh"); the server matches it against `type` (`VIEW_TYPE_WORDS`, table/view names do not count — "chỗ quản lý lịch hẹn" names no type) and rejects missing or mismatched wording with the four types. Same for `propose_workspace.views[].type_words` and for `update_view` when it changes the type | false / true |
 | `create_comment_rule` / `update_comment_rule` (rule_id, keywords, public_replies, private_reply, hide_if_phone, mode, active, …) | Member + org feature Facebook Page | `FacebookCommentsService.createRule` / `updateRule` (same validation as the web). New rules default to `mode: "test"` (records what would happen, sends nothing). A rule that ends up `live` and active needs `confirmed_by_user` after a preview; turning a rule off or back to test saves directly. `test_comment_rule` (read) dry-runs the rules on a sample comment. No delete tool | false |
 | `get_page_admin_guide` (page_id?, recipient?, note?) (read) | **Admin** (REST `POST /facebook/pages/:id/admin-guide`) + org feature Facebook Page | drafts the message that tells a Facebook Page admin how to reconnect the Page (three steps + permissions); nothing is sent or stored, `sent` is always false: hand `text` to the user to forward. `page_id` may be omitted only when the company has exactly one Page; with several, the error lists every Page id, disconnected ones included. `recipient`/`note` are length-checked like the REST body | false |
 | `update_message_flow` (flow_id, name?, trigger?, keywords?, chat_link_id?, steps?, active?) | Member + org feature Facebook Page | `FacebookFlowsService.update`: only the fields sent change; `steps` replaces all steps; changing steps or turning the flow off stops runs in progress. No delete tool | false |
@@ -141,7 +140,7 @@ Three organisation roles (`org_members.role`, see [thanh-vien.md](../thanh-vien.
 
 ## Full tool index
 
-Every tool the server exposes (127), generated from the tool registry. "write" tools need the `crm.write` scope. "preview → `confirmed_by_user`" means the first call only returns a preview and nothing is changed or published until the call is repeated with the user's approval in their own words. There is no delete tool: deleting is done in the web app. Details for posting, Facebook Page and inbox tools: [social.md](social.md).
+Every tool the server exposes (113), generated from the tool registry. "write" tools need the `crm.write` scope. "preview → `confirmed_by_user`" means the first call only returns a preview and nothing is changed or published until the call is repeated with the user's approval in their own words. There is no delete tool: deleting is done in the web app. Details for posting, Facebook Page and inbox tools: [social.md](social.md).
 
 ### Multi-channel posting
 
@@ -156,6 +155,7 @@ Every tool the server exposes (127), generated from the tool registry. "write" t
 | `list_queue_slots` | read | List queue slots |
 | `list_recurring_posts` | read | List recurring posts with their next 3 run times |
 | `list_social_accounts` | read | List social accounts (with `removed`, and `inbox` for Facebook Pages) |
+| `enable_social_account` | write (**Admin**) | Re-enable a social account the user removed (only while it still holds its credential) |
 | `list_social_drafts` | read | List social drafts |
 | `list_social_media` | read | List social media library |
 | `list_social_posts` | read | List social posts |
@@ -208,7 +208,7 @@ How comment rules, notifications and the Interactions screen behave: [facebook-c
 
 ### Organisations, members and invitations
 
-Thin wrappers over `mod_auth::AuthService` (`my_orgs`, `current_org`, `update_org`, `create_invitations`, `list_invitations`, `resend_invitation`), `mod_users::members::{list, update}` (role change only) and `trinity_db::provision::create_org` (no tokens are issued). **Deliberately no tool** for delete organisation, remove a member, revoke an invitation, leave an organisation, transfer ownership or switch organisation (destructive, or only meaningful for a browser session): the user does these in the web app. An MCP connection stays bound to the organisation of its token. Writes need the `crm.write` scope and are two-step (preview → `confirmed_by_user`).
+Thin wrappers over `mod_auth::AuthService` (organisations of the user, current organisation, rename, invitations), `mod_users::members::{list, update}` (role change only) and `trinity_db::provision::create_org` (no tokens are issued). **Deliberately no tool** for delete organisation, remove a member, revoke an invitation, leave an organisation, transfer ownership or switch organisation (destructive, or only meaningful for a browser session): the user does these in the web app. An MCP connection stays bound to the organisation of its token. Writes need the `crm.write` scope and are two-step (preview → `confirmed_by_user`).
 
 | Tool | Kind | What it does |
 |---|---|---|
@@ -223,11 +223,10 @@ Thin wrappers over `mod_auth::AuthService` (`my_orgs`, `current_org`, `update_or
 | `resend_org_invitation` (invitation_id) | write · preview → `confirmed_by_user` (**Admin**) | Resends a pending invitation: the old link dies, a fresh 7-day link is created and emailed |
 | `auth_login_methods` | read (Member) | The connected user's own sign-in methods (password set or not, linked Google account) and which methods the install enables. No tool changes sign-in methods: the user does it in Settings › Profile |
 
-### Sales & payments
+### Online store
 
 | Tool | Kind | What it does |
 |---|---|---|
-| `list_payment_requests` | read | List payment requests |
 | `get_store_settings` | read (Member) | Online store settings: name, page address, published, payment methods, the bank account used for VietQR transfers, and the list of supported banks (BIN + name) |
 | `update_store_settings` | write (**Admin**, as `PUT /store/settings`) | Changes the online store settings (only the fields sent), including the bank (BIN or name such as `MBBank`) and account number. Publishing the page (`published: true` while unpublished) needs `confirmed_by_user`. There is no tool to delete the store |
 
@@ -320,7 +319,7 @@ Every change to an MCP tool (name, description, input schema, error message) is 
 
 ## Protocol
 
-**Stateless** Streamable HTTP (SDK `@modelcontextprotocol/sdk` ^1.32, each request builds/destroys 1 server, `enableJsonResponse`): `POST /api/v1/mcp`; `GET`/`DELETE` ⇒ 405. Supports protocol `2025-11-25`/`2025-06-18`/`2025-03-26` (with `initialize`). ⚠️ The latest spec `2026-07-28` drops `initialize`/sessions; SDK 1.32 does not support it yet — current clients (ChatGPT, Claude) still use the version with `initialize`; a pure `2026-07-28` client will get 400 and (per spec) fall back to `initialize`. Watch for an SDK upgrade when supported.
+**Stateless** Streamable HTTP implemented in `server/crates/mod-mcp` (no sessions held; each request is self-contained): `POST /api/v1/mcp`; `GET`/`DELETE` ⇒ 405. Supports protocol versions `2025-11-25` (latest), `2025-06-18`, `2025-03-26`, `2024-11-05` and `2024-10-07` (with `initialize`). Newer spec revisions that drop `initialize`/sessions are not supported yet: current clients (ChatGPT, Claude) still use the version with `initialize`; a client that only speaks such a revision gets 400 and (per spec) falls back to `initialize`.
 
 Redirect URIs verified against documentation: Claude (web/Desktop/mobile/Cowork) `https://claude.ai/api/mcp/auth_callback`, Claude Code `http://localhost/callback` + `http://127.0.0.1/callback` (loopback, any port); ChatGPT `https://chatgpt.com/connector_platform_oauth_redirect` (when `iss` is present) or `https://chatgpt.com/connector/oauth/{callback_id}`. Clients use CIMD (preferred) or DCR, so we do NOT have to pre-register — the redirect comes from the client's metadata/registration.
 
@@ -330,9 +329,9 @@ Redirect URIs verified against documentation: Claude (web/Desktop/mobile/Cowork)
 2. Enable: add to the `.env` file `INTEGRATIONS_MCP_ENABLED=true` + `INTEGRATIONS_PUBLIC_BASE_URL=https://<domain>` then restart `trinity`. The `/.well-known/oauth-*` and `/mcp` addresses are served by the same process, so no separate web restart is needed.
 3. No role setup is needed: any active member can connect an AI; Admins/Owners additionally see the admin-only tools and the organisation-wide AI activity.
 4. Post-check: `MCP_URL=https://<domain>/api/v1/mcp node scripts/ops/mcp-smoke.mjs` (no token: checks 401 + metadata + rewrite); add `MCP_TOKEN=<access token just connected>` to check initialize/tools/list/search/fetch.
-5. Use in ChatGPT (Business/Enterprise: Settings → Apps/Connectors → create app → paste the MCP URL) or Claude (Settings → Connectors → Add custom connector → paste the URL). See Settings > Connections & AI > AI connection.
+5. Use in ChatGPT (Business/Enterprise: Settings → Apps/Connectors → create app → paste the MCP URL) or Claude (Settings → Connectors → Add custom connector → paste the URL). See the menu *Kết nối* › AI connections.
 
-RAM: the SDK + zod load only on the first MCP request (measured ~+19 MB heap / +40 MB RSS); no sessions are held.
+No MCP sessions are held in memory.
 
 ## Sources
 

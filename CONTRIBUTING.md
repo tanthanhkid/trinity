@@ -24,7 +24,7 @@ On your first pull request the **CLA** check comments with a link. Sign by comme
 
 The check then turns green (comment `recheck` if it does not). Signatures are stored in the `cla-signatures` branch.
 
-`main` is protected: contributions go through a pull request, and these checks must pass before merging: **ci-ok** (lint, typecheck and unit tests of what you changed, Rust fmt/clippy/unit when `server/` changes, plus the secret scan), **Secret scan (gitleaks)** and **CLA**. Slower jobs (real-Postgres tests, Rust build, web build and UI checks) run in parallel and are not required; a nightly run does the full test suite and e2e. Run the lint and build of what you touched locally if you want to catch problems earlier. See [docs/ci.md](docs/ci.md). How maintainers ship: [docs/runbooks/fast-delivery.md](docs/runbooks/fast-delivery.md).
+`main` is protected: contributions go through a pull request, and these checks must pass before merging: **ci-ok** (lint, typecheck and unit tests of what you changed, Rust fmt/clippy/unit when `server/` changes, plus the secret scan), **Secret scan (gitleaks)** and **CLA**. Slower jobs (Rust Postgres tests, the contract suite) run in parallel and are not required; the Rust build and the web build and UI checks run on `main` only (see docs/ci.md); a nightly run does the full test suite and e2e. Run the lint and build of what you touched locally if you want to catch problems earlier. See [docs/ci.md](docs/ci.md). How maintainers ship: [docs/runbooks/fast-delivery.md](docs/runbooks/fast-delivery.md).
 
 ## Code of conduct
 By participating you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).

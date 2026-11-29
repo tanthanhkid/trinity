@@ -41,7 +41,7 @@ server/
    macOS `brew install postgresql@16 && brew services start postgresql@16`;
    Debian/Ubuntu `apt install postgresql-16`. Tạo một DB riêng cho mình, ví dụ `createdb trinity_<tên>`.
 
-4. **Node + pnpm** như phần còn lại của repo (`pnpm install --frozen-lockfile` ở gốc repo), để migrate bằng Prisma.
+4. **Node + pnpm** như phần còn lại của repo (`pnpm install --frozen-lockfile` ở gốc repo) chỉ khi làm phần web; migrate chạy bằng chính binary `trinity migrate`, không cần Prisma.
 
 Kiểm cài đặt (trong `server/`):
 
@@ -85,7 +85,7 @@ Không ORM, không `sqlx migrate` (lịch sử migration vẫn là thư mục Pr
 - `#[ignore]` chỉ dành cho test cần Postgres; test chậm hay chưa xong không được đánh `#[ignore]` (dùng cờ khác).
   Job `Rust unit` (bắt buộc) chạy `cargo test --workspace`, tức mọi test không `#[ignore]` kể cả `tests/` và doctest;
   job `Rust pg tests` chạy `cargo test --workspace --tests -- --ignored` (không doctest) trên Postgres 16 đã migrate.
-- Test pg đặt trong `tests/` của crate, đọc `TEST_DATABASE_URL`; cần Prisma CLI thì đọc `PRISMA_BIN` (mặc định
+- Test pg đặt trong `tests/` của crate, đọc `TEST_DATABASE_URL`; riêng `trinity-db/tests/prisma_compat.rs` (so kết quả migrate với Prisma) đọc `PRISMA_BIN` (mặc định
   `prisma` trên PATH; CI cài vào `.prisma-cli/`: `npm i --prefix .prisma-cli prisma@6.19.3`).
 - URL DB luôn ghi rõ user (`postgresql://$USER@localhost:5432/...`): Prisma không tự lấy user hệ điều hành như
   `psql`, thiếu user thì `prisma migrate deploy` báo `P1010`.
@@ -123,7 +123,7 @@ Thêm ca: ghi tay kết quả mong đợi theo luật nghiệp vụ rồi chạy
 
 | Việc | Lệnh |
 |---|---|
-| Schema `public` (mọi tổ chức, bảng chung), chép schema `c_N` cũ nếu còn, tạo/cấp quyền role ứng dụng `DB_APP_ROLE` | `trinity migrate` |
+| Schema `public` (mọi tổ chức, bảng chung), chép schema `c_N` cũ nếu còn, tạo/cấp quyền role ứng dụng `DB_APP_ROLE` (cài có sẵn: làm theo [danh sách nâng cấp](../docs/multi-tenant.md#upgrading-an-existing-install)) | `trinity migrate` |
 | Chỉ xem trạng thái (mã 1 khi còn thiếu) | thêm `--status` |
 | Dùng thư mục migration khác bộ nhúng | thêm `--dir <thư mục>` |
 
@@ -143,7 +143,7 @@ Biến môi trường tối thiểu (cùng tên với bản Node):
 | `JWT_SECRET` | khoá ký JWT (production: ≥ 32 ký tự, không để `change-me-*`) |
 | `TRINITY_HTTP_PORT` | cổng nghe (mặc định 3000); `LISTEN_HOST` đổi địa chỉ nghe (mặc định mọi giao diện) |
 | `CORS_ORIGIN` | origin của web (mặc định `http://localhost:3000`; chạy web Next ở cổng khác thì đặt cho khớp) |
-| `UPLOADS_DIR` | thư mục tệp tải lên (mặc định `./uploads`) |
+| `UPLOADS_LOCAL_ROOT` | thư mục phục vụ ở `/uploads` (mặc định `./uploads`) |
 | `NODE_FALLBACK_URL`, `TRINITY_OWNERSHIP_FILE` | chỉ khi chạy lai với bản Node; không đặt thì Rust nhận mọi route |
 | `WEB_UPSTREAM_URL` | địa chỉ Next (ví dụ `http://127.0.0.1:3001`): trang web và `/_next` chưa thuộc Rust đi Next, `/api/v1`, `/notif-ws`, `/uploads`, `/docs` đi Node; không đặt thì mọi thứ đi Node |
 | `SHADOW_SAMPLE_RATE`, `SHADOW_REPORT_FILE` | chỉ khi chạy lai (K28): tỉ lệ lấy mẫu shadow 0..1 (mặc định 0 = tắt); `serve` ghi báo cáo mỗi 60 giây ra tệp (mặc định `./shadow-report.json`), xem bằng `trinity shadow-report` (chỉ route, số đếm, đường dẫn JSON khác biệt, không có giá trị dữ liệu) |
@@ -151,7 +151,7 @@ Biến môi trường tối thiểu (cùng tên với bản Node):
 ```sh
 export DATABASE_URL=postgresql://user:pass@localhost:5432/trinity JWT_SECRET=dev-secret-0123456789abcdef0123456789
 trinity migrate        # tạo/cập nhật schema
-trinity seed           # vai trò Quản trị, cấu hình mặc định, tài khoản admin
+trinity seed           # cấu hình mặc định, bảng việc mặc định, tài khoản admin (Chủ sở hữu tổ chức 1)
 trinity serve          # nghe ở http://localhost:3000 ; Ctrl+C để dừng êm
 trinity healthcheck    # mã 0 nếu GET /api/v1/health trả 200
 ```
@@ -197,7 +197,7 @@ báo như `insecureSecrets()` của bản Node). `DB_POOL_SIZE` (mặc định 8
 chỉ gốc Graph/Zalo (`FACEBOOK_GRAPH_BASE_URL`, `ZALO_OAUTH_BASE_URL`, `ZALO_OPENAPI_BASE_URL`, `ZALO_ZNS_BASE_URL`)
 theo luật của bản TS: `http://` chỉ cho host loopback, không query; giá trị sai làm binary không khởi động.
 
-Hướng dẫn cho người vận hành (tiếng Anh): [docs/deployment.md](../docs/deployment.md#rust-server-configuration-preview).
+Hướng dẫn cho người vận hành (tiếng Anh): [docs/deployment.md](../docs/deployment.md#server-configuration).
 Kiểm cấu hình mà không chạy máy chủ: `trinity check-config` (mã 0 = dùng được, mã 1 = sẽ từ chối khởi động; cảnh báo
 và lỗi ra stderr).
 
@@ -226,8 +226,7 @@ với lỗi chỉ dòng, cột.
 
 ## Kiểm dữ liệu vào (`trinity-http::validate`)
 
-Body và query được kiểm như `ServiceAwareValidationPipe` của bản TS: route có tiền tố trong `LENIENT_PREFIXES` (auth,
-payroll, notification) bỏ trường lạ, route khác trả 400 `property x should not exist`. Luật không chép tay: `contracts/dto/schema.json` là metadata class-validator/class-transformer của DTO, kèm golden do
+Body và query được kiểm như `ServiceAwareValidationPipe` của bản TS: route có tiền tố trong `LENIENT_PREFIXES` (xem danh sách ở `trinity-http/src/validate/mod.rs`) bỏ trường lạ, route khác trả 400 `property x should not exist`. Luật không chép tay: `contracts/dto/schema.json` là metadata class-validator/class-transformer của DTO, kèm golden do
 `ValidationPipe` của Nest sinh lần cuối ở X03 (backend Node đã gỡ ở X06, các tệp này là dữ liệu đóng băng) (`validation.golden.json`,
 `transform.golden.json`, `parse-int.golden.json`). Bản Rust chạy cùng thuật toán trên JSON thô rồi mới deserialize vào
 struct, nên mảng câu lỗi 400 khớp bản TS từng câu (kể cả câu tiếng Việt, thứ tự decorator, lỗi lồng `items.0.x`).

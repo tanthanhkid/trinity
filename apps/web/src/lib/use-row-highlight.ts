@@ -4,7 +4,7 @@ import { useState } from "react"
 
 /**
  * Tô xám nhẹ dòng đang được người dùng click trong bảng dữ liệu.
- * Dùng chung cho Quản lý nhân viên / Hợp đồng / Lương (tab Nhân viên + Phiếu lương).
+ * Dùng chung cho các bảng dữ liệu.
  *
  * Cách dùng:
  *   const { isSelected, selectRow, rowHighlightClass } = useRowHighlight<number>()

@@ -1,5 +1,7 @@
 # Rà soát bảo mật backend Rust (X10)
 
+> **Tài liệu lịch sử (29/11/2026).** Viết trong đợt viết lại backend bằng Rust (11/2026) và giữ để tham khảo, không cập nhật theo mã. Nó có thể mô tả như đang dùng những thứ đã gỡ hoặc thay: bản Node, lương/nhân sự/chấm công/KPI (#686), schema riêng mỗi công ty và `MULTI_TENANT` (#687), ma trận quyền và phạm vi own/team/subtree (#688). Hiện hành: [architecture.md](../architecture.md), [multi-tenant.md](../multi-tenant.md), [thanh-vien.md](../thanh-vien.md).
+
 Kèm [PLAN.md](PLAN.md) mục 10.2 ("Bảo mật (OWASP)", CORS, CSRF, phiên, rate limit). Bản này làm bằng **đọc mã** trên `main`
 ngày 27/11/2026; chưa chạy fuzz hay `cargo audit` (hai việc đó chạy ở CI đêm, mục 3 và 4). Tiêu chí xong của X10: không còn
 phát hiện mức cao; mỗi target fuzz chạy 1 giờ không lỗi. Hai tiêu chí đó chỉ đóng được sau lượt chạy thật.

@@ -1,6 +1,6 @@
 # Bộ kiểm bất biến dữ liệu (X11)
 
-Trong giai đoạn lai Node và Rust cùng ghi một DB. `trinity check-invariants` chạy **chỉ đọc** (phiên
+`trinity check-invariants` (viết cho giai đoạn lai Node và Rust cùng ghi một DB, vẫn dùng được để kiểm dữ liệu) chạy **chỉ đọc** (phiên
 `default_transaction_read_only = on`) trên bảng chung `public` — TỪNG tổ chức, bằng kết nối ứng dụng gắn tổ chức đó (RLS, không cần `BYPASSRLS`; tổ chức 1 mang nhãn `public`, tổ chức khác `public#org<id>`) — và schema `c_<id>` cũ nếu còn, rồi báo dữ liệu sai sớm. Đỏ thì dừng
 bật đợt cutover kế tiếp (PLAN mục 6.5, 6.6).
 

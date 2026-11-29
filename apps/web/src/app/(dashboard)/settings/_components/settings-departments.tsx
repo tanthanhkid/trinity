@@ -63,8 +63,7 @@ export function SettingsDepartments(): React.ReactElement {
           Phòng ban
         </CardTitle>
         <CardDescription>
-          Danh sách phòng ban dùng chung cho Quản lý nhân viên, Hợp đồng, Tuyển dụng
-          và bộ lọc thống kê. Sửa ở đây sẽ áp dụng cho mọi nơi.
+          Danh sách phòng ban của công ty, dùng để nhóm các team. Sửa ở đây sẽ áp dụng cho mọi nơi dùng danh sách này.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">

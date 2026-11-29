@@ -1,3 +1,6 @@
+-- LƯU TRỮ: ảnh chụp schema cũ (trước #371), KHÔNG còn khớp migration. Nguồn đúng là server/prisma/migrations/ (đã có bảng chung org_id + RLS,
+-- bỏ lương/nhân sự/chấm công). Không dùng để dựng DB mới; chạy `trinity migrate`.
+
 CREATE SCHEMA platform;
 
 CREATE SCHEMA public;

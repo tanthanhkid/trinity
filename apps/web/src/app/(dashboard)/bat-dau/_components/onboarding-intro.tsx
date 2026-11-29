@@ -17,7 +17,7 @@ const FEATURES: readonly Feature[] = [
     key: "ai",
     icon: Bot,
     title: "Điều hành bằng trợ lý AI (tuỳ chọn)",
-    body: "Muốn thì nối ChatGPT, Claude hoặc Gemini với Trinity để hỏi tình hình, thêm khách, giao việc bằng lời. Không nối vẫn dùng đủ mọi tính năng.",
+    body: "Muốn thì nối Claude với Trinity để hỏi tình hình, thêm khách, giao việc bằng lời. Không nối vẫn dùng đủ mọi tính năng.",
   },
   {
     key: "build",

@@ -1,5 +1,5 @@
 /**
- * Câu mẫu để dán vào ChatGPT/Claude/Gemini sau khi nối Trinity. Văn bản thuần, lời người dùng thường —
+ * Câu mẫu để dán vào Claude sau khi nối Trinity. Văn bản thuần, lời người dùng thường —
  * KHÔNG ghi tên công cụ: AI tự tìm công cụ hợp (mô tả công cụ dẫn đường), người đọc màn này không cần biết.
  */
 export const SETUP_PROMPTS: readonly { key: string; title: string; text: string }[] = [

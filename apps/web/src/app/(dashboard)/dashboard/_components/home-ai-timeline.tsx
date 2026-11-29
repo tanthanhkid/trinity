@@ -98,7 +98,7 @@ export function AiTimelineView({
           {hasConnections
             ? 'Hôm nay trợ lý của bạn chưa làm việc nào. Khi ChatGPT, Claude hay Gemini thêm khách, ghi chú hay tạo công việc thay bạn, từng việc sẽ hiện ở đây.'
             : canConnect
-              ? 'Chưa có trợ lý AI nào làm việc cho bạn. Kết nối ChatGPT, Claude hoặc Gemini — mọi việc AI làm sẽ hiện ở đây, theo đúng quyền của bạn.'
+              ? 'Chưa có trợ lý AI nào làm việc cho bạn. Kết nối Claude — mọi việc AI làm sẽ hiện ở đây, theo đúng quyền của bạn.'
               : 'Hôm nay chưa có việc nào do AI làm cho bạn.'}
         </HomeEmpty>
       )}

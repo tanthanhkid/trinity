@@ -49,8 +49,7 @@ fn actor(u: &CurrentUser) -> Result<Actor, Response> {
         Ok(company) => Ok(Actor {
             user_id: u.user.user_id,
             company,
-            grants: u.grants.grants.clone(),
-            is_admin: u.grants.is_admin,
+            role: u.role(),
         }),
         Err(_) => Err(fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn"))),
     }
@@ -86,16 +85,19 @@ macro_rules! act {
 
 /// 9 route của `TeamsController` (bảng so với `routes.json` bởi `trinity check-routes`).
 pub fn team_specs() -> Vec<RouteSpec> {
-    let org = Access::Can(&["org.manage"]);
+    let org = Access::Admin;
     let by_id = |m: Method, path: &'static str| RouteSpec::new(m, path, org).status_ok(200).param_pipes(ID);
     vec![
-        RouteSpec::new(Method::GET, "/api/v1/management/teams/for-filter", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/management/teams/lead-filter", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::GET, TEAMS, org).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/management/teams/for-filter", Access::Member).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/management/teams/lead-filter", Access::Member).status_ok(200),
+        // Xem nhóm: mọi thành viên; sửa cấu hình nhóm: Admin.
+        RouteSpec::new(Method::GET, TEAMS, Access::Member).status_ok(200),
         RouteSpec::new(Method::POST, TEAMS, org).status_ok(201),
         by_id(Method::PATCH, "/api/v1/management/teams/:id"),
         by_id(Method::DELETE, "/api/v1/management/teams/:id"),
-        by_id(Method::GET, "/api/v1/management/teams/:id/members"),
+        RouteSpec::new(Method::GET, "/api/v1/management/teams/:id/members", Access::Member)
+            .status_ok(200)
+            .param_pipes(ID),
         RouteSpec::new(Method::POST, "/api/v1/management/teams/:id/members", org)
             .status_ok(201)
             .param_pipes(ID),

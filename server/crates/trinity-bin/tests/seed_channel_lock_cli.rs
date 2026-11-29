@@ -1,5 +1,5 @@
 //! `trinity seed` và `trinity channel-lock` chạy thật (K32). Cần Postgres có `public` đã migrate bằng Prisma, một DB riêng
-//! (bảng users/roles/… bị xoá): `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_k32 cargo test -p trinity-bin
+//! (bảng users/org_members/… bị xoá): `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_k32 cargo test -p trinity-bin
 //! --test seed_channel_lock_cli -- --ignored --test-threads=1`.
 
 use std::process::{Command, Output};
@@ -60,10 +60,9 @@ fn scalar(sql: &str) -> String {
 fn fingerprint() -> String {
     scalar(
         "SELECT md5(concat_ws('|',
-           (SELECT coalesce(string_agg(t::text, ',' ORDER BY id), '') FROM roles t),
            (SELECT coalesce(string_agg(t::text, ',' ORDER BY id), '') FROM setting_options t),
            (SELECT coalesce(string_agg(t::text, ',' ORDER BY id), '') FROM users t),
-           (SELECT coalesce(string_agg(t::text, ',' ORDER BY id), '') FROM user_roles t),
+           (SELECT coalesce(string_agg(t::text, ',' ORDER BY user_id), '') FROM org_members t),
            (SELECT coalesce(string_agg(t::text, ',' ORDER BY id), '') FROM kanban_boards t),
            (SELECT coalesce(string_agg(t::text, ',' ORDER BY id), '') FROM kanban_columns t),
            (SELECT coalesce(string_agg(t::text, ',' ORDER BY id), '') FROM teams t),
@@ -74,7 +73,7 @@ fn fingerprint() -> String {
 
 fn clean() {
     exec(
-        "TRUNCATE kanban_boards, kanban_columns, contacts, teams, setting_options, user_roles, roles, users, settings, channel_events RESTART IDENTITY CASCADE",
+        "TRUNCATE kanban_boards, kanban_columns, contacts, teams, setting_options, org_members, users, settings, channel_events RESTART IDENTITY CASCADE",
     );
 }
 
@@ -90,7 +89,7 @@ fn seed_lap_lai_khong_doi_du_lieu() {
     assert!(o.status.success(), "{}", text(&o));
     let t = text(&o);
     for want in [
-        "Seeded role: Quản trị (is_system)",
+        "Seeded user: admin@example.com (Chủ sở hữu hoặc Quản trị)",
         "Seeded 14 setting options: contact_source=7, contact_stage=4, contact_detail_status=3",
         "Admin account created: admin@example.com",
         "Password taken from SEED_ADMIN_PASSWORD.",

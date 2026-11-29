@@ -9,7 +9,6 @@
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::can;
 use trinity_rbac::plan::{ORG_FEATURES, resolve_org_features};
 
 use crate::industry::{self, industry_keys, is_locked};
@@ -121,7 +120,7 @@ fn features_json(on: &[&str]) -> String {
 }
 
 pub async fn build(ctx: &Ctx, actor: &Actor, input: &BuildInput) -> R<Value> {
-    if !can(&actor.grants, "custom_objects.manage", None) || !can(&actor.grants, "settings.features", None) {
+    if !actor.is_admin {
         return Err(HttpError::forbidden(
             "Dựng hệ thống cần quyền quản trị (quản lý tính năng tuỳ biến và tính năng của công ty).",
         )
@@ -133,7 +132,7 @@ pub async fn build(ctx: &Ctx, actor: &Actor, input: &BuildInput) -> R<Value> {
             industry_keys().join(", ")
         )));
     };
-    let may_seed = can(&actor.grants, "custom_records.manage", None);
+    let may_seed = true;
     // Mẫu bảng của ngành phải có trong danh mục: thiếu là lỗi cấu hình, không lặng lẽ bỏ qua bước áp mẫu.
     let tpl = match ind.template.as_deref() {
         Some(k) => Some(crate::catalog::find_template(k).ok_or_else(|| {

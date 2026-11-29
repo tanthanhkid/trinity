@@ -78,7 +78,7 @@ describe("Cài đặt › Tính năng — khu 'Tính năng tuỳ biến'", () =>
     fireEvent.click(screen.getAllByRole("button", { name: "Thêm tính năng" }).at(-1)!)
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
     expect(post.mock.calls[0][0]).toBe("/custom-objects")
-    expect(post.mock.calls[0][1]).toMatchObject({ key: "khach_hang", label: "Khách hàng", label_plural: "Khách hàng", show_in_nav: true, visible_role_ids: [], icon: "shapes" })
+    expect(post.mock.calls[0][1]).toMatchObject({ key: "khach_hang", label: "Khách hàng", label_plural: "Khách hàng", show_in_nav: true, icon: "shapes" })
   })
 })
 

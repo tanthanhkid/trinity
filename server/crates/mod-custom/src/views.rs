@@ -86,14 +86,9 @@ pub fn unsupported_view_type_message(kind: Option<&str>) -> String {
     )
 }
 
-/// Màn thấy được: Quản lý thấy hết; còn lại theo `visible_role_ids` (rỗng = mọi người).
-pub fn is_view_visible(v: &CustomView, access: &ObjectAccess) -> bool {
-    if v.deleted_at.is_some() {
-        return false;
-    }
-    access.can_manage
-        || v.visible_role_ids.0.is_empty()
-        || v.visible_role_ids.0.iter().any(|id| access.role_ids.contains(id))
+/// Màn thấy được: mọi thành viên thấy mọi màn chưa xoá (`visible_role_ids` cũ không còn tác dụng).
+pub fn is_view_visible(v: &CustomView, _access: &ObjectAccess) -> bool {
+    v.deleted_at.is_none()
 }
 
 fn href(object_key: &str, view_key: &str) -> String {

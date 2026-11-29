@@ -9,7 +9,6 @@ use mod_pos::reports;
 use mod_pos::shifts::{self, CloseShift, OpenShift};
 use sqlx::PgConnection;
 use trinity_db::{CompanyRef, Db, DbConfig};
-use trinity_rbac::OwnerIds;
 
 async fn conn() -> trinity_db::TenantConn {
     let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
@@ -109,7 +108,6 @@ async fn vong_doi_don() {
     clean(&mut c).await;
     let me = user(&mut c, "a").await;
     let boss = user(&mut c, "b").await;
-    let mine = OwnerIds::Ids(vec![me]);
     let now = Utc::now();
     let cf = product(&mut c, "m27-cf", 30_000).await;
     let bm = product(&mut c, "m27-bm", 20_000).await;
@@ -139,7 +137,7 @@ async fn vong_doi_don() {
     let body = serde_json::json!({"items": [{"product_id": cf, "quantity": 1}]});
     assert_eq!(
         status(
-            orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
+            orders::create(&mut c, me, &create_of(body.clone()), now)
                 .await
                 .unwrap_err()
         )
@@ -159,7 +157,6 @@ async fn vong_doi_don() {
             "items": [{"product_id": cf, "quantity": 2, "modifier_ids": [size], "note": " nóng "}, {"product_id": bm, "quantity": 1}]
         })),
         now,
-        &mine,
     )
     .await
     .unwrap();
@@ -197,12 +194,7 @@ async fn vong_doi_don() {
         serde_json::json!({"discount_type": "amount", "discount_value": 999_999, "items": [{"product_id": cf, "quantity": 1}]}),
     ] {
         assert_eq!(
-            status(
-                orders::create(&mut c, me, &create_of(bad), now, &mine)
-                    .await
-                    .unwrap_err()
-            )
-            .0,
+            status(orders::create(&mut c, me, &create_of(bad), now).await.unwrap_err()).0,
             400
         );
     }
@@ -225,7 +217,7 @@ async fn vong_doi_don() {
     }))
     .unwrap();
     up.validate().unwrap();
-    let o2 = json(&orders::update(&mut c, o.id, &up, &mine).await.unwrap());
+    let o2 = json(&orders::update(&mut c, o.id, &up).await.unwrap());
     assert_eq!(
         (
             o2["total"].as_i64(),
@@ -252,15 +244,12 @@ async fn vong_doi_don() {
 
     // Thu tiền: tổng sai ⇒ 400 và đơn vẫn mở; đúng thì tiền mặt có tiền thối; thu đôi ⇒ 409.
     let wrong = pay_of(serde_json::json!({"payments": [{"method": "cash", "amount": 59_999}]}));
-    assert_eq!(
-        status(orders::pay(&mut c, o.id, me, &wrong, &mine).await.unwrap_err()).0,
-        400
-    );
+    assert_eq!(status(orders::pay(&mut c, o.id, me, &wrong).await.unwrap_err()).0, 400);
     let good = pay_of(serde_json::json!({"payments": [
         {"method": "cash", "amount": 40_000, "tendered": 50_000, "reference": " tiền lẻ "},
         {"method": "bank_transfer", "amount": 20_000, "reference": "FT123"}
     ]}));
-    let paid = json(&orders::pay(&mut c, o.id, me, &good, &mine).await.unwrap());
+    let paid = json(&orders::pay(&mut c, o.id, me, &good).await.unwrap());
     assert_eq!(
         (paid["status"].as_str(), paid["paid_by"].as_i64()),
         (Some("paid"), Some(me.into()))
@@ -273,14 +262,8 @@ async fn vong_doi_don() {
         (Some(10_000), Some("tiền lẻ"))
     );
     assert_eq!(paid["payments"][1]["tendered"], serde_json::Value::Null);
-    assert_eq!(
-        status(orders::pay(&mut c, o.id, me, &good, &mine).await.unwrap_err()).0,
-        409
-    );
-    assert_eq!(
-        status(orders::update(&mut c, o.id, &up, &mine).await.unwrap_err()).0,
-        409
-    );
+    assert_eq!(status(orders::pay(&mut c, o.id, me, &good).await.unwrap_err()).0, 409);
+    assert_eq!(status(orders::update(&mut c, o.id, &up).await.unwrap_err()).0, 409);
     assert_eq!(status(orders::qr(&mut c, o.id, None).await.unwrap_err()).0, 400);
 
     // Sự kiện outbox cùng giao dịch, tiền là chuỗi.
@@ -304,24 +287,18 @@ async fn vong_doi_don() {
     assert_eq!(amount.as_deref(), Some("40000"));
 
     // Tổng kết ca khớp: tiền mặt 40k, chuyển khoản 20k, dự kiến = đầu ca + tiền mặt.
-    let s = shifts::summary(&mut c, sh.id, &mine).await.unwrap().summary.unwrap();
+    let s = shifts::summary(&mut c, sh.id).await.unwrap().summary.unwrap();
     assert_eq!(
         (s.paid_orders, s.cash_sales, s.transfer_sales, s.expected_cash),
         (1, 40_000, 20_000, 140_000)
     );
 
     // Huỷ: đơn mở ai cũng huỷ được; đơn đã thu cần pos.manage (403) và rời khỏi tổng kết ca.
-    let o3 = orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
-        .await
-        .unwrap();
+    let o3 = orders::create(&mut c, me, &create_of(body.clone()), now).await.unwrap();
     let reason = VoidOrder {
         reason: "khách đổi ý".into(),
     };
-    let v3 = json(
-        &orders::void_order(&mut c, o3.id, me, &reason, false, &mine)
-            .await
-            .unwrap(),
-    );
+    let v3 = json(&orders::void_order(&mut c, o3.id, me, &reason, false).await.unwrap());
     assert_eq!(
         (
             v3["status"].as_str(),
@@ -331,41 +308,24 @@ async fn vong_doi_don() {
         (Some("void"), Some("khách đổi ý"), Some(me.into()))
     );
     assert_eq!(
-        status(
-            orders::void_order(&mut c, o3.id, me, &reason, true, &mine)
-                .await
-                .unwrap_err()
-        )
-        .0,
+        status(orders::void_order(&mut c, o3.id, me, &reason, true).await.unwrap_err()).0,
         409
     );
     assert_eq!(
-        status(
-            orders::void_order(&mut c, o.id, me, &reason, false, &mine)
-                .await
-                .unwrap_err()
-        )
-        .0,
+        status(orders::void_order(&mut c, o.id, me, &reason, false).await.unwrap_err()).0,
         403
     );
-    orders::void_order(&mut c, o.id, boss, &reason, true, &OwnerIds::All)
-        .await
-        .unwrap();
-    let s = shifts::summary(&mut c, sh.id, &mine).await.unwrap().summary.unwrap();
+    orders::void_order(&mut c, o.id, boss, &reason, true).await.unwrap();
+    let s = shifts::summary(&mut c, sh.id).await.unwrap().summary.unwrap();
     assert_eq!(
         (s.paid_orders, s.void_orders, s.cash_sales, s.expected_cash),
         (0, 2, 0, 100_000)
     );
 
-    // Phạm vi: người ngoài phạm vi chỉ thấy đơn mở; đơn đã thu/huỷ của người khác ⇒ 404.
-    let stranger = OwnerIds::Ids(vec![boss]);
-    assert_eq!(
-        status(orders::get_by_id(&mut c, o.id, &stranger).await.unwrap_err()).0,
-        404
-    );
-    assert!(orders::get_by_id(&mut c, o.id, &OwnerIds::All).await.is_ok());
-    let open = orders::create(&mut c, me, &create_of(body), now, &mine).await.unwrap();
-    assert!(orders::get_by_id(&mut c, open.id, &stranger).await.is_ok());
+    // Mọi thành viên thấy mọi đơn.
+    assert!(orders::get_by_id(&mut c, o.id).await.is_ok());
+    let open = orders::create(&mut c, me, &create_of(body), now).await.unwrap();
+    assert!(orders::get_by_id(&mut c, open.id).await.is_ok());
     let page = orders::list(
         &mut c,
         &ListOrders {
@@ -373,11 +333,10 @@ async fn vong_doi_don() {
             limit: Some(2),
             ..Default::default()
         },
-        &stranger,
     )
     .await
     .unwrap();
-    assert_eq!((page.data.len(), page.data[0].id), (1, open.id));
+    assert!(page.data.iter().any(|x| x.id == open.id));
     let page = orders::list(
         &mut c,
         &ListOrders {
@@ -385,7 +344,6 @@ async fn vong_doi_don() {
             limit: Some(2),
             ..Default::default()
         },
-        &mine,
     )
     .await
     .unwrap();
@@ -397,7 +355,6 @@ async fn vong_doi_don() {
             cursor: page.next_cursor,
             ..Default::default()
         },
-        &mine,
     )
     .await
     .unwrap();
@@ -409,7 +366,6 @@ async fn vong_doi_don() {
             shift_id: Some(sh.id),
             ..Default::default()
         },
-        &mine,
     )
     .await
     .unwrap();
@@ -421,7 +377,7 @@ async fn vong_doi_don() {
         note: None,
     };
     assert_eq!(
-        status(shifts::close(&mut c, sh.id, &close, me, &mine).await.unwrap_err()).0,
+        status(shifts::close(&mut c, sh.id, &close, me).await.unwrap_err()).0,
         400
     );
     clean(&mut c).await;
@@ -447,7 +403,6 @@ async fn tong_tien_200_don_mau_khop_tung_dong() {
     let mut c = conn().await;
     clean(&mut c).await;
     let me = user(&mut c, "a").await;
-    let mine = OwnerIds::Ids(vec![me]);
     let now = Utc::now();
     let a = product(&mut c, "m27-a", 30_000).await;
     let b = product(&mut c, "m27-b", 12_500).await;
@@ -483,7 +438,6 @@ async fn tong_tien_200_don_mau_khop_tung_dong() {
                 "items": [{"product_id": a, "quantity": qa, "modifier_ids": mods}, {"product_id": b, "quantity": qb}]
             })),
             now,
-            &mine,
         )
         .await
         .unwrap();
@@ -496,7 +450,7 @@ async fn tong_tien_200_don_mau_khop_tung_dong() {
         } else {
             serde_json::json!({"payments": [{"method": "bank_transfer", "amount": total}]})
         };
-        let paid = orders::pay(&mut c, o.id, me, &pay_of(pay), &mine).await.unwrap();
+        let paid = orders::pay(&mut c, o.id, me, &pay_of(pay)).await.unwrap();
         assert_eq!(paid.payments.iter().map(|p| p.amount.0).sum::<i64>(), total);
         want_total += total;
         want_sub += o.subtotal.0;
@@ -522,7 +476,7 @@ async fn tong_tien_200_don_mau_khop_tung_dong() {
         .await
         .unwrap();
     assert_eq!(pays, want_total);
-    let s = shifts::summary(&mut c, sh.id, &mine).await.unwrap().summary.unwrap();
+    let s = shifts::summary(&mut c, sh.id).await.unwrap().summary.unwrap();
     assert_eq!(
         (s.paid_orders, s.cash_sales, s.transfer_sales, s.expected_cash),
         (200, want_cash, want_transfer, 1_000_000 + want_cash)
@@ -542,7 +496,6 @@ async fn tong_tien_200_don_mau_khop_tung_dong() {
             note: None,
         },
         me,
-        &mine,
     )
     .await
     .unwrap();
@@ -563,7 +516,6 @@ async fn dong_ca_khong_lech_khi_thu_tien_song_song() {
     let mut c = conn().await;
     clean(&mut c).await;
     let me = user(&mut c, "a").await;
-    let mine = OwnerIds::Ids(vec![me]);
     let now = Utc::now();
     let p = product(&mut c, "m27-p", 10_000).await;
     let body = serde_json::json!({"items": [{"product_id": p, "quantity": 1}]});
@@ -572,16 +524,13 @@ async fn dong_ca_khong_lech_khi_thu_tien_song_song() {
         let sh = shifts::open(&mut c, me, &OpenShift { opening_cash: 5_000 })
             .await
             .unwrap();
-        let o = orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
-            .await
-            .unwrap();
+        let o = orders::create(&mut c, me, &create_of(body.clone()), now).await.unwrap();
         let mut pay_conn = conn().await;
         let mut close_conn = conn().await;
         let mut new_conn = conn().await;
-        let (mine1, mine2, mine3) = (mine.clone(), mine.clone(), mine.clone());
         let pay = pay_of(serde_json::json!({"payments": [{"method": "cash", "amount": 10_000}]}));
         let body2 = body.clone();
-        let t_pay = tokio::spawn(async move { orders::pay(&mut pay_conn, o.id, me, &pay, &mine1).await.map(|_| ()) });
+        let t_pay = tokio::spawn(async move { orders::pay(&mut pay_conn, o.id, me, &pay).await.map(|_| ()) });
         let t_close = tokio::spawn(async move {
             shifts::close(
                 &mut close_conn,
@@ -591,13 +540,12 @@ async fn dong_ca_khong_lech_khi_thu_tien_song_song() {
                     note: None,
                 },
                 me,
-                &mine2,
             )
             .await
             .map(|_| ())
         });
         let t_new = tokio::spawn(async move {
-            orders::create(&mut new_conn, me, &create_of(body2), now, &mine3)
+            orders::create(&mut new_conn, me, &create_of(body2), now)
                 .await
                 .map(|_| ())
         });
@@ -651,7 +599,6 @@ async fn dong_ca_khong_lech_khi_thu_tien_song_song() {
                     note: None,
                 },
                 me,
-                &mine,
             )
             .await
             .unwrap();
@@ -669,7 +616,6 @@ async fn huy_don_da_thu_ca_dong_va_cac_bien() {
     let mut c = conn().await;
     clean(&mut c).await;
     let me = user(&mut c, "a").await;
-    let mine = OwnerIds::Ids(vec![me]);
     let now = Utc::now();
     let p = product(&mut c, "m27-p", 10_000).await;
     let free = product(&mut c, "m27-free", 0).await;
@@ -696,24 +642,18 @@ async fn huy_don_da_thu_ca_dong_va_cac_bien() {
 
     // Mã đơn qua 9999: sắp theo độ dài rồi chữ, nên 10000 lớn hơn 9999.
     let ymd = (now + chrono::Duration::hours(7)).format("%Y%m%d").to_string();
-    let seed = orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
-        .await
-        .unwrap();
+    let seed = orders::create(&mut c, me, &create_of(body.clone()), now).await.unwrap();
     exec(
         &mut c,
         format!("UPDATE pos_orders SET code = '{ymd}-9999' WHERE id = {}", seed.id),
     )
     .await;
-    let next = orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
-        .await
-        .unwrap();
+    let next = orders::create(&mut c, me, &create_of(body.clone()), now).await.unwrap();
     assert_eq!(next.code, format!("{ymd}-10000"));
-    let next2 = orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
-        .await
-        .unwrap();
+    let next2 = orders::create(&mut c, me, &create_of(body.clone()), now).await.unwrap();
     assert_eq!(next2.code, format!("{ymd}-10001"));
     for id in [seed.id, next.id, next2.id] {
-        orders::void_order(&mut c, id, me, &VoidOrder { reason: "dọn".into() }, true, &mine)
+        orders::void_order(&mut c, id, me, &VoidOrder { reason: "dọn".into() }, true)
             .await
             .unwrap();
     }
@@ -724,12 +664,11 @@ async fn huy_don_da_thu_ca_dong_va_cac_bien() {
         me,
         &create_of(serde_json::json!({"items": [{"product_id": free, "quantity": 2}]})),
         now,
-        &mine,
     )
     .await
     .unwrap();
     assert_eq!(z.total.0, 0);
-    let zp = orders::pay(&mut c, z.id, me, &pay_of(serde_json::json!({"payments": []})), &mine)
+    let zp = orders::pay(&mut c, z.id, me, &pay_of(serde_json::json!({"payments": []})))
         .await
         .unwrap();
     assert_eq!(
@@ -741,19 +680,16 @@ async fn huy_don_da_thu_ca_dong_va_cac_bien() {
         ),
         ("paid", 1, 0, sh.id)
     );
-    let s = shifts::summary(&mut c, sh.id, &mine).await.unwrap().summary.unwrap();
+    let s = shifts::summary(&mut c, sh.id).await.unwrap().summary.unwrap();
     assert_eq!((s.paid_orders, s.cash_sales), (1, 0));
 
     // Giá đổi giữa lúc dựng dòng và lúc khoá ⇒ 409 (mô phỏng bằng khoá chia sẻ thấy giá mới): dựng xong, đổi giá, tạo lại.
-    let o = orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
-        .await
-        .unwrap();
+    let o = orders::create(&mut c, me, &create_of(body.clone()), now).await.unwrap();
     let paid = orders::pay(
         &mut c,
         o.id,
         me,
         &pay_of(serde_json::json!({"payments": [{"method": "cash", "amount": 10_000}]})),
-        &mine,
     )
     .await
     .unwrap();
@@ -761,7 +697,7 @@ async fn huy_don_da_thu_ca_dong_va_cac_bien() {
     exec(&mut c, format!("UPDATE products SET is_active = false WHERE id = {p}")).await;
     assert_eq!(
         status(
-            orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
+            orders::create(&mut c, me, &create_of(body.clone()), now)
                 .await
                 .unwrap_err()
         )
@@ -771,25 +707,20 @@ async fn huy_don_da_thu_ca_dong_va_cac_bien() {
     exec(&mut c, format!("UPDATE products SET is_active = true WHERE id = {p}")).await;
 
     // Huỷ đơn đã thu: ca còn mở thì được (tiền rời khỏi tổng kết); ca đã đóng ⇒ 409 và đơn giữ nguyên.
-    let o2 = orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
-        .await
-        .unwrap();
+    let o2 = orders::create(&mut c, me, &create_of(body.clone()), now).await.unwrap();
     orders::pay(
         &mut c,
         o2.id,
         me,
         &pay_of(serde_json::json!({"payments": [{"method": "cash", "amount": 10_000}]})),
-        &mine,
     )
     .await
     .unwrap();
     let reason = VoidOrder {
         reason: "nhầm đơn".into(),
     };
-    orders::void_order(&mut c, o2.id, me, &reason, true, &mine)
-        .await
-        .unwrap();
-    let s = shifts::summary(&mut c, sh.id, &mine).await.unwrap().summary.unwrap();
+    orders::void_order(&mut c, o2.id, me, &reason, true).await.unwrap();
+    let s = shifts::summary(&mut c, sh.id).await.unwrap().summary.unwrap();
     assert_eq!(s.cash_sales, 10_000, "chỉ còn đơn o");
     shifts::close(
         &mut c,
@@ -799,18 +730,13 @@ async fn huy_don_da_thu_ca_dong_va_cac_bien() {
             note: None,
         },
         me,
-        &mine,
     )
     .await
     .unwrap();
-    let (code, msg) = status(
-        orders::void_order(&mut c, o.id, me, &reason, true, &mine)
-            .await
-            .unwrap_err(),
-    );
+    let (code, msg) = status(orders::void_order(&mut c, o.id, me, &reason, true).await.unwrap_err());
     assert_eq!(code, 409, "{msg}");
-    assert_eq!(orders::get_by_id(&mut c, o.id, &mine).await.unwrap().status, "paid");
-    let after = shifts::summary(&mut c, sh.id, &mine).await.unwrap();
+    assert_eq!(orders::get_by_id(&mut c, o.id).await.unwrap().status, "paid");
+    let after = shifts::summary(&mut c, sh.id).await.unwrap();
     assert_eq!(after.summary.unwrap().expected_cash, 10_000);
     // Đơn mở huỷ được kể cả khi không còn ca mở.
     clean(&mut c).await;
@@ -824,26 +750,21 @@ async fn huy_don_da_thu_song_song_voi_dong_ca() {
     let mut c = conn().await;
     clean(&mut c).await;
     let me = user(&mut c, "a").await;
-    let mine = OwnerIds::Ids(vec![me]);
     let now = Utc::now();
     let p = product(&mut c, "m27-p", 10_000).await;
     let body = serde_json::json!({"items": [{"product_id": p, "quantity": 1}]});
     for round in 0..12 {
         let sh = shifts::open(&mut c, me, &OpenShift { opening_cash: 0 }).await.unwrap();
-        let o = orders::create(&mut c, me, &create_of(body.clone()), now, &mine)
-            .await
-            .unwrap();
+        let o = orders::create(&mut c, me, &create_of(body.clone()), now).await.unwrap();
         orders::pay(
             &mut c,
             o.id,
             me,
             &pay_of(serde_json::json!({"payments": [{"method": "cash", "amount": 10_000}]})),
-            &mine,
         )
         .await
         .unwrap();
         let (mut vc, mut cc) = (conn().await, conn().await);
-        let (m1, m2) = (mine.clone(), mine.clone());
         let t_void = tokio::spawn(async move {
             orders::void_order(
                 &mut vc,
@@ -853,7 +774,6 @@ async fn huy_don_da_thu_song_song_voi_dong_ca() {
                     reason: "song song".into(),
                 },
                 true,
-                &m1,
             )
             .await
             .map(|_| ())
@@ -867,7 +787,6 @@ async fn huy_don_da_thu_song_song_voi_dong_ca() {
                     note: None,
                 },
                 me,
-                &m2,
             )
             .await
             .map(|_| ())

@@ -10,7 +10,6 @@ use trinity_db::{CompanyRef, TenantConn};
 use trinity_integrations::audit::{self, AuditEntry, AuditStatus, Channel};
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::vn_time::js_iso_string;
-use trinity_rbac::can;
 
 use crate::{ActionUser, AiActionsCtx, REQUIRE_APPROVAL_KEY};
 
@@ -453,16 +452,6 @@ impl AiActionsCtx {
         let Some(info) = self.executor.info(&row.tool) else {
             return Err(bad("Loại đề xuất không còn được hỗ trợ"));
         };
-        if let Some(missing) = info
-            .permissions
-            .iter()
-            .find(|p| !user.is_admin && !can(&user.grants, p, None))
-        {
-            return Err(HttpError::forbidden(format!(
-                "Bạn không còn quyền thực hiện thao tác này (cần quyền {missing})"
-            ))
-            .into());
-        }
         // Chụp cấu trúc TRƯỚC khi đổi để quay lui được; không chụp được thì KHÔNG đổi.
         if info.structure {
             self.executor

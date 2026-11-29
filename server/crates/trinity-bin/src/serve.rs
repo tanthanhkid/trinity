@@ -37,7 +37,6 @@ use trinity_http::web::{WebConfig, WebService};
 use trinity_kernel::config::{Config, TlsMode, process_env};
 use trinity_kernel::error::HttpError;
 use trinity_kernel::ownership::Ownership;
-use trinity_rbac::{PermissionService, RbacCache, ScopeService};
 use trinity_storage::{LocalDiskDriver, LocalUploadsStore, S3Config, S3Driver};
 
 #[derive(Debug, Args)]
@@ -209,15 +208,12 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let security = Security::new(db.clone(), platform.clone(), sync_on);
     // Nạp khối/phiên và (nếu bật đồng bộ) nghe `trinity_sync`; tác vụ chạy tới khi tiến trình thoát.
     let _security_listener = security.spawn_listener();
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
     let secrets: Vec<&str> = config.service_secret.iter().map(String::as_str).collect();
     let auth = Arc::new(Authenticator::new(security.clone(), &config.jwt_secret, &secrets));
     let gate: Arc<dyn trinity_http::router::OrgFeatureGate> = Arc::new(crate::feature_gate::OrgGate { db: db.clone() });
     let mk_deps = |guards: BTreeMap<&'static str, Arc<dyn NamedGuard>>| {
         Arc::new(AccessDeps {
             auth: auth.clone(),
-            permissions: perms.clone(),
             // Cổng tính năng tổ chức: route khai `org_feature` (mod-leads) bị chặn 403 khi tổ chức tắt cờ.
             features: Some(gate.clone()),
             guards,
@@ -257,23 +253,16 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
             db: db.clone(),
             platform: platform.clone(),
             security: security.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
-            perms: perms.clone(),
-            cache: cache.clone(),
         }),
     );
     app = mount(
         app,
         mod_custom::api_router(deps.clone()),
-        Arc::new(mod_custom::Ctx {
-            db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
-        }),
+        Arc::new(mod_custom::Ctx { db: db.clone() }),
     );
     // Một bộ nhớ đệm số liệu Tổng quan dùng chung cho router báo cáo, tool MCP và việc xoá cache sau khi ghi khách.
     let reports_ctx = Arc::new(mod_reports::Ctx {
         db: db.clone(),
-        scopes: ScopeService::new(db.clone(), cache.clone()),
         cache: mod_reports::cache::ReadCache::new(false),
     });
     app = mount(app, mod_reports::api_router(deps.clone()), reports_ctx.clone());
@@ -322,7 +311,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         db.clone(),
         platform.clone(),
         channel_env.clone(),
-        ScopeService::new(db.clone(), cache.clone()),
         guard.clone(),
         features.clone(),
     ));
@@ -371,8 +359,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let public_ctx = Arc::new(mod_public_api::PublicCtx {
         db: db.clone(),
         platform: platform.clone(),
-        perms: perms.clone(),
-        scopes: ScopeService::new(db.clone(), cache.clone()),
         ip: ip.clone(),
         limiter: mod_public_api::PublicCtx::new_limiter(),
         // Tạo khách qua API công khai cũng như `ContactsService.create`: xoá cache, dọn bản ghi mẫu.
@@ -413,7 +399,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let oauth = Arc::new(mod_oauth::OauthCtx {
         db: db.clone(),
         platform: platform.clone(),
-        perms: perms.clone(),
         config: oauth_config,
         ip: ip.clone(),
         safe_get,
@@ -428,7 +413,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         db.clone(),
         platform.clone(),
         security.clone(),
-        mod_auth::PermGrants(perms.clone()),
         LocalUploadsStore::new(uploads_root.clone()),
         auth_cfg,
     )
@@ -445,7 +429,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     mod_mcp::register_report_briefing(&mut registry);
     mod_mcp::register_group3(&mut registry);
     mod_mcp::register_structure(&mut registry);
-    // M44c: hộp thư và lời mời. Facebook dùng bản `FacebookIngest` riêng (cùng `GraphClient`, chỉ khác bộ nhớ chống đồng bộ dồn).
+    // M44c: hộp thư, tổ chức và lời mời. Facebook dùng bản `FacebookIngest` riêng (cùng `GraphClient`, chỉ khác bộ nhớ chống đồng bộ dồn).
     mod_mcp::register_inbox_invitations(
         &mut registry,
         Arc::new(mod_mcp::InboxDeps {
@@ -460,7 +444,14 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
             zalo_env: channel_env.clone(),
             platform: platform.clone(),
         }),
-        Arc::new(mod_mcp::AuthInvitations(auth_svc.clone())),
+        Arc::new(mod_mcp::AuthOrg {
+            auth: auth_svc.clone(),
+            users: Arc::new(mod_users::Ctx {
+                db: db.clone(),
+                platform: platform.clone(),
+                security: security.clone(),
+            }),
+        }),
     );
     // M44a (một phần): 4 tool đăng bài. Kho tệp là thư mục `uploads` (khoá `social/u<id>_…`); `LocalDiskDriver` không giữ trạng
     // thái nên router `/social` dựng bản `MediaStore::Local` cùng thư mục là dùng chung dữ liệu.
@@ -520,10 +511,8 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
             platform: platform.clone(),
         }),
     );
-    let tool_scopes = ScopeService::new(db.clone(), cache.clone());
     let tool_deps = Arc::new(mod_mcp::deps::ToolDeps {
         db: db.clone(),
-        scopes: tool_scopes,
         reports: reports_ctx.clone(),
         social: Some(social_deps),
     });
@@ -566,18 +555,13 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     app = mount(
         app,
         mod_pos::api_router(deps.clone()),
-        Arc::new(mod_pos::Ctx {
-            db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
-        }),
+        Arc::new(mod_pos::Ctx { db: db.clone() }),
     );
     let contacts_ctx = Arc::new(mod_contacts::routes::Ctx {
         db: db.clone(),
-        scopes: ScopeService::new(db.clone(), cache.clone()),
         cache: mod_contacts::list::CountCache::new(),
         hooks: Arc::new(crate::contacts_hooks::ContactsHooks {
             db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
             reports: reports_ctx.clone(),
             setup: setup_ctx.clone(),
             socket: socket_slot.clone(),
@@ -590,7 +574,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         mod_leads::routes::api_router(deps.clone()),
         Arc::new(mod_leads::routes::Ctx {
             db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
             lead_job_enabled: mod_leads::jobs::lead_enabled(lookup),
             stale_job_enabled: mod_leads::jobs::stale_enabled(lookup),
         }),
@@ -598,10 +581,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     app = mount(
         app,
         mod_deals::routes::api_router(deps.clone()),
-        Arc::new(mod_deals::routes::Ctx {
-            db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
-        }),
+        Arc::new(mod_deals::routes::Ctx { db: db.clone() }),
     );
     // Bản tin sáng/chiều (M23): route `preview`/`run-now` khai `org_feature = ai_briefing` (OrgGate trong `deps`).
     app = mount(
@@ -615,14 +595,13 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         Arc::new(mod_auth::AuthCtx {
             auth: auth_svc.clone(),
             db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
             ip: ip.clone(),
+            authn: auth.clone(),
         }),
     );
     let keys_ctx = Arc::new(mod_apikeys::ApiKeysCtx {
         db: db.clone(),
         platform: platform.clone(),
-        perms: perms.clone(),
         auth: auth_svc,
         ip: ip.clone(),
     });
@@ -638,7 +617,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         Arc::new(mod_store::Ctx {
             db: db.clone(),
             platform: platform.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
             ip: ip.clone(),
             limits: mod_store::shop::OrderLimits::default(),
         }),
@@ -656,12 +634,8 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         mod_kanban::http::api_router(deps.clone()),
         Arc::new(mod_kanban::http::Ctx {
             db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
             mentions: Some(Arc::new(crate::kanban_mentions::Sink {
-                ctx: mod_custom::Ctx {
-                    db: db.clone(),
-                    scopes: ScopeService::new(db.clone(), cache.clone()),
-                },
+                ctx: mod_custom::Ctx { db: db.clone() },
             })),
         }),
     );
@@ -707,7 +681,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         mod_exports::routes::api_router(deps.clone()),
         Arc::new(mod_exports::routes::Ctx {
             db: db.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
             queue: queue.clone(),
             store: mod_exports::store::Store::new(&db),
         }),
@@ -716,6 +689,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     let (ws_layer, socket) = trinity_realtime::NotifSocket::new(trinity_realtime::RealtimeConfig {
         jwt_secret: &config.jwt_secret,
         security: Some(security.clone()),
+        check_membership: true,
     });
     if sync_on {
         match trinity_db::sync::listen_from_env() {
@@ -740,7 +714,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         }
     }
 
-    // ── settings, rbac-admin, notify (notify cần cổng socket nên mount sau khi dựng `socket`).
+    // ── settings, notify (notify cần cổng socket nên mount sau khi dựng `socket`).
     let plan_guards = mod_settings::named_guards(lookup(mod_settings::features::PLAN_TOKEN_ENV));
     app = mount(
         app,
@@ -749,16 +723,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
             db: db.clone(),
             client_ip: ip.clone(),
             events: product_events.clone(),
-        }),
-    );
-    app = mount(
-        app,
-        mod_rbac_admin::api_router(deps.clone()),
-        Arc::new(mod_rbac_admin::RbacState {
-            db: db.clone(),
-            permissions: perms.clone(),
-            scope: ScopeService::new(db.clone(), cache.clone()),
-            cache: cache.clone(),
         }),
     );
     let ssrf_policy = trinity_http::outbound::ssrf::SsrfPolicy::from_env(lookup);
@@ -799,7 +763,6 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         Arc::new(trinity_integrations::routes::IntegrationsState {
             db: db.clone(),
             platform: platform.clone(),
-            scopes: ScopeService::new(db.clone(), cache.clone()),
             env: integ_env,
             sender: integ_sender.clone(),
             inbound: trinity_integrations::webhooks::inbound::receive::InboundService::new(secret_key, inbound_enabled),
@@ -830,10 +793,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         ));
         let webhook_dispatcher = Arc::new(trinity_integrations::webhooks::dispatcher::Dispatcher::new(
             integ_sender,
-            Box::new(crate::job_ports::RbacActors {
-                permissions: perms.clone(),
-                scopes: ScopeService::new(db.clone(), cache.clone()),
-            }),
+            Box::new(crate::job_ports::RbacActors),
         ));
         let (any_on, oauth_on, webhooks_on) = (
             trinity_integrations::status::any_enabled(&job_env),
@@ -868,9 +828,10 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
             .worker(worker.clone());
         // `cache/flush`: xoá cache RAM mà ca test có thể làm cũ khi sửa DB bằng SQL (quyền/phạm vi, số liệu Tổng quan, đếm khách).
         let hooks = {
-            let (rbac, reports, contacts) = (cache.clone(), reports_ctx.clone(), contacts_slot.clone());
+            let (reports, contacts) = (reports_ctx.clone(), contacts_slot.clone());
             hooks
-                .on_flush("permissions", move || rbac.clear())
+                // Không còn cache quyền (vai trò đọc từ DB mỗi request); giữ khoá cho bộ test cũ.
+                .on_flush("permissions", || {})
                 // Node trả `rate-limits`: ca chạm trần (vd 10 đề xuất/phút) xả xô đếm rồi thử trần kế tiếp mà không chờ hết cửa sổ.
                 .on_flush("rate-limits", || {
                     trinity_http::rate_limit::FixedWindowLimiter::reset_all();

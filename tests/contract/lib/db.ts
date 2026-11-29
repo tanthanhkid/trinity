@@ -37,12 +37,42 @@ export function fileTag(): string {
 /** Mỗi lượt chạy có DB mới nên tên vai trò không cần dấu thời gian (tên vai trò nằm trong response, phải ổn định); email thì cần để chạy lại trên cùng DB không trùng. */
 const stamp = Date.now().toString(36)
 
-/** Tạo người dùng + vai trò riêng với đúng quyền cho trước (scope `null` = không giới hạn phạm vi). */
+/** Vai trò của thành viên trong tổ chức (`org_members.role`). */
+export type OrgRole = 'owner' | 'admin' | 'member'
+
+/** Khoá quyền cũ chỉ dành cho Admin/Owner (cùng danh sách `grantsForRole` của `@trinity/rbac`): giữ để ca viết theo `grants` suy ra vai trò. */
+const ADMIN_PERMISSIONS = new Set([
+  'contacts.export', 'contacts.catalog', 'custom_objects.manage', 'custom_records.export', 'users.manage', 'users.export',
+  'users.phone_full', 'roles.manage', 'org.manage', 'settings.integrations', 'settings.features', 'integrations.webhooks',
+  'integrations.ai_admin', 'social.manage', 'newsfeed.moderate',
+])
+
+/** Mô hình 3 vai trò: danh sách quyền cũ chỉ còn dùng để chọn `admin` (có khoá của Admin) hay `member`. */
+export function roleForGrants(grants: Record<string, unknown>): OrgRole {
+  return Object.keys(grants).some((k) => ADMIN_PERMISSIONS.has(k)) ? 'admin' : 'member'
+}
+
+/** Đặt vai trò thành viên của người dùng trong tổ chức mặc định (dòng `org_members` có thể đã được trigger tạo sẵn). */
+export async function setRole(userId: number, role: OrgRole): Promise<void> {
+  await q(
+    `INSERT INTO org_members (org_id, user_id, role) VALUES (trinity_org_id(), $1, $2)
+     ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
+    [userId, role],
+  )
+}
+
+/**
+ * Tạo người dùng với vai trò trong tổ chức. `role` rõ ràng thì dùng; không thì suy từ `grants` (khoá của Admin ⇒ `admin`,
+ * còn lại `member`). Phạm vi quyền own/team/subtree và cây quản lý không còn: `managerId`/`teamId` bị bỏ qua.
+ */
 export async function seedUser(opts: {
   label: string
-  grants: Record<string, Scope>
+  grants?: Record<string, Scope>
+  role?: OrgRole
   password?: string
+  /** @deprecated cây quản lý đã bỏ. */
   managerId?: number | null
+  /** @deprecated nhóm nay là `org_members.team_id`. */
   teamId?: number | null
 }): Promise<SeededUser> {
   seq += 1
@@ -51,56 +81,39 @@ export async function seedUser(opts: {
   const email = `${tag}-${opts.label}-${stamp}-${seq}@contract.test`
   const hash = bcrypt.hashSync(password, 4)
   const [u] = await q<{ id: number }>(
-    `INSERT INTO users (email, password_hash, full_name, status, manager_id, updated_at)
-     VALUES ($1, $2, $3, 'active', $4, now()) RETURNING id`,
-    [email, hash, `Contract ${opts.label}`, opts.managerId ?? null],
+    `INSERT INTO users (email, password_hash, full_name, status, updated_at)
+     VALUES ($1, $2, $3, 'active', now()) RETURNING id`,
+    [email, hash, `Contract ${opts.label}`],
   )
-  const [r] = await q<{ id: number }>(`INSERT INTO roles (name, is_system) VALUES ($1, false) RETURNING id`, [`contract-${tag}-${opts.label}-${seq}`])
-  for (const [permission, scope] of Object.entries(opts.grants)) {
-    await q(`INSERT INTO role_permissions (role_id, permission, scope) VALUES ($1, $2, $3)`, [r.id, permission, scope])
-  }
-  await q(`INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)`, [u.id, r.id])
+  await setRole(u.id, opts.role ?? roleForGrants(opts.grants ?? {}))
   return { id: u.id, email, password }
 }
 
-/** Người dùng giữ vai trò hệ thống "Quản trị" (mọi quyền, phạm vi `all`). */
+/** Người dùng giữ vai trò Admin của tổ chức. */
 export async function seedAdmin(label: string, password = 'Contract-Pass-123'): Promise<SeededUser> {
-  seq += 1
-  const email = `${fileTag()}-${label}-${stamp}-${seq}@contract.test`
-  const [u] = await q<{ id: number }>(
-    `INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ($1, $2, $3, 'active', now()) RETURNING id`,
-    [email, bcrypt.hashSync(password, 4), `Contract ${label}`],
-  )
-  await q(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE is_system AND name = 'Quản trị' ORDER BY id LIMIT 1`, [u.id])
-  return { id: u.id, email, password }
+  return seedUser({ label, role: 'admin', password })
 }
 
 /**
- * Cho ca "Quản trị cuối cùng": khoá mọi người đang giữ vai trò hệ thống trừ `keep` (Quản trị đang hoạt động mới được đếm), trả hàm
+ * Cho ca "Quản trị cuối cùng": khoá mọi Admin đang hoạt động trừ `keep` (khoá tư cách thành viên, không khoá tài khoản), trả hàm
  * mở khoá lại đúng những người đã khoá. Đăng nhập các người cần dùng TRƯỚC khi gọi (người bị khoá không đăng nhập được).
  */
 export async function lockOtherAdmins(keep: number[]): Promise<() => Promise<void>> {
-  const rows = await q<{ id: number }>(
-    `UPDATE users SET status = 'locked'
-     WHERE status = 'active' AND id <> ALL($1::int[])
-       AND id IN (SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE r.is_system AND r.name = 'Quản trị')
-     RETURNING id`,
+  const rows = await q<{ user_id: number }>(
+    `UPDATE org_members SET status = 'locked'
+     WHERE org_id = trinity_org_id() AND status = 'active' AND role = 'admin' AND user_id <> ALL($1::int[])
+     RETURNING user_id`,
     [keep],
   )
-  const ids = rows.map((r) => r.id)
+  const ids = rows.map((r) => r.user_id)
   return async () => {
-    await q(`UPDATE users SET status = 'active' WHERE id = ANY($1::int[])`, [ids])
+    await q(`UPDATE org_members SET status = 'active' WHERE org_id = trinity_org_id() AND user_id = ANY($1::int[])`, [ids])
   }
 }
 
-/** Thêm quyền cho vai trò của người dùng đã seed (để thử "sửa quyền trong DB rồi gọi lại"; sau đó phải xoá cache bằng API điều khiển). */
-export async function grant(userId: number, permission: string, scope: Scope = null): Promise<void> {
-  await q(
-    `INSERT INTO role_permissions (role_id, permission, scope)
-     SELECT role_id, $2, $3 FROM user_roles WHERE user_id = $1 LIMIT 1
-     ON CONFLICT DO NOTHING`,
-    [userId, permission, scope],
-  )
+/** Thay cho "thêm quyền vào vai trò": khoá quyền của Admin ⇒ nâng người dùng lên `admin`; khoá khác không còn tác dụng (mọi thành viên đã có). */
+export async function grant(userId: number, permission: string, _scope: Scope = null): Promise<void> {
+  if (ADMIN_PERMISSIONS.has(permission)) await setRole(userId, 'admin')
 }
 
 /** Khách seed với mốc tạo cách đây `daysAgo` ngày (tương đối so với `now()` của DB). */

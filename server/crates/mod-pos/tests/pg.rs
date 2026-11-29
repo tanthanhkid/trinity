@@ -10,7 +10,6 @@ use mod_pos::reports;
 use mod_pos::shifts::{self, CloseShift, ListShifts, OpenShift};
 use sqlx::PgConnection;
 use trinity_db::{CompanyRef, Db, DbConfig};
-use trinity_rbac::OwnerIds;
 
 async fn conn() -> trinity_db::TenantConn {
     let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
@@ -450,7 +449,6 @@ async fn vong_doi_ca() {
     clean(&mut c).await;
     let me = user(&mut c, "a").await;
     let other = user(&mut c, "b").await;
-    let mine = OwnerIds::Ids(vec![me]);
 
     assert!(shifts::current(&mut c, me).await.unwrap().shift.is_none());
     assert_eq!(status(shifts::require_open_shift(&mut c, me).await.unwrap_err()).0, 400);
@@ -508,28 +506,16 @@ async fn vong_doi_ca() {
         ]
     );
 
-    // Phạm vi: ca của người khác ngoài phạm vi ⇒ 404 cho summary và close; người có phạm vi rộng thì thấy.
-    assert_eq!(status(shifts::summary(&mut c, so.id, &mine).await.unwrap_err()).0, 404);
-    let c_in = CloseShift {
-        closing_cash_counted: 0,
-        note: None,
-    };
-    assert_eq!(
-        status(shifts::close(&mut c, so.id, &c_in, me, &mine).await.unwrap_err()).0,
-        404
-    );
-    assert!(shifts::summary(&mut c, so.id, &OwnerIds::All).await.is_ok());
-    assert_eq!(
-        status(shifts::summary(&mut c, 2_000_000_000, &mine).await.unwrap_err()).0,
-        404
-    );
+    // Mọi thành viên thấy mọi ca.
+    assert!(shifts::summary(&mut c, so.id).await.is_ok());
+    assert_eq!(status(shifts::summary(&mut c, 2_000_000_000).await.unwrap_err()).0, 404);
 
     // Còn đơn mở ⇒ 400; thu xong thì đóng được; chênh lệch = đếm − dự kiến.
     let close = CloseShift {
         closing_cash_counted: 620_000,
         note: Some("thiếu 10k".into()),
     };
-    let (code, msg) = status(shifts::close(&mut c, s.id, &close, me, &mine).await.unwrap_err());
+    let (code, msg) = status(shifts::close(&mut c, s.id, &close, me).await.unwrap_err());
     assert_eq!(code, 400);
     assert!(msg.contains("Còn 1 đơn chưa thanh toán"), "{msg}");
     exec(
@@ -537,7 +523,7 @@ async fn vong_doi_ca() {
         &format!("UPDATE pos_orders SET status = 'void' WHERE id = {o4}"),
     )
     .await;
-    let done = shifts::close(&mut c, s.id, &close, me, &mine).await.unwrap();
+    let done = shifts::close(&mut c, s.id, &close, me).await.unwrap();
     let sh = done.shift.unwrap();
     assert_eq!(
         (
@@ -552,21 +538,20 @@ async fn vong_doi_ca() {
     assert_eq!(sh.note.as_deref(), Some("thiếu 10k"));
     assert_eq!(done.summary.unwrap().void_orders, 2);
     assert_eq!(
-        status(shifts::close(&mut c, s.id, &close, me, &mine).await.unwrap_err()),
+        status(shifts::close(&mut c, s.id, &close, me).await.unwrap_err()),
         (409, "\"Ca đã đóng\"".to_owned())
     );
     assert!(shifts::current(&mut c, me).await.unwrap().shift.is_none());
     // Đóng ca xong mở ca mới được.
     let s2 = shifts::open(&mut c, me, &OpenShift { opening_cash: 1 }).await.unwrap();
 
-    // Danh sách: mới nhất trước, chỉ ca của mình, phân trang bằng cursor.
+    // Danh sách: mới nhất trước, mọi ca của tổ chức, phân trang bằng cursor.
     let page = shifts::list(
         &mut c,
         &ListShifts {
             cursor: None,
             limit: Some(1),
         },
-        &mine,
     )
     .await
     .unwrap();
@@ -580,19 +565,26 @@ async fn vong_doi_ca() {
             cursor: page.next_cursor,
             limit: Some(1),
         },
-        &mine,
+    )
+    .await
+    .unwrap();
+    // Mọi thành viên thấy mọi ca: kế tiếp là ca của người khác (`so`), rồi mới tới `s`.
+    assert_eq!(
+        (page.data.len(), page.data[0].id, page.next_cursor),
+        (1, so.id, Some(so.id))
+    );
+    let page = shifts::list(
+        &mut c,
+        &ListShifts {
+            cursor: page.next_cursor,
+            limit: Some(1),
+        },
     )
     .await
     .unwrap();
     assert_eq!((page.data.len(), page.data[0].id, page.next_cursor), (1, s.id, None));
-    let all = shifts::list(&mut c, &ListShifts::default(), &OwnerIds::All)
-        .await
-        .unwrap();
+    let all = shifts::list(&mut c, &ListShifts::default()).await.unwrap();
     assert!(all.data.iter().any(|x| x.id == so.id));
-    let none = shifts::list(&mut c, &ListShifts::default(), &OwnerIds::Ids(vec![]))
-        .await
-        .unwrap();
-    assert!(none.data.is_empty());
     clean(&mut c).await;
 }
 

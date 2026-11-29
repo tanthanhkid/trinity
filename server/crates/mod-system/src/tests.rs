@@ -9,7 +9,6 @@ use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::{Db, DbConfig};
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache};
 
 use super::*;
 
@@ -20,14 +19,12 @@ fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Optio
 fn deps() -> Arc<AccessDeps> {
     let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/none")).unwrap();
     let security = Security::new(db.clone(), Platform::new(&db), false);
-    let cache = RbacCache::new(security.clone());
     Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(
             security,
             "jwt-secret-0123456789abcdef0123456789",
             &["svc"],
         )),
-        permissions: PermissionService::new(db, cache),
         features: None,
         guards: Default::default(),
     })

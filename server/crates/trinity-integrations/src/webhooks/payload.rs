@@ -1,5 +1,6 @@
-//! Quyết định có gửi sự kiện cho endpoint không và che SĐT theo quyền của CHỦ THỂ endpoint (người tạo, hoặc người sửa URL gần
-//! nhất). "Không cấp thứ mình không có": thuần (không I/O), dùng lúc tạo delivery và lúc gửi (quyền có thể đổi giữa chừng).
+//! Quyết định có gửi sự kiện cho endpoint không (và che SĐT khi cờ `mask_phones` bật) theo CHỦ THỂ endpoint (người tạo, hoặc
+//! người sửa URL gần nhất). Mọi thành viên thấy toàn bộ dữ liệu tổ chức nên không còn lọc theo phạm vi chủ sở hữu; thuần
+//! (không I/O), dùng lúc tạo delivery và lúc gửi.
 //! Port của `webhook-payload.ts`.
 
 use std::sync::OnceLock;
@@ -9,37 +10,13 @@ use serde_json::{Map, Value};
 
 use crate::audit::JS_WS;
 
-/// Kết quả `ScopeService.ownerIds(user, perm)`: mọi owner, một danh sách owner, hoặc không có quyền.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Scope {
-    All,
-    Owners(Vec<i32>),
-    #[default]
-    None,
-}
-
-impl Scope {
-    fn allows(&self, owners: &[Option<i32>]) -> bool {
-        match self {
-            Self::All => true,
-            Self::Owners(ids) => owners.iter().flatten().any(|o| ids.contains(o)),
-            Self::None => false,
-        }
-    }
-}
-
-/// Phạm vi xem và quyền SĐT của chủ thể, tính một lần cho mỗi vòng gửi.
+/// Quyền của chủ thể, tính một lần cho mỗi vòng gửi.
 #[derive(Debug, Clone, Default)]
 pub struct ActorScopes {
-    pub contacts_view: Scope,
-    pub deals_view: Scope,
-    pub pos_sell: Scope,
-    pub phone_full: Scope,
-    pub custom_view: Scope,
-    pub custom_phone_full: Scope,
-    pub role_ids: Vec<i32>,
+    /// `true` ⇒ che SĐT trong payload (đường dành cho AI); webhook của người dùng thường đặt `false`.
+    pub mask_phones: bool,
+    /// Admin/Owner: thấy cả đối tượng tuỳ biến đã tắt.
     pub can_manage_custom_objects: bool,
-    pub can_social_post: bool,
 }
 
 type Obj = Map<String, Value>;
@@ -117,10 +94,6 @@ fn mask_contact(c: &mut Obj) {
     scrub_fields(c, &["full_name", "email"]);
 }
 
-fn num(v: Option<&Value>) -> Option<i32> {
-    v.and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok())
-}
-
 fn obj<'a>(data: &'a mut Obj, k: &str) -> Option<&'a mut Obj> {
     data.get_mut(k).and_then(Value::as_object_mut)
 }
@@ -132,24 +105,10 @@ fn evaluate_custom_record(data: &mut Obj, s: &ActorScopes) -> bool {
     ) else {
         return false;
     };
-    let roles: Vec<i32> = o
-        .get("visible_role_ids")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|x| num(Some(x))).collect())
-        .unwrap_or_default();
-    if !s.can_manage_custom_objects {
-        if o.get("is_active") == Some(&Value::Bool(false)) {
-            return false;
-        }
-        if !roles.is_empty() && !roles.iter().any(|r| s.role_ids.contains(r)) {
-            return false;
-        }
-    }
-    let owners = [num(r.get("owner_id")), num(r.get("created_by"))];
-    if !s.custom_view.allows(&owners) {
+    if !s.can_manage_custom_objects && o.get("is_active") == Some(&Value::Bool(false)) {
         return false;
     }
-    if !s.custom_phone_full.allows(&owners) {
+    if s.mask_phones {
         let phone_keys: Vec<String> = r
             .get("phone_fields")
             .and_then(Value::as_array)
@@ -179,19 +138,7 @@ pub fn evaluate_event(event_type: &str, payload: &Value, s: &ActorScopes) -> Opt
     };
     let data = &mut root;
     let deliver = if event_type.starts_with("contact.") {
-        let c = data.get("contact").and_then(Value::as_object);
-        let mut owners = vec![
-            num(c.and_then(|c| c.get("assigned_to"))),
-            num(c.and_then(|c| c.get("created_by_id"))),
-        ];
-        if event_type == "contact.assigned" {
-            owners.push(num(data.get("from_user_id")));
-            owners.push(num(data.get("to_user_id")));
-        }
-        if !s.contacts_view.allows(&owners) {
-            return None;
-        }
-        if !s.phone_full.allows(&owners) {
+        if s.mask_phones {
             if let Some(c) = obj(data, "contact") {
                 mask_contact(c);
             }
@@ -199,30 +146,14 @@ pub fn evaluate_event(event_type: &str, payload: &Value, s: &ActorScopes) -> Opt
         }
         true
     } else if event_type.starts_with("deal.") {
-        let d = data.get("deal").and_then(Value::as_object);
-        let owners = [
-            num(d.and_then(|d| d.get("assigned_to"))),
-            num(d.and_then(|d| d.get("created_by"))),
-        ];
-        if !s.deals_view.allows(&owners) {
-            return None;
-        }
-        if !s.phone_full.allows(&owners)
+        if s.mask_phones
             && let Some(d) = obj(data, "deal")
         {
             scrub_fields(d, &["title", "description", "note"]);
         }
         true
     } else if event_type == "pos.order.completed" {
-        let o = data.get("order").and_then(Value::as_object);
-        let owners = [
-            num(o.and_then(|o| o.get("created_by"))),
-            num(o.and_then(|o| o.get("paid_by"))),
-        ];
-        if !s.pos_sell.allows(&owners) {
-            return None;
-        }
-        if !s.phone_full.allows(&owners)
+        if s.mask_phones
             && let Some(o) = obj(data, "order")
         {
             scrub_fields(o, &["note"]);
@@ -239,26 +170,19 @@ pub fn evaluate_event(event_type: &str, payload: &Value, s: &ActorScopes) -> Opt
         || event_type.starts_with("messenger.message_")
         || event_type == "facebook.comment_received"
     {
-        s.contacts_view.allows(&[num(data.get("contact_assigned_to"))])
+        true
     } else if event_type == "messenger.broadcast_finished" {
-        if s.phone_full != Scope::All {
+        if s.mask_phones {
             scrub_fields(data, &["name"]);
         }
         true
-    } else if event_type.starts_with("social_post.") {
-        s.can_social_post
-    } else if event_type == "payment.received" {
+    } else if event_type.starts_with("social_post.") || event_type == "payment.received" {
         true
     } else if matches!(
         event_type,
         "store_order.created" | "store_order.paid" | "store_order.status_changed"
     ) {
-        let o = data.get("order").and_then(Value::as_object);
-        let owners = [num(o.and_then(|o| o.get("contact_assigned_to")))];
-        if !s.deals_view.allows(&owners) {
-            return None;
-        }
-        if !s.phone_full.allows(&owners)
+        if s.mask_phones
             && let Some(o) = obj(data, "order")
         {
             if let Some(v) = o.get_mut("customer_phone") {

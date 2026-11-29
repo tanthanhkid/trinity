@@ -35,13 +35,9 @@ const uniq = (): string => `${Date.now().toString(36)}${Math.random().toString(3
 const code = (p: string): string => `${p}_${uniq()}`.toLowerCase().replace(/[^a-z0-9_]/g, '')
 
 let sales: U
-let pay: U
 let pos: U
 beforeAll(async () => {
   sales = await makeUser({ 'products.view': true, 'products.manage': true, 'deals.view': true, 'deals.manage': true })
-  // Quyền có phạm vi (nhân viên, phiếu lương): 'all' — `true` (không phạm vi) bị coi là hẹp nhất và trả 404 ngoài phạm vi.
-  const all = (ps: string[]) => Object.fromEntries(ps.map((p) => [p, 'all' as const]))
-  pay = await makeUser({ ...all(['payroll.view', 'payroll.manage', 'payroll.export', 'payroll.approve_final', 'payroll.approve_team', 'employees.view', 'employees.manage']), 'settings.integrations': true })
   pos = await makeUser({ 'pos.sell': true, 'pos.manage': true, 'pos.report': true, 'products.view': true, 'products.manage': true })
 })
 const as = (u: U) => ({ token: u.token, ip: freshIp() })
@@ -138,106 +134,5 @@ describe('trang bán hàng', () => {
     ok(await api.patch(`/store/orders/${rows[0].id}`, { ...as(mgr), body: { status: 'confirmed' } }), 200, 'đổi trạng thái đơn')
     expect((await api.patch(`/store/orders/${rows[0].id}`, { ...as(mgr), body: { status: 'khong-hop-le' } })).status).toBe(400)
     ok(await api.put('/store/settings', { ...as(mgr), body: { published: false } }), 200, 'đóng bán')
-  })
-})
-
-describe('lương: quy tắc, thành phần, bảo hiểm, thuế, KPI', () => {
-  it('quy tắc lương: tạo, danh sách, xem, sửa', async () => {
-    const rule = ok<{ id: number }>(await api.post('/salary-rules', { ...as(pay), body: { position: 'sales', name: `Quy tắc ${uniq()}`, details: [{ component: 'base', amount: '7000000', order: 1 }] } }), 201, 'tạo quy tắc')
-    ok(await api.get('/salary-rules', as(pay)), 200, 'danh sách quy tắc')
-    ok(await api.get(`/salary-rules/${rule.id}`, as(pay)), 200, 'chi tiết quy tắc')
-    ok(await api.patch(`/salary-rules/${rule.id}`, { ...as(pay), body: { name: `Quy tắc sửa ${uniq()}` } }), 200, 'sửa quy tắc')
-  })
-
-  it('thành phần lương, bảo hiểm: tạo, danh sách, sửa, xoá', async () => {
-    const comp = ok<{ id: number }>(await api.post('/salary-components', { ...as(pay), body: { name: 'Phụ cấp luồng', code: code('pc'), component_type: 'allowance', calc_method: 'fixed', fixed_amount: 500000, effective_from: '2026-01' } }), 201, 'tạo thành phần')
-    ok(await api.get('/salary-components', as(pay)), 200, 'danh sách thành phần')
-    ok(await api.patch(`/salary-components/${comp.id}`, { ...as(pay), body: { fixed_amount: 600000 } }), 200, 'sửa thành phần')
-    ok(await api.del(`/salary-components/${comp.id}`, as(pay)), [200, 204], 'xoá thành phần')
-
-    const ins = ok<{ id: number }>(await api.post('/insurance-settings', { ...as(pay), body: { name: 'BHXH luồng', code: code('bh'), employee_rate: 8, effective_from: '2026-01' } }), 201, 'tạo bảo hiểm')
-    ok(await api.get('/insurance-settings', as(pay)), 200, 'danh sách bảo hiểm')
-    ok(await api.patch(`/insurance-settings/${ins.id}`, { ...as(pay), body: { employee_rate: 8.5 } }), 200, 'sửa bảo hiểm')
-    ok(await api.del(`/insurance-settings/${ins.id}`, as(pay)), [200, 204], 'xoá bảo hiểm')
-  })
-
-  it('thuế: bậc và cấu hình giảm trừ', async () => {
-    ok(await api.get('/tax-config', as(pay)), 200, 'cấu hình thuế')
-    const br = ok<{ id: number }>(await api.post('/tax-config/brackets', { ...as(pay), body: { bracket_order: 90 + Math.floor(Math.random() * 9), lower_bound: 0, upper_bound: 5000000, rate: 5, effective_from: '2031-01' } }), 201, 'tạo bậc')
-    ok(await api.patch(`/tax-config/brackets/${br.id}`, { ...as(pay), body: { rate: 6 } }), 200, 'sửa bậc')
-    ok(await api.del(`/tax-config/brackets/${br.id}`, as(pay)), [200, 204], 'xoá bậc')
-    const st = ok<{ id: number }>(await api.post('/tax-config/settings', { ...as(pay), body: { personal_deduction: 11000000, dependent_deduction: 4400000, effective_from: '2031-01' } }), 201, 'tạo giảm trừ')
-    ok(await api.patch(`/tax-config/settings/${st.id}`, { ...as(pay), body: { personal_deduction: 12000000 } }), 200, 'sửa giảm trừ')
-  })
-
-  it('KPI: cấu hình, tính, đóng tháng, xem; thông báo: số chưa đọc', async () => {
-    ok(await api.post('/kpi/configs', { ...as(pay), body: { role: 'sales', metric_name: `chỉ số ${uniq()}`, target: 100, unit: 'count', weight: 10 } }), 201, 'tạo cấu hình KPI')
-    ok(await api.get('/kpi/configs', as(pay)), 200, 'danh sách cấu hình KPI')
-    ok(await api.get('/notifications/unread-count', as(pay)), 200, 'số chưa đọc')
-  })
-})
-
-describe('nhân viên của lương và phiếu lương', () => {
-  it('nhân viên, KPI theo tháng, phiếu: sinh, xem, sửa, duyệt, tệp, nhập Excel, thêm vào kỳ, xoá', async () => {
-    const rule = ok<{ id: number }>(await api.post('/salary-rules', { ...as(pay), body: { position: 'sales', name: `QT ${uniq()}`, details: [{ component: 'base', amount: '7000000', order: 1 }] } }), 201, 'quy tắc')
-    const u = await seedUser({ label: 'nvl', grants: {} })
-    const emp = ok<{ id: number }>(await api.post('/employees', { ...as(pay), body: { user_id: u.id, position: 'sales', department: 'Kinh doanh', salary_rule_id: rule.id, joined_at: '2026-01-15' } }), 201, 'tạo nhân viên')
-    ok(await api.get('/employees', as(pay)), 200, 'danh sách nhân viên')
-    ok(await api.get(`/employees/${emp.id}`, as(pay)), 200, 'chi tiết nhân viên')
-    ok(await api.patch(`/employees/${emp.id}`, { ...as(pay), body: { department: 'Kinh doanh 2' } }), 200, 'sửa nhân viên')
-
-    const month = '2026-03'
-    const gen = ok<unknown>(await api.post('/payslips/generate', { ...as(pay), body: { month, employee_ids: [emp.id] } }), [200, 201], 'sinh phiếu')
-    expect(gen).toBeTruthy()
-    const list = ok<{ data?: { id: number; employee_id?: number }[] } | { id: number }[]>(await api.get(`/payslips?month=${month}`, as(pay)), 200, 'danh sách phiếu')
-    const rows = (Array.isArray(list) ? list : (list.data ?? [])) as { id: number }[]
-    expect(rows.length).toBeGreaterThan(0)
-    const id = rows[0].id
-    ok(await api.get(`/payslips/${id}`, as(pay)), 200, 'chi tiết phiếu')
-    ok(await api.patch(`/payslips/${id}`, { ...as(pay), body: { working_days: 20, base_salary: '8000000' } }), 200, 'sửa phiếu')
-
-    const xlsx = await rawCall('GET', `/api/v1/payslips/${id}/excel`, { token: pay.token, ip: freshIp() })
-    expect(xlsx.status, xlsx.bytes.toString('utf8').slice(0, 200)).toBe(200)
-    const pdf = await rawCall('GET', `/api/v1/payslips/${id}/pdf`, { token: pay.token, ip: freshIp() })
-    expect(pdf.status, pdf.bytes.toString('utf8').slice(0, 200)).toBe(200)
-    for (const p of ['/payslips/excel-list', '/payslips/excel-bulk', '/payslips/import-template']) {
-      const r = await rawCall('GET', `/api/v1${p}`, { token: pay.token, ip: freshIp(), query: { month } })
-      expect(r.status, `${p}: ${r.bytes.toString('utf8').slice(0, 200)}`).toBe(200)
-    }
-    const post = await api.post('/payslips/excel-list', { ...as(pay), body: { month } })
-    expect([200, 201], `excel-list POST: ${post.status}`).toContain(post.status)
-
-    // Nhập Excel: dùng chính tệp mẫu của kỳ làm đầu vào (xem trước không ghi, áp dụng ghi).
-    const tpl = await rawCall('GET', '/api/v1/payslips/import-template', { token: pay.token, ip: freshIp(), query: { month } })
-    const file = { field: 'file', name: 'mau.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bytes: tpl.bytes }
-    const prev = await rawCall('POST', '/api/v1/payslips/import/preview', { token: pay.token, ip: freshIp(), query: { month }, multipart: { file } })
-    expect([200, 201], `preview: ${prev.bytes.toString('utf8').slice(0, 200)}`).toContain(prev.status)
-    const appl = await rawCall('POST', '/api/v1/payslips/import/apply', { token: pay.token, ip: freshIp(), query: { month }, multipart: { file } })
-    expect([200, 201], `apply: ${appl.bytes.toString('utf8').slice(0, 200)}`).toContain(appl.status)
-    for (const p of ['preview', 'apply']) expect((await rawCall('POST', `/api/v1/payslips/import/${p}`, { token: pay.token, ip: freshIp(), query: { month } })).status).toBe(400)
-
-    ok(await api.get(`/payslips/addable?month=${month}`, as(pay)), 200, 'nhân viên có thể thêm')
-    // Nhân viên thứ hai chưa có phiếu kỳ này: thêm vào kỳ.
-    const u2 = await seedUser({ label: 'nvl2', grants: {} })
-    const emp2 = ok<{ id: number }>(await api.post('/employees', { ...as(pay), body: { user_id: u2.id, position: 'sales', salary_rule_id: rule.id, joined_at: '2026-01-15' } }), 201, 'nhân viên thứ hai')
-    ok(await api.post('/payslips/add-to-period', { ...as(pay), body: { month, employee_id: emp2.id } }), [200, 201], 'thêm vào kỳ')
-    ok(await api.get('/payslips/me', as(pay)), [200, 404], 'phiếu của tôi')
-    ok(await api.del(`/payslips/${id}`, as(pay)), [200, 204], 'xoá phiếu')
-  })
-})
-
-describe('KPI theo tháng', () => {
-  // Tách riêng khỏi luồng phiếu lương. Nguồn số liệu KPI rỗng như bản Node, nên chỉ số thực tế là 0.
-  it('tính KPI cho một nhân viên, xem KPI của chính mình (người khác 404), đóng tháng', async () => {
-    const rule = ok<{ id: number }>(await api.post('/salary-rules', { ...as(pay), body: { position: 'sales', name: `QK ${uniq()}`, details: [{ component: 'base', amount: '7000000', order: 1 }] } }), 201, 'quy tắc')
-    const u = await seedUser({ label: 'kpi', grants: {} })
-    const emp = ok<{ id: number }>(await api.post('/employees', { ...as(pay), body: { user_id: u.id, position: 'sales', salary_rule_id: rule.id, joined_at: '2026-01-15' } }), 201, 'tạo nhân viên')
-    const month = '2026-03'
-    ok(await api.post('/kpi/calculate', { ...as(pay), body: { month, employee_ids: [emp.id] } }), [200, 201], 'tính KPI')
-    // KPI chỉ xem được của CHÍNH MÌNH (người khác, kể cả có quyền lương → 404); đăng nhập bằng tài khoản của nhân viên.
-    const own = await loginSeeded(u)
-    ok(await api.get(`/kpi?month=${month}&employee_id=${emp.id}`, { token: own.token, ip: freshIp() }), 200, 'xem KPI của mình')
-    expect((await api.get(`/kpi?month=${month}&employee_id=${emp.id}`, as(pay))).status).toBe(404)
-    ok(await api.post('/kpi/close-month', { ...as(pay), body: { month } }), [200, 201, 404], 'đóng tháng KPI')
   })
 })

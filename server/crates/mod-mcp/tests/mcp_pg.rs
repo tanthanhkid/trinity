@@ -1,6 +1,6 @@
 //! Lõi MCP trên Postgres thật, đa công ty (bảng chung, tổ chức tạo bằng `provision_company`) và token OAuth thật của M37: xác thực
-//! (thiếu/sai/hết hạn/thu hồi/sai audience/công ty lạ/thiếu quyền/thiếu scope), nhật ký `integration_audit_logs`, gỡ `*.phone_full`
-//! khỏi quyền của AI, và router axum (`POST` JSON-RPC, `GET`/`DELETE` ⇒ 405).
+//! (thiếu/sai/hết hạn/thu hồi/sai audience/công ty lạ/không còn là thành viên/thiếu scope), nhật ký `integration_audit_logs`, vai trò
+//! của người gọi (Admin/Owner so với member), và router axum (`POST` JSON-RPC, `GET`/`DELETE` ⇒ 405).
 //!
 //! Test tự tạo một DB trống (`<DB của TEST_DATABASE_URL>_m39_<pid>`), tạo một công ty (c_2) rồi xoá DB:
 //! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_<tên> cargo test -p mod-mcp --test mcp_pg -- --ignored`
@@ -28,7 +28,6 @@ use trinity_db::testing::{self, TestDatabase};
 use trinity_db::{CompanyRef, Db};
 use trinity_http::edge::client_ip::{ClientIpResolver, NetProbe};
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache};
 
 const BASE: &str = "http://127.0.0.1:4391";
 async fn exec(c: &mut PgConnection, sql: &str) {
@@ -48,8 +47,8 @@ impl ToolRunner for Probe {
                     "notice": "",
                     "data": {
                         "user": p.user_id, "company": p.company.id(), "client": p.client_id,
-                        "has_phone_full": p.grants.keys().any(|k| k.ends_with(".phone_full")),
-                        "has_contacts_view": p.grants.contains_key("contacts.view"),
+                        "role": p.role.as_str(),
+                        "is_admin": p.is_admin(),
                     }
                 }),
             })
@@ -129,7 +128,7 @@ async fn env() -> Env {
         r.register(ToolSpec {
             name: "get_setup_guide",
             scope: None,
-            permissions: &[],
+            access: mod_mcp::exec::ToolAccess::Member,
             runner: Arc::new(Probe),
         });
     })
@@ -163,6 +162,11 @@ async fn env_with_db(register: impl FnOnce(&mut ToolRegistry, &Db, &Platform)) -
         .fetch_one(&mut c)
         .await
         .unwrap();
+    exec(
+        &mut c,
+        &format!("INSERT INTO org_members (org_id, user_id, role) VALUES (trinity_org_id(), {staff}, 'member') ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role"),
+    )
+    .await;
     let admin = res.admin_user_id;
 
     let get = |k: &str| match k {
@@ -172,8 +176,6 @@ async fn env_with_db(register: impl FnOnce(&mut ToolRegistry, &Db, &Platform)) -
         _ => None,
     };
     let security = Security::new(db.clone(), platform.clone(), true);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
     let mut ip_env = BTreeMap::new();
     ip_env.insert(
         "TRUSTED_PROXY".to_owned(),
@@ -192,7 +194,6 @@ async fn env_with_db(register: impl FnOnce(&mut ToolRegistry, &Db, &Platform)) -
     let oauth = Arc::new(OauthCtx {
         db: db.clone(),
         platform: platform.clone(),
-        perms: perms.clone(),
         config: OauthConfig::from_lookup(get),
         ip: ip.clone(),
         safe_get: None,
@@ -202,13 +203,10 @@ async fn env_with_db(register: impl FnOnce(&mut ToolRegistry, &Db, &Platform)) -
     let audit = Arc::new(DbAudit { db: db.clone() });
     let mut registry = ToolRegistry::new();
     register(&mut registry, &db, &platform);
-    let scopes = trinity_rbac::ScopeService::new(db.clone(), cache.clone());
     let tool_deps = Arc::new(mod_mcp::deps::ToolDeps {
         db: db.clone(),
-        scopes: scopes.clone(),
         reports: Arc::new(mod_reports::Ctx {
             db: db.clone(),
-            scopes,
             cache: mod_reports::cache::ReadCache::new(true),
         }),
         social: None,
@@ -233,7 +231,6 @@ async fn env_with_db(register: impl FnOnce(&mut ToolRegistry, &Db, &Platform)) -
             "m39-jwt-secret-0123456789abcdef0123456789abcdef",
             &[],
         )),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });
@@ -258,7 +255,7 @@ fn call_tool() -> Value {
 async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
     let e = env().await;
 
-    // Token hợp lệ của quản trị: gọi tool được; AI KHÔNG có `*.phone_full` dù là quản trị; nhật ký ghi đủ.
+    // Token hợp lệ của quản trị: gọi tool được, principal mang vai trò trong tổ chức; nhật ký ghi đủ.
     let good = e
         .token("tot", e.admin, "{crm.read,crm.write}", RESOURCE, "1 hour", false)
         .await;
@@ -271,8 +268,8 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
         (Some(i64::from(e.admin)), Some(2), Some("client-x"))
     );
     assert_eq!(
-        (d["has_phone_full"].as_bool(), d["has_contacts_view"].as_bool()),
-        (Some(false), Some(true))
+        (d["role"].as_str(), d["is_admin"].as_bool()),
+        (Some("owner"), Some(true))
     );
     let row: (String, String, Option<i32>, Option<String>, Value) = sqlx::query_as(
         "SELECT channel, action, user_id, client_id, metadata FROM integration_audit_logs WHERE channel = 'mcp' AND action = 'get_setup_guide'",
@@ -286,7 +283,7 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
     );
     assert!(row.4["args"].is_object());
 
-    // tools/list nhận cả 107 tool; ping.
+    // tools/list nhận cả 113 tool; ping.
     let (s, _, v) = e
         .call(
             Method::POST,
@@ -294,7 +291,7 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
             &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         )
         .await;
-    assert_eq!((s, v["result"]["tools"].as_array().map(Vec::len)), (200, Some(107)));
+    assert_eq!((s, v["result"]["tools"].as_array().map(Vec::len)), (200, Some(113)));
 
     // Thiếu token, token rác, công ty lạ ⇒ 401 kèm `WWW-Authenticate`.
     for (tok, header_has_error) in [(None, false), (Some("rac"), true), (Some("c999.khong-co"), true)] {
@@ -372,13 +369,13 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
         .await;
     exec(
         &mut e.t.owner().await,
-        "ALTER TABLE user_roles RENAME TO user_roles_tam",
+        "ALTER TABLE org_members RENAME TO org_members_tam",
     )
     .await;
     let (s, h, v) = e.call(Method::POST, Some(&broken), &call_tool()).await;
     exec(
         &mut e.t.owner().await,
-        "ALTER TABLE user_roles_tam RENAME TO user_roles",
+        "ALTER TABLE org_members_tam RENAME TO org_members",
     )
     .await;
     assert_eq!(s, 500, "{v}");
@@ -390,20 +387,23 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
         .await,
         0
     );
-    // Người dùng không còn quyền kết nối AI (không vai trò nào) ⇒ 401, có nhật ký.
+    // Người dùng không còn là thành viên của tổ chức ⇒ 401, có nhật ký.
+    exec(
+        &mut e.conn().await,
+        &format!("UPDATE org_members SET removed_at = now() WHERE user_id = {}", e.staff),
+    )
+    .await;
     let staff = e
         .token("nhanvien", e.staff, "{crm.read}", RESOURCE, "1 hour", false)
         .await;
     let (s, _, v) = e.call(Method::POST, Some(&staff), &call_tool()).await;
     assert_eq!((s, v["error"].as_str()), (401, Some("invalid_token")));
-    assert_eq!(
-        e.scalar(&format!("SELECT count(*) FROM integration_audit_logs WHERE channel = 'mcp' AND action = 'auth' AND user_id = {} AND error = 'invalid_token'", e.staff)).await,
-        1
-    );
+    // Token của người không còn là thành viên bị `verify_access_token` từ chối ngay (không nhận diện được ⇒ không có dòng nhật ký `auth`).
+
     // Người dùng bị khoá ⇒ token vô hiệu.
     exec(
         &mut e.conn().await,
-        &format!("UPDATE users SET status = 'locked' WHERE id = {}", e.staff),
+        &format!("UPDATE org_members SET status = 'locked' WHERE user_id = {}", e.staff),
     )
     .await;
     let (s, _, _) = e.call(Method::POST, Some(&staff), &call_tool()).await;
@@ -450,17 +450,7 @@ async fn run(e: &Env, token: &str, name: &str, args: &Value) -> (bool, String, V
 async fn tool_doc_nhom_1_theo_pham_vi_va_che_sdt() {
     let e = env_with(mod_mcp::register_group1).await;
     let mut c = e.conn().await;
-    // Vai trò nhân viên: chỉ xem của mình, nhưng CÓ `contacts.phone_full` (AI vẫn không được thấy SĐT thật).
-    exec(
-        &mut c,
-        "INSERT INTO roles (name, is_system, updated_at) VALUES ('nv-m40', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope)
-           SELECT r.id, p.permission, p.scope FROM roles r, (VALUES
-             ('integrations.ai_connect', NULL), ('contacts.view', 'own'), ('contacts.phone_full', 'all'),
-             ('deals.view', 'own'), ('kanban.view', 'own')) AS p(permission, scope) WHERE r.name = 'nv-m40';
-         INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r WHERE u.email = 'staff@m39.test' AND r.name = 'nv-m40';",
-    )
-    .await;
+    // Nhân viên là member: thấy mọi dữ liệu của tổ chức, nhưng AI vẫn chỉ thấy SĐT đã che.
     let (admin, staff) = (e.admin, e.staff);
     exec(
         &mut c,
@@ -594,42 +584,32 @@ async fn tool_doc_nhom_1_theo_pham_vi_va_che_sdt() {
         "{text}"
     );
 
-    // ── Nhân viên (chỉ xem của mình, có `contacts.phone_full` nhưng AI vẫn bị che).
+    // ── Nhân viên (member): thấy mọi khách và deal, SĐT vẫn che.
     let (_, _, v) = run(&e, &stf, "list_contacts", &json!({})).await;
     let cs = v["data"]["contacts"].as_array().unwrap();
-    assert_eq!(cs.len(), 1, "{v}");
-    assert_eq!(cs[0]["phone"], "***001");
+    assert_eq!(cs.len(), 3, "{v}");
+    assert!(
+        cs.iter().all(|c| c["phone"].as_str().unwrap().starts_with("***")),
+        "{v}"
+    );
     let other: i64 = e
         .scalar("SELECT id::bigint FROM contacts WHERE full_name = 'Trần Thị Bình'")
         .await;
-    let (err, text, _) = run(&e, &stf, "get_contact", &json!({ "id": other })).await;
-    assert!(
-        err && text.starts_with("Không tìm thấy bản ghi hoặc nằm ngoài phạm vi quyền của bạn"),
-        "{text}"
-    );
-    let (err, text, _) = run(&e, &stf, "fetch", &json!({ "id": format!("contact:{other}") })).await;
-    assert!(err && text.starts_with("Không tìm thấy"), "{text}");
+    let (err, _, v) = run(&e, &stf, "get_contact", &json!({ "id": other })).await;
+    assert!(!err && v["data"]["phone"] == "***002", "{v}");
+    let (err, _, _) = run(&e, &stf, "fetch", &json!({ "id": format!("contact:{other}") })).await;
+    assert!(!err);
     let (_, _, v) = run(&e, &stf, "list_deals", &json!({})).await;
-    assert_eq!(v["data"]["deals"].as_array().unwrap().len(), 1);
-    let (_, _, v) = run(&e, &stf, "search", &json!({ "query": "an" })).await;
-    assert!(
-        v["results"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| !r["id"].as_str().unwrap().starts_with("deal:")
-                || r["title"].as_str().unwrap().contains("nhân viên")),
-        "{v}"
-    );
+    assert_eq!(v["data"]["deals"].as_array().unwrap().len(), 2);
     // Việc của tôi: chỉ thẻ của mình và chưa xong.
     let (_, _, v) = run(&e, &stf, "list_my_tasks", &json!({})).await;
     let tasks = v["data"]["tasks"].as_array().unwrap();
     assert_eq!(tasks.len(), 1, "{v}");
     assert_eq!(tasks[0]["title"], "Gọi lại khách An");
-    // Thiếu quyền của tool ⇒ câu từ chối, có nhật ký `denied`.
-    let (err, text, _) = run(&e, &stf, "get_dashboard_overview", &json!({})).await;
-    assert!(err && text.contains("cần quyền reports.overview"), "{text}");
-    // Danh mục: nhân viên có contacts.view và kanban.view nhưng không có contacts.transfer.
+    // Tổng quan toàn tổ chức: member xem được (không có phạm vi theo người).
+    let (err, _, v) = run(&e, &stf, "get_dashboard_overview", &json!({})).await;
+    assert!(!err && v["data"].is_object(), "{v}");
+    // Danh mục: mọi thành viên dùng được, kể cả danh sách người nhận khách.
     let (_, _, v) = run(&e, &stf, "list_crm_options", &json!({})).await;
     let d = &v["data"];
     assert!(
@@ -643,7 +623,7 @@ async fn tool_doc_nhom_1_theo_pham_vi_va_che_sdt() {
         .find(|b| b["name"] == "Việc")
         .expect("bảng Việc");
     assert_eq!(board["columns"][0]["name"], "Cần làm");
-    assert!(d.get("assignable_users").is_none());
+    assert!(d["assignable_users"].is_array());
     let (_, _, v) = run(&e, &adm, "list_crm_options", &json!({ "user_name": "Quản" })).await;
     assert!(v["data"]["assignable_users"].is_array(), "{v}");
     // Tổng quan của quản trị chạy được.
@@ -654,7 +634,7 @@ async fn tool_doc_nhom_1_theo_pham_vi_va_che_sdt() {
     assert!(e.scalar("SELECT count(*) FROM integration_audit_logs WHERE channel = 'mcp' AND action = 'list_contacts' AND status = 'ok'").await >= 5);
     assert_eq!(
         e.scalar("SELECT count(*) FROM integration_audit_logs WHERE channel = 'mcp' AND action = 'get_dashboard_overview' AND status = 'denied'").await,
-        1
+        0
     );
     assert!(
         e.scalar("SELECT count(*) FROM integration_audit_logs WHERE metadata::text LIKE '%0912345%'")
@@ -667,16 +647,6 @@ async fn tool_doc_nhom_1_theo_pham_vi_va_che_sdt() {
 #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
 async fn tool_doc_nhom_2_schema_ma_chung_va_tinh_nang() {
     let e = env_with(mod_mcp::register_group2).await;
-    let mut c = e.conn().await;
-    exec(
-        &mut c,
-        "INSERT INTO roles (name, is_system, updated_at) VALUES ('nv-m41', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope)
-           SELECT r.id, p.permission, p.scope FROM roles r, (VALUES
-             ('integrations.ai_connect', NULL), ('contacts.view', 'own')) AS p(permission, scope) WHERE r.name = 'nv-m41';
-         INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r WHERE u.email = 'staff@m39.test' AND r.name = 'nv-m41';",
-    )
-    .await;
     let adm = e
         .token("quantri", e.admin, "{crm.read}", RESOURCE, "1 hour", false)
         .await;
@@ -684,13 +654,13 @@ async fn tool_doc_nhom_2_schema_ma_chung_va_tinh_nang() {
         .token("nhanvien", e.staff, "{crm.read}", RESOURCE, "1 hour", false)
         .await;
 
-    // describe_schema: nhân viên chỉ thấy bảng lõi họ có quyền xem; không sửa được cấu trúc.
+    // describe_schema: member thấy mọi bảng lõi (toàn tổ chức); không sửa được cấu trúc (chỉ Admin).
     let (err, _, v) = run(&e, &stf, "describe_schema", &json!({})).await;
     assert!(!err, "{v}");
     let tables = v["data"]["tables"].as_array().unwrap();
-    assert_eq!(tables.len(), 1, "{v}");
+    assert_eq!(tables.len(), 3, "{v}");
     assert_eq!(tables[0]["key"], "contacts");
-    assert_eq!(tables[0]["data_scope"], "own");
+    assert_eq!(tables[0]["data_scope"], "all");
     assert_eq!(v["data"]["structure"]["can_edit"], false);
     let (err, _, v) = run(&e, &adm, "describe_schema", &json!({ "object": "deals" })).await;
     assert!(!err, "{v}");
@@ -734,7 +704,7 @@ async fn tool_doc_nhom_2_schema_ma_chung_va_tinh_nang() {
     let (err, text, _) = run(&e, &adm, "find_by_code", &json!({ "codes": ["###"] })).await;
     assert!(err && text.contains("không phải mã bản ghi"), "{text}");
 
-    // Tool cấu trúc: chỉ người có custom_objects.manage.
+    // Tool cấu trúc: chỉ Admin/Owner (member bị từ chối).
     let (err, _, v) = run(&e, &stf, "list_structure_versions", &json!({})).await;
     assert!(err, "{v}");
     let (err, _, v) = run(&e, &adm, "list_structure_versions", &json!({})).await;
@@ -763,7 +733,7 @@ async fn tool_doc_nhom_2_schema_ma_chung_va_tinh_nang() {
     assert_eq!(v["data"]["current"]["roles"], json!([]));
     let (_, _, v) = run(&e, &adm, "get_setup_guide", &json!({})).await;
     assert_eq!(v["data"]["can_build"], true);
-    assert!(!v["data"]["current"]["roles"].as_array().unwrap().is_empty(), "{v}");
+    assert_eq!(v["data"]["current"]["roles"], json!([])); // vai trò tuỳ biến đã bỏ
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -778,11 +748,7 @@ async fn tool_ghi_chay_ngay_va_tao_de_xuat_khi_bat_che_do_duyet() {
            ('contact_stage', 'new', 'Mới', 1, true, false, now()),
            ('contact_stage', 'won', 'Đã chốt', 2, true, false, now())
            ON CONFLICT (org_id, group_key, value) DO NOTHING;
-         INSERT INTO roles (name, is_system, updated_at) VALUES ('nv-m42', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope)
-           SELECT r.id, p.permission, p.scope FROM roles r, (VALUES
-             ('integrations.ai_connect', NULL), ('contacts.view', 'own')) AS p(permission, scope) WHERE r.name = 'nv-m42';
-         INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r WHERE u.email = 'staff@m39.test' AND r.name = 'nv-m42';",
+",
     )
     .await;
     let source: i64 = e
@@ -815,12 +781,18 @@ async fn tool_ghi_chay_ngay_va_tao_de_xuat_khi_bat_che_do_duyet() {
         )
         .await;
 
-    // Thiếu scope crm.write ⇒ từ chối; nhân viên thiếu quyền contacts.create ⇒ từ chối.
+    // Thiếu scope crm.write ⇒ từ chối; member gọi tool chỉ dành cho quản trị ⇒ từ chối.
     let args = json!({ "full_name": "Khách Ghi", "phone": "0900001234", "source_id": source });
     let (err, text, _) = run(&e, &read_only, "create_contact", &args).await;
     assert!(err && text.starts_with("insufficient_scope"), "{text}");
-    let (err, text, _) = run(&e, &stf, "create_contact", &args).await;
-    assert!(err && text.contains("cần quyền contacts.create"), "{text}");
+    let (err, text, _) = run(
+        &e,
+        &stf,
+        "create_object",
+        &json!({ "label": "Hồ sơ", "confirmed_by_user": "ok" }),
+    )
+    .await;
+    assert!(err && text.contains("chỉ dành cho quản trị viên"), "{text}");
 
     // Mặc định chạy ngay: ghi khách, ghi lịch sử `executed`, SĐT đầy đủ không lọt vào kết quả.
     let (err, _, v) = run(&e, &write, "create_contact", &args).await;
@@ -1072,12 +1044,7 @@ async fn tool_dang_bai_kenh_va_thu_vien_media() {
     // Nhân viên chỉ xem kênh (social.post), không bật lại kênh (social.manage).
     exec(
         &mut c,
-        "INSERT INTO roles (name, is_system, updated_at) VALUES ('nv-m44a', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope)
-           SELECT r.id, p.permission, p.scope FROM roles r, (VALUES
-             ('integrations.ai_connect', NULL), ('social.post', NULL)) AS p(permission, scope) WHERE r.name = 'nv-m44a';
-         INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r WHERE u.email = 'staff@m39.test' AND r.name = 'nv-m44a';
-         INSERT INTO settings (key, value, updated_at) VALUES ('org_features', '{\"social_posting\":true}', now())
+        "         INSERT INTO settings (key, value, updated_at) VALUES ('org_features', '{\"social_posting\":true}', now())
            ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value;
          INSERT INTO social_accounts (network, external_id, name, access_token_enc, status, connected_by)
            VALUES ('facebook', 'm44a-1', 'Trang A', 'tok', 'active', (SELECT min(id) FROM users)),
@@ -1178,12 +1145,7 @@ async fn tool_cham_y_dinh_lead_hoat_dong_ai_va_tuong_tac() {
     let mut c = e.conn().await;
     exec(
         &mut c,
-        "INSERT INTO roles (name, is_system, updated_at) VALUES ('nv-lead', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope)
-           SELECT r.id, p.permission, p.scope FROM roles r, (VALUES
-             ('integrations.ai_connect', NULL), ('contacts.view', 'own')) AS p(permission, scope) WHERE r.name = 'nv-lead';
-         INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r WHERE u.email = 'staff@m39.test' AND r.name = 'nv-lead';
-         INSERT INTO settings (key, value, updated_at) VALUES ('org_features', '{\"lead_scoring\":true}', now())
+        "INSERT INTO settings (key, value, updated_at) VALUES ('org_features', '{\"lead_scoring\":true}', now())
            ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value;",
     )
     .await;
@@ -1240,7 +1202,7 @@ async fn tool_cham_y_dinh_lead_hoat_dong_ai_va_tuong_tac() {
     assert!(err);
     let (err, text, _) = run(&e, &write, "set_lead_intent", &json!({ "items": [] })).await;
     assert!(err, "{text}");
-    // Nhân viên chỉ chấm được khách của mình.
+    // Member chấm được mọi khách của tổ chức (ghi đè điểm cũ).
     let (_, _, v) = run(
         &e,
         &stf,
@@ -1248,14 +1210,14 @@ async fn tool_cham_y_dinh_lead_hoat_dong_ai_va_tuong_tac() {
         &json!({ "items": [{ "contact_id": mine, "intent": 1 }, { "contact_id": theirs, "intent": 0.1 }] }),
     )
     .await;
-    assert_eq!(v["data"]["results"][0]["ok"], false, "{v}");
+    assert_eq!(v["data"]["results"][0]["ok"], true, "{v}");
     assert_eq!(v["data"]["results"][1]["ok"], true, "{v}");
     assert_eq!(
         e.scalar(&format!(
             "SELECT (intent * 100)::bigint FROM lead_ai_intents WHERE contact_id = {mine}"
         ))
         .await,
-        90
+        100
     );
 
     // Đã chấm thì không còn trong danh sách mặc định; only_missing=false vẫn thấy, kèm intent.
@@ -1264,7 +1226,7 @@ async fn tool_cham_y_dinh_lead_hoat_dong_ai_va_tuong_tac() {
     let (_, _, v) = run(&e, &write, "list_leads_to_score", &json!({ "only_missing": false })).await;
     let all = v["data"]["leads"].as_array().unwrap();
     assert_eq!(all.len(), 2);
-    assert_eq!(all.iter().find(|l| l["id"] == mine).unwrap()["intent"], 0.9);
+    assert_eq!(all.iter().find(|l| l["id"] == mine).unwrap()["intent"], 1.0);
 
     // Hoạt động AI: của mình mặc định; cả công ty cần integrations.ai_admin; ngày sai bị từ chối.
     let (err, _, v) = run(&e, &write, "list_ai_activity", &json!({})).await;
@@ -1384,43 +1346,58 @@ impl trinity_http::router::OrgFeatureGate for AllOn {
     }
 }
 
-/// Cổng lời mời thử: bộ test này không gọi tới.
-struct NoInvitations;
+/// Cổng tổ chức thử: bộ test này không gọi tới.
+struct NoOrg;
 
-impl mod_mcp::InvitationsPort for NoInvitations {
-    fn login_methods<'a>(
-        &'a self,
-        _c: trinity_db::CompanyRef,
-        _u: i32,
-    ) -> BoxFuture<'a, Result<Value, mod_auth::AuthFail>> {
+type AuthRes<'a> = BoxFuture<'a, Result<Value, mod_auth::AuthFail>>;
+
+impl mod_mcp::OrgPort for NoOrg {
+    fn my_orgs<'a>(&'a self, _c: trinity_db::CompanyRef, _u: i32) -> AuthRes<'a> {
         unimplemented!("không dùng")
     }
 
-    fn list<'a>(
-        &'a self,
-        _c: trinity_db::CompanyRef,
-        _p: bool,
-        _o: &'a trinity_rbac::OwnerIds,
-    ) -> BoxFuture<'a, Result<Value, mod_auth::AuthFail>> {
+    fn current_org<'a>(&'a self, _c: trinity_db::CompanyRef, _r: trinity_auth::OrgRole) -> AuthRes<'a> {
         unimplemented!("không dùng")
     }
 
-    fn create<'a>(
+    fn update_org<'a>(&'a self, _c: trinity_db::CompanyRef, _a: i32, _p: mod_auth::org::OrgPatch) -> AuthRes<'a> {
+        unimplemented!("không dùng")
+    }
+
+    fn list_invitations<'a>(&'a self, _c: trinity_db::CompanyRef, _p: bool, _l: Option<i64>) -> AuthRes<'a> {
+        unimplemented!("không dùng")
+    }
+
+    fn create_invitations<'a>(
         &'a self,
         _a: &'a mod_auth::Actor,
-        _e: &'a str,
-        _r: i32,
-        _o: &'a trinity_rbac::OwnerIds,
-    ) -> BoxFuture<'a, Result<Value, mod_auth::AuthFail>> {
+        _e: &'a [String],
+        _r: trinity_auth::OrgRole,
+    ) -> AuthRes<'a> {
         unimplemented!("không dùng")
     }
 
-    fn revoke<'a>(
+    fn resend_invitation<'a>(&'a self, _a: &'a mod_auth::Actor, _i: i32) -> AuthRes<'a> {
+        unimplemented!("không dùng")
+    }
+
+    fn login_methods<'a>(&'a self, _c: trinity_db::CompanyRef, _u: i32) -> AuthRes<'a> {
+        unimplemented!("không dùng")
+    }
+
+    fn list_members<'a>(
         &'a self,
-        _c: trinity_db::CompanyRef,
+        _a: &'a mod_users::Actor,
+    ) -> BoxFuture<'a, Result<Value, trinity_kernel::error::AppError>> {
+        unimplemented!("không dùng")
+    }
+
+    fn set_member_role<'a>(
+        &'a self,
+        _a: &'a mod_users::Actor,
         _i: i32,
-        _o: &'a trinity_rbac::OwnerIds,
-    ) -> BoxFuture<'a, Result<Value, mod_auth::AuthFail>> {
+        _r: &'a str,
+    ) -> BoxFuture<'a, Result<Value, trinity_kernel::error::AppError>> {
         unimplemented!("không dùng")
     }
 }
@@ -1448,7 +1425,7 @@ async fn tool_list_conversations_loc_theo_khach() {
                 zalo_env,
                 platform: platform.clone(),
             }),
-            Arc::new(NoInvitations),
+            Arc::new(NoOrg),
         );
     })
     .await;

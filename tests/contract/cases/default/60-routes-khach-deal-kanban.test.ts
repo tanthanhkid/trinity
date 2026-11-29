@@ -494,7 +494,7 @@ describe.each(routes.map((r) => [keyOf(r), r] as [string, RouteDef]))('%s', (key
     expect(res.status).toBe(401)
   })
 
-  it.skipIf(route.access !== 'can')('không có quyền ⇒ 403', async () => {
+  it.skipIf(route.access !== 'admin' && route.access !== 'owner')('thành viên thường ⇒ 403', async () => {
     const res = await send(route.method, fill(bare(route.path), 1), { token: nobody, body: {} })
     expect(res.status).toBe(403)
   })
@@ -529,14 +529,7 @@ describe.each(routes.map((r) => [keyOf(r), r] as [string, RouteDef]))('%s', (key
     golden(`route-missing-${slug(key)}`, 'admin', snap(res))
   })
 
-  it.skipIf(!RECIPES[key]?.outOfScope)('ngoài phạm vi theo id ⇒ 404', async () => {
-    const c = await recipe.outOfScope!()
-    const res = await send(route.method, c.path, { token: tokenFor(c.as ?? 'sale'), body: c.body, query: c.query })
-    expect(res.status).toBe(recipe.outOfScopeStatus ?? 404)
-    golden(`route-out-of-scope-${slug(key)}`, 'sale', snap(res))
-  })
-
-  it.skipIf(!RECIPES[key]?.readsContacts)('route đọc dữ liệu khách: golden 3 vai, SĐT bị che với vai không có contacts.phone_full', async () => {
+  it.skipIf(!RECIPES[key]?.readsContacts)('route đọc dữ liệu khách: golden 3 vai, mọi thành viên thấy SĐT đầy đủ', async () => {
     const c = await recipe.readsContacts!()
     let saleBody = ''
     for (const [role, token] of await threeRoleTokens(tokens.sale)) {
@@ -545,20 +538,7 @@ describe.each(routes.map((r) => [keyOf(r), r] as [string, RouteDef]))('%s', (key
       golden(`route-3roles-${slug(key)}`, role, snap(res))
       if (role === 'sale') saleBody = JSON.stringify(res.body)
     }
-    if (!recipe.usersOnly) {
-      // Bản ghi CÓ mặt và SĐT dạng `***xxx`; không có SĐT đầy đủ của dữ liệu seed `0912xxxxxx`.
-      if (!recipe.maskedWaiver) expect(saleBody).toMatch(MASKED)
-      expect(saleBody).not.toMatch(PLAIN_PHONE)
-    }
-  })
-
-  it.skipIf(!RECIPES[key]?.writeMasked)('route ghi: SĐT trong phản hồi bị che với vai không có contacts.phone_full', async () => {
-    const c = await recipe.writeMasked!()
-    const res = await send(route.method, c.path, { token: tokens.sale, body: c.body, query: c.query })
-    ok(res, route.status_ok ?? 200)
-    const text = JSON.stringify(res.body)
-    expect(text).toMatch(MASKED)
-    expect(text).not.toMatch(PLAIN_PHONE)
+    if (!recipe.usersOnly && !recipe.maskedWaiver) expect(saleBody).not.toMatch(MASKED)
   })
 })
 
@@ -573,13 +553,8 @@ describe.each(routes.filter((r) => RECIPES[keyOf(r)]?.writePlain).map((r) => [ke
 })
 
 describe('công thức đủ cho cụm khách hàng, deal, kanban', () => {
-  it('đủ 56 route; route có shape_permissions phải kiểm che SĐT (đọc 3 vai, ghi, hoặc miễn trừ có lý do)', () => {
+  it('đủ 56 route, mỗi route có công thức', () => {
     expect(routes.length).toBe(56)
-    const gaps = routes
-      .filter((r) => r.shape_permissions.length > 0)
-      .map((r) => keyOf(r))
-      .filter((k) => !(RECIPES[k]?.readsContacts || RECIPES[k]?.writeMasked || RECIPES[k]?.writePlain || RECIPES[k]?.maskedWaiver))
-    expect(gaps, `thiếu kiểm che SĐT hoặc miễn trừ: ${gaps.join(', ')}`).toEqual([])
     expect(routes.filter((r) => !RECIPES[keyOf(r)]).map(keyOf)).toEqual([])
   })
 })

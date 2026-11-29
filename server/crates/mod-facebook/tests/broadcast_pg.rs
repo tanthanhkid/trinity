@@ -72,9 +72,15 @@ async fn clean(c: &mut PgConnection) {
         "DELETE FROM integration_events WHERE payload->>'page_id' LIKE 'm51%'",
     )
     .await;
+    exec(c, "DELETE FROM facebook_messages WHERE mid LIKE 'm51.%'").await;
     exec(c, "DELETE FROM facebook_conversations WHERE page_id LIKE 'm51%'").await;
     exec(c, "DELETE FROM facebook_pages WHERE page_id LIKE 'm51%'").await;
     exec(c, "DELETE FROM setting_options WHERE value LIKE 'm51%'").await;
+    exec(
+        c,
+        "DELETE FROM notification_logs WHERE recipient_id IN (SELECT id FROM users WHERE email LIKE 'm51%@test.local')",
+    )
+    .await;
     exec(c, "DELETE FROM users WHERE email LIKE 'm51%@test.local'").await;
 }
 

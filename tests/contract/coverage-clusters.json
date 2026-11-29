@@ -58,27 +58,6 @@
       }
     }
   },
-  "hr-attendance": {
-    "controllers": [
-      "AttendanceController",
-      "ContractsController",
-      "EmployeesController",
-      "JobTitlesController",
-      "RecruitmentController",
-      "TeamsController"
-    ],
-    "prefixes": [
-      "/management/"
-    ],
-    "waivers": {
-      "GET /management/attendance/:id(\\d+)": {
-        "invalid": "đường dẫn khai `:id(\\d+)`: id không phải số không khớp route nên Nest trả 404 (đã phủ ở loại missing), route không nhận thân nên không có đầu vào sai nào khác"
-      },
-      "DELETE /management/attendance/:id(\\d+)": {
-        "invalid": "đường dẫn khai `:id(\\d+)`: id không phải số không khớp route nên Nest trả 404 (đã phủ ở loại missing), route không nhận thân nên không có đầu vào sai nào khác"
-      }
-    }
-  },
   "channels": {
     "controllers": [
       "FacebookController",
@@ -139,13 +118,6 @@
       "PosOrdersController",
       "PosShiftsController",
       "StoreController",
-      "PayslipsController",
-      "KpiController",
-      "InsuranceSettingsController",
-      "SalaryComponentsController",
-      "SalaryRulesController",
-      "TaxConfigController",
-      "EmployeesController",
       "NotificationsController"
     ],
     "prefixes": [
@@ -155,13 +127,6 @@
       "/projects",
       "/pos",
       "/store",
-      "/payslips",
-      "/kpi",
-      "/insurance-settings",
-      "/salary-components",
-      "/salary-rules",
-      "/tax-config",
-      "/employees",
       "/notifications"
     ],
     "waivers": {

@@ -27,3 +27,10 @@ export async function sweep(list: RouteRow[], expected: number[], send: (r: Rout
   }
   expect(bad, `mong đợi ${expected.join('/')}`).toEqual([])
 }
+
+/** Route đòi đăng nhập (mọi mức trừ `public`/`internal`). */
+export const isProtected = (r: Pick<RouteRow, 'access'>): boolean => r.access !== 'public' && r.access !== 'internal'
+/** Route có thể từ chối một thành viên thường (403): chỉ Admin/Owner. */
+export const isRestricted = (r: Pick<RouteRow, 'access'>): boolean => r.access === 'admin' || r.access === 'owner'
+/** Route mà người dùng Admin (không phải Owner) gọi được. */
+export const adminCan = (r: Pick<RouteRow, 'access'>): boolean => r.access !== 'owner'

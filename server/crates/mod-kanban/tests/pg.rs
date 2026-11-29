@@ -46,10 +46,6 @@ async fn clean(c: &mut PgConnection) {
         .execute(&mut *c)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM roles WHERE name LIKE 'm15%'")
-        .execute(&mut *c)
-        .await
-        .unwrap();
 }
 
 fn admin() -> Access {
@@ -68,7 +64,7 @@ fn board(name: &str) -> CreateBoard {
 
 #[tokio::test]
 #[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
-async fn board_hien_thi_theo_vai_tro_va_vong_doi() {
+async fn board_hien_thi_va_vong_doi() {
     let _g = serial().lock().await;
     let mut c = conn().await;
     clean(&mut c).await;
@@ -78,31 +74,9 @@ async fn board_hien_thi_theo_vai_tro_va_vong_doi() {
     .fetch_one(&mut *c)
     .await
     .unwrap();
-    let role: i32 = sqlx::query_scalar("INSERT INTO roles (name, updated_at) VALUES ('m15 role', now()) RETURNING id")
-        .fetch_one(&mut *c)
-        .await
-        .unwrap();
 
     let open = boards::create(&mut c, &board("m15 mở"), uid).await.unwrap();
-    assert!(open.visibility_role_ids.0.is_empty());
     assert_eq!(json(&open)["settings"], serde_json::json!({}));
-    let limited = boards::create(
-        &mut c,
-        &CreateBoard {
-            visibility_role_ids: Some(vec![role]),
-            card_prefix: Some("CV-".into()),
-            ..board("m15 hạn chế")
-        },
-        uid,
-    )
-    .await
-    .unwrap();
-
-    // Người không có kanban.boards: chỉ thấy board mở, hoặc board thuộc vai trò của mình.
-    let plain = Access {
-        can_manage_boards: false,
-        role_ids: vec![],
-    };
     let names = |rows: &[boards::BoardListRow]| {
         rows.iter()
             .map(|r| r.name.clone())
@@ -110,34 +84,18 @@ async fn board_hien_thi_theo_vai_tro_va_vong_doi() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        names(&boards::find_all_visible(&mut c, &plain).await.unwrap()),
+        names(&boards::find_all_visible(&mut c, &admin()).await.unwrap()),
         ["m15 mở"]
     );
-    let with_role = Access {
-        can_manage_boards: false,
-        role_ids: vec![role],
-    };
-    assert_eq!(
-        names(&boards::find_all_visible(&mut c, &with_role).await.unwrap()),
-        ["m15 hạn chế", "m15 mở"]
-    );
-    assert_eq!(
-        names(&boards::find_all_visible(&mut c, &admin()).await.unwrap()),
-        ["m15 hạn chế", "m15 mở"]
-    );
-    // Board ngoài phạm vi ⇒ 404 (không phải 403).
-    let e = boards::find_one_detail(&mut c, &plain, limited.id).await.unwrap_err();
-    assert_eq!(status(e), (404, format!("\"Không tìm thấy board ID {}\"", limited.id)));
     let list = boards::find_all_visible(&mut c, &admin()).await.unwrap();
     let keys: Vec<_> = json(&list[0]).as_object().unwrap().keys().cloned().collect();
     assert_eq!(keys[keys.len() - 2..], ["column_count", "card_count"]);
 
-    // Sửa: null xoá, vắng giữ nguyên; tắt board thì người thường không thấy nữa.
+    // Sửa: null xoá, vắng giữ nguyên; tắt board vẫn thấy.
     let upd: UpdateBoard = serde_json::from_str(r#"{"card_prefix":null,"is_active":false}"#).unwrap();
     let u = boards::update(&mut c, open.id, &upd).await.unwrap();
     assert!(!u.is_active);
     assert_eq!(u.name, "m15 mở");
-    assert!(!names(&boards::find_all_visible(&mut c, &plain).await.unwrap()).contains(&"m15 mở".to_owned()));
     assert!(names(&boards::find_all_visible(&mut c, &admin()).await.unwrap()).contains(&"m15 mở".to_owned()));
     assert_eq!(
         status(boards::update(&mut c, 0, &UpdateBoard::default()).await.unwrap_err()).0,
@@ -356,7 +314,7 @@ async fn nhan_mau_va_truong_tuy_bien() {
     .await
     .unwrap();
 
-    // Nhãn: id uuid, tên cắt khoảng trắng; ai thấy board cũng sửa được, board ẩn ⇒ 404.
+    // Nhãn: id uuid, tên cắt khoảng trắng; mọi thành viên sửa được.
     let plain = Access {
         can_manage_boards: false,
         role_ids: vec![],
@@ -390,17 +348,6 @@ async fn nhan_mau_va_truong_tuy_bien() {
         .await
         .unwrap();
     assert!(!hidden.is_active);
-    let e = labels::create(
-        &mut c,
-        &plain,
-        b.id,
-        &labels::CreateLabel {
-            name: "x".into(),
-            color: "#fff".into(),
-        },
-    )
-    .await;
-    assert_eq!(status(e.unwrap_err()).0, 404);
     boards::update(&mut c, b.id, &serde_json::from_str(r#"{"is_active":true}"#).unwrap())
         .await
         .unwrap();

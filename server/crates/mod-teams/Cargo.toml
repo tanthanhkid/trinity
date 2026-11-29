@@ -14,6 +14,7 @@ mod-users = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
+trinity-auth = { workspace = true }
 tokio = { workspace = true }
 trinity-db = { workspace = true }
 trinity-http = { workspace = true }

@@ -32,7 +32,7 @@ pub const CHANNEL_IN_APP: &str = "in_app";
 pub trait Ports: Send + Sync + 'static {
     /// Cờ `ai_briefing` (công tắc tổ chức + gói) đang bật.
     fn feature_on(&self, conn: &mut PgConnection) -> impl Future<Output = bool> + Send;
-    /// Người dùng đang hoạt động giữ [`PERMISSION`] (vai trò hệ thống luôn tính).
+    /// Thành viên đang hoạt động của tổ chức nhận bản tin.
     fn recipients(&self, conn: &mut PgConnection) -> impl Future<Output = Vec<i32>> + Send;
     /// Phạm vi `reports.overview` của người dùng; `None` = không có quyền.
     fn owners_for(
@@ -43,20 +43,14 @@ pub trait Ports: Send + Sync + 'static {
     ) -> impl Future<Output = Option<Owners>> + Send;
 }
 
-/// `findUserIdsWithPermission`: vai trò hệ thống (`is_system`) có mọi quyền, cộng vai trò được cấp quyền đó.
+/// Người nhận bản tin: mọi thành viên đang hoạt động của tổ chức (không còn lọc theo quyền; tham số giữ cho tương thích).
 pub async fn roster_with_permission(
     conn: &mut PgConnection,
-    permission: &str,
+    _permission: &str,
 ) -> std::result::Result<Vec<i32>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT DISTINCT ur.user_id FROM user_roles ur
-         JOIN users u ON u.id = ur.user_id AND u.status = 'active' AND u.deleted_at IS NULL
-         WHERE ur.role_id IN (SELECT r.id FROM roles r WHERE r.is_system OR EXISTS (SELECT 1 FROM role_permissions g WHERE g.role_id = r.id AND g.permission = $1))
-         ORDER BY ur.user_id",
-    )
-    .bind(permission)
-    .fetch_all(conn)
-    .await
+    sqlx::query_scalar("SELECT id FROM org_users WHERE status = 'active' AND deleted_at IS NULL ORDER BY id")
+        .fetch_all(conn)
+        .await
 }
 
 #[derive(Debug)]
@@ -351,7 +345,7 @@ pub async fn run_slot<P: Ports>(
             return Ok(result);
         }
         let users: Vec<(i32, String)> = sqlx::query_as(
-            "SELECT id, email FROM users WHERE id = ANY($1) AND status = 'active' AND deleted_at IS NULL ORDER BY id",
+            "SELECT id, email FROM org_users WHERE id = ANY($1) AND status = 'active' AND deleted_at IS NULL ORDER BY id",
         )
         .bind(&todo)
         .fetch_all(&mut *conn)

@@ -40,17 +40,8 @@ pub struct CreateObject {
     pub description: Option<String>,
     pub show_in_nav: Option<bool>,
     pub nav_order: Option<i32>,
-    pub visible_role_ids: Option<Vec<i32>>,
     pub is_active: Option<bool>,
     pub code_prefix: Option<String>,
-}
-
-fn role_ids(v: &Value) -> Option<Vec<i32>> {
-    v.get("visible_role_ids").and_then(Value::as_array).map(|a| {
-        a.iter()
-            .filter_map(|x| x.as_i64().and_then(|n| i32::try_from(n).ok()))
-            .collect()
-    })
 }
 
 impl CreateObject {
@@ -68,7 +59,6 @@ impl CreateObject {
                 .get("nav_order")
                 .and_then(Value::as_i64)
                 .and_then(|n| i32::try_from(n).ok()),
-            visible_role_ids: role_ids(v),
             is_active: v.get("is_active").and_then(Value::as_bool),
             code_prefix: s("code_prefix"),
         }
@@ -83,7 +73,6 @@ pub struct UpdateObject {
     pub description: Patch<String>,
     pub show_in_nav: Option<bool>,
     pub nav_order: Option<i32>,
-    pub visible_role_ids: Option<Vec<i32>>,
     pub is_active: Option<bool>,
     pub code_prefix: Option<String>,
 }
@@ -101,7 +90,6 @@ impl UpdateObject {
                 .get("nav_order")
                 .and_then(Value::as_i64)
                 .and_then(|n| i32::try_from(n).ok()),
-            visible_role_ids: role_ids(v),
             is_active: v.get("is_active").and_then(Value::as_bool),
             code_prefix: s("code_prefix"),
         }
@@ -124,27 +112,6 @@ fn assert_key(key: &str) -> R<()> {
         return Err(bad(format!("Mã “{key}” là từ khoá của hệ thống, hãy chọn mã khác")));
     }
     Ok(())
-}
-
-async fn check_role_ids(conn: &mut PgConnection, ids: Option<&[i32]>) -> R<Vec<i32>> {
-    let mut uniq: Vec<i32> = Vec::new();
-    for i in ids.unwrap_or_default() {
-        if !uniq.contains(i) {
-            uniq.push(*i);
-        }
-    }
-    if uniq.is_empty() {
-        return Ok(uniq);
-    }
-    let found: i64 = sqlx::query_scalar("SELECT count(*) FROM roles WHERE id = ANY($1)")
-        .bind(&uniq)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(db)?;
-    if usize::try_from(found).ok() != Some(uniq.len()) {
-        return Err(bad("Có vai trò không tồn tại trong danh sách “được thấy”"));
-    }
-    Ok(uniq)
 }
 
 /// `GET /custom-objects`.
@@ -175,7 +142,7 @@ pub async fn list(ctx: &Ctx, actor: &Actor) -> R<Value> {
                 json!({
                     "id": o.id, "key": o.key, "label": o.label, "label_plural": o.label_plural, "icon": o.icon,
                     "description": o.description, "show_in_nav": o.show_in_nav, "nav_order": o.nav_order,
-                    "visible_role_ids": o.visible_role_ids.0, "is_active": o.is_active, "code_prefix": o.code_prefix,
+                    "visible_role_ids": [], "is_active": o.is_active, "code_prefix": o.code_prefix,
                     "field_count": fc.get(&o.id).copied().unwrap_or(0), "record_count": rc.get(&o.id).copied().unwrap_or(0),
                 })
             })
@@ -298,7 +265,6 @@ pub async fn create(ctx: &Ctx, actor: &Actor, dto: &CreateObject) -> R<Value> {
     }
     let icon = check_icon(dto.icon.as_deref())?;
     let mut c = ctx.conn(actor.company).await?;
-    let roles = check_role_ids(&mut c, dto.visible_role_ids.as_deref()).await?;
     let live: i64 = sqlx::query_scalar("SELECT count(*) FROM custom_objects WHERE deleted_at IS NULL")
         .fetch_one(&mut *c)
         .await
@@ -333,8 +299,8 @@ pub async fn create(ctx: &Ctx, actor: &Actor, dto: &CreateObject) -> R<Value> {
         .filter(|s| !s.is_empty());
     // `code_prefix` NULL ⇒ trigger DB tự sinh từ tên (duy nhất toàn hệ thống).
     let obj: CustomObject = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO custom_objects (key, label, label_plural, icon, description, show_in_nav, nav_order, visible_role_ids, is_active, code_prefix, created_by, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now()) RETURNING {OBJ_COLS}"
+        "INSERT INTO custom_objects (key, label, label_plural, icon, description, show_in_nav, nav_order, is_active, code_prefix, created_by, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()) RETURNING {OBJ_COLS}"
     )))
     .bind(&dto.key)
     .bind(trinity_kernel::vi::trim_js(&dto.label))
@@ -343,7 +309,6 @@ pub async fn create(ctx: &Ctx, actor: &Actor, dto: &CreateObject) -> R<Value> {
     .bind(description)
     .bind(dto.show_in_nav.unwrap_or(true))
     .bind(dto.nav_order.unwrap_or(max_order.unwrap_or(0) + 1))
-    .bind(&roles)
     .bind(dto.is_active.unwrap_or(true))
     .bind(prefix)
     .bind(actor.user_id)
@@ -366,10 +331,6 @@ pub async fn update(ctx: &Ctx, actor: &Actor, key: &str, dto: &UpdateObject) -> 
         Patch::Keep => None,
         Patch::Clear => Some(None),
         Patch::Set(i) => Some(check_icon(Some(i))?),
-    };
-    let roles = match &dto.visible_role_ids {
-        Some(r) => Some(check_role_ids(&mut c, Some(r)).await?),
-        None => None,
     };
     drop(c);
     if let Some(p) = &dto.code_prefix {
@@ -407,9 +368,6 @@ pub async fn update(ctx: &Ctx, actor: &Actor, key: &str, dto: &UpdateObject) -> 
     }
     if let Some(v) = dto.is_active {
         qb.push(", is_active = ").push_bind(v);
-    }
-    if let Some(r) = roles {
-        qb.push(", visible_role_ids = ").push_bind(r);
     }
     qb.push(" WHERE id = ")
         .push_bind(def.obj.id)

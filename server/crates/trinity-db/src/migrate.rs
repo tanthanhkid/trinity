@@ -438,7 +438,14 @@ async fn import_one(conn: &mut PgConnection, schema: &str, org_id: i64) -> Resul
         .await
         .ok();
     }
-    // Thành viên: Quản trị = vai trò hệ thống trong schema cũ; chủ = owner_user_id hoặc Quản trị id nhỏ nhất.
+    // Thành viên: Quản trị = vai trò hệ thống trong schema cũ; chủ = owner_user_id hoặc Quản trị id nhỏ nhất. Trạng thái
+    // khoá/xoá và nhóm của người dùng cũ thành trạng thái của tư cách thành viên (migration 0036).
+    let team_expr = match offset.get("teams") {
+        Some(off) if columns(conn, schema, "users").await?.iter().any(|c| c == "team_id") => {
+            format!("o.team_id + {off}")
+        }
+        _ => "NULL::int".to_owned(),
+    };
     sqlx::raw_sql(AssertSqlSafe(format!(
         "WITH admins AS (
            SELECT DISTINCT ur.user_id FROM {s}.user_roles ur JOIN {s}.roles r ON r.id = ur.role_id WHERE r.is_system
@@ -449,13 +456,19 @@ async fn import_one(conn: &mut PgConnection, schema: &str, org_id: i64) -> Resul
              (SELECT min(u.id) FROM {s}.users u JOIN admins a ON a.user_id = u.id WHERE u.status = 'active' AND u.deleted_at IS NULL),
              (SELECT min(id) FROM {s}.users WHERE status = 'active' AND deleted_at IS NULL)) AS id
          )
-         INSERT INTO public.org_members (org_id, user_id, role, joined_at)
+         INSERT INTO public.org_members (org_id, user_id, role, joined_at, status, removed_at, team_id)
          SELECT {org_id}, m.new_id,
                 CASE WHEN o.id = (SELECT id FROM owner) THEN 'owner'
                      WHEN o.id IN (SELECT user_id FROM admins) THEN 'admin' ELSE 'member' END,
-                o.created_at
+                o.created_at,
+                CASE WHEN o.id = (SELECT id FROM owner) OR o.status = 'active' THEN 'active' ELSE 'locked' END,
+                CASE WHEN o.id = (SELECT id FROM owner) THEN NULL ELSE o.deleted_at END,
+                {team_expr}
            FROM {s}.users o JOIN trinity_user_map m ON m.old_id = o.id
-         ON CONFLICT (org_id, user_id) DO NOTHING;"
+         ON CONFLICT (org_id, user_id) DO NOTHING;
+         -- Khoá/xoá chỉ nằm ở tư cách thành viên (0036): tài khoản chép sang luôn hoạt động.
+         UPDATE public.users SET status = 'active', deleted_at = NULL
+          WHERE id IN (SELECT new_id FROM trinity_user_map) AND (status <> 'active' OR deleted_at IS NOT NULL);"
     )))
     .execute(&mut *conn)
     .await?;

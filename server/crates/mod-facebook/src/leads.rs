@@ -202,11 +202,13 @@ impl FacebookIngest {
         // Bước 3: người nhận khách còn hoạt động?
         let owner: Option<(i32, Option<i32>)> = {
             let mut c = self.acquire(company).await?;
-            sqlx::query_as("SELECT id, team_id FROM users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL")
-                .bind(page.default_assignee_id)
-                .fetch_optional(&mut *c)
-                .await
-                .map_err(db)?
+            sqlx::query_as(
+                "SELECT id, team_id FROM org_users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL",
+            )
+            .bind(page.default_assignee_id)
+            .fetch_optional(&mut *c)
+            .await
+            .map_err(db)?
         };
         let Some((owner_id, team_id)) = owner else {
             tracing::warn!("Lead {leadgen_id}: người nhận của Page {page_id} không còn hoạt động");

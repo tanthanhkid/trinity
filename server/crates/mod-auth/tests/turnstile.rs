@@ -6,7 +6,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use mod_auth::turnstile::{FAILED_MESSAGE, OnUnavailable, Turnstile, TurnstileError, action};
-use mod_auth::{AuthConfig, AuthFail, AuthService, LoginOptions, StaticGrants, UserGrants};
+use mod_auth::{AuthConfig, AuthFail, AuthService, LoginOptions};
 use serde_json::json;
 use trinity_auth::Security;
 use trinity_db::platform::Platform;
@@ -21,22 +21,14 @@ const HOST: &str = "crm.example.test";
 /// Khoá giới hạn tốc độ của [`ip`].
 const IPK: Option<&str> = Some("203.0.113.7");
 
-fn service(turnstile: Option<Turnstile>) -> AuthService<StaticGrants> {
+fn service(turnstile: Option<Turnstile>) -> AuthService {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let db = Db::connect_lazy(&DbConfig::new("postgresql://khong-dung@127.0.0.1:1/khong_co")).unwrap();
     let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
     let cfg = AuthConfig::from_lookup(|k| (k == "JWT_SECRET").then(|| "turnstile-test".to_owned())).unwrap();
     let dir = std::env::temp_dir().join(format!("turnstile-{}", std::process::id()));
-    AuthService::new(
-        db,
-        platform,
-        security,
-        StaticGrants(UserGrants::default()),
-        LocalUploadsStore::new(&dir),
-        cfg,
-    )
-    .with_login_options(LoginOptions {
+    AuthService::new(db, platform, security, LocalUploadsStore::new(&dir), cfg).with_login_options(LoginOptions {
         turnstile,
         ..LoginOptions::default()
     })

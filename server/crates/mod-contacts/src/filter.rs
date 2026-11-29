@@ -1,17 +1,14 @@
 //! Bộ lọc dùng chung của `GET /contacts` và `GET /contacts/export` (`build-contact-list-where.helper.ts`).
 //!
-//! Điều kiện ghép bằng `AND` của: phạm vi `contacts.view` (cột `assigned_to`, `created_by_id`), chưa xoá, rồi từng bộ lọc
-//! giao diện. Bộ lọc không bao giờ ghi đè điều kiện phạm vi.
+//! Điều kiện ghép bằng `AND` của: chưa xoá, rồi từng bộ lọc giao diện (mọi thành viên thấy toàn bộ khách của tổ chức).
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, Postgres, QueryBuilder};
-use trinity_kernel::error::AppError;
+use sqlx::{Postgres, QueryBuilder};
 use trinity_kernel::vi::{SQL_FOLD_FROM, SQL_FOLD_TO, fold_contains, trim_js};
 use trinity_kernel::vn_time::{is_date_only, vn_to_utc};
-use trinity_rbac::{OwnerIds, push_scope};
 
-use crate::{MIN_MASKED_PHONE_SEARCH_DIGITS, Scopes, db};
+use crate::MIN_MASKED_PHONE_SEARCH_DIGITS;
 
 /// Bộ lọc của danh sách (đã qua K15). Số `0` coi như không lọc (như `if (filters.source_id)` của TS).
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -45,30 +42,21 @@ pub struct ContactFilters {
     pub lead_label: Option<String>,
 }
 
-/// Điều kiện đã giải xong phần cần truy vấn DB (cấp dưới theo `manager_id`), sẵn sàng ghép vào truy vấn.
+/// Điều kiện đã giải xong, sẵn sàng ghép vào truy vấn.
 #[derive(Debug, Clone)]
 pub struct ContactWhere {
-    owner: OwnerIds,
     filters: ContactFilters,
     phone_open: bool,
-    team_lead_ids: Option<Vec<i32>>,
-    dept_head_ids: Option<Vec<i32>>,
     created_from: Option<DateTime<Utc>>,
     created_to: Option<DateTime<Utc>>,
 }
 
 impl ContactWhere {
-    /// Chuỗi nhận dạng điều kiện (phạm vi + bộ lọc đã giải), làm khoá cache đếm.
+    /// Chuỗi nhận dạng điều kiện (bộ lọc đã giải), làm khoá cache đếm.
     pub fn cache_key(&self) -> String {
         format!(
-            "{:?}|{:?}|{}|{:?}|{:?}|{:?}|{:?}",
-            self.owner,
-            self.filters,
-            self.phone_open,
-            self.team_lead_ids,
-            self.dept_head_ids,
-            self.created_from,
-            self.created_to
+            "{:?}|{}|{:?}|{:?}",
+            self.filters, self.phone_open, self.created_from, self.created_to
         )
     }
 
@@ -83,9 +71,7 @@ impl ContactWhere {
     }
 
     fn push_with(&self, qb: &mut QueryBuilder<Postgres>, a: &str) {
-        let (assigned, creator) = (format!("{a}assigned_to"), format!("{a}created_by_id"));
-        push_scope(qb, &self.owner, &[&assigned, &creator]);
-        qb.push(format!(" AND {a}deleted_at IS NULL"));
+        qb.push(format!("{a}deleted_at IS NULL"));
         let f = &self.filters;
         for (col, v) in [
             ("source_id", f.source_id),
@@ -123,14 +109,9 @@ impl ContactWhere {
         if let Some(t) = self.created_to {
             qb.push(format!(" AND {a}created_at <= ")).push_bind(t);
         }
-        for ids in [&self.team_lead_ids, &self.dept_head_ids].into_iter().flatten() {
-            qb.push(format!(" AND {a}assigned_to = ANY("))
-                .push_bind(ids.clone())
-                .push(")");
-        }
     }
 
-    /// Ô tìm: SĐT (chứa) hoặc tên (không phân biệt hoa/thường và dấu). Không có `contacts.phone_full` toàn công ty thì chỉ
+    /// Ô tìm: SĐT (chứa) hoặc tên (không phân biệt hoa/thường và dấu). Khi SĐT bị che (đường AI) thì chỉ
     /// khớp theo SĐT khi gõ đủ [`MIN_MASKED_PHONE_SEARCH_DIGITS`] chữ số (list che SĐT, tra chứa ngắn là oracle dò số).
     fn push_search(&self, qb: &mut QueryBuilder<Postgres>, search: &str, a: &str) {
         let term = trim_js(search);
@@ -188,60 +169,15 @@ pub(crate) fn push_folded_ids(qb: &mut QueryBuilder<Postgres>, term: &str, a: &s
     .push(" ESCAPE '\\' ORDER BY id DESC LIMIT 5000)");
 }
 
-/// Giải bộ lọc: nạp cấp dưới của `team_lead_id` (1 cấp) và `dept_head_id` (2 cấp) theo `users.manager_id`.
-pub async fn resolve(
-    conn: &mut PgConnection,
-    scopes: &Scopes,
-    filters: &ContactFilters,
-) -> Result<ContactWhere, AppError> {
-    let team_lead_ids = match filters.team_lead_id.filter(|v| *v != 0) {
-        Some(id) => Some(with_self(id, direct_reports(conn, &[id]).await?)),
-        None => None,
-    };
-    let dept_head_ids = match filters.dept_head_id.filter(|v| *v != 0) {
-        Some(id) => {
-            let direct = direct_reports(conn, &[id]).await?;
-            let second = if direct.is_empty() {
-                Vec::new()
-            } else {
-                direct_reports(conn, &direct).await?
-            };
-            let mut all = direct;
-            all.extend(second);
-            Some(with_self(id, all))
-        }
-        None => None,
-    };
-    Ok(ContactWhere {
-        owner: scopes.view_or_empty(),
+/// Giải bộ lọc. `phone_open` = SĐT hiện đủ (route HTTP); `false` ⇒ đường AI che SĐT nên tìm theo SĐT đòi đủ chữ số.
+/// `team_lead_id`/`dept_head_id` còn trong DTO cho khớp client cũ nhưng không còn tác dụng (không còn cây quản lý).
+pub fn resolve(filters: &ContactFilters, phone_open: bool) -> ContactWhere {
+    ContactWhere {
         filters: filters.clone(),
-        phone_open: scopes.phone_full == Some(OwnerIds::All),
-        team_lead_ids,
-        dept_head_ids,
+        phone_open,
         created_from: filters.created_from.as_deref().and_then(|s| parse_bound(s, false)),
         created_to: filters.created_to.as_deref().and_then(|s| parse_bound(s, true)),
-    })
-}
-
-/// `[id, ...ids]` không trùng.
-fn with_self(id: i32, ids: Vec<i32>) -> Vec<i32> {
-    let mut v = vec![id];
-    for i in ids {
-        if !v.contains(&i) {
-            v.push(i);
-        }
     }
-    v
-}
-
-async fn direct_reports(conn: &mut PgConnection, managers: &[i32]) -> Result<Vec<i32>, AppError> {
-    let rows: Vec<(i32,)> =
-        sqlx::query_as("SELECT id FROM users WHERE manager_id = ANY($1) AND deleted_at IS NULL ORDER BY id")
-            .bind(managers)
-            .fetch_all(conn)
-            .await
-            .map_err(db)?;
-    Ok(rows.into_iter().map(|r| r.0).collect())
 }
 
 /// Mốc `created_from`/`created_to`. `YYYY-MM-DD` là cả ngày đó theo giờ Việt Nam (00:00:00.000 và 23:59:59.999 +07:00);
@@ -278,15 +214,12 @@ pub fn parse_js_instant(s: &str) -> Option<DateTime<Utc>> {
 mod tests {
     use super::*;
 
-    fn where_of(owner: OwnerIds, filters: ContactFilters, phone_open: bool) -> String {
+    fn where_of(filters: ContactFilters, phone_open: bool) -> String {
         let w = ContactWhere {
-            owner,
             created_from: filters.created_from.as_deref().and_then(|s| parse_bound(s, false)),
             created_to: filters.created_to.as_deref().and_then(|s| parse_bound(s, true)),
             filters,
             phone_open,
-            team_lead_ids: None,
-            dept_head_ids: None,
         };
         let mut qb = QueryBuilder::<Postgres>::new("");
         w.push(&mut qb);
@@ -294,32 +227,27 @@ mod tests {
     }
 
     #[test]
-    fn pham_vi_luon_dung_dau_va_khong_bi_loc_de() {
-        let s = where_of(OwnerIds::Ids(vec![1]), ContactFilters::default(), false);
-        assert_eq!(
-            s,
-            r#"("assigned_to" = ANY($1) OR "created_by_id" = ANY($2)) AND deleted_at IS NULL"#
-        );
-        let all = where_of(OwnerIds::All, ContactFilters::default(), false);
-        assert!(all.starts_with("TRUE AND deleted_at IS NULL"));
+    fn khong_loc_pham_vi_chu_so_huu() {
+        let s = where_of(ContactFilters::default(), true);
+        assert_eq!(s, "deleted_at IS NULL");
     }
 
     #[test]
-    fn tim_so_dien_thoai_can_du_chu_so_khi_khong_co_phone_full_all() {
+    fn tim_so_dien_thoai_can_du_chu_so_khi_sdt_bi_che() {
         let f = |q: &str| ContactFilters {
             search: Some(q.into()),
             ..ContactFilters::default()
         };
-        // 6 chữ số, không có quyền mở toàn bộ số: chỉ tìm theo tên.
-        let masked = where_of(OwnerIds::All, f("094601"), false);
+        // 6 chữ số, SĐT bị che: chỉ tìm theo tên.
+        let masked = where_of(f("094601"), false);
         assert!(!masked.contains("phone LIKE"), "{masked}");
         assert!(masked.contains("full_name ILIKE"));
         // Đủ 9 chữ số: tìm theo SĐT.
-        assert!(where_of(OwnerIds::All, f("094601234"), false).contains("phone LIKE"));
-        // Có phone_full all: 6 chữ số là đủ.
-        assert!(where_of(OwnerIds::All, f("094601"), true).contains("phone LIKE"));
-        // Từ khoá chữ: có quyền thì cả SĐT lẫn tên.
-        let both = where_of(OwnerIds::All, f("minh"), true);
+        assert!(where_of(f("094601234"), false).contains("phone LIKE"));
+        // SĐT hiện đủ: 6 chữ số là đủ.
+        assert!(where_of(f("094601"), true).contains("phone LIKE"));
+        // Từ khoá chữ: hiện đủ thì cả SĐT lẫn tên.
+        let both = where_of(f("minh"), true);
         assert!(both.contains("phone LIKE") && both.contains("full_name ILIKE"));
     }
 

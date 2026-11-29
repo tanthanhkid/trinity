@@ -33,7 +33,6 @@ export async function mk(grants: Grants, extra: { managerId?: number } = {}): Pr
   return { id: u.id, token: (await loginSeeded(u)).token }
 }
 
-export const roleOf = async (userId: number): Promise<number> => (await q<{ role_id: number }>(`SELECT role_id FROM user_roles WHERE user_id = $1 LIMIT 1`, [userId]))[0].role_id
 
 /** Lời gọi có token; `query` thành chuỗi truy vấn. */
 export function a(token?: string) {

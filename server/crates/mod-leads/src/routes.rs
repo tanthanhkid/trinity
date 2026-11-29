@@ -22,7 +22,6 @@ use sqlx::PgConnection;
 use trinity_db::{CompanyRef, Db, TenantConn};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, RouteSpec};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::ScopeService;
 
 use crate::{Features, lead, stale};
 
@@ -32,10 +31,9 @@ const STALE: &str = "stale_reminders";
 /// Số khách chấm lại tối đa mỗi lượt `recompute-all`.
 const RESCORE_LIMIT: i64 = 500;
 
-/// Trạng thái của router: DB, phạm vi quyền và cờ job (hiển thị ở `job_enabled`).
+/// Trạng thái của router: DB và cờ job (hiển thị ở `job_enabled`).
 pub struct Ctx {
     pub db: Db,
-    pub scopes: ScopeService,
     /// `leadScoringJobEnabled()`.
     pub lead_job_enabled: bool,
     /// `staleJobEnabled()`.
@@ -53,8 +51,8 @@ impl Features for AlwaysOn {
 
 /// 4 route `/lead-scoring` (cờ `lead_scoring`) và 4 route `/stale-work` (cờ `stale_reminders`).
 pub fn routes() -> Vec<RouteSpec> {
-    let view = Access::Can(&["contacts.view"]);
-    let catalog = Access::Can(&["contacts.catalog"]);
+    let view = Access::Member;
+    let catalog = Access::Admin;
     vec![
         RouteSpec::new(Method::GET, "/api/v1/lead-scoring/rules", view)
             .status_ok(200)
@@ -69,10 +67,10 @@ pub fn routes() -> Vec<RouteSpec> {
             .status_ok(200)
             .org_feature(LEAD)
             .param_pipes(ID),
-        RouteSpec::new(Method::GET, "/api/v1/stale-work/summary", Access::AuthOnly)
+        RouteSpec::new(Method::GET, "/api/v1/stale-work/summary", Access::Member)
             .status_ok(200)
             .org_feature(STALE),
-        RouteSpec::new(Method::GET, "/api/v1/stale-work/config", Access::AuthOnly)
+        RouteSpec::new(Method::GET, "/api/v1/stale-work/config", Access::Member)
             .status_ok(200)
             .org_feature(STALE),
         RouteSpec::new(Method::PUT, "/api/v1/stale-work/config", catalog)
@@ -205,13 +203,8 @@ async fn recompute_one(
         Err(e) => return fail(e),
     };
     let res = async {
-        let view = c
-            .scopes
-            .owner_ids(co, u.user.user_id, &u.grants.grants, "contacts.view")
-            .await
-            .map_err(AppError::internal)?;
         let mut cn = conn(&c, co).await?;
-        lead::recompute_one(&mut cn, view.as_ref(), id, Utc::now()).await
+        lead::recompute_one(&mut cn, id, Utc::now()).await
     }
     .await;
     ok(res)

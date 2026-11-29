@@ -17,7 +17,6 @@ use trinity_db::platform::Platform;
 use trinity_db::provision::{ProvisionInput, provision_company};
 use trinity_db::testing::TestDatabase;
 use trinity_db::{CompanyRef, Db};
-use trinity_rbac::OwnerIds;
 
 struct Env {
     t: TestDatabase,
@@ -450,75 +449,38 @@ async fn gioi_han_dat_don_tra_cuu_va_trang_thai_don() {
         assert_eq!(msg(err), "Không tìm thấy đơn.");
     }
 
-    // Danh sách theo phạm vi: chưa ghép khách chỉ thấy khi phạm vi "tất cả"; SĐT che theo `contacts.phone_full`.
-    let all = OwnerIds::All;
-    let rows = shop::list_orders(&mut conn, Some(&all), Some(&all), None, None)
-        .await
-        .unwrap();
+    // Danh sách: mọi đơn của tổ chức; SĐT che khi `mask_phones` (đường AI).
+    let rows = shop::list_orders(&mut conn, false, None, None).await.unwrap();
     assert_eq!(rows.len(), 6);
     assert_eq!(rows[0].customer_phone, "0900000098");
-    let masked = shop::list_orders(&mut conn, Some(&all), None, Some("new"), Some("2"))
+    let masked = shop::list_orders(&mut conn, true, Some("new"), Some("2"))
         .await
         .unwrap();
     assert_eq!(masked.len(), 2);
     assert_eq!(masked[0].customer_phone, "***098");
-    // Phạm vi hẹp: người phụ trách khách là user 1 (cấu hình); phạm vi của người khác ⇒ rỗng.
-    let own = OwnerIds::Ids(vec![1]);
     assert_eq!(
-        shop::list_orders(&mut conn, Some(&own), Some(&own), None, None)
-            .await
-            .unwrap()
-            .len(),
-        6
-    );
-    let other = OwnerIds::Ids(vec![777]);
-    assert!(
-        shop::list_orders(&mut conn, Some(&other), Some(&all), None, None)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        shop::list_orders(&mut conn, None, Some(&all), None, None)
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        shop::list_orders(&mut conn, Some(&all), Some(&all), None, Some("0"))
+        shop::list_orders(&mut conn, false, None, Some("0"))
             .await
             .unwrap()
             .len(),
         6
     );
 
-    // Đổi trạng thái: sai giá trị ⇒ 400; ngoài phạm vi ⇒ 404; cùng trạng thái không ghi sự kiện; sang `paid` ghi thêm `store_order.paid`.
+    // Đổi trạng thái: sai giá trị ⇒ 400; cùng trạng thái không ghi sự kiện; sang `paid` ghi thêm `store_order.paid`.
     let id = rows[0].id;
     assert_eq!(
-        msg(shop::update_order_status(&mut conn, Some(&all), Some(&all), id, "xong")
+        msg(shop::update_order_status(&mut conn, false, id, "xong")
             .await
             .unwrap_err()),
         "Trạng thái không hợp lệ."
     );
     assert_eq!(
-        msg(
-            shop::update_order_status(&mut conn, Some(&other), Some(&all), id, "paid")
-                .await
-                .unwrap_err()
-        ),
-        "Không tìm thấy"
-    );
-    assert_eq!(
-        msg(
-            shop::update_order_status(&mut conn, Some(&all), Some(&all), 999_999, "paid")
-                .await
-                .unwrap_err()
-        ),
+        msg(shop::update_order_status(&mut conn, false, 999_999, "paid")
+            .await
+            .unwrap_err()),
         "Không có đơn này."
     );
-    let same = shop::update_order_status(&mut conn, Some(&all), Some(&all), id, "new")
-        .await
-        .unwrap();
+    let same = shop::update_order_status(&mut conn, false, id, "new").await.unwrap();
     assert_eq!(same.status, "new");
     assert_eq!(
         e.scalar(
@@ -528,9 +490,7 @@ async fn gioi_han_dat_don_tra_cuu_va_trang_thai_don() {
         .await,
         0
     );
-    let paid = shop::update_order_status(&mut conn, Some(&own), Some(&all), id, "paid")
-        .await
-        .unwrap();
+    let paid = shop::update_order_status(&mut conn, false, id, "paid").await.unwrap();
     assert_eq!(paid.status, "paid");
     assert_eq!(
         e.scalar(
@@ -557,12 +517,10 @@ async fn gioi_han_dat_don_tra_cuu_va_trang_thai_don() {
         (ev["previous_status"].as_str(), ev["order"]["status"].as_str()),
         (Some("new"), Some("paid"))
     );
-    // PATCH che SĐT theo `contacts.phone_full`; không còn phát sự kiện khi trạng thái đã đúng (so trạng thái hiện tại).
-    let shipped = shop::update_order_status(&mut conn, Some(&all), None, id, "shipped")
-        .await
-        .unwrap();
+    // PATCH che SĐT khi `mask_phones`; không còn phát sự kiện khi trạng thái đã đúng (so trạng thái hiện tại).
+    let shipped = shop::update_order_status(&mut conn, true, id, "shipped").await.unwrap();
     assert!(shipped.customer_phone.starts_with("***"), "{}", shipped.customer_phone);
-    let again = shop::update_order_status(&mut conn, Some(&all), Some(&all), id, "shipped")
+    let again = shop::update_order_status(&mut conn, false, id, "shipped")
         .await
         .unwrap();
     assert_eq!(again.customer_phone, "0900000098");
@@ -574,9 +532,7 @@ async fn gioi_han_dat_don_tra_cuu_va_trang_thai_don() {
         .await,
         2
     );
-    shop::update_order_status(&mut conn, Some(&all), Some(&all), id, "done")
-        .await
-        .unwrap();
+    shop::update_order_status(&mut conn, false, id, "done").await.unwrap();
     assert_eq!(
         e.scalar(
             a,
@@ -587,7 +543,7 @@ async fn gioi_han_dat_don_tra_cuu_va_trang_thai_don() {
     );
 
     // Người phụ trách bị khoá ⇒ khách mới chưa có người phụ trách (không gán cho tài khoản không hoạt động).
-    sqlx::query("UPDATE users SET status = 'locked' WHERE id = 1")
+    sqlx::query("DELETE FROM org_members WHERE user_id = 1")
         .execute(&mut e.conn(a).await)
         .await
         .unwrap();

@@ -16,7 +16,6 @@ use trinity_db::types::Timestamp;
 use trinity_db::{CompanyRef, Db, TenantConn};
 use trinity_integrations::webhooks::secret::{Key, decrypt_secret, encrypt_secret, load_secret_key};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::OwnerIds;
 
 use crate::config::{
     Env, FACEBOOK_SOCIAL_SCOPES, SUBSCRIBED_FIELDS, comment_automation_enabled, connect_scopes, dialog_auth_params,
@@ -660,15 +659,10 @@ async fn find(conn: &mut PgConnection, id: i32) -> Result<FacebookPage, AppError
     .ok_or_else(|| HttpError::not_found("Không tìm thấy Fanpage").into())
 }
 
-/// Người nhận phải đang hoạt động VÀ nằm trong phạm vi `contacts.transfer` của người cấu hình (như webhook vào).
-async fn assert_assignable(
-    conn: &mut PgConnection,
-    actor: i32,
-    transfer: Option<&OwnerIds>,
-    assignee: i32,
-) -> Result<(), AppError> {
+/// Người nhận phải là thành viên đang hoạt động của tổ chức (mọi thành viên gán được cho mọi người).
+async fn assert_assignable(conn: &mut PgConnection, assignee: i32) -> Result<(), AppError> {
     let u: Option<(String, Option<DateTime<Utc>>)> =
-        sqlx::query_as("SELECT status, deleted_at FROM users WHERE id = $1")
+        sqlx::query_as("SELECT status, deleted_at FROM org_users WHERE id = $1")
             .bind(assignee)
             .fetch_optional(conn)
             .await
@@ -676,19 +670,15 @@ async fn assert_assignable(
     if !u.is_some_and(|(s, d)| s == "active" && d.is_none()) {
         return Err(HttpError::bad_request("Người nhận không tồn tại hoặc không còn hoạt động").into());
     }
-    if assignee == actor || transfer.is_some_and(|t| t.contains_any(&[Some(assignee)])) {
-        return Ok(());
-    }
-    Err(HttpError::forbidden("Không có quyền gán khách cho người này (cần contacts.transfer phủ người nhận)").into())
+    Ok(())
 }
 
-/// `PATCH /facebook/pages/:id`. `transfer`: phạm vi `contacts.transfer` của người gọi; `None` = không có quyền đó (chỉ tự gán cho mình).
+/// `PATCH /facebook/pages/:id`.
 pub async fn update(
     conn: &mut PgConnection,
     id: i32,
     input: &UpdatePage,
-    actor_user_id: i32,
-    transfer: Option<&OwnerIds>,
+    _actor_user_id: i32,
 ) -> Result<PageView, AppError> {
     let current = find(&mut *conn, id).await?;
     if input.is_active == Some(true) && current.token_enc.is_empty() {
@@ -696,7 +686,7 @@ pub async fn update(
     }
     let (assignee, source) = (input.default_assignee_id, input.contact_source_id);
     if let Some(a) = assignee {
-        assert_assignable(&mut *conn, actor_user_id, transfer, a).await?;
+        assert_assignable(&mut *conn, a).await?;
     }
     if let Some(s) = source {
         let o: Option<(String, bool)> =

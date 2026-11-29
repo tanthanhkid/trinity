@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { closeDb, q, setSetting } from '../../lib/db.js'
 import { inClusterRoute, loadRoutes, type ClusterDef, type RouteRow } from '../../lib/coverage.js'
 import { call, control, freshIp } from '../../lib/http.js'
+import { adminCan, isProtected, isRestricted } from '../../lib/sweeps.js'
 import { loginAdmin } from '../../lib/session.js'
 import { makeUser, type U } from '../../lib/users.js'
 
@@ -28,8 +29,8 @@ afterAll(async () => {
 
 /**
  * C14e — ca SINH từ `server/contracts/routes.json` cho cụm `sales-payroll` (sản phẩm, danh mục, thuộc tính, dự án, POS, trang bán hàng,
- * phiếu lương, KPI, bảo hiểm, thuế, quy tắc và thành phần lương, nhân viên của lương, thông báo): 401 không token, 403 thiếu quyền,
- * 400 id không phải số / thân sai, 404 id không tồn tại. Ca thành công, tệp (xlsx, pdf), golden và vòng đời: `68-sales-payroll-flows.test.ts`.
+ * thông báo): 401 không token, 403 thiếu quyền,
+ * 400 id không phải số / thân sai, 404 id không tồn tại. Ca thành công, tệp, golden và vòng đời: `68-sales-payroll-flows.test.ts`.
  */
 const clusters = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../coverage-clusters.json'), 'utf8')) as Record<string, ClusterDef>
 const routes = loadRoutes().filter((r) => inClusterRoute(r, clusters['sales-payroll']))
@@ -42,17 +43,13 @@ const isUpload = (r: RouteRow): boolean => Boolean(r.upload)
 
 /** POST/PATCH không đọc thân (hành động theo id): đầu vào sai của chúng là id không phải số, không có "thân sai". */
 const NO_BODY = new Set<string>(['PATCH /notifications/:id/read', 'POST /products/:id/restore'])
-/** DTO lenient (lương, thông báo): khoá lạ bị bỏ lặng lẽ, nên "thân sai" là giá trị sai kiểu. */
+/** DTO lenient (thông báo): khoá lạ bị bỏ lặng lẽ, nên "thân sai" là giá trị sai kiểu. */
 const INVALID_BODY: Record<string, unknown> = {
-  'PATCH /employees/:id': { status: 'x' },
-  'PATCH /payslips/:id': { base_salary: 'abc' },
-  'PATCH /salary-rules/:id': { name: 5 },
   // Lưu cấu hình trang bán hàng nhận mọi khoá lạ (bỏ qua); đầu vào sai là giá trị không hợp lệ của khoá có luật.
   'PUT /store/settings': { slug: 'A' },
 }
 /** Thân hợp lệ tối thiểu cho ca "id không tồn tại" (route kiểm thân trước khi tìm theo id). */
 const MINIMAL_BODY: Record<string, unknown> = {
-  'PATCH /payslips/:id/approve': { action: 'approve' },
   'POST /pos/orders/:id/pay': { payments: [{ method: 'cash', amount: 1, tendered: 1 }] },
   'POST /pos/orders/:id/void': { reason: 'xxx' },
   'POST /pos/shifts/:id/close': { closing_cash_counted: 0 },
@@ -63,11 +60,10 @@ const MINIMAL_BODY: Record<string, unknown> = {
 const NO_404 = new Set(['GET /product-categories/:categoryId/attribute-defs', 'POST /product-categories/:categoryId/attribute-defs'])
 const ADMIN_ONLY = new Set(['DELETE /products/:id/permanent'])
 
-const allPerms = [...new Set(routes.flatMap((r) => r.permissions))]
 let power: U
 let none: U
 beforeAll(async () => {
-  power = await makeUser(Object.fromEntries(allPerms.map((p) => [p, true as const])))
+  power = await makeUser({}, { role: 'admin' })
   none = await makeUser({})
 })
 
@@ -82,30 +78,30 @@ async function sweep(list: RouteRow[], expected: number[], send: (r: RouteRow) =
 
 describe('cụm sales-payroll: ca sinh từ routes.json', () => {
   it('route cần đăng nhập, không token → 401', async () => {
-    const list = routes.filter((r) => r.access === 'auth' || r.access === 'can')
+    const list = routes.filter((r) => isProtected(r))
     expect(list.length).toBeGreaterThan(75)
     await sweep(list, [401], (r) => call(r.method, fill(r, '1'), { ip: freshIp(), body: hasBody(r) && !isUpload(r) ? {} : undefined }))
   })
 
   it('route cần quyền, token không có quyền → 403', async () => {
-    const list = routes.filter((r) => r.access === 'can')
+    const list = routes.filter((r) => isRestricted(r))
     await sweep(list, [403], (r) => call(r.method, fill(r, '1'), { token: none.token, ip: freshIp(), body: hasBody(r) && !isUpload(r) ? {} : undefined }))
   })
 
   it('id không phải số → 400 (ParseIntPipe)', async () => {
     const list = routes.filter((r) => r.param_pipes.length > 0)
     expect(list.length).toBeGreaterThan(30)
-    await sweep(list, [400], (r) => call(r.method, fill(r, 'abc'), { token: power.token, ip: freshIp(), body: hasBody(r) && !isUpload(r) ? {} : undefined }))
+    await sweep(list.filter(adminCan), [400], (r) => call(r.method, fill(r, 'abc'), { token: power.token, ip: freshIp(), body: hasBody(r) && !isUpload(r) ? {} : undefined }))
   })
 
   it('thân sai (khoá lạ) → 400', async () => {
     const list = routes.filter((r) => hasBody(r) && r.access !== 'public' && !NO_BODY.has(asKey(r)) && !isUpload(r))
     expect(list.length).toBeGreaterThan(20)
-    await sweep(list, [400], (r) => call(r.method, fill(r, '2147000000'), { token: power.token, ip: freshIp(), body: INVALID_BODY[asKey(r)] ?? { khoa_la_khong_ton_tai: 1 } }))
+    await sweep(list.filter(adminCan), [400], (r) => call(r.method, fill(r, '2147000000'), { token: power.token, ip: freshIp(), body: INVALID_BODY[asKey(r)] ?? { khoa_la_khong_ton_tai: 1 } }))
   })
 
   it('id không tồn tại → 404', async () => {
-    const list = routes.filter((r) => /:\w+/.test(r.path) && (r.access === 'auth' || r.access === 'can') && !isUpload(r) && !NO_404.has(asKey(r)))
+    const list = routes.filter((r) => /:\w+/.test(r.path) && isProtected(r) && !isUpload(r) && !NO_404.has(asKey(r)))
     expect(list.length).toBeGreaterThan(30)
     const admin = await loginAdmin()
     // Thu tiền đơn đòi ca đang mở (400 "chưa mở ca") TRƯỚC khi tìm đơn: mở ca cho người dùng thử rồi mới quét.

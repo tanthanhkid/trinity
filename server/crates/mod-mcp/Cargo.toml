@@ -29,6 +29,7 @@ mod-settings = { workspace = true }
 mod-setup = { workspace = true }
 mod-social = { workspace = true }
 mod-store = { workspace = true }
+mod-users = { workspace = true }
 mod-zalo = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true }
@@ -36,6 +37,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 tracing = { workspace = true }
+trinity-auth = { workspace = true }
 trinity-db = { workspace = true }
 trinity-http = { workspace = true }
 trinity-integrations = { workspace = true }
@@ -47,7 +49,6 @@ unicode-normalization = { workspace = true }
 rustls = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
-trinity-auth = { workspace = true }
 trinity-storage = { workspace = true }
 
 [lints]

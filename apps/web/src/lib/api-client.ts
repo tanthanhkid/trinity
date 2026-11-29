@@ -4,7 +4,7 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from 'axios'
 import { errorMessage, errorSentence } from "@/lib/error-messages"
-import type { Grants } from '@trinity/rbac'
+import type { Grants, OrgRole } from '@trinity/rbac'
 import {
   getAccessToken,
   getRefreshToken,
@@ -13,7 +13,7 @@ import {
   clearTokens,
 } from './token-storage'
 import { logFrontendError } from './fe-logger'
-import type { AuthMe, Role, User } from '../types/auth'
+import type { AuthMe, Company, OrgSummary, Role, User } from '../types/auth'
 
 // Trình duyệt: /api/v1 (tương đối, cùng origin, không CORS) — qua route handler của Next (compose cũ) hoặc qua Rust (cấu hình lai).
 // Phía server (SSR) Node fetch không dùng được URL tương đối: dùng INTERNAL_API_URL, rồi NEXT_PUBLIC_API_URL nếu là URL tuyệt đối,
@@ -46,6 +46,11 @@ interface RefreshResponse {
   roles?: Role[]
   permissions?: Grants
   isAdmin?: boolean
+  isOwner?: boolean
+  role?: OrgRole
+  org?: OrgSummary
+  orgs?: OrgSummary[]
+  company?: Company
 }
 
 type FailedQueueItem = {
@@ -112,15 +117,29 @@ function resetLogoutState(): void {
  */
 function resolveRefreshedAuthMe(
   data: RefreshResponse,
-  current: { user: User | null; roles: Role[]; permissions: Grants; isAdmin: boolean },
+  current: {
+    user: User | null
+    roles: Role[]
+    permissions: Grants
+    isAdmin: boolean
+    isOwner: boolean
+    role: OrgRole | null
+    org: OrgSummary | null
+    orgs: OrgSummary[]
+  },
 ): AuthMe | null {
   const user = data.user ?? current.user
   if (!user) return null
   return {
     user,
+    role: data.role ?? current.role ?? undefined,
+    org: data.org ?? current.org ?? undefined,
+    orgs: data.orgs ?? current.orgs,
     roles: data.roles ?? current.roles,
     permissions: data.permissions ?? current.permissions,
     isAdmin: data.isAdmin ?? current.isAdmin,
+    isOwner: data.isOwner ?? current.isOwner,
+    company: data.company,
   }
 }
 

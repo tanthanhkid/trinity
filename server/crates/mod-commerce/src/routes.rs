@@ -27,8 +27,8 @@ use crate::{Actor, attribute_defs, categories, dto, products, projects};
 
 const ID: &[&str] = &["param.id:ParseInt4Pipe"];
 const CATEGORY_ID: &[&str] = &["param.categoryId:ParseInt4Pipe"];
-const VIEW: Access = Access::Can(&["products.view"]);
-const MANAGE: Access = Access::Can(&["products.manage"]);
+const VIEW: Access = Access::Member;
+const MANAGE: Access = Access::Member;
 
 /// Bảng route của module (21 dòng), so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
@@ -122,7 +122,7 @@ macro_rules! company {
 fn actor(u: &CurrentUser) -> Actor {
     Actor {
         user_id: u.user.user_id,
-        is_admin: u.grants.is_admin,
+        is_admin: u.is_admin(),
     }
 }
 

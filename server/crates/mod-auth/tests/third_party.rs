@@ -2,7 +2,7 @@
 //! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_<tên> cargo test -p mod-auth --test third_party -- --ignored`
 //! Test tự tạo người dùng id 9101..9103 và dọn lại.
 
-use mod_auth::{AuthConfig, AuthFail, AuthService, StaticGrants, UserGrants};
+use mod_auth::{AuthConfig, AuthFail, AuthService};
 use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
 use trinity_auth::jwt;
@@ -37,7 +37,7 @@ async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::P
         .expect(sql)
 }
 
-async fn svc(grants: UserGrants) -> AuthService<StaticGrants> {
+async fn svc() -> AuthService {
     let mut dbc = DbConfig::new(url());
     dbc.pool_size = 4;
     let db = Db::connect(&dbc).await.unwrap();
@@ -46,42 +46,26 @@ async fn svc(grants: UserGrants) -> AuthService<StaticGrants> {
     let dir = std::env::temp_dir().join(format!("m05-uploads-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let cfg = AuthConfig::from_lookup(|k| (k == "JWT_SECRET").then(|| SECRET.to_owned())).unwrap();
-    AuthService::new(
-        db,
-        platform,
-        security,
-        StaticGrants(grants),
-        LocalUploadsStore::new(&dir),
-        cfg,
-    )
-}
-
-fn staff() -> UserGrants {
-    let mut g = serde_json::Map::new();
-    g.insert("contacts.create".to_owned(), json!("all"));
-    UserGrants {
-        grants: g,
-        is_admin: false,
-    }
+    AuthService::new(db, platform, security, LocalUploadsStore::new(&dir), cfg)
 }
 
 async fn reset() {
     exec(
         "DELETE FROM audit_logs WHERE user_id BETWEEN 9100 AND 9110 OR metadata->>'email' LIKE '%@m05.example.com';
-         DELETE FROM user_roles WHERE user_id BETWEEN 9100 AND 9110;
          DELETE FROM users WHERE id BETWEEN 9100 AND 9110;
          DELETE FROM teams WHERE id = 9101;
          INSERT INTO teams (id, name) VALUES (9101, 'Nhóm thử');
-         INSERT INTO roles (id, name, is_system, updated_at) VALUES (9101, 'Vai m05', false, now()) ON CONFLICT (id) DO NOTHING;",
+",
     )
     .await;
     let hash = password::hash(PASS.to_owned()).await.unwrap();
     exec(&format!(
-        "INSERT INTO users (id, email, password_hash, full_name, status, team_id, updated_at) VALUES
-           (9101, 'owner@m05.example.com', '{hash}', 'Chủ khoá', 'active', 9101, now()),
-           (9102, 'khac@m05.example.com', '{hash}', 'Người khác', 'active', NULL, now()),
-           (9103, 'khoa@m05.example.com', '{hash}', 'Bị khoá', 'locked', NULL, now());
-         INSERT INTO user_roles (user_id, role_id) VALUES (9101, 9101);"
+        "INSERT INTO users (id, email, password_hash, full_name, status, updated_at) VALUES
+           (9101, 'owner@m05.example.com', '{hash}', 'Chủ khoá', 'active', now()),
+           (9102, 'khac@m05.example.com', '{hash}', 'Người khác', 'active', now()),
+           (9103, 'khoa@m05.example.com', '{hash}', 'Bị khoá', 'active', now());
+         UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 9103;
+         UPDATE org_members SET team_id = 9101 WHERE org_id = 1 AND user_id = 9101;"
     ))
     .await;
 }
@@ -104,7 +88,7 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 async fn dang_nhap_ben_thu_ba() {
     let _g = SERIAL.lock().await;
     reset().await;
-    let s = svc(staff()).await;
+    let s = svc().await;
     let r: Value = s
         .login_third_party(CO, "OWNER@m05.example.com", PASS, Some("203.0.113.5"), 9101, true)
         .await
@@ -120,7 +104,7 @@ async fn dang_nhap_ben_thu_ba() {
     );
     assert_eq!(
         r["user"],
-        json!({"id": 9101, "email": "owner@m05.example.com", "full_name": "Chủ khoá", "roles": ["Vai m05"], "team_id": 9101, "team_name": "Nhóm thử"})
+        json!({"id": 9101, "email": "owner@m05.example.com", "full_name": "Chủ khoá", "roles": ["Thành viên"], "team_id": 9101, "team_name": "Nhóm thử"})
     );
     let a = jwt::verify(r["access_token"].as_str().unwrap(), SECRET).unwrap();
     assert_eq!(
@@ -139,7 +123,7 @@ async fn dang_nhap_ben_thu_ba() {
 async fn tu_choi_dung_cau_va_ghi_nhat_ky() {
     let _g = SERIAL.lock().await;
     reset().await;
-    let s = svc(staff()).await;
+    let s = svc().await;
     let ip = Some("203.0.113.6");
     // Sai mật khẩu / email lạ: cùng một câu.
     let e = s
@@ -167,29 +151,14 @@ async fn tu_choi_dung_cau_va_ghi_nhat_ky() {
         (code(&e), msg(&e).as_str()),
         (401, "Email không khớp với owner của API key")
     );
-    // Owner là Quản trị, hoặc thiếu contacts.create: bị chặn.
-    let admin = svc(UserGrants {
-        grants: staff().grants,
-        is_admin: true,
-    })
-    .await;
-    let e = admin
+    // Owner bị xoá khỏi tổ chức: tư cách thành viên không còn hoạt động ⇒ như tài khoản bị khoá.
+    exec("UPDATE org_members SET removed_at = now() WHERE org_id = 1 AND user_id = 9101").await;
+    let e = s
         .login_third_party(CO, "owner@m05.example.com", PASS, ip, 9101, true)
         .await
         .unwrap_err();
-    assert_eq!(
-        (code(&e), msg(&e).as_str()),
-        (401, "Tài khoản này không được phép đăng nhập qua public API")
-    );
-    let none = svc(UserGrants::default()).await;
-    let e = none
-        .login_third_party(CO, "owner@m05.example.com", PASS, ip, 9101, true)
-        .await
-        .unwrap_err();
-    assert_eq!(
-        (code(&e), msg(&e).as_str()),
-        (401, "Tài khoản này không được phép đăng nhập qua public API")
-    );
+    assert_eq!((code(&e), msg(&e).as_str()), (401, "Tài khoản đã bị khoá"));
+    exec("UPDATE org_members SET removed_at = NULL WHERE org_id = 1 AND user_id = 9101").await;
     let reasons: Vec<String> = {
         let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
         sqlx::query_scalar(
@@ -206,8 +175,7 @@ async fn tu_choi_dung_cau_va_ghi_nhat_ky() {
             "email_not_found",
             "account_locked",
             "owner_mismatch",
-            "role_not_allowed",
-            "role_not_allowed"
+            "account_locked"
         ]
     );
 }
@@ -217,7 +185,7 @@ async fn tu_choi_dung_cau_va_ghi_nhat_ky() {
 async fn gioi_han_toc_do_luon_bat() {
     let _g = SERIAL.lock().await;
     reset().await;
-    let s = svc(staff()).await;
+    let s = svc().await;
     let ip = Some("203.0.113.7");
     let mut limited = None;
     for _ in 0..30 {

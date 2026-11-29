@@ -5,9 +5,9 @@ use serde_json::{Value, json};
 use sqlx::{Postgres, QueryBuilder, Row};
 use trinity_db::types::Timestamp;
 use trinity_kernel::vn_time::js_iso_string;
-use trinity_rbac::{can, mask_phone};
+use trinity_rbac::mask_phone;
 
-use super::{forbidden, wrapped};
+use super::wrapped;
 use crate::args::{clamp_limit, opt_int, opt_str, reject_digit_probe, s};
 use crate::deps::{app_err, to_json};
 use crate::exec::{ToolCtx, ToolError, ToolOutput};
@@ -40,7 +40,6 @@ pub fn list_contacts<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a,
             reject_digit_probe(n)?;
         }
         let cursor = opt_int(args.get("cursor"));
-        let scopes = deps.contact_scopes(p).await?;
         let mut conn = deps.conn(p.company).await?;
         let filters = ContactFilters {
             stage_id: opt_int(args.get("stage_id")),
@@ -49,7 +48,7 @@ pub fn list_contacts<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a,
             assigned_to: opt_int(args.get("assigned_to")),
             ..ContactFilters::default()
         };
-        let wh = resolve(&mut conn, &scopes, &filters).await.map_err(app_err)?;
+        let wh = resolve(&filters, false);
         let mut qb = QueryBuilder::<Postgres>::new(
             "SELECT c.id, c.code, c.full_name, c.phone, c.created_at, c.assigned_to, c.reminder_at, c.source_id, c.stage_id,
                     c.contact_status_id, so.label AS source_label, st.label AS stage_label, cs.label AS status_label, u.full_name AS owner_name
@@ -125,9 +124,8 @@ pub fn get_contact<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, R
         let Some(id) = opt_int(args.get("id")) else {
             return Err(ToolError::Plain("id phải là số nguyên dương".into()));
         };
-        let scopes = deps.contact_scopes(p).await?;
         let mut conn = deps.conn(p.company).await?;
-        let full = mod_contacts::read::find_by_id(&mut conn, &scopes, id)
+        let full = mod_contacts::read::find_by_id(&mut conn, true, id)
             .await
             .map_err(app_err)?;
         let c = to_json(&full)?;
@@ -171,17 +169,12 @@ pub fn list_contact_activities<'a>(
         let Some(contact_id) = opt_int(args.get("contact_id")) else {
             return Err(ToolError::Plain("contact_id phải là số nguyên dương".into()));
         };
-        if !can(&p.grants, "contacts.view", None) {
-            return Err(forbidden("Bạn không có quyền xem khách hàng (contacts.view)."));
-        }
-        let scopes = deps.deal_scopes(p).await?;
         let mut conn = deps.conn(p.company).await?;
         let cursor = opt_int(args.get("cursor")).map(|c| c.to_string());
         let limit = clamp_limit(args.get("limit")).to_string();
-        let res =
-            mod_deals::activities::find_by_contact(&mut conn, &scopes, contact_id, cursor.as_deref(), Some(&limit))
-                .await
-                .map_err(app_err)?;
+        let res = mod_deals::activities::find_by_contact(&mut conn, contact_id, cursor.as_deref(), Some(&limit))
+            .await
+            .map_err(app_err)?;
         let t = to_json(&res)?;
         let activities: Vec<Value> = t["data"]
             .as_array()

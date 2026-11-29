@@ -1,6 +1,6 @@
 //! K14: lớp thực thi `Access` của router. Ca không cần DB chạy mặc định; ca có Postgres (`--ignored`):
 //! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_<tên> cargo test -p trinity-http --test router_enforce -- --ignored --test-threads=1`
-//! (schema `public` đã migrate bằng Prisma). Test tự tạo và xoá user/vai trò 9301..9399.
+//! (schema `public` đã migrate). Test tự tạo và xoá user 9301..9399 (vai trò tổ chức ở `org_members`).
 
 use std::sync::Arc;
 
@@ -19,7 +19,6 @@ use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_http::router::{
     Access, AccessDeps, ApiRouter, CurrentUser, FeatureFuture, GuardFuture, NamedGuard, OrgFeatureGate, RouteSpec,
 };
-use trinity_rbac::{PermissionService, RbacCache};
 
 const JWT: &str = "k14-jwt-secret-0123456789abcdef0123456789abcdef";
 const SVC: &str = "k14-service-secret";
@@ -52,10 +51,8 @@ impl NamedGuard for HeaderGuard {
 fn deps(url: &str, gate_on: bool) -> Arc<AccessDeps> {
     let db = Db::connect_lazy(&DbConfig::new(url)).unwrap();
     let security = Security::new(db.clone(), Platform::new(&db), false);
-    let cache = RbacCache::new(security.clone());
     Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[SVC])),
-        permissions: PermissionService::new(db, cache),
         features: Some(Arc::new(Gate(gate_on))),
         guards: [("TestGuard", Arc::new(HeaderGuard) as Arc<dyn NamedGuard>)]
             .into_iter()
@@ -74,29 +71,12 @@ async fn app(url: &str, gate_on: bool) -> Router {
     let (router, table) = ApiRouter::new(deps)
         .route(RouteSpec::new(Method::GET, "/api/v1/pub", Access::Public), ok)
         .route(RouteSpec::new(Method::POST, "/api/v1/internal", Access::Internal), ok)
-        .route(RouteSpec::new(Method::GET, "/api/v1/auth", Access::AuthOnly), me)
+        .route(RouteSpec::new(Method::GET, "/api/v1/auth", Access::Member), me)
+        .route(RouteSpec::new(Method::GET, "/api/v1/can/{id}", Access::Admin), me)
+        .route(RouteSpec::new(Method::DELETE, "/api/v1/can/{id}", Access::Owner), ok)
+        .route(RouteSpec::new(Method::GET, "/api/v1/any", Access::Member), ok)
         .route(
-            RouteSpec::new(
-                Method::GET,
-                "/api/v1/can/{id}",
-                Access::Can(&["contacts.view", "contacts.create"]),
-            ),
-            me,
-        )
-        .route(
-            RouteSpec::new(Method::DELETE, "/api/v1/can/{id}", Access::Can(&["contacts.delete"])),
-            ok,
-        )
-        .route(
-            RouteSpec::new(
-                Method::GET,
-                "/api/v1/any",
-                Access::CanAny(&["contacts.delete", "contacts.create"]),
-            ),
-            ok,
-        )
-        .route(
-            RouteSpec::new(Method::GET, "/api/v1/zalo", Access::Can(&["contacts.view"])).org_feature("zalo_oa"),
+            RouteSpec::new(Method::GET, "/api/v1/zalo", Access::Member).org_feature("zalo_oa"),
             ok,
         )
         .route(
@@ -327,9 +307,7 @@ async fn exec(sql: &str) {
 }
 
 async fn teardown() {
-    exec("DELETE FROM user_roles WHERE user_id BETWEEN 9301 AND 9399").await;
-    exec("DELETE FROM role_permissions WHERE role_id BETWEEN 9301 AND 9399").await;
-    exec("DELETE FROM roles WHERE id BETWEEN 9301 AND 9399").await;
+    exec("DELETE FROM org_members WHERE user_id BETWEEN 9301 AND 9399").await;
     exec("DELETE FROM users WHERE id BETWEEN 9301 AND 9399").await;
 }
 
@@ -338,63 +316,72 @@ async fn setup() {
     for id in 9301..=9305 {
         exec(&format!("INSERT INTO users (id, email, password_hash, full_name, updated_at) VALUES ({id}, 'k14-{id}@example.test', 'x', 'K14 {id}', now())")).await;
     }
-    exec("INSERT INTO roles (id, name, is_system, updated_at) VALUES (9301, 'k14-view', false, now()), (9302, 'k14-create', false, now()), (9303, 'k14-admin', true, now())").await;
-    exec("INSERT INTO role_permissions (role_id, permission, scope) VALUES (9301, 'contacts.view', 'own'), (9302, 'contacts.view', 'own'), (9302, 'contacts.create', NULL)").await;
-    // 9301 chỉ xem; 9302 xem + tạo; 9303 admin; 9304 không vai trò.
-    exec("INSERT INTO user_roles (user_id, role_id) VALUES (9301, 9301), (9302, 9302), (9303, 9303)").await;
+    // Người tạo trên kết nối tổ chức 1 thành Member (trigger). 9301, 9302 Member; 9303 Admin; 9304 bị xoá khỏi tổ chức;
+    // 9305 bị khoá trong tổ chức. Chủ sở hữu của tổ chức 1 không đổi (đúng một owner).
+    exec("UPDATE org_members SET role = 'admin' WHERE org_id = 1 AND user_id = 9303").await;
+    exec("UPDATE org_members SET removed_at = now() WHERE org_id = 1 AND user_id = 9304").await;
+    exec("UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 9305").await;
 }
 
 #[tokio::test]
 #[ignore = "cần Postgres"]
-async fn can_all_any_auth_admin_va_cong_tinh_nang() {
+async fn member_admin_owner_va_cong_tinh_nang() {
     setup().await;
     let on = app(&url(), true).await;
-    let forbidden = Some("Bạn không có quyền thực hiện thao tác này");
-    // AuthOnly: ai đăng nhập cũng qua, handler thấy CurrentUser.
+    // Member: route Member qua, handler thấy CurrentUser với vai trò.
     assert_eq!(
-        call(&on, Method::GET, "/api/v1/auth", &[bearer(9304)]).await,
-        (StatusCode::OK, Value::String("9304:false".into()))
+        call(&on, Method::GET, "/api/v1/auth", &[bearer(9301)]).await,
+        (StatusCode::OK, Value::String("9301:false".into()))
     );
-    // Can (mode all): cần đủ cả hai quyền.
     let (s, b) = call(&on, Method::GET, "/api/v1/can/1", &[bearer(9301)]).await;
-    assert_eq!((s, b["message"].as_str()), (StatusCode::FORBIDDEN, forbidden));
     assert_eq!(
-        call(&on, Method::GET, "/api/v1/can/1", &[bearer(9302)]).await.0,
-        StatusCode::OK
+        (s, b["message"].as_str()),
+        (
+            StatusCode::FORBIDDEN,
+            Some("Chỉ Quản trị hoặc Chủ sở hữu của tổ chức làm được thao tác này")
+        )
     );
-    // Admin qua hết.
+    // Admin qua route Admin nhưng không qua route Owner.
     assert_eq!(
         call(&on, Method::GET, "/api/v1/can/1", &[bearer(9303)]).await,
         (StatusCode::OK, Value::String("9303:true".into()))
     );
+    let (s, b) = call(&on, Method::DELETE, "/api/v1/can/1", &[bearer(9303)]).await;
     assert_eq!(
-        call(&on, Method::DELETE, "/api/v1/can/1", &[bearer(9303)]).await.0,
-        StatusCode::OK
+        (s, b["message"].as_str()),
+        (
+            StatusCode::FORBIDDEN,
+            Some("Chỉ Chủ sở hữu của tổ chức làm được thao tác này")
+        )
     );
-    assert_eq!(
-        call(&on, Method::DELETE, "/api/v1/can/1", &[bearer(9302)]).await.0,
-        StatusCode::FORBIDDEN
-    );
-    // CanAny: một trong hai là đủ.
+    // Bị xoá khỏi tổ chức / bị khoá trong tổ chức: 401 ngay (không cache), kể cả route Member.
+    for u in [9304, 9305] {
+        let (s, b) = call(&on, Method::GET, "/api/v1/any", &[bearer(u)]).await;
+        assert_eq!(
+            (s, b["message"].as_str()),
+            (
+                StatusCode::UNAUTHORIZED,
+                Some("Bạn không còn là thành viên của tổ chức này")
+            ),
+            "{u}"
+        );
+    }
+    // Xoá khỏi tổ chức giữa chừng: request kế tiếp bị chặn ngay.
     assert_eq!(
         call(&on, Method::GET, "/api/v1/any", &[bearer(9302)]).await.0,
         StatusCode::OK
     );
+    exec("UPDATE org_members SET removed_at = now() WHERE org_id = 1 AND user_id = 9302").await;
     assert_eq!(
-        call(&on, Method::GET, "/api/v1/any", &[bearer(9301)]).await.0,
-        StatusCode::FORBIDDEN
-    );
-    // Không vai trò: mọi route cần quyền bị chặn, người không tồn tại thì 401.
-    assert_eq!(
-        call(&on, Method::GET, "/api/v1/can/1", &[bearer(9304)]).await.0,
-        StatusCode::FORBIDDEN
+        call(&on, Method::GET, "/api/v1/any", &[bearer(9302)]).await.0,
+        StatusCode::UNAUTHORIZED
     );
     let (s, b) = call(&on, Method::GET, "/api/v1/auth", &[bearer(9399)]).await;
     assert_eq!(
         (s, b["message"].as_str()),
         (StatusCode::UNAUTHORIZED, Some("Tài khoản không tồn tại"))
     );
-    // Cổng tính năng chạy SAU phân quyền: thiếu quyền vẫn là 403 quyền; tắt tính năng là 403 câu tính năng.
+    // Cổng tính năng chạy SAU vai trò.
     assert_eq!(
         call(&on, Method::GET, "/api/v1/zalo", &[bearer(9301)]).await.0,
         StatusCode::OK
@@ -408,24 +395,5 @@ async fn can_all_any_auth_admin_va_cong_tinh_nang() {
             Some("Tính năng \"Zalo OA\" chưa bật hoặc không có trong gói hiện tại.")
         )
     );
-    let (_, b) = call(&off, Method::GET, "/api/v1/zalo", &[bearer(9304)]).await;
-    assert_eq!(b["message"].as_str(), forbidden);
-    teardown().await;
-}
-
-#[tokio::test]
-#[ignore = "cần Postgres"]
-async fn loi_db_khi_nap_quyen_la_500_khong_phai_401() {
-    setup().await;
-    let on = app(&url(), true).await;
-    // Hỏng bảng vai trò sau khi xác thực qua được: nạp quyền lỗi ⇒ 500 (như Node, nằm ngoài try/catch của JwtAuthGuard).
-    exec("ALTER TABLE user_roles RENAME TO user_roles_k14_off").await;
-    let (s, b) = call(&on, Method::GET, "/api/v1/can/1", &[bearer(9302)]).await;
-    exec("ALTER TABLE user_roles_k14_off RENAME TO user_roles").await;
-    assert_eq!(
-        (s, b["statusCode"].as_u64()),
-        (StatusCode::INTERNAL_SERVER_ERROR, Some(500))
-    );
-    assert_eq!(b["message"], "Internal Server Error");
     teardown().await;
 }

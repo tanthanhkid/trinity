@@ -7,6 +7,8 @@ use trinity_db::{CompanyRef, Db, DbConfig};
 
 async fn conn() -> trinity_db::TenantConn {
     let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
+    // Đồng bộ sequence (test khác `TRUNCATE … RESTART IDENTITY` rồi chèn id cố định).
+    drop(trinity_db::testing::connect_org1(&url).await.expect("nối DB"));
     let mut cfg = DbConfig::new(url);
     cfg.pool_size = 2;
     let db = Db::connect(&cfg).await.expect("nối DB");

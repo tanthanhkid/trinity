@@ -58,7 +58,7 @@ export default function RegisterPage() {
       const res = await registerCompany({ ...values, email: values.email.trim().toLowerCase() })
       setAccessToken(res.tokens.accessToken)
       setRefreshToken(res.tokens.refreshToken)
-      setAuth({ user: res.user, roles: res.roles, permissions: res.permissions, isAdmin: res.isAdmin, company: res.company }, res.tokens)
+      setAuth(res, res.tokens)
       router.push("/dashboard")
     } catch (err: unknown) {
       const status = (err as { response?: { status?: number } })?.response?.status

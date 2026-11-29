@@ -7,8 +7,10 @@
 pub mod guard;
 pub mod jwt;
 pub mod password;
+pub mod role;
 pub mod security;
 pub mod sync;
 
 pub use guard::{AuthError, AuthUser, Authenticator};
+pub use role::OrgRole;
 pub use security::Security;

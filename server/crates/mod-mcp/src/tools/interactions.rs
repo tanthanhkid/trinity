@@ -87,7 +87,7 @@ pub fn list_interactions<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture
                 features.set(key, on.unwrap_or(true));
             }
         }
-        let src = sources(&features, &p.grants);
+        let src = sources(&features);
         let listed = list(&mut conn, src, &query).await.map_err(app_err)?;
         let today = stats(&mut conn, src, Utc::now()).await.map_err(app_err)?;
         let mut items = to_json(&listed.data)?;

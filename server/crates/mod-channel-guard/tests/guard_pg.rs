@@ -26,7 +26,6 @@ use trinity_db::sync::{self, SyncEvent};
 use trinity_db::testing::{self, TestDatabase};
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache};
 
 const JWT: &str = "m45-jwt-secret-0123456789abcdef0123456789abcdef";
 
@@ -534,11 +533,8 @@ async fn hanmuc_khoa_tamdung_va_http() {
 
     // ───── HTTP: hai đường settings/channel-guard
     let security = Security::new(e.db.clone(), e.platform.clone(), true);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(e.db.clone(), cache.clone());
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security.clone(), JWT, &[])),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });

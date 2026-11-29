@@ -6,89 +6,45 @@
 //! router; hàm ở đây nhận IP đã xác định: `ip_address` là khoá giới hạn tốc độ/nhật ký (IP khách, hoặc IP peer khi không
 //! tin được) và `ip_trusted` cho biết có được so với IP văn phòng không.
 //!
-//! Quyền của người dùng (`grantsFor`) thuộc K12 nên đi qua [`GrantsSource`]; K12 xong thì nối bản thật.
+//! Vai trò trong tổ chức (`org_members.role`) đọc cùng dòng người dùng ([`UserRow`]); `/auth/me` trả tổ chức hiện tại kèm vai
+//! trò và danh sách tổ chức của người dùng (mô hình Claude Team, PR C).
 
 pub mod dto;
 pub mod google;
 mod invitations;
 pub mod login;
+pub mod org;
 mod rate_limit;
 pub mod routes;
 pub mod turnstile;
 
-use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Map, Value, json};
 use sqlx::types::chrono::{DateTime, Utc};
+use trinity_auth::OrgRole;
 use trinity_auth::jwt::{self, Claims};
 use trinity_auth::security::now_ms;
 use trinity_auth::{Security, password};
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db};
 use trinity_kernel::error::HttpError;
-use trinity_rbac::PermissionService;
 use trinity_storage::{LocalUploadsStore, UPLOADS_URL_PREFIX, uploads_rel_path_from_url};
 
 pub use invitations::{
-    Actor, INVITATION_GONE_MESSAGE, INVITE_TTL_DAYS, InvitationStatus, InviteProof, USABLE_INVITATION_SQL,
-    USER_SLOT_LOCK, assert_user_slot_available, hash_invite_token, invitable_roles, invitation_scope,
-    invitation_status, invite_path, lock_user_slots, new_invite_token, revoke_pending_invitations_by,
-    revoke_pending_invitations_for_email, revoke_pending_invitations_for_role, user_limit_message,
+    Actor, INVITATION_GONE_MESSAGE, INVITE_TTL_DAYS, InvitationStatus, InviteProof, LEGACY_ADMIN_ROLE_ID,
+    LEGACY_MEMBER_ROLE_ID, MAX_EMAILS_PER_INVITE, USABLE_INVITATION_SQL, USER_SLOT_LOCK, assert_user_slot_available,
+    hash_invite_token, invitable_roles, invitation_status, invite_path, lock_user_slots, new_invite_token,
+    parse_invite_role, revoke_pending_invitations_by, revoke_pending_invitations_for_email, role_from_legacy_id,
+    user_limit_message,
 };
 pub use login::{LoginOptions, LoginState, has_usable_password, mask_email, safe_next};
 pub use rate_limit::{RateLimiter, untrusted_delay_ms};
-pub use routes::{AuthCtx, api_router, login_specs, specs};
+pub use routes::{AuthCtx, api_router, login_specs, org_specs, specs};
 const SINGLE_SESSION_KEY: &str = "single_session_enabled";
 /// Băm bcrypt cost 10 của một chuỗi bỏ đi, chỉ để `verify` tốn thời gian như thật khi email không tồn tại.
 const DUMMY_HASH: &str = "$2b$10$O0xObAkclwADUt.dHEZ00eCbkdekqwI5MRIF7q9nhNwS8i46abtp2";
 const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
-
-/// Quyền của một người dùng: `{ "<quyền>": true | "<phạm vi>" }` và cờ Quản trị.
-#[derive(Debug, Clone, Default)]
-pub struct UserGrants {
-    pub grants: Map<String, Value>,
-    pub is_admin: bool,
-}
-
-impl UserGrants {
-    /// `can(grants, permission)` của `@trinity/rbac`: có khoá là có.
-    pub fn can(&self, permission: &str) -> bool {
-        self.grants.contains_key(permission)
-    }
-}
-
-/// Nguồn quyền (K12 `PermissionService.grantsFor`).
-pub trait GrantsSource: Send + Sync {
-    fn grants_for(&self, company: CompanyRef, user: i32) -> impl Future<Output = Result<UserGrants, String>> + Send;
-}
-
-/// Nguồn quyền cố định, cho test và cho tới khi K12 xong.
-#[derive(Debug, Clone, Default)]
-pub struct StaticGrants(pub UserGrants);
-
-impl GrantsSource for StaticGrants {
-    async fn grants_for(&self, _company: CompanyRef, _user: i32) -> Result<UserGrants, String> {
-        Ok(self.0.clone())
-    }
-}
-
-/// Nguồn quyền thật: `PermissionService.grantsFor` (có bộ nhớ đệm).
-pub struct PermGrants(pub PermissionService);
-
-impl GrantsSource for PermGrants {
-    async fn grants_for(&self, company: CompanyRef, user: i32) -> Result<UserGrants, String> {
-        let g = self.0.grants_for(company, user).await.map_err(|e| e.to_string())?;
-        let grants = match trinity_rbac::grants::grants_to_json(&g.grants) {
-            Value::Object(m) => m,
-            _ => Map::new(),
-        };
-        Ok(UserGrants {
-            grants,
-            is_admin: g.is_admin,
-        })
-    }
-}
 
 /// Cấu hình đọc từ môi trường.
 #[derive(Debug, Clone)]
@@ -163,14 +119,26 @@ struct UserRow {
     password_hash: String,
     full_name: String,
     avatar_url: Option<String>,
-    manager_id: Option<i32>,
+    /// `active` khi cả tài khoản lẫn tư cách thành viên của tổ chức đang hoạt động.
     status: String,
     tokens_valid_after: Option<DateTime<Utc>>,
     team_name: Option<String>,
+    /// Vai trò trong tổ chức của kết nối (`None` = không phải thành viên).
+    role: Option<String>,
 }
 
-const USER_SELECT: &str = "SELECT u.id, u.email, u.password_hash, u.full_name, u.avatar_url, u.manager_id, \
-     u.status, u.tokens_valid_after, t.name AS team_name FROM users u LEFT JOIN teams t ON t.id = u.team_id";
+impl UserRow {
+    fn org_role(&self) -> Option<OrgRole> {
+        self.role.as_deref().and_then(OrgRole::parse)
+    }
+}
+
+const USER_SELECT: &str = "SELECT u.id, u.email, u.password_hash, u.full_name, u.avatar_url, \
+     CASE WHEN m.status = 'active' AND m.removed_at IS NULL \
+          THEN 'active' ELSE 'locked' END AS status, \
+     u.tokens_valid_after, t.name AS team_name, m.role \
+     FROM users u LEFT JOIN org_members m ON m.user_id = u.id AND m.org_id = trinity_org_id() \
+     LEFT JOIN teams t ON t.id = m.team_id";
 
 /// Trường của PATCH: không gửi (giữ), gửi `null` (xoá), gửi giá trị (đặt).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,11 +199,10 @@ impl LoginReason {
     }
 }
 
-pub struct AuthService<G> {
+pub struct AuthService {
     db: Db,
     platform: Platform,
     security: Arc<Security>,
-    grants: G,
     uploads: LocalUploadsStore,
     cfg: AuthConfig,
     limiter: Mutex<RateLimiter>,
@@ -243,12 +210,11 @@ pub struct AuthService<G> {
     login: LoginState,
 }
 
-impl<G: GrantsSource> AuthService<G> {
+impl AuthService {
     pub fn new(
         db: Db,
         platform: Platform,
         security: Arc<Security>,
-        grants: G,
         uploads: LocalUploadsStore,
         cfg: AuthConfig,
     ) -> Self {
@@ -256,7 +222,6 @@ impl<G: GrantsSource> AuthService<G> {
             db,
             platform,
             security,
-            grants,
             uploads,
             cfg,
             limiter: Mutex::new(RateLimiter::default()),
@@ -279,13 +244,6 @@ impl<G: GrantsSource> AuthService<G> {
     async fn conn(&self, company: CompanyRef) -> Res<trinity_db::TenantConn> {
         let t = self.db.tenant(company).await.map_err(|e| internal("tenant", e))?;
         t.acquire().await.map_err(|e| internal("acquire", e))
-    }
-
-    async fn grants_of(&self, company: CompanyRef, user: i32) -> Res<UserGrants> {
-        self.grants
-            .grants_for(company, user)
-            .await
-            .map_err(|e| internal("grantsFor", e))
     }
 
     // ---------------------------------------------------------------- người dùng
@@ -311,22 +269,6 @@ impl<G: GrantsSource> AuthService<G> {
             .map_err(|e| internal("tìm theo id", e))
     }
 
-    async fn roles_of(&self, company: CompanyRef, user: i32) -> Res<Vec<Value>> {
-        let mut c = self.conn(company).await?;
-        let rows: Vec<(i32, String, bool)> = sqlx::query_as(
-            "SELECT r.id, r.name, r.is_system FROM user_roles ur JOIN roles r ON r.id = ur.role_id \
-             WHERE ur.user_id = $1 ORDER BY ur.id",
-        )
-        .bind(user)
-        .fetch_all(&mut *c)
-        .await
-        .map_err(|e| internal("vai trò", e))?;
-        Ok(rows
-            .into_iter()
-            .map(|(id, name, is_system)| json!({ "id": id, "name": name, "is_system": is_system }))
-            .collect())
-    }
-
     async fn company_info(&self, company: CompanyRef) -> Res<Value> {
         let row = self
             .platform
@@ -341,21 +283,46 @@ impl<G: GrantsSource> AuthService<G> {
         }))
     }
 
-    /// Hình dạng chung của `/auth/me` và phản hồi đăng nhập/làm mới.
+    /// Các tổ chức người dùng đang là thành viên (dùng gần nhất trước), kèm vai trò.
+    pub async fn orgs_of(&self, user_id: i32) -> Res<Vec<Value>> {
+        let list = self
+            .platform
+            .memberships(user_id)
+            .await
+            .map_err(|e| internal("tổ chức của tôi", e))?;
+        Ok(list
+            .into_iter()
+            .map(|m| {
+                let role = OrgRole::parse(&m.role).unwrap_or(OrgRole::Member);
+                json!({
+                    "id": m.org.id(),
+                    "name": m.org_name,
+                    "role": role.as_str(),
+                    "role_name": role.label(),
+                    "last_used_at": m.last_used_at.map(|t| t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()),
+                })
+            })
+            .collect())
+    }
+
+    /// Hình dạng chung của `/auth/me` và phản hồi đăng nhập/làm mới: người dùng, tổ chức hiện tại kèm vai trò, danh sách tổ
+    /// chức của tôi, cờ `isAdmin`/`isOwner`. Không còn danh sách quyền (bỏ ma trận quyền).
     async fn me_value(&self, company: CompanyRef, user: &UserRow) -> Res<Value> {
-        let g = self.grants_of(company, user.id).await?;
+        let role = user.org_role().unwrap_or(OrgRole::Member);
+        let info = self.company_info(company).await?;
         Ok(json!({
-            "company": self.company_info(company).await?,
+            "company": info,
+            "org": { "id": company.id(), "name": info["name"], "role": role.as_str(), "role_name": role.label() },
+            "orgs": self.orgs_of(user.id).await?,
             "user": {
                 "id": user.id,
                 "email": user.email,
                 "full_name": user.full_name,
                 "avatar_url": user.avatar_url,
-                "manager_id": user.manager_id,
             },
-            "roles": self.roles_of(company, user.id).await?,
-            "permissions": g.grants,
-            "isAdmin": g.is_admin,
+            "role": role.as_str(),
+            "isAdmin": role.is_admin(),
+            "isOwner": role.is_owner(),
         }))
     }
 
@@ -710,8 +677,7 @@ impl<G: GrantsSource> AuthService<G> {
                 .await;
             return Err(unauthorized("Email không khớp với owner của API key"));
         }
-        let grants = self.grants_of(company, user.id).await?;
-        if grants.is_admin || !grants.can("contacts.create") {
+        if user.org_role().is_none() {
             fail(self);
             self.log_login(company, Some(user.id), email, false, ip, LoginReason::RoleNotAllowed)
                 .await;
@@ -730,22 +696,15 @@ impl<G: GrantsSource> AuthService<G> {
         let cid = Some(i64::from(company.id()));
         let access = Claims::access(i64::from(user.id), &user.email, None, cid, Self::now() / 1000);
         let token = jwt::sign(&access, &self.cfg.jwt_secret).map_err(|e| internal("ký token", e))?;
-        let (team_id, roles) = {
+        let team_id: Option<i32> = {
             let mut c = self.conn(company).await?;
-            let team_id: Option<i32> = sqlx::query_scalar("SELECT team_id FROM users WHERE id = $1")
+            sqlx::query_scalar("SELECT team_id FROM org_users WHERE id = $1")
                 .bind(user.id)
                 .fetch_one(&mut *c)
                 .await
-                .map_err(|e| internal("team", e))?;
-            let roles: Vec<String> = sqlx::query_scalar(
-                "SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1 ORDER BY ur.id",
-            )
-            .bind(user.id)
-            .fetch_all(&mut *c)
-            .await
-            .map_err(|e| internal("vai trò", e))?;
-            (team_id, roles)
+                .map_err(|e| internal("team", e))?
         };
+        let roles: Vec<&str> = user.org_role().map(OrgRole::label).into_iter().collect();
         Ok(json!({
             "access_token": token,
             "token_type": "Bearer",

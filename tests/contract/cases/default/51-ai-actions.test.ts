@@ -214,24 +214,6 @@ describe('quyền + phạm vi (lúc tạo nháp VÀ lúc duyệt)', () => {
     expect(await count('ai_action_drafts')).toBe(0)
   })
 
-  it('quyền bị gỡ GIỮA CHỪNG ⇒ duyệt thất bại có lý do, không ghi; nháp chuyển failed', async () => {
-    const u = await makeUser({ ...WRITER })
-    const t = await connect(u.token, 'crm.read crm.write')
-    const id = await propose(t.access, 'create_contact', { full_name: `${P} Mất quyền`, phone: FULL_PHONE, source_id: sourceId })
-    await q(`DELETE FROM role_permissions WHERE role_id IN (SELECT role_id FROM user_roles WHERE user_id = $1) AND permission = 'contacts.create'`, [u.id])
-    expect((await control.flushCache()).status).toBe(200)
-    const r = await approve(u.token, id)
-    expect(r.status).toBe(403)
-    expect(JSON.stringify(r.body)).toContain('contacts.create')
-    expect(await count(`contacts WHERE full_name = '${P} Mất quyền'`)).toBe(0)
-    const row = await draftStatus(id)
-    expect(row.status).toBe('failed')
-    expect(row.error).toContain('contacts.create')
-    const st = (await callTool(t.access, 'get_action_status', { id })).structuredContent.data
-    expect(st).toMatchObject({ status: 'failed' })
-    expect(JSON.stringify(st)).not.toContain('contacts.create') // lý do chi tiết chỉ người duyệt thấy (không thành oracle cho AI)
-  })
-
   it('khách bị chuyển ra ngoài phạm vi sau khi tạo nháp ⇒ duyệt thất bại 404, không ghi', async () => {
     const other = await makeUser({ 'contacts.view': 'own' })
     const u = await makeUser({ ...WRITER })
@@ -382,11 +364,8 @@ describe('chống lạm dụng', () => {
     const tools = (await rpc(t.access, 'tools/list')).body.result.tools as { name: string; annotations: Record<string, boolean> }[]
     const names = tools.map((x) => x.name)
     expect(names).toEqual(expect.arrayContaining(['create_contact', 'add_contact_note', 'update_contact_stage', 'create_task', 'assign_contact', 'get_action_status', 'list_crm_options']))
-    // 6 tool phiếu lương (M31c, #532) nằm trong hợp đồng đóng băng: xuất/mẫu/xem trước chỉ đọc, `apply_payslip_import` là ghi;
-    // quyền `payroll.*` kiểm lúc gọi tool. Mọi tool xoá/xuất/quản trị khác vẫn cấm.
-    const PAYSLIP = ['export_payslip_excel', 'export_payslip_pdf', 'export_payslips_excel', 'get_payslip_import_template', 'preview_payslip_import', 'apply_payslip_import']
-    expect(names.filter((n) => !PAYSLIP.includes(n) && /delete|remove|export|download|role|user_|password|approve/i.test(n))).toEqual([])
-    expect(names.filter((n) => PAYSLIP.includes(n)).sort()).toEqual([...PAYSLIP].sort())
+    // Mọi tool xoá/xuất/quản trị vẫn cấm.
+    expect(names.filter((n) => /delete|remove|export|download|role|user_|password|approve/i.test(n))).toEqual([])
     const writes = tools.filter((x) => ['create_contact', 'add_contact_note', 'update_contact_stage', 'create_task', 'assign_contact'].includes(x.name))
     expect(writes.every((x) => x.annotations.readOnlyHint === false)).toBe(true)
     const byName = Object.fromEntries(tools.map((x) => [x.name, x.annotations]))
@@ -504,17 +483,6 @@ describe('ghi thẳng (cài đặt duyệt TẮT — mặc định)', () => {
     expect(r4.content[0].text).toContain('insufficient_scope')
     expect(await count(`contacts WHERE full_name IN ('Không quyền thẳng', 'Chỉ đọc thẳng')`)).toBe(0)
     expect(await count(`ai_action_drafts WHERE status = 'executed'`)).toBe(0)
-  })
-
-  it('quyền bị gỡ sau khi kết nối ⇒ lần ghi kế tiếp bị từ chối (quyền kiểm lại mỗi lần gọi)', async () => {
-    const u = await makeUser({ ...WRITER })
-    const t = await connect(u.token, 'crm.read crm.write')
-    expect((await callTool(t.access, 'create_contact', { full_name: `${P} Trước khi gỡ`, phone: '0987654322', source_id: sourceId })).isError).toBeUndefined()
-    await q(`DELETE FROM role_permissions WHERE role_id IN (SELECT role_id FROM user_roles WHERE user_id = $1) AND permission = 'contacts.create'`, [u.id])
-    expect((await control.flushCache()).status).toBe(200)
-    const r = await callTool(t.access, 'create_contact', { full_name: `${P} Sau khi gỡ`, phone: '0987654323', source_id: sourceId })
-    expect(r.isError).toBe(true)
-    expect(await count(`contacts WHERE full_name = '${P} Sau khi gỡ'`)).toBe(0)
   })
 
   it('cài đặt: mọi người đọc được, chỉ ai_admin ghi; bật ⇒ AI quay về nháp chờ duyệt (pending, không ghi), tắt ⇒ ghi thẳng lại', async () => {

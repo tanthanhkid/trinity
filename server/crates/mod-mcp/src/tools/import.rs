@@ -5,7 +5,6 @@
 //! Khác bản TS: ghi theo từng dòng (không tất-cả-hoặc-không) và chưa ghép liên kết bằng khoá nghiệp vụ `$key` (liên kết dùng id/mã).
 
 use serde_json::{Map, Value, json};
-use trinity_rbac::can;
 
 use super::structure::{app_msg, load_def};
 use super::write::{Detail, clean_text, line, prepared, user, user_err};
@@ -225,17 +224,7 @@ async fn write_contacts(
     source_id: Option<i32>,
 ) -> Result<Value, ToolError> {
     let p = ctx.principal;
-    if !can(&p.grants, "contacts.create", None) {
-        return Err(ToolError::Forbidden(
-            "Bạn không còn quyền tạo khách hàng (contacts.create).".to_owned(),
-        ));
-    }
-    let scopes = ctx.deps.contact_scopes(p).await?;
-    let actor = mod_contacts::Actor {
-        user_id: p.user_id,
-        is_admin: false,
-        email: Some(p.email.clone()),
-    };
+    let actor = ctx.deps.contacts_actor(p);
     let t = ctx
         .deps
         .db
@@ -245,7 +234,7 @@ async fn write_contacts(
     let (mut created, mut errors) = (0_usize, Vec::<RowError>::new());
     for (i, r) in rows.iter().enumerate() {
         let one = match contact_row(r, source_id) {
-            Ok(dto) => mod_contacts::write::create(&t, &scopes, &actor, &dto)
+            Ok(dto) => mod_contacts::write::create(&t, &actor, &dto)
                 .await
                 .map(|_| ())
                 .map_err(app_msg),
@@ -353,15 +342,6 @@ pub(crate) static IMPORT_RECORDS: ActionDef = ActionDef {
     structure: false,
 };
 
-fn assert_can_create_contacts(ctx: &ActionCx<'_>) -> Result<(), ToolError> {
-    if !can(&ctx.principal.grants, "contacts.create", None) {
-        return Err(ToolError::Forbidden(
-            "Bạn không có quyền tạo khách hàng (contacts.create).".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 /// Phần của lời gọi được giữ trong đề xuất: dữ liệu thật (`rows`) phải nằm trong `params` để duyệt xong chạy đúng như đã xem.
 fn import_params(args: &Value) -> Value {
     let mut m = Map::new();
@@ -382,7 +362,6 @@ fn import_prepare<'a>(args: &'a Value, ctx: &'a ActionCx<'a>) -> BoxFuture<'a, R
         let summary;
         let contacts = tables.len() == 1 && tables[0].object == "contacts";
         if contacts {
-            assert_can_create_contacts(ctx)?;
             summary = format!("Nhập {total_rows} khách hàng từ {source}");
             details.extend(line("Bảng", "Khách hàng [contacts]", 600));
         } else {
@@ -412,7 +391,6 @@ fn import_execute<'a>(
     Box::pin(async move {
         let tables = read_tables(params)?;
         if tables.len() == 1 && tables[0].object == "contacts" {
-            assert_can_create_contacts(ctx)?;
             write_contacts(ctx, &tables[0].rows, opt_int(params.get("source_id"))).await
         } else {
             write_custom(ctx, &tables).await

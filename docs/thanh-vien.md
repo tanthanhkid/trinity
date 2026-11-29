@@ -1,41 +1,144 @@
-# Thành viên và ba vai trò cố định
+# Tổ chức, thành viên và ba vai trò
 
-Cài đặt › **Thành viên** là nơi duy nhất quản lý người dùng của một công ty (mô hình Claude Team, công ty tối đa 20 người).
+Trinity phân quyền theo mô hình Claude Team: mỗi người có **một vai trò trong mỗi tổ chức** (`org_members.role`), một tài
+khoản thuộc được nhiều tổ chức. Không có ma trận quyền, không có vai trò tuỳ biến, không có phạm vi theo cây quản lý: mọi
+thành viên thấy và làm việc trên **toàn bộ dữ liệu nghiệp vụ** của tổ chức (Row Level Security của Postgres cô lập các tổ
+chức với nhau, xem [multi-tenant.md](multi-tenant.md)).
 
 ## Ba vai trò
 
-| Vai trò | Làm được |
-|---|---|
-| **Chủ sở hữu** (đúng một người) | Mọi việc của Quản trị, quản lý gói, chuyển quyền chủ |
-| **Quản trị** | Mời, đổi vai trò, đặt lại mật khẩu, khoá, xoá thành viên; cài đặt công ty |
-| **Thành viên** | Dùng nghiệp vụ: xem chung khách, deal, việc kanban; sửa phần của mình; bán hàng |
-
-Không có vai trò tuỳ biến và không có ma trận quyền ở giao diện. Phía server vẫn kiểm theo quyền (`role_permissions`), nên Thành viên gọi API quản trị nhận 403.
-
-Cách cài trên RBAC sẵn có (`server/crates/trinity-rbac/src/fixed_roles.rs`):
-
-- Quản trị = vai trò hệ thống "Quản trị" (`roles.is_system`).
-- Thành viên = một dòng `roles` mang dấu ở `description`, quyền cố định `MEMBER_GRANTS`; không sửa/xoá được qua `/roles`.
-- Chủ sở hữu = khoá `owner_user_id` trong `settings`; thiếu thì là Quản trị đang hoạt động có id nhỏ nhất.
-- Chủ sở hữu không bị khoá, xoá, hạ vai trò hay đặt lại mật khẩu bởi người khác; phải chuyển quyền chủ trước.
-
-## API
-
-| Route | Quyền | Việc |
+| Vai trò | Mã | Làm được |
 |---|---|---|
-| `GET /api/v1/members` | `users.view` | Danh sách: tên, email (chỉ người quản lý thấy email người khác), vai trò, trạng thái, ngày tham gia, `max_users` |
-| `PUT /api/v1/members/:id/role` | `users.manage` + Quản trị | `{ "role": "admin" \| "member" }` |
-| `POST /api/v1/members/transfer-owner` | chỉ Chủ sở hữu | `{ "user_id": n }` |
-| `DELETE /api/v1/members/:id` | `users.manage` + Quản trị | `{ "reassign_to": n }` bắt buộc; chuyển khách, deal, thẻ kanban, bản ghi tuỳ biến, người nhận mặc định của fanpage/webhook trong cùng giao dịch |
+| **Chủ sở hữu** (đúng một người) | `owner` | Mọi việc của Quản trị; chuyển quyền chủ; xoá tổ chức. Không ai khoá, xoá hay hạ vai trò được; không tự rời tổ chức (chuyển quyền chủ trước). |
+| **Quản trị** | `admin` | Mọi việc của Thành viên; mời/xoá thành viên, đổi vai trò, thu hồi lời mời; cài đặt tổ chức; kết nối kênh cấp tổ chức; xuất toàn bộ dữ liệu. |
+| **Thành viên** | `member` | Mọi việc trên dữ liệu: khách, deal, việc kanban, bảng tin (sửa/xoá bài của mình), sản phẩm, POS, bản ghi tuỳ biến, trả lời hộp thư, đăng bài mạng xã hội, gửi tin hàng loạt, báo cáo, nối AI của chính mình. |
 
-Mời thành viên dùng API sẵn có `/api/v1/auth/invitations` (link mời, thu hồi, giới hạn `maxUsers`); đặt lại mật khẩu `PATCH /users/:id/reset-password`; tạm khoá `PATCH /users/:id {status}`. Các API cũ `/users`, `/roles`, `/management/teams` vẫn chạy nhưng giao diện không dùng.
+Người dùng (giao diện, API) luôn thấy SĐT đầy đủ. Dữ liệu trả cho AI (công cụ cho trợ lý AI) luôn che SĐT, không có công cụ
+xoá, và việc công khai phải có `confirmed_by_user`.
 
-## Dữ liệu cũ
+## Cách thực thi
 
-Migration `0028_thanh_vien_ba_vai_tro` (idempotent, chạy theo từng công ty): người có vai trò hệ thống hoặc vai trò tuỳ biến giữ một trong `users.manage`, `roles.manage`, `org.manage`, `settings.features`, `settings.integrations` thành Quản trị; còn lại thành Thành viên. Lời mời đang chờ đổi theo cùng luật. Vai trò tuỳ biến cũ không bị xoá.
+- Mỗi route khai mức truy cập `Access::Member | Admin | Owner | Public | Internal` (`server/crates/trinity-http/src/router`),
+  cột `access` của `server/contracts/routes.json` ghi đúng mức đó (`trinity check-routes` so hai bên).
+- Guard đọc tài khoản **và** tư cách thành viên trong tổ chức của token ở mỗi request (không cache): bị xoá khỏi tổ chức hoặc
+  bị khoá trong tổ chức ⇒ 401 `Bạn không còn là thành viên của tổ chức này` ngay request kế tiếp. Socket realtime cũng kiểm
+  tư cách thành viên lúc bắt tay và bị ngắt ngay khi người đó bị khoá/xoá (cùng tín hiệu chặn token).
+- Vai trò thấp hơn mức route ⇒ 403 `Chỉ Quản trị hoặc Chủ sở hữu của tổ chức làm được thao tác này` (route Admin) hoặc
+  `Chỉ Chủ sở hữu của tổ chức làm được thao tác này` (route Owner).
+- Trong handler chỉ còn vài luật theo vai trò: bài/bình luận bảng tin của người khác (Admin), đối tượng tuỳ biến đã tắt (Admin
+  thấy), webhook ra chỉ gửi khi người tạo còn là Admin, Chủ sở hữu không bị đụng.
 
-Migration `0034_bo_luong_nhan_su_cham_cong` bỏ lương, nhân sự và chấm công (xoá bảng lương, nhân sự, chấm công; sao lưu trước khi chạy trên bản có dữ liệu thật); dòng quyền `payroll.*`/`attendance.*` của mọi vai trò bị xoá.
+## Route chỉ Quản trị / Chủ sở hữu
 
-## Nhóm
+Danh sách sinh từ `routes.json` (route không ghi ở đây là mức Thành viên hoặc công khai).
 
-Nhóm (team) là mục thu gọn ngay trong trang Thành viên, dùng để lọc khách. Thành viên của nhóm là `users.team_id`.
+**Chỉ Chủ sở hữu**
+- `POST /org/transfer-owner`, `POST /members/transfer-owner` — chuyển quyền chủ
+- `DELETE /org` — xoá tổ chức
+- `DELETE /users/:id/permanent` — API cũ: xoá khỏi tổ chức
+
+**Thành viên và lời mời (Quản trị)**
+- `PATCH /org/members/:uid` (vai trò, khoá), `DELETE /org/members/:uid` (xoá, chọn người nhận dữ liệu)
+- `GET|POST /org/invitations`, `DELETE /org/invitations/:id`, `POST /org/invitations/:id/resend`
+- API cũ: `PUT /members/:id/role`, `DELETE /members/:id`, `GET|POST /auth/invitations`, `GET /auth/invitations/roles`,
+  `POST /auth/invitations/:id/revoke`, `POST /users`, `PATCH|DELETE /users/:id`, `PATCH /users/:id/reset-password`,
+  `GET /users/:id/password-history`, `PATCH /users/:id/team`
+
+**Cài đặt tổ chức (Quản trị)**
+- `PATCH /org` (tên, logo)
+- Tính năng, gói, mức dùng: `PUT /settings/org-features`, `PUT /settings/plan`, `GET /settings/usage`, `GET /settings/channel-guard`,
+  `GET|PUT /setup/wizard/config`, `POST /setup/build`, `POST /setup/complete`
+- Cấu trúc tuỳ biến: `GET|POST /custom-objects`, `PATCH|DELETE /custom-objects/:key`, trường (`POST /custom-objects/:key/fields`,
+  `PATCH|DELETE /custom-objects/:key/fields/:fieldKey`, `PUT /custom-objects/:key/fields/order`), mẫu (`GET /custom-objects/templates`,
+  `POST /custom-objects/templates/:template/apply`), `POST /custom-objects/formula/preview`; báo cáo tuỳ biến
+  (`PUT /reports/custom`, `GET /reports/custom/definitions|presets|sources`, `POST /reports/custom/presets/:key/install`)
+- Danh mục và nhóm: `POST /settings/options`, `PATCH|DELETE /settings/options/:id`, `PATCH /settings/departments`,
+  `POST /management/teams`, `PATCH|DELETE /management/teams/:id`, `POST /management/teams/:id/members`,
+  `DELETE /management/teams/:id/members/:userId`, `POST /auth/teams`
+- Chấm điểm khách và nhắc việc treo: `PUT /lead-scoring/rules`, `POST /lead-scoring/recompute-all`, `PUT /stale-work/config`,
+  `POST /stale-work/run`
+- Thông báo và phiên: `GET|POST /templates`, `GET|PATCH|DELETE /templates/:id`, `POST /notifications/send`,
+  `PATCH /settings/notification-sound`, `PATCH /auth/settings/single-session`, `GET|PATCH /briefings/config`,
+  `POST /briefings/run-now`, `PATCH /integrations/ai-actions/settings`, `PUT /store/settings`
+
+**Kết nối kênh cấp tổ chức (Quản trị)**
+- Facebook: `POST /facebook/connect-url`, `PATCH|DELETE /facebook/pages/:id`, `POST /facebook/pages/:id/check`,
+  `POST /facebook/pages/:id/admin-guide`
+- Zalo OA: `POST /zalo-oa/connect`, `DELETE /zalo-oa/connection`
+- Mạng xã hội: `POST /social/accounts/connect-url`, `POST /social/accounts/:id/enable`, `DELETE /social/accounts/:id`,
+  `DELETE /social/targets/:id/remote`
+- Khoá API: `GET|POST /api-keys`, `GET|DELETE /api-keys/:id`, `POST /api-keys/:id/rotate`
+- Webhook ra/vào: mọi route `/integrations/webhooks/*`; nhật ký tích hợp `GET /integrations/audit-logs`
+
+**Xuất toàn bộ dữ liệu (Quản trị)**
+- `GET /contacts/export`, `GET /custom-objects/:key/records/export`, `GET /users/export`
+
+Hộp thư Facebook/Zalo (đọc, trả lời tin nhắn và bình luận), gửi tin hàng loạt, kịch bản, link chat, đăng bài, POS, sản phẩm,
+báo cáo (kể cả xuất báo cáo) và nối AI của chính mình là mức Thành viên.
+
+## API tổ chức
+
+Tất cả dưới `/api/v1`. Mỗi route có tool AI tương ứng trừ route xoá/huỷ (không có tool xoá) và route cấp token.
+
+| Route | Mức | Việc |
+|---|---|---|
+| `GET /orgs` | Thành viên | Tổ chức của tôi, kèm vai trò, dùng gần nhất trước; `current_org_id` |
+| `POST /orgs` | Thành viên | `{ name }`: tạo tổ chức mới (tôi là Chủ sở hữu, gói đăng ký mặc định, tối đa 20 tổ chức làm chủ); trả token mới như đăng nhập |
+| `POST /orgs/:id/switch` | Thành viên | Cấp token mới cho tổ chức `:id` (phải đang là thành viên; không thì 404) |
+| `GET /org` | Thành viên | Tổ chức hiện tại: tên, logo, gói, số thành viên, Chủ sở hữu, vai trò của tôi |
+| `PATCH /org` | Quản trị | `{ name?, logo_url? }` |
+| `DELETE /org` | Chủ sở hữu | `{ confirm_name }` đúng tên tổ chức: xoá mềm (`status = 'deleted'`), mọi token của tổ chức hết dùng ngay, dữ liệu giữ |
+| `GET /org/members` | Thành viên | Tên, email, vai trò, trạng thái, nhóm, ngày tham gia, lần dùng gần nhất; `max_users` của gói |
+| `PATCH /org/members/:uid` | Quản trị | `{ role?: "admin"\|"member", status?: "active"\|"locked" }`; không đụng Chủ sở hữu |
+| `DELETE /org/members/:uid` | Quản trị | `{ reassign_to }` bắt buộc: chuyển khách, deal, thẻ kanban, bản ghi tuỳ biến, người nhận mặc định của fanpage/webhook rồi xoá khỏi tổ chức |
+| `POST /org/members/leave` | Thành viên (trừ Chủ sở hữu) | Tự rời tổ chức; trả danh sách tổ chức còn lại |
+| `POST /org/transfer-owner` | Chủ sở hữu | `{ user_id }`: người nhận thành Chủ sở hữu, chủ cũ thành Quản trị |
+| `GET /org/invitations` | Quản trị | `?all=1` gồm cả lời mời đã dùng/huỷ/hết hạn |
+| `POST /org/invitations` | Quản trị | `{ emails: [..] \| "a@x, b@y", role: "admin"\|"member" }` (tối đa 50): mỗi email một kết quả (`invited`, `errors`); có mailer thì gửi thư mời |
+| `DELETE /org/invitations/:id` | Quản trị | Thu hồi (link chết ngay) |
+| `POST /org/invitations/:id/resend` | Quản trị | Token mới (link cũ chết), hạn 7 ngày tính lại, gửi lại thư |
+| `GET /invite/:token` | Công khai | Tên tổ chức, người mời, email đã che, vai trò, hạn, email đã có tài khoản chưa |
+| `POST /invite/:token/accept` | Công khai | Xem dưới |
+
+`/auth/me` (và phản hồi đăng nhập, làm mới, chuyển/tạo tổ chức) trả `org { id, name, role, role_name }`, `orgs [...]`,
+`role`, `isAdmin`, `isOwner`; không còn `permissions`, `roles`, `user.manager_id`.
+
+## Lời mời
+
+- Link `/invite/<token>`: 32 byte ngẫu nhiên, DB chỉ giữ SHA-256, hạn 7 ngày, dùng một lần. Mời lại cùng email thay lời mời cũ.
+  Người mời bị hạ xuống Thành viên/bị khoá/bị xoá ⇒ lời mời của họ không nhận được nữa.
+- Mỗi lời mời còn nhận được giữ một chỗ trong `maxUsers` của gói (thành viên đang hoạt động + lời mời đang chờ).
+- Thư mời đi qua mailer SMTP (Amazon SES), có nút mở link; bản cài không có SMTP thì Quản trị sao chép link trong phản hồi.
+- **Nhận lời mời** phải chứng minh đúng email được mời:
+  - đang đăng nhập (mã email hay Google) bằng tài khoản có email đó: gửi header `Authorization` — tài khoản đã ở tổ chức khác thì
+    thành thành viên của cả hai;
+  - chưa đăng nhập: `POST /auth/invitations/send-code { token }` gửi mã 6 số tới email được mời, rồi
+    `POST /invite/:token/accept { code, full_name }`; email chưa có tài khoản thì tài khoản được tạo sau bước xác nhận này.
+  Email khác ⇒ 403. Nhận xong trả token của tổ chức vừa vào.
+
+## Dữ liệu (migration `0036_ba_vai_tro_thanh_vien`)
+
+- `org_members` thêm `status` (`active`/`locked`), `removed_at`, `team_id` — trạng thái khoá/xoá và nhóm giờ **chỉ** nằm ở
+  tư cách thành viên của từng tổ chức, chép từ `users` lúc migrate; sau đó `users.status`/`users.deleted_at` được đặt lại
+  (không còn dùng cho quyền truy cập), nên mở khoá hay mời lại người bị khoá/xoá trước đây có tác dụng ngay.
+- View `org_users` (security_invoker): người của tổ chức trong phiên với `status`/`deleted_at`/`team_id`/`role` theo tư cách
+  thành viên; mã đọc "người còn hoạt động" đọc view này.
+- Bỏ `roles`, `user_roles`, `role_permissions`, `org_invitations.role_id`, `users.team_id`, `users.manager_id` (cây quản lý),
+  khoá `owner_user_id`, cột hiển thị theo vai trò của bảng việc và đối tượng/khung nhìn tuỳ biến. Sao lưu trước khi chạy.
+- `rbac_audit_log` giữ làm nhật ký thay đổi thành viên: `member.join`, `member.create`, `member.role`, `member.lock`,
+  `member.remove`, `member.leave`, `org.owner`, `org.update`, `org.delete`.
+- `orgs` thêm `deleted_at`, `created_by`.
+- Xoá khỏi tổ chức không xoá tài khoản (có thể ở tổ chức khác): dòng `org_members` giữ `removed_at` để tên còn hiện trên bản
+  ghi cũ. Đổi email, tên, SĐT hay đặt lại mật khẩu của người khác (hồ sơ của tài khoản) chỉ làm được khi tài khoản đó chỉ thuộc
+  tổ chức này (409 nếu còn ở tổ chức khác); vai trò, nhóm, khoá là của tư cách thành viên nên luôn sửa được.
+
+## Tests
+
+- `server/crates/mod-users/tests/org_members_http.rs`: member 403 trên từng nhóm route Admin, admin 403 trên route Owner,
+  member làm nghiệp vụ trên dữ liệu của người khác, đổi vai trò, chuyển quyền chủ qua lại, rời tổ chức, xoá kèm chuyển dữ liệu,
+  người bị xoá mất quyền ngay, quản trị tổ chức A không đụng được thành viên tổ chức B.
+- `server/crates/mod-auth/tests/invitations.rs`: mời nhiều email + thư, xem trước, nhận bằng mã (tài khoản mới), người của tổ
+  chức khác nhận thành thành viên hai nơi rồi chuyển tổ chức, email khác bị từ chối, gửi lại/huỷ/hết hạn, lời mời chéo tổ chức
+  404, hạn mức gói, sửa/xoá tổ chức, đăng ký.
+- `server/crates/trinity-http/tests/router_enforce.rs`: Member/Admin/Owner, bị khoá/bị xoá ⇒ 401 ngay.
+- `server/contracts/cases/rbac.json`: bảng vai trò × mức route dùng chung TS ↔ Rust.

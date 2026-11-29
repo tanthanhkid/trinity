@@ -1,4 +1,4 @@
-//! Team (cũ, `teams.service.ts`): nguồn thật của quan hệ team là `users.manager_id`; hai endpoint này giữ cho tương thích.
+//! Team (cũ, `teams.service.ts`): thành viên của team là `org_members.team_id`; hai endpoint này giữ cho tương thích.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -29,7 +29,7 @@ pub struct TeamView {
 pub async fn find_all(conn: &mut PgConnection) -> Result<Vec<TeamView>, AppError> {
     let teams: Vec<(i32, String, Option<i32>, i64)> = sqlx::query_as(
         "SELECT t.id, t.name, t.team_lead_id,
-                (SELECT count(*) FROM users u WHERE u.team_id = t.id AND u.status = 'active')
+                (SELECT count(*) FROM org_users u WHERE u.team_id = t.id AND u.status = 'active')
          FROM teams t ORDER BY t.id ASC",
     )
     .fetch_all(&mut *conn)

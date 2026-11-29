@@ -25,6 +25,7 @@ async fn serve_with(security: Option<std::sync::Arc<trinity_auth::Security>>) ->
     let (layer, socket) = NotifSocket::new(RealtimeConfig {
         jwt_secret: SECRET,
         security,
+        check_membership: false,
     });
     let app = axum::Router::new().layer(layer);
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -282,6 +283,32 @@ async fn sid_da_bi_phien_khac_thay_bi_ngat() {
     let (mut old, _) = connect(&url, json!({"token": mk("cu")})).await;
     let mut got = Vec::new();
     while let Some(p) = next_text(&mut old, Duration::from_secs(1)).await {
+        got.push(p);
+    }
+    assert!(got.contains(&format!("41{NAMESPACE},")), "{got:?}");
+}
+
+#[tokio::test]
+async fn bi_chan_token_thi_socket_bi_ngat_ngay() {
+    use trinity_db::platform::Platform;
+    use trinity_db::{Db, DbConfig};
+    // Db lười: chỉ dùng trạng thái RAM của `Security` (tin `token` từ tiến trình khác áp trực tiếp).
+    let db = Db::connect_lazy(&DbConfig::new("postgresql://u@127.0.0.1:1/none")).unwrap();
+    let platform = Platform::new(&db);
+    let sec = trinity_auth::Security::new(db, platform, true);
+    let (url, _socket) = serve_with(Some(sec.clone())).await;
+    let (mut ws, ack) = connect(&url, json!({"token": token(7, Some(1))})).await;
+    assert!(ack.starts_with(&format!("40{NAMESPACE},{{\"sid\"")), "{ack}");
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    // Người dùng bị khoá/xoá khỏi tổ chức (blacklist_user ở tiến trình khác): server ngắt namespace.
+    sec.handle_payload(
+        &json!({"v": 1, "o": "x", "k": "token", "c": 1, "op": "block", "u": 7, "t": now_ms}).to_string(),
+    );
+    let mut got = Vec::new();
+    while let Some(p) = next_text(&mut ws, Duration::from_secs(1)).await {
         got.push(p);
     }
     assert!(got.contains(&format!("41{NAMESPACE},")), "{got:?}");

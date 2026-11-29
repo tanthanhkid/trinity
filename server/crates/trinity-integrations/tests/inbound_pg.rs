@@ -18,7 +18,6 @@ use trinity_integrations::webhooks::inbound::sources::{
 };
 use trinity_integrations::webhooks::secret::{KeyError, KeySource};
 use trinity_integrations::webhooks::signature::build_signature_header;
-use trinity_rbac::OwnerIds;
 
 const KEY: [u8; 32] = [7; 32];
 
@@ -75,7 +74,11 @@ async fn env() -> Env {
         &mut c,
         "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES
            ('sale@m35.test', 'x', 'Sale', 'active', now()), ('other@m35.test', 'x', 'Người ngoài', 'active', now());
-         INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('off@m35.test', 'x', 'Nghỉ', 'locked', now())",
+         INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('off@m35.test', 'x', 'Nghỉ', 'active', now());
+         UPDATE org_members SET status = 'locked' WHERE user_id = (SELECT id FROM users WHERE email = 'off@m35.test');
+         INSERT INTO org_members (org_id, user_id, role)
+           SELECT trinity_org_id(), id, 'member' FROM users WHERE email IN ('sale@m35.test', 'other@m35.test')
+           ON CONFLICT (org_id, user_id) DO NOTHING",
     )
     .await;
     let id_of = |email: &str| format!("SELECT id FROM users WHERE email = '{email}'");
@@ -123,11 +126,8 @@ fn tenant(e: &Env) -> Tenant {
     }
 }
 
-fn actor(e: &Env, transfer: Option<OwnerIds>) -> Actor {
-    Actor {
-        user_id: e.admin,
-        transfer,
-    }
+fn actor(e: &Env) -> Actor {
+    Actor { user_id: e.admin }
 }
 
 async fn create_source(e: &Env, signed: bool) -> Value {
@@ -143,7 +143,7 @@ async fn create_source(e: &Env, signed: bool) -> Value {
             project_id: None,
             signed,
         },
-        &actor(e, Some(OwnerIds::All)),
+        &actor(e),
     )
     .await
     .unwrap()
@@ -230,27 +230,19 @@ async fn quan_tri_nguon_token_phan_quyen_va_xoa() {
         .await
         .try_into()
         .unwrap();
-    let a_all = actor(&e, Some(OwnerIds::All));
+    let a_all = actor(&e);
     let err = sources::create(&mut c, &keys(), tenant(&e), &mk(off, e.src_opt, None), &a_all)
         .await
         .unwrap_err();
     assert!(matches!(&err, SourceError::BadRequest(m) if m == "Người nhận không tồn tại hoặc không hoạt động"));
-    let a_few = actor(&e, Some(OwnerIds::Ids(vec![e.sale])));
-    let err = sources::create(&mut c, &keys(), tenant(&e), &mk(e.other, e.src_opt, None), &a_few)
-        .await
-        .unwrap_err();
-    assert_eq!(err.http_status(), 403);
-    let a_none = actor(&e, None);
-    assert_eq!(
-        sources::create(&mut c, &keys(), tenant(&e), &mk(e.sale, e.src_opt, None), &a_none)
-            .await
-            .unwrap_err()
-            .http_status(),
-        403
-    );
-    // Tự gán cho mình thì không cần phạm vi.
+    // Mọi người còn hoạt động trong tổ chức đều gán được; tự gán cho mình cũng được.
     assert!(
-        sources::create(&mut c, &keys(), tenant(&e), &mk(e.admin, e.src_opt, None), &a_none)
+        sources::create(&mut c, &keys(), tenant(&e), &mk(e.other, e.src_opt, None), &a_all)
+            .await
+            .is_ok()
+    );
+    assert!(
+        sources::create(&mut c, &keys(), tenant(&e), &mk(e.admin, e.src_opt, None), &a_all)
             .await
             .is_ok()
     );
@@ -333,25 +325,14 @@ async fn quan_tri_nguon_token_phan_quyen_va_xoa() {
     .await
     .unwrap();
     assert_eq!(r["signed"], false);
-    // Chỉ TẮT nguồn thì không cần phạm vi với người nhận; đổi khác thì cần.
+    // Tắt rồi đổi tên: ai có quyền vào route đều làm được.
     let off_only = UpdateInboundSource {
         is_active: Some(false),
         ..Default::default()
     };
     assert_eq!(
-        sources::update(&mut c, &keys(), id, &off_only, &a_none).await.unwrap()["is_active"],
+        sources::update(&mut c, &keys(), id, &off_only, &a_all).await.unwrap()["is_active"],
         false
-    );
-    let rename = UpdateInboundSource {
-        name: Some("Z".into()),
-        ..Default::default()
-    };
-    assert_eq!(
-        sources::update(&mut c, &keys(), id, &rename, &a_none)
-            .await
-            .unwrap_err()
-            .http_status(),
-        403
     );
 
     // Tạo lại token: URL cũ vô hiệu ngay.
@@ -375,13 +356,6 @@ async fn quan_tri_nguon_token_phan_quyen_va_xoa() {
             .is_ok()
     );
     let mut c = e.tdb.acquire().await.unwrap();
-    assert_eq!(
-        sources::rotate_token(&mut c, tenant(&e), id, &a_none)
-            .await
-            .unwrap_err()
-            .http_status(),
-        403
-    );
     let rot = sources::rotate_token(&mut c, tenant(&e), id, &a_all).await.unwrap();
     let new_token = rot["token"].as_str().unwrap().to_owned();
     assert_ne!(new_token, token);
@@ -790,7 +764,7 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
         0
     );
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE users SET status = 'locked' WHERE id = {}",
+        "UPDATE org_members SET status = 'locked' WHERE user_id = {}",
         e.sale
     )))
     .execute(&mut e.conn().await)
@@ -801,7 +775,7 @@ async fn xac_thuc_chu_ky_han_muc_va_loi() {
         .unwrap_err();
     assert!(matches!(&err, InboundError::Unprocessable(m) if m.contains("Người nhận mặc định")));
     sqlx::query(AssertSqlSafe(format!(
-        "UPDATE users SET status = 'active' WHERE id = {}",
+        "UPDATE org_members SET status = 'active' WHERE user_id = {}",
         e.sale
     )))
     .execute(&mut e.conn().await)
@@ -918,7 +892,7 @@ async fn tran_50_nguon_khong_vuot_khi_tao_song_song() {
                     project_id: None,
                     signed: false,
                 },
-                &actor(&e, Some(OwnerIds::All)),
+                &actor(&e),
             )
             .await
             .is_ok()

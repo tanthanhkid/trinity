@@ -9,12 +9,10 @@ use mod_kanban::cards::ListCards;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use sqlx::{Postgres, QueryBuilder};
-use trinity_rbac::can;
 
-use super::{done, forbidden, visible_contacts};
+use super::{done, visible_contacts};
 use crate::ai_output::{DATA_NOTICE, mask_phones_in_text, sanitize_for_ai, slice16};
 use crate::args::{opt_str, reject_digit_probe, s};
-use crate::auth::Principal;
 use crate::deps::{app_err, to_json};
 use crate::exec::{ToolCtx, ToolError, ToolOutput};
 use crate::protocol::BoxFuture;
@@ -28,10 +26,6 @@ fn internal(e: sqlx::Error) -> ToolError {
     ToolError::Internal(e.to_string())
 }
 
-fn has(p: &Principal, perm: &str) -> bool {
-    can(&p.grants, perm, None)
-}
-
 pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
     Box::pin(async move {
         let (p, deps) = (ctx.principal, ctx.deps);
@@ -40,34 +34,13 @@ pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result
             return Err(ToolError::Plain("query phải có ít nhất 2 ký tự".into()));
         };
         reject_digit_probe(&q)?;
-        let (can_contacts, can_deals, can_cards) =
-            (has(p, "contacts.view"), has(p, "deals.view"), has(p, "kanban.view"));
-        if !can_contacts && !can_deals && !can_cards {
-            return Err(forbidden("Bạn không có quyền xem khách hàng, deal hay công việc."));
-        }
         let base = ctx.base_url;
-        // Phạm vi và người gọi lấy TRƯỚC khi giữ kết nối (không xin kết nối thứ hai khi đang giữ một).
-        let scopes = if can_contacts || can_deals {
-            Some(deps.contact_scopes(p).await?)
-        } else {
-            None
-        };
-        let dscopes = if can_deals {
-            Some(deps.deal_scopes(p).await?)
-        } else {
-            None
-        };
-        let actor = if can_cards {
-            Some(deps.kanban_actor(p).await?)
-        } else {
-            None
-        };
+        // Người gọi lấy TRƯỚC khi giữ kết nối (không xin kết nối thứ hai khi đang giữ một).
+        let actor = deps.kanban_actor(p);
         let mut conn = deps.conn(p.company).await?;
         let mut results: Vec<Value> = Vec::new();
-        if let (true, Some(scopes)) = (can_contacts, &scopes) {
-            let wh = resolve(&mut conn, scopes, &ContactFilters::default())
-                .await
-                .map_err(app_err)?;
+        {
+            let wh = resolve(&ContactFilters::default(), false);
             let mut qb = QueryBuilder::<Postgres>::new("SELECT c.id, c.full_name FROM contacts c WHERE ");
             wh.push_aliased(&mut qb);
             qb.push(" AND c.full_name ILIKE ")
@@ -82,10 +55,10 @@ pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result
                 }));
             }
         }
-        if let (true, Some(dscopes), Some(scopes)) = (can_deals, &dscopes, &scopes) {
+        {
             let res = mod_deals::deals::find_all(
                 &mut conn,
-                dscopes,
+                true,
                 &DealQuery {
                     search: Some(q.clone()),
                     limit: Some(PER_TYPE),
@@ -100,7 +73,7 @@ pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result
                 .iter()
                 .map(|d| d["contact_id"].as_i64().and_then(|n| i32::try_from(n).ok()))
                 .collect();
-            let seen = visible_contacts(scopes, p, &mut conn, &ids).await?;
+            let seen = visible_contacts(&mut conn, &ids).await?;
             for (d, cid) in rows.iter().zip(&ids) {
                 let url = match cid {
                     Some(c) if seen.contains(c) => format!("{base}/contacts/{c}"),
@@ -112,7 +85,7 @@ pub fn search<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result
                 }));
             }
         }
-        if let Some(actor) = actor {
+        {
             let res = mod_kanban::cards::list(
                 &mut conn,
                 &actor,
@@ -176,13 +149,9 @@ struct Fetched {
 
 async fn fetch_contact(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError> {
     let (p, deps) = (ctx.principal, ctx.deps);
-    if !has(p, "contacts.view") {
-        return Err(forbidden("Bạn không có quyền xem khách hàng (contacts.view)."));
-    }
-    let scopes = deps.contact_scopes(p).await?;
     let mut conn = deps.conn(p.company).await?;
     let c = to_json(
-        &mod_contacts::read::find_by_id(&mut conn, &scopes, id)
+        &mod_contacts::read::find_by_id(&mut conn, true, id)
             .await
             .map_err(app_err)?,
     )?;
@@ -259,19 +228,10 @@ async fn fetch_contact(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError>
 
 async fn fetch_deal(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError> {
     let (p, deps) = (ctx.principal, ctx.deps);
-    if !has(p, "deals.view") {
-        return Err(forbidden("Bạn không có quyền xem deal (deals.view)."));
-    }
-    let dscopes = deps.deal_scopes(p).await?;
-    let cscopes = deps.contact_scopes(p).await?;
     let mut conn = deps.conn(p.company).await?;
-    let d = to_json(
-        &mod_deals::deals::find_one(&mut conn, &dscopes, id)
-            .await
-            .map_err(app_err)?,
-    )?;
+    let d = to_json(&mod_deals::deals::find_one(&mut conn, true, id).await.map_err(app_err)?)?;
     let cid = d["contact_id"].as_i64().and_then(|n| i32::try_from(n).ok());
-    let see = visible_contacts(&cscopes, p, &mut conn, &[cid]).await?;
+    let see = visible_contacts(&mut conn, &[cid]).await?;
     let see_contact = cid.is_some_and(|c| see.contains(&c));
     let did = d["id"].as_i64().unwrap_or(0);
     let title = one_line(s(&d, "title").unwrap_or(""));
@@ -316,10 +276,7 @@ async fn fetch_deal(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError> {
 
 async fn fetch_card(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError> {
     let (p, deps) = (ctx.principal, ctx.deps);
-    if !has(p, "kanban.view") {
-        return Err(forbidden("Bạn không có quyền xem công việc (kanban.view)."));
-    }
-    let actor = deps.kanban_actor(p).await?;
+    let actor = deps.kanban_actor(p);
     let mut conn = deps.conn(p.company).await?;
     let c = to_json(
         &mod_kanban::cards::find_one(&mut conn, &actor, id)

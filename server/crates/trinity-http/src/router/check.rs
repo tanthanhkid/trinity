@@ -1,10 +1,9 @@
 //! So bảng route Rust đã khai với `server/contracts/routes.json` (PLAN 6.1: Rust phải khớp mọi cột). Dùng lúc khởi động
 //! (`trinity check-routes`, boot) và trong CI (`cargo xtask check-routes`).
 //!
-//! Cột được so cho mỗi route đã khai: có trong hợp đồng và không `deprecated`, `access`, `permissions` (như tập),
-//! `permission_mode`, `status_ok`, `org_feature`, `guards`,
-//! `param_pipes`. Hợp đồng cũng được kiểm chính nó ([`validate_contract`]): quyền phải có trong catalog, `org_feature`
-//! phải là công tắc có thật. Route trong hợp đồng mà Rust chưa khai không phải lỗi (chuyển dần theo đợt) trừ khi đòi
+//! Cột được so cho mỗi route đã khai: có trong hợp đồng và không `deprecated`, `access` (`member`/`admin`/`owner`/`public`/
+//! `internal`), `status_ok`, `org_feature`, `guards`, `param_pipes`. Hợp đồng cũng được kiểm chính nó
+//! ([`validate_contract`]): `org_feature` phải là công tắc có thật, `access` thuộc năm giá trị trên. Route trong hợp đồng mà Rust chưa khai không phải lỗi (chuyển dần theo đợt) trừ khi đòi
 //! `require_all` (cổng cuối X06).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +30,7 @@ pub const RUST_ONLY_ROUTES: &[&str] = &[
     "POST /api/v1/auth/invitations/send-code",
 ];
 
-/// Route chỉ có ở Rust và cần đăng nhập + quyền (`access: can`): tải video theo phần của đăng bài (X15a, `mod-social`).
+/// Route chỉ có ở Rust và cần đăng nhập (`access: member`/`admin`): tải video theo phần của đăng bài (X15a, `mod-social`).
 pub const RUST_ONLY_AUTHED_ROUTES: &[&str] = &[
     "POST /api/v1/social/media/uploads",
     "GET /api/v1/social/media/uploads/:id",
@@ -44,7 +43,7 @@ pub const RUST_ONLY_AUTHED_ROUTES: &[&str] = &[
     "POST /api/v1/zalo-oa/threads/:id/save-phone",
 ];
 
-/// Route chỉ có ở Rust, chỉ cần đăng nhập (`access: auth`): `GET /bootstrap` gộp các lời gọi layout của web thành một lượt
+/// Route chỉ có ở Rust, mọi thành viên (`access: member`): `GET /bootstrap` gộp các lời gọi layout của web thành một lượt
 /// (đợt cắt số round trip, 27/11) — hai route đầu không có tool MCP vì chỉ là tối ưu truyền tải cho endpoint đã có;
 /// route tính năng thêm vào đây phải có tool MCP riêng (ghi cạnh dòng).
 pub const RUST_ONLY_AUTH_ROUTES: &[&str] = &[
@@ -116,10 +115,10 @@ pub fn validate_contract(contract: &Value) -> Vec<String> {
                 seen.insert(k.clone(), r);
             }
         }
-        for p in strings(&r["permissions"]) {
-            if !c.is_permission(&p) {
-                out.push(format!("{k}: quyền {p} không có trong catalog"));
-            }
+        if r.get("permissions").is_some() || r.get("permission_mode").is_some() {
+            out.push(format!(
+                "{k}: routes.json còn cột permissions/permission_mode (đã bỏ ma trận quyền)"
+            ));
         }
         if let Some(f) = r["org_feature"].as_str()
             && c.org_feature(f).is_none()
@@ -137,7 +136,10 @@ pub fn validate_contract(contract: &Value) -> Vec<String> {
                 r["validation"]
             ));
         }
-        if !matches!(r["access"].as_str(), Some("can" | "auth" | "public" | "internal")) {
+        if !matches!(
+            r["access"].as_str(),
+            Some("member" | "admin" | "owner" | "public" | "internal")
+        ) {
             out.push(format!("{k}: access {} lạ", r["access"]));
         }
     }
@@ -182,13 +184,13 @@ pub fn check(table: &[RouteSpec], contract: &Value, require_all: bool) -> Report
                     rep.problems.push(format!("{k}: route chỉ có ở Rust phải là Public"));
                 }
             } else if RUST_ONLY_AUTH_ROUTES.contains(&k.as_str()) {
-                if spec.access != super::Access::AuthOnly {
-                    rep.problems.push(format!("{k}: route chỉ có ở Rust phải là AuthOnly"));
+                if spec.access != super::Access::Member {
+                    rep.problems.push(format!("{k}: route chỉ có ở Rust phải là Member"));
                 }
             } else if RUST_ONLY_AUTHED_ROUTES.contains(&k.as_str()) {
-                if spec.access.kind() != "can" {
+                if !matches!(spec.access, super::Access::Member | super::Access::Admin) {
                     rep.problems
-                        .push(format!("{k}: route chỉ có ở Rust phải đòi quyền (can)"));
+                        .push(format!("{k}: route chỉ có ở Rust phải là Member hoặc Admin"));
                 }
             } else {
                 rep.problems.push(format!("{k}: không có trong routes.json"));
@@ -215,21 +217,6 @@ pub fn check(table: &[RouteSpec], contract: &Value, require_all: bool) -> Report
             spec.access.kind().into(),
             row["access"].as_str().unwrap_or("").into(),
         );
-        let sorted = |v: Vec<String>| {
-            let mut v = v;
-            v.sort();
-            format!("{v:?}")
-        };
-        diff(
-            "permissions",
-            sorted(spec.access.permissions().iter().map(|s| (*s).to_owned()).collect()),
-            sorted(strings(&row["permissions"])),
-        );
-        diff(
-            "permission_mode",
-            format!("{:?}", spec.access.mode()),
-            format!("{:?}", row["permission_mode"].as_str()),
-        );
         diff(
             "status_ok",
             format!("{:?}", spec.status_ok),
@@ -255,11 +242,6 @@ pub fn check(table: &[RouteSpec], contract: &Value, require_all: bool) -> Report
                 "{k}: org_feature trên route {} chưa hỗ trợ",
                 spec.access.kind()
             ));
-        }
-        for p in spec.access.permissions() {
-            if !catalog().is_permission(p) {
-                rep.problems.push(format!("{k}: quyền {p} không có trong catalog"));
-            }
         }
         if let Some(f) = spec.org_feature
             && catalog().org_feature(f).is_none()

@@ -13,7 +13,6 @@ use sqlx::PgConnection;
 use trinity_db::pg_error::db_error;
 use trinity_kernel::error::{AppError, DbErrorKind, HttpError};
 use trinity_kernel::vn_time::vn_date;
-use trinity_rbac::can;
 
 use crate::catalog::{Sample, TField, TObject, Template, catalog, find_template};
 use crate::sample_value::{self, Field};
@@ -68,11 +67,6 @@ pub async fn list(ctx: &Ctx, actor: &Actor) -> R<Value> {
 /// `POST /custom-objects/templates/:template/apply`.
 pub async fn apply(ctx: &Ctx, actor: &Actor, template: &str, with_sample_data: bool) -> R<Value> {
     let tpl = find_template(template).ok_or_else(|| AppError::from(HttpError::not_found("Không tìm thấy mẫu này")))?;
-    if with_sample_data && !can(&actor.grants, "custom_records.manage", None) {
-        return Err(
-            HttpError::forbidden("Tạo dữ liệu mẫu cần thêm quyền “Thêm/sửa dữ liệu của tính năng tuỳ biến”").into(),
-        );
-    }
     for o in &tpl.objects {
         assert_template_valid(o)?;
     }
@@ -169,8 +163,8 @@ pub async fn apply_in_tx(
     for o in &to_create {
         order += 1;
         let id: i32 = sqlx::query_scalar(
-            "INSERT INTO custom_objects (key, label, label_plural, icon, description, show_in_nav, nav_order, visible_role_ids, is_active, created_by, updated_at)
-             VALUES ($1, $2, $3, $4, $5, true, $6, '{}', true, $7, now()) RETURNING id",
+            "INSERT INTO custom_objects (key, label, label_plural, icon, description, show_in_nav, nav_order, is_active, created_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, true, $6, true, $7, now()) RETURNING id",
         )
         .bind(&o.key)
         .bind(&o.label)

@@ -21,10 +21,10 @@ use crate::{
     tasks, trend,
 };
 
-const OVERVIEW: Access = Access::Can(&["reports.overview"]);
-const CUSTOMERS: Access = Access::Can(&["reports.customers"]);
-const STAFF: Access = Access::Can(&["reports.staff"]);
-const CONFIG: Access = Access::Can(&["custom_objects.manage"]);
+const OVERVIEW: Access = Access::Member;
+const CUSTOMERS: Access = Access::Member;
+const STAFF: Access = Access::Member;
+const CONFIG: Access = Access::Admin;
 
 /// 20 dòng của bảng route, so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
@@ -35,7 +35,7 @@ pub fn specs() -> Vec<RouteSpec> {
         s("/api/v1/reports/dashboard-overview", OVERVIEW),
         s("/api/v1/reports/dashboard-tasks", OVERVIEW),
         s("/api/v1/reports/dashboard-filter-roster", OVERVIEW),
-        s("/api/v1/reports/dashboard-channels", Access::AuthOnly),
+        s("/api/v1/reports/dashboard-channels", Access::Member),
         s("/api/v1/reports/dashboard-stats-today", OVERVIEW),
         s("/api/v1/reports/dashboard-trend-14d", OVERVIEW),
         s("/api/v1/reports/dashboard-command-center", OVERVIEW),
@@ -45,15 +45,15 @@ pub fn specs() -> Vec<RouteSpec> {
         RouteSpec::new(
             Method::GET,
             "/api/v1/reports/employee-performance/export",
-            Access::Can(&["reports.staff", "reports.export"]),
+            Access::Member,
         ),
-        custom(Method::GET, "/api/v1/reports/custom", Access::AuthOnly, 200),
+        custom(Method::GET, "/api/v1/reports/custom", Access::Member, 200),
         custom(Method::PUT, "/api/v1/reports/custom", CONFIG, 200),
         custom(Method::GET, "/api/v1/reports/custom/sources", CONFIG, 200),
         custom(Method::GET, "/api/v1/reports/custom/definitions", CONFIG, 200),
         custom(Method::GET, "/api/v1/reports/custom/presets", CONFIG, 200),
         custom(Method::POST, "/api/v1/reports/custom/presets/:key/install", CONFIG, 201),
-        custom(Method::GET, "/api/v1/reports/custom/:id", Access::AuthOnly, 200),
+        custom(Method::GET, "/api/v1/reports/custom/:id", Access::Member, 200),
     ]
 }
 
@@ -80,8 +80,8 @@ fn actor(u: &CurrentUser) -> Result<Actor, Response> {
         Ok(company) => Ok(Actor {
             user_id: u.user.user_id,
             company,
-            grants: u.grants.grants.clone(),
-            is_admin: u.grants.is_admin,
+            is_admin: u.is_admin(),
+            mask_phones: false,
         }),
         Err(_) => Err(fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn"))),
     }

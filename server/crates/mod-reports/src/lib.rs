@@ -39,7 +39,6 @@ use chrono::{DateTime, Utc};
 use trinity_db::pg_error::app_error;
 use trinity_db::{CompanyRef, Db};
 use trinity_kernel::error::AppError;
-use trinity_rbac::{Grants, OwnerIds, ScopeService};
 
 pub use routes::{api_router, specs};
 
@@ -48,7 +47,6 @@ pub type R<T> = Result<T, AppError>;
 /// Phụ thuộc của module.
 pub struct Ctx {
     pub db: Db,
-    pub scopes: ScopeService,
     pub cache: cache::ReadCache,
 }
 
@@ -62,14 +60,6 @@ impl Ctx {
         let t = self.db.tenant(company).await.map_err(AppError::internal)?;
         t.begin().await.map_err(AppError::internal)
     }
-
-    /// Tập chủ sở hữu của một quyền (`None` = không có quyền).
-    pub async fn owner_ids(&self, actor: &Actor, permission: &str) -> R<Option<OwnerIds>> {
-        self.scopes
-            .owner_ids(actor.company, actor.user_id, &actor.grants, permission)
-            .await
-            .map_err(AppError::internal)
-    }
 }
 
 /// Người gọi, do guard của router điền.
@@ -77,20 +67,39 @@ impl Ctx {
 pub struct Actor {
     pub user_id: i32,
     pub company: CompanyRef,
-    pub grants: Grants,
     pub is_admin: bool,
+    /// `true` ⇒ che SĐT trong báo cáo (đường AI/MCP); route HTTP đặt `false`.
+    pub mask_phones: bool,
 }
 
 pub(crate) fn db(e: sqlx::Error) -> AppError {
     app_error(&e)
 }
 
-/// Chuỗi khoá cache theo tập chủ sở hữu: `none` / `all` / id đã sắp nối `-`.
-pub(crate) fn owner_part(o: Option<&OwnerIds>) -> String {
+/// Tập người dùng mà số liệu được tính theo. Mọi thành viên xem số liệu toàn tổ chức (`All`); `Ids` chỉ sinh ra từ bộ lọc
+/// "Nhân viên" tuỳ chọn của màn Tổng quan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Who {
+    All,
+    Ids(Vec<i32>),
+}
+
+impl Who {
+    /// Tách thành (`all`, `ids`) để bind vào SQL `($n OR col = ANY($m))`.
+    pub(crate) fn split(&self) -> (bool, Vec<i32>) {
+        match self {
+            Who::All => (true, Vec::new()),
+            Who::Ids(v) => (false, v.clone()),
+        }
+    }
+}
+
+/// Chuỗi khoá cache theo tập người dùng: `all` / id đã sắp nối `-`.
+pub(crate) fn owner_part(o: Option<&Who>) -> String {
     match o {
         None => "none".to_owned(),
-        Some(OwnerIds::All) => "all".to_owned(),
-        Some(OwnerIds::Ids(v)) => {
+        Some(Who::All) => "all".to_owned(),
+        Some(Who::Ids(v)) => {
             let mut v = v.clone();
             v.sort_unstable();
             v.iter().map(i32::to_string).collect::<Vec<_>>().join("-")

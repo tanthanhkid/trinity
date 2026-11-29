@@ -1,6 +1,5 @@
 //! Báo cáo dùng chung (`reports/custom/custom-reports.service.ts`): đọc/ghi định nghĩa (chỉ quản trị viên) và chạy số liệu theo
-//! phạm vi quyền người xem. Xem: ai đăng nhập cũng gọi được, nhưng chỉ thấy báo cáo của bảng mình có quyền xem và số liệu theo phạm
-//! vi quyền đó. Cấu hình: `custom_objects.manage`.
+//! số liệu toàn tổ chức. Xem: ai đăng nhập cũng gọi được (bảng tắt chỉ Quản trị thấy). Cấu hình: Quản trị (`is_admin`).
 
 use chrono::{DateTime, Utc};
 use mod_custom::access::{ObjectAccess, load_access, load_visible_object};
@@ -8,14 +7,12 @@ use serde_json::{Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::{OwnerIds, can};
 
 use crate::custom_def::{
     DefError, MAX_GROUPS, MAX_MONTHS, MAX_REPORTS, Period, REPORT_DEFS_KEY, ReportDef, normalize_defs, parse_period,
 };
 use crate::custom_presets::{PRESETS, resolve_report};
 use crate::custom_sources::{Field, Labels, Role, Spec, core_sources, custom_source, find_field};
-use crate::customers::split_owner;
 use crate::period::num;
 use crate::{Actor, Ctx, R, db, now};
 
@@ -34,13 +31,13 @@ fn mc_actor(a: &Actor) -> mod_custom::Actor {
     mod_custom::Actor {
         user_id: a.user_id,
         company: a.company,
-        grants: a.grants.clone(),
         is_admin: a.is_admin,
+        mask_phones: a.mask_phones,
     }
 }
 
 pub fn can_manage(a: &Actor) -> bool {
-    a.is_admin || can(&a.grants, "custom_objects.manage", None)
+    a.is_admin
 }
 
 /// Toàn bộ định nghĩa đã lưu; vắng hoặc hỏng ⇒ rỗng.
@@ -126,11 +123,6 @@ fn fields_of<'a>(spec: &'a Spec, d: &ReportDef) -> R<(&'a Field, Vec<&'a Field>,
 
 /// `GET /reports/custom`: báo cáo người xem mở được (bảng nguồn họ được xem) + có quyền cấu hình không.
 pub async fn list(ctx: &Ctx, a: &Actor) -> R<Value> {
-    // Tập chủ sở hữu lấy TRƯỚC khi giữ kết nối (không giữ conn rồi xin conn thứ hai).
-    let mut allowed: Vec<(&str, bool)> = Vec::new();
-    for perm in ["contacts.view", "deals.view", "custom_records.view"] {
-        allowed.push((perm, ctx.owner_ids(a, perm).await?.is_some()));
-    }
     let mut c = ctx.conn(a.company).await?;
     let defs = read_defs(&mut c).await?;
     let acc = load_access(&mut c, &mc_actor(a)).await?;
@@ -139,13 +131,11 @@ pub async fn list(ctx: &Ctx, a: &Actor) -> R<Value> {
         let Ok(spec) = resolve_source(&mut c, a, &d.source, Some(&acc)).await else {
             continue;
         };
-        if allowed.iter().any(|(p, ok)| *p == spec.scope_perm && *ok) {
-            let mut j = d.to_json();
-            if let Some(o) = j.as_object_mut() {
-                o.insert("source_label".into(), json!(spec.label));
-            }
-            out.push(j);
+        let mut j = d.to_json();
+        if let Some(o) = j.as_object_mut() {
+            o.insert("source_label".into(), json!(spec.label));
         }
+        out.push(j);
     }
     Ok(json!({ "reports": out, "can_manage": can_manage(a) }))
 }
@@ -261,7 +251,6 @@ pub async fn install_preset(ctx: &Ctx, a: &Actor, key: &str) -> R<Value> {
 
 #[derive(Debug)]
 enum Bind {
-    Ints(Vec<i32>),
     Text(String),
 }
 
@@ -269,7 +258,6 @@ async fn run_rows(c: &mut PgConnection, binds: &[Bind], sql: String) -> R<Vec<Pg
     let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
     for b in binds {
         q = match b {
-            Bind::Ints(v) => q.bind(v.clone()),
             Bind::Text(t) => q.bind(t.clone()),
         };
     }
@@ -300,28 +288,12 @@ struct Agg {
 async fn aggregate(
     c: &mut PgConnection,
     spec: &Spec,
-    owners: &OwnerIds,
     period: &Period,
     date: &Field,
     sums: &[&Field],
     group: Option<&Field>,
 ) -> R<Agg> {
     let mut binds: Vec<Bind> = Vec::new();
-    let scope = match split_owner(owners) {
-        (true, _) => "TRUE".to_owned(),
-        (false, ids) => {
-            binds.push(Bind::Ints(ids));
-            let n = binds.len();
-            format!(
-                "({})",
-                spec.owner_cols
-                    .iter()
-                    .map(|col| format!("{col} = ANY(${n}::int[])"))
-                    .collect::<Vec<_>>()
-                    .join(" OR ")
-            )
-        }
-    };
     let d = format!("({})", date.expr);
     let in_period = match period {
         Period::All => "TRUE".to_owned(),
@@ -333,7 +305,7 @@ async fn aggregate(
             format!("{d} >= ${a}::text::date AND {d} < ${b}::text::date")
         }
     };
-    let filter = format!("{} AND {scope} AND {in_period}", spec.base);
+    let filter = format!("{} AND {in_period}", spec.base);
     let sum_cols: String = sums
         .iter()
         .enumerate()
@@ -383,15 +355,12 @@ async fn aggregate(
     })
 }
 
-/// Mã nhóm → nhãn (lựa chọn, người dùng, tuỳ chọn hệ thống, khách, bản ghi liên kết). Không có ⇒ "(Trống)". Khách / bản ghi liên
-/// kết NGOÀI phạm vi xem của người xem chỉ hiện mã `#id` (như ô liên kết ở danh sách).
+/// Mã nhóm → nhãn (lựa chọn, người dùng, tuỳ chọn hệ thống, khách, bản ghi liên kết). Không có ⇒ "(Trống)".
 async fn label_groups(
     c: &mut PgConnection,
     group: &Field,
     rows: &[(Option<String>, Nums)],
     sums: &[&Field],
-    contact_owner: Option<&OwnerIds>,
-    record_owner: Option<&OwnerIds>,
 ) -> R<Vec<Value>> {
     let ids: Vec<i32> = rows
         .iter()
@@ -429,37 +398,25 @@ async fn label_groups(
             );
         }
         Labels::Contact => {
-            if let Some(o) = contact_owner {
-                let (all, owners) = split_owner(o);
-                names = id_map(
-                    sqlx::query_as(
-                        "SELECT id, full_name FROM contacts WHERE id = ANY($1) AND deleted_at IS NULL AND ($2 OR assigned_to = ANY($3) OR created_by_id = ANY($3))",
-                    )
+            names = id_map(
+                sqlx::query_as("SELECT id, full_name FROM contacts WHERE id = ANY($1) AND deleted_at IS NULL")
                     .bind(&ids)
-                    .bind(all)
-                    .bind(&owners)
                     .fetch_all(&mut *c)
                     .await
                     .map_err(db)?,
-                );
-            }
+            );
         }
         Labels::Record(object_id) => {
-            if let Some(o) = record_owner {
-                let (all, owners) = split_owner(o);
-                names = id_map(
-                    sqlx::query_as(
-                        "SELECT id, title FROM custom_records WHERE id = ANY($1) AND object_id = $4 AND deleted_at IS NULL AND ($2 OR owner_id = ANY($3) OR created_by = ANY($3))",
-                    )
-                    .bind(&ids)
-                    .bind(all)
-                    .bind(&owners)
-                    .bind(object_id)
-                    .fetch_all(&mut *c)
-                    .await
-                    .map_err(db)?,
-                );
-            }
+            names = id_map(
+                sqlx::query_as(
+                    "SELECT id, title FROM custom_records WHERE id = ANY($1) AND object_id = $2 AND deleted_at IS NULL",
+                )
+                .bind(&ids)
+                .bind(object_id)
+                .fetch_all(&mut *c)
+                .await
+                .map_err(db)?,
+            );
         }
         Labels::Raw => {}
     }
@@ -496,31 +453,12 @@ pub async fn run_at(ctx: &Ctx, a: &Actor, id: &str, period_raw: Option<&str>, at
         let spec = resolve_source(&mut c, a, &def.source, None).await?;
         (def, spec)
     };
-    let owners = ctx
-        .owner_ids(a, spec.scope_perm)
-        .await?
-        .ok_or_else(|| not_found("Không tìm thấy báo cáo"))?;
     let period = parse_period(period_raw, at);
     let (date, sums, group) = fields_of(&spec, &def)?;
-    let (contact_owner, record_owner) = match group.and_then(|g| g.labels.as_ref()) {
-        Some(Labels::Contact) => (ctx.owner_ids(a, "contacts.view").await?, None),
-        Some(Labels::Record(_)) => (None, ctx.owner_ids(a, "custom_records.view").await?),
-        _ => (None, None),
-    };
     let mut c = ctx.conn(a.company).await?;
-    let agg = aggregate(&mut c, &spec, &owners, &period, date, &sums, group).await?;
+    let agg = aggregate(&mut c, &spec, &period, date, &sums, group).await?;
     let groups = match group {
-        Some(g) => {
-            label_groups(
-                &mut c,
-                g,
-                &agg.groups,
-                &sums,
-                contact_owner.as_ref(),
-                record_owner.as_ref(),
-            )
-            .await?
-        }
+        Some(g) => label_groups(&mut c, g, &agg.groups, &sums).await?,
         None => Vec::new(),
     };
     let (count, sums_json) = nums_json(&sums, &agg.total);

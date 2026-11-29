@@ -1,28 +1,19 @@
 //! Nhóm "Khách hàng" (`report-customers.service.ts`, `report-customers-uncontacted.service.ts`): khách mới theo thời gian + phân bổ
-//! theo Nguồn / Trạng thái / Người phụ trách, và khách chưa được chăm sóc quá N ngày. Phạm vi theo quyền `reports.customers`
-//! (chủ sở hữu = `assigned_to` HOẶC `created_by_id`); SĐT che theo `contacts.phone_full`.
+//! theo Nguồn / Trạng thái / Người phụ trách, và khách chưa được chăm sóc quá N ngày. Mọi thành viên thấy mọi khách (`SCOPE` chỉ còn là điều kiện kỹ thuật với `$1 = true`); SĐT che khi `Actor::mask_phones`.
 
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use trinity_kernel::error::HttpError;
-use trinity_rbac::{OwnerIds, PhoneMasker};
+use trinity_rbac::mask_phone;
 
 use crate::buckets::{build_buckets, pick_granularity};
 use crate::period::{Period, parse_period};
-use crate::{Actor, Ctx, R, db, iso, now};
+use crate::{Actor, Ctx, R, Who, db, iso, now};
 
 const DEFAULT_DAYS: i64 = 7;
 const DEFAULT_LIMIT: i64 = 20;
 const MAX_LIMIT: i64 = 100;
-
-/// `(tất cả, danh sách id)` để bind: `All` ⇒ điều kiện `$all` đúng, không cần danh sách.
-pub(crate) fn split_owner(o: &OwnerIds) -> (bool, Vec<i32>) {
-    match o {
-        OwnerIds::All => (true, Vec::new()),
-        OwnerIds::Ids(v) => (false, v.clone()),
-    }
-}
 
 /// Điều kiện phạm vi của khách: `($all OR c.assigned_to = ANY($ids) OR c.created_by_id = ANY($ids))`.
 const SCOPE: &str = "($1 OR c.assigned_to = ANY($2) OR c.created_by_id = ANY($2))";
@@ -74,11 +65,8 @@ pub async fn overview_at(
     at: DateTime<Utc>,
 ) -> R<Value> {
     let period = parse_period(date_from, date_to, at)?;
-    let owner = ctx
-        .owner_ids(actor, "reports.customers")
-        .await?
-        .unwrap_or(OwnerIds::Ids(Vec::new()));
-    let (all, ids) = split_owner(&owner);
+    let owner = Who::All;
+    let (all, ids) = owner.split();
     let mut c = ctx.conn(actor.company).await?;
     let trend = trend(&mut c, all, &ids, period).await?;
     let base =
@@ -216,12 +204,8 @@ pub async fn uncontacted_at(ctx: &Ctx, actor: &Actor, q: &Uncontacted, at: DateT
         None => None,
     };
     let cutoff = at - Duration::days(days);
-    let owner = ctx
-        .owner_ids(actor, "reports.customers")
-        .await?
-        .unwrap_or(OwnerIds::Ids(Vec::new()));
-    let phone_owner = ctx.owner_ids(actor, "contacts.phone_full").await?;
-    let (all, ids) = split_owner(&owner);
+    let owner = Who::All;
+    let (all, ids) = owner.split();
     let mut c = ctx.conn(actor.company).await?;
     // Như `cursor` + `skip: 1` của Prisma: con trỏ phải là dòng có thật (không thì rỗng); lấy `id <= con trỏ` rồi bỏ dòng đầu.
     let paging = if cursor.is_some() {
@@ -254,16 +238,16 @@ pub async fn uncontacted_at(ctx: &Ctx, actor: &Actor, q: &Uncontacted, at: DateT
         .fetch_all(&mut *c)
         .await
         .map_err(db)?;
-    let masker = PhoneMasker::new(phone_owner);
+    let mask = actor.mask_phones;
     let next = (i64::try_from(rows.len()).ok() == Some(limit))
         .then(|| rows.last().map(|r| r.0))
         .flatten();
     let out: Vec<Value> = rows
         .iter()
-        .map(|(id, name, phone, assigned, created_by, created, assignee)| {
+        .map(|(id, name, phone, assigned, _created_by, created, assignee)| {
             json!({
                 "id": id, "full_name": name,
-                "phone": masker.mask(&[*assigned, *created_by], Some(phone)).unwrap_or_default(),
+                "phone": if mask { mask_phone(Some(phone)).unwrap_or_default() } else { phone.clone() },
                 "assigned_to": assigned, "assignee_name": assignee, "created_at": iso(*created),
             })
         })

@@ -1,6 +1,6 @@
 //! Team (M09): 9 endpoint `/api/v1/management/teams`. Bản TS: `services/crm/src/teams/teams.service.ts`.
 //!
-//! Người phụ trách team là NHÃN tổ chức (user đang hoạt động, role bất kỳ). Thành viên = `users.team_id`.
+//! Người phụ trách team là NHÃN tổ chức (user đang hoạt động, role bất kỳ). Thành viên = `org_members.team_id`.
 
 // AppError/HttpError của kernel là kiểu lỗi chung của handler; giữ nguyên, không bọc Box.
 #![allow(clippy::result_large_err)]
@@ -45,7 +45,7 @@ pub struct TeamMemberRow {
 }
 
 /// Một dòng `GET /teams/for-filter`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
 pub struct TeamFilterRow {
     pub id: i32,
     pub name: String,
@@ -204,8 +204,8 @@ struct TeamBase {
     color: Option<String>,
 }
 
-/// `GET /teams`: theo phòng ban rồi tên. `member_count` như bản TS: gán trực tiếp (`users.team_id`) thắng;
-/// chưa gán thì suy theo trưởng nhóm hoặc cấp trên; mỗi người tính một lần.
+/// `GET /teams`: theo phòng ban rồi tên. `member_count`: người gán trực tiếp (`org_members.team_id`) thắng; chưa gán thì
+/// trưởng nhóm tính vào nhóm mình phụ trách; mỗi người tính một lần.
 pub async fn find_all(conn: &mut PgConnection) -> Result<Vec<TeamRow>, AppError> {
     let teams = sqlx::query_as!(
         TeamBase,
@@ -241,25 +241,20 @@ pub async fn find_all(conn: &mut PgConnection) -> Result<Vec<TeamRow>, AppError>
             team_by_lead.entry(l).or_insert(t.id);
         }
     }
-    let members = sqlx::query!(
-        r#"SELECT u.team_id, u.id AS user_id, u.manager_id
-           FROM users u
-           WHERE u.deleted_at IS NULL
-             AND (u.team_id = ANY($1) OR u.id = ANY($2) OR u.manager_id = ANY($2))"#,
-        &team_ids,
-        &lead_ids
+    let members: Vec<(Option<i32>, i32)> = sqlx::query_as(
+        "SELECT u.team_id, u.id FROM org_users u
+          WHERE u.deleted_at IS NULL AND (u.team_id = ANY($1) OR u.id = ANY($2))",
     )
+    .bind(&team_ids)
+    .bind(&lead_ids)
     .fetch_all(&mut *conn)
     .await
     .map_err(db)?;
     let mut counts: HashMap<i32, i64> = HashMap::new();
-    for m in members {
-        let key = match m.team_id {
+    for (team_id, user_id) in members {
+        let key = match team_id {
             Some(t) if team_set.contains(&t) => Some(t),
-            _ => team_by_lead
-                .get(&m.user_id)
-                .or_else(|| m.manager_id.and_then(|g| team_by_lead.get(&g)))
-                .copied(),
+            _ => team_by_lead.get(&user_id).copied(),
         };
         if let Some(k) = key {
             *counts.entry(k).or_insert(0) += 1;
@@ -396,11 +391,12 @@ async fn exists(conn: &mut PgConnection, id: i32) -> Result<(), AppError> {
     found.map(|_| ()).ok_or_else(|| HttpError::not_found(NOT_FOUND).into())
 }
 
-/// `DELETE /teams/:id`: gỡ `team_id` của thành viên (giữ `manager_id` của họ) rồi xoá team, trong một giao dịch.
+/// `DELETE /teams/:id`: gỡ `team_id` của thành viên rồi xoá team, trong một giao dịch (khoá ngoại `ON DELETE SET NULL`).
 pub async fn remove(conn: &mut PgConnection, id: i32) -> Result<OkBody, AppError> {
     exists(conn, id).await?;
     let mut tx = conn.begin().await.map_err(db)?;
-    sqlx::query!("UPDATE users SET team_id = NULL WHERE team_id = $1", id)
+    sqlx::query("UPDATE org_members SET team_id = NULL WHERE org_id = trinity_org_id() AND team_id = $1")
+        .bind(id)
         .execute(&mut *tx)
         .await
         .map_err(db)?;
@@ -415,23 +411,22 @@ pub async fn remove(conn: &mut PgConnection, id: i32) -> Result<OkBody, AppError
 /// `GET /teams/for-filter?include_unled=true`: team có người phụ trách; `include_unled` thêm team chưa có người phụ
 /// trách nhưng có ít nhất một người gán trực tiếp.
 pub async fn list_for_filter(conn: &mut PgConnection, include_unled: bool) -> Result<Vec<TeamFilterRow>, AppError> {
-    let rows = sqlx::query_as!(
-        TeamFilterRow,
-        r#"SELECT t.id, t.name, t.team_lead_id, t.department
+    let rows: Vec<TeamFilterRow> = sqlx::query_as(
+        "SELECT t.id, t.name, t.team_lead_id, t.department
            FROM teams t
            WHERE t.team_lead_id IS NOT NULL
-              OR ($1 AND EXISTS (SELECT 1 FROM users u WHERE u.team_id = t.id AND u.deleted_at IS NULL))
-           ORDER BY t.department ASC, t.name ASC"#,
-        include_unled
+              OR ($1 AND EXISTS (SELECT 1 FROM org_users u WHERE u.team_id = t.id AND u.deleted_at IS NULL))
+           ORDER BY t.department ASC, t.name ASC",
     )
+    .bind(include_unled)
     .fetch_all(conn)
     .await
     .map_err(db)?;
     Ok(rows)
 }
 
-/// `GET /teams/lead-filter`: hợp của team có người phụ trách và người đang quản lý ít nhất một người khác, khoá theo
-/// `team_lead_id`, nhãn không trùng chữ, xếp theo `localeCompare('vi')`.
+/// `GET /teams/lead-filter`: team có người phụ trách, khoá theo `team_lead_id`, nhãn không trùng chữ, xếp theo
+/// `localeCompare('vi')` (cây quản lý `manager_id` đã bỏ).
 pub async fn list_team_lead_filter(conn: &mut PgConnection) -> Result<Vec<TeamLeadFilterRow>, AppError> {
     let teams = sqlx::query!(
         r#"SELECT name, team_lead_id AS "team_lead_id!" FROM teams WHERE team_lead_id IS NOT NULL ORDER BY id ASC"#
@@ -439,16 +434,6 @@ pub async fn list_team_lead_filter(conn: &mut PgConnection) -> Result<Vec<TeamLe
     .fetch_all(&mut *conn)
     .await
     .map_err(db)?;
-    let leaders = sqlx::query!(
-        r#"SELECT u.id, u.full_name FROM users u
-           WHERE u.status = 'active' AND u.deleted_at IS NULL
-             AND EXISTS (SELECT 1 FROM users m WHERE m.manager_id = u.id AND m.status = 'active' AND m.deleted_at IS NULL)
-           ORDER BY u.id ASC LIMIT 2000"#
-    )
-    .fetch_all(conn)
-    .await
-    .map_err(db)?;
-
     let mut by_lead: BTreeMap<i32, String> = BTreeMap::new();
     let mut order: Vec<i32> = Vec::new();
     for t in teams {
@@ -456,28 +441,6 @@ pub async fn list_team_lead_filter(conn: &mut PgConnection) -> Result<Vec<TeamLe
             v.insert(t.name);
             order.push(t.team_lead_id);
         }
-    }
-    let mut used: HashSet<String> = by_lead.values().cloned().collect();
-    for u in leaders {
-        if by_lead.contains_key(&u.id) {
-            continue;
-        }
-        let trimmed = trim_js(&u.full_name);
-        let base = if trimmed.is_empty() {
-            format!("Nhân viên #{}", u.id)
-        } else {
-            trimmed.to_owned()
-        };
-        let mut label = base.clone();
-        if used.contains(&label) {
-            label = format!("{base} (chưa có Team)");
-        }
-        if used.contains(&label) {
-            label = format!("{base} (chưa có Team, #{})", u.id);
-        }
-        used.insert(label.clone());
-        by_lead.insert(u.id, label);
-        order.push(u.id);
     }
     let mut rows: Vec<TeamLeadFilterRow> = order
         .into_iter()
@@ -494,25 +457,22 @@ pub async fn list_team_lead_filter(conn: &mut PgConnection) -> Result<Vec<TeamLe
 /// `GET /teams/:id/members`: người gán trực tiếp, theo họ tên.
 pub async fn list_members(conn: &mut PgConnection, team_id: i32) -> Result<Vec<TeamMemberRow>, AppError> {
     exists(conn, team_id).await?;
-    let rows = sqlx::query!(
-        r#"SELECT u.id AS user_id, u.full_name, u.email,
-                  (SELECT r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-                    WHERE ur.user_id = u.id ORDER BY ur.id LIMIT 1) AS role
-           FROM users u
-           WHERE u.team_id = $1 AND u.deleted_at IS NULL
-           ORDER BY u.full_name ASC, u.id ASC"#,
-        team_id
+    let rows: Vec<(i32, String, String, String)> = sqlx::query_as(
+        "SELECT u.id, u.full_name, u.email, u.role FROM org_users u
+          WHERE u.team_id = $1 AND u.deleted_at IS NULL
+          ORDER BY u.full_name ASC, u.id ASC",
     )
+    .bind(team_id)
     .fetch_all(conn)
     .await
     .map_err(db)?;
     Ok(rows
         .into_iter()
-        .map(|r| TeamMemberRow {
-            user_id: r.user_id,
-            full_name: Some(r.full_name),
-            email: Some(r.email),
-            role: r.role,
+        .map(|(user_id, full_name, email, role)| TeamMemberRow {
+            user_id,
+            full_name: Some(full_name),
+            email: Some(email),
+            role: trinity_auth::OrgRole::parse(&role).map(|r| r.label().to_owned()),
         })
         .collect())
 }
@@ -527,11 +487,11 @@ pub async fn add_members(conn: &mut PgConnection, team_id: i32, user_ids: &[i32]
     if ids.is_empty() {
         return Ok(Added { added: 0 });
     }
-    let n = sqlx::query!(
-        "UPDATE users SET team_id = $1 WHERE id = ANY($2) AND deleted_at IS NULL",
-        team_id,
-        &ids
+    let n = sqlx::query(
+        "UPDATE org_members SET team_id = $1 WHERE org_id = trinity_org_id() AND user_id = ANY($2) AND removed_at IS NULL",
     )
+    .bind(team_id)
+    .bind(&ids)
     .execute(conn)
     .await
     .map_err(db)?
@@ -541,11 +501,11 @@ pub async fn add_members(conn: &mut PgConnection, team_id: i32, user_ids: &[i32]
 
 /// `DELETE /teams/:id/members/:userId`: chỉ khi người dùng đang thuộc đúng team này.
 pub async fn remove_member(conn: &mut PgConnection, team_id: i32, user_id: i32) -> Result<OkBody, AppError> {
-    let n = sqlx::query!(
-        "UPDATE users SET team_id = NULL WHERE id = $1 AND team_id = $2",
-        user_id,
-        team_id
+    let n = sqlx::query(
+        "UPDATE org_members SET team_id = NULL WHERE org_id = trinity_org_id() AND user_id = $1 AND team_id = $2",
     )
+    .bind(user_id)
+    .bind(team_id)
     .execute(conn)
     .await
     .map_err(db)?

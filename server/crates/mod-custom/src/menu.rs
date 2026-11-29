@@ -8,7 +8,7 @@ use crate::{R, bad, db};
 
 pub const MAX_MENU_ENTRIES: usize = 40;
 
-/// Một mục menu: bảng, màn tuỳ chọn, và (tuỳ chọn) tên các vai trò được thấy.
+/// Một mục menu: bảng, màn tuỳ chọn, và `roles` (GIỮ cho tương thích, bị bỏ qua: vai trò tuỳ biến đã bỏ, mọi người thấy menu như nhau).
 #[derive(Debug, Clone)]
 pub struct MenuEntry {
     pub object: String,
@@ -20,8 +20,6 @@ struct Resolved {
     object_id: i32,
     view_id: Option<i32>,
     label: String,
-    role_ids: Vec<i32>,
-    roles_given: bool,
 }
 
 async fn resolve(conn: &mut PgConnection, entries: &[MenuEntry]) -> R<Vec<Resolved>> {
@@ -41,10 +39,6 @@ async fn resolve(conn: &mut PgConnection, entries: &[MenuEntry]) -> R<Vec<Resolv
             .fetch_all(&mut *conn)
             .await
             .map_err(db)?;
-    let roles: Vec<(i32, String)> = sqlx::query_as("SELECT id, name FROM roles")
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(db)?;
     let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
     let mut seen: Vec<String> = Vec::new();
     let mut out = Vec::new();
@@ -64,30 +58,10 @@ async fn resolve(conn: &mut PgConnection, entries: &[MenuEntry]) -> R<Vec<Resolv
             return Err(bad(format!("Mục menu “{}” bị lặp.", v.map_or(&o.2, |v| &v.3))));
         }
         seen.push(id);
-        let mut role_ids = Vec::new();
-        for name in e.roles.iter().flatten() {
-            let n = trinity_kernel::vi::trim_js(name).to_lowercase();
-            match roles
-                .iter()
-                .find(|r| trinity_kernel::vi::trim_js(&r.1).to_lowercase() == n)
-            {
-                Some(r) => role_ids.push(r.0),
-                None => {
-                    let have: Vec<&str> = roles.iter().take(15).map(|r| r.1.as_str()).collect();
-                    return Err(bad(format!(
-                        "Không có vai trò “{}”. Vai trò hiện có: {}.",
-                        cut(name, 60),
-                        have.join(", ")
-                    )));
-                }
-            }
-        }
         out.push(Resolved {
             object_id: o.0,
             view_id: v.map(|v| v.0),
             label: v.map_or(o.2.clone(), |v| v.3.clone()),
-            role_ids,
-            roles_given: e.roles.is_some(),
         });
     }
     Ok(out)
@@ -110,13 +84,9 @@ pub async fn apply(conn: &mut PgConnection, entries: &[MenuEntry], user_id: i32)
             Some(v) => ("custom_views", v),
             None => ("custom_objects", it.object_id),
         };
-        let sql = format!(
-            "UPDATE {table} SET show_in_nav = true, nav_order = $1, visible_role_ids = CASE WHEN $2 THEN $3 ELSE visible_role_ids END, updated_at = now() WHERE id = $4"
-        );
+        let sql = format!("UPDATE {table} SET show_in_nav = true, nav_order = $1, updated_at = now() WHERE id = $2");
         sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(order)
-            .bind(it.roles_given)
-            .bind(&it.role_ids)
             .bind(id)
             .execute(&mut *conn)
             .await

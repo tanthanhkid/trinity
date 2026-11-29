@@ -19,11 +19,10 @@ use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_http::router::{AccessDeps, FeatureFuture, OrgFeatureGate};
-use trinity_rbac::{PermissionService, RbacCache, ScopeService};
 
 const JWT: &str = "xrf-jwt-secret-0123456789abcdef0123456789abcdef";
 const B: &str = "/api/v1/facebook";
-const ADMIN: i32 = 9701; // integrations.webhooks
+const ADMIN: i32 = 9701; // Quản trị tổ chức
 const NOBODY: i32 = 9702;
 
 struct Gate(bool);
@@ -52,8 +51,6 @@ async fn app(feature_on: bool) -> Router {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
     let env: Env = Arc::new(|k| match k {
         "JWT_SECRET" => Some(JWT.to_owned()),
         _ => None,
@@ -63,13 +60,11 @@ async fn app(feature_on: bool) -> Router {
         db.clone(),
         platform.clone(),
         env,
-        ScopeService::new(db.clone(), cache),
         ChannelGuard::new(db, platform),
         features.clone(),
     ));
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: Some(features),
         guards: Default::default(),
     });
@@ -126,9 +121,6 @@ async fn teardown() {
          DELETE FROM facebook_comment_rules WHERE name LIKE 'xrf%';
          DELETE FROM facebook_pages WHERE page_id LIKE 'xrf%';
          DELETE FROM setting_options WHERE value LIKE 'xrf%';
-         DELETE FROM user_roles WHERE user_id BETWEEN 9701 AND 9799;
-         DELETE FROM role_permissions WHERE role_id BETWEEN 9701 AND 9799;
-         DELETE FROM roles WHERE id BETWEEN 9701 AND 9799;
          DELETE FROM users WHERE id BETWEEN 9701 AND 9799",
     )
     .await;
@@ -144,9 +136,8 @@ async fn setup() {
         .await;
     }
     exec(
-        "INSERT INTO roles (id, name, is_system, updated_at) VALUES (9701, 'xrf-admin', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope) VALUES (9701, 'integrations.webhooks', NULL);
-         INSERT INTO user_roles (user_id, role_id) VALUES (9701, 9701);
+        "INSERT INTO org_members (org_id, user_id, role) VALUES (trinity_org_id(), 9701, 'admin'), (trinity_org_id(), 9702, 'member')
+         ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role;
          INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', 'xrf_fb', 'Facebook', now());
          INSERT INTO facebook_pages (page_id, name, token_enc, subscribed, token_status, is_active, default_assignee_id, contact_source_id, connected_by, updated_at)
          SELECT 'xrfp', 'Quán XRF', 'x', true, 'active', true, 9701, id, 9701, now() FROM setting_options WHERE value = 'xrf_fb'",
@@ -162,9 +153,10 @@ async fn quyen_va_tinh_nang_to_chuc() {
     for path in ["conversations", "comments", "comment-rules", "chat-links", "broadcasts"] {
         let u = format!("{B}/{path}");
         assert_eq!(call(&a, Method::GET, &u, None, None).await.status, 401, "{path}");
+        // Thành viên thường dùng được hộp thư, bình luận, luật, link chat, gửi hàng loạt.
         assert_eq!(
             call(&a, Method::GET, &u, Some(NOBODY), None).await.status,
-            403,
+            200,
             "{path}"
         );
         assert_eq!(call(&a, Method::GET, &u, Some(ADMIN), None).await.status, 200, "{path}");
@@ -204,7 +196,7 @@ async fn huong_dan_quan_tri_page_chi_soan_khong_gui() {
             .unwrap()
     };
     let path = format!("{B}/pages/{id}/admin-guide");
-    // Đăng nhập + quyền integrations.webhooks.
+    // Đăng nhập + Quản trị (thành viên thường ⇒ 403).
     assert_eq!(call(&a, Method::POST, &path, None, Some(json!({}))).await.status, 401);
     assert_eq!(
         call(&a, Method::POST, &path, Some(NOBODY), Some(json!({})))

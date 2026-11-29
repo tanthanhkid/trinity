@@ -28,8 +28,8 @@ while the webhook pointed elsewhere, or while the Page was switched off, can sti
   the inbox says "Cần Meta duyệt quyền Human Agent". Conversations and AI tools expose `reply_mode` (`standard` | `human_agent` | `closed`).
 
 ## Guide for the Page admin
-When the person who connects Pages is not an admin of the Page, `POST /api/v1/facebook/pages/:id/admin-guide` (permission
-`integrations.webhooks`, body `{ "recipient"?: string ≤120, "note"?: string ≤500 }`) drafts the instructions: the response has `text` (a
+When the person who connects Pages is not an admin of the Page, `POST /api/v1/facebook/pages/:id/admin-guide` (Admin
+or Owner, body `{ "recipient"?: string ≤120, "note"?: string ≤500 }`) drafts the instructions: the response has `text` (a
 message ready to paste), `steps`, `permissions` (which are required), `manage_url` (the Fanpage screen, only when the public base URL is
 set) and `sent: false`. Trinity never sends it: the person forwards the text through their own channel (the web app uses the phone share
 sheet, or copies it; the draft is fetched when the guide screen opens so the share sheet can open inside the tap). The Page may be disconnected; unknown id is 404. The AI tool `get_page_admin_guide` returns the same draft. The
@@ -66,7 +66,7 @@ commenter is known or left a phone number.
 
 ## Notifications (bell)
 A new comment, Messenger message or Zalo OA message creates a bell notification for: the customer's owner, the channel's default
-assignee, and users with the "Manage webhooks" permission. Every comment notifies; messages notify at most once per conversation every
+assignee, and the organisation's Admins and Owner. Every comment notifies; messages notify at most once per conversation every
 3 minutes. The link opens the conversation (comments open the Interactions screen). Comment notifications include what the rule did ("Luật … đã trả lời").
 
 ## Interactions screen (Tương tác)
@@ -76,6 +76,6 @@ conversations and Zalo OA threads with:
 - filters: channel, type, Page, rule ran / no rule, unanswered, date range, search;
 - per item: status (staff replied, rule replied, answered, unanswered), the rule result, a link to the post, and a reply box in place.
 
-API: `GET /interactions`, `GET /interactions/stats`, `GET /interactions/comments/:id/thread`. Visibility follows the same permissions as
-the inbox and the Facebook Page / Zalo OA features. AI tool: `list_interactions` (read; dates given as `YYYY-MM-DD` mean whole days in
+API: `GET /interactions`, `GET /interactions/stats`, `GET /interactions/comments/:id/thread`. Every member sees them (as the inbox), subject to
+the Facebook Page / Zalo OA features. AI tool: `list_interactions` (read; dates given as `YYYY-MM-DD` mean whole days in
 Vietnam time).

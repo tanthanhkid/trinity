@@ -208,13 +208,6 @@ pub async fn diff(conn: &mut PgConnection, target: &Value) -> R<Value> {
     }))
 }
 
-fn ids(v: &Value, k: &str) -> Vec<i32> {
-    arr(v, k)
-        .iter()
-        .filter_map(|x| x.as_i64().and_then(|n| i32::try_from(n).ok()))
-        .collect()
-}
-
 /// Quay lui về phiên bản `id`: bảng tạo sau bị ẩn, bảng/trường/màn trong ảnh chụp hiện lại với định nghĩa cũ, tiêu đề dựng lại,
 /// `org_features` trả về. PHẢI chạy trong giao dịch của người gọi. Dữ liệu bản ghi không bị đụng.
 pub async fn restore(conn: &mut PgConnection, id: i32, user_id: i32) -> R<Value> {
@@ -230,7 +223,7 @@ pub async fn restore(conn: &mut PgConnection, id: i32, user_id: i32) -> R<Value>
     for o in arr(&t, "objects") {
         sqlx::query(
             "UPDATE custom_objects SET label = $2, label_plural = $3, icon = $4, description = $5, show_in_nav = $6, nav_order = $7,
-               visible_role_ids = $8, is_active = $9, deleted_at = NULL, updated_at = now() WHERE id = $1",
+               is_active = $8, deleted_at = NULL, updated_at = now() WHERE id = $1",
         )
         .bind(id_of(o) as i32)
         .bind(s(o, "label"))
@@ -239,7 +232,6 @@ pub async fn restore(conn: &mut PgConnection, id: i32, user_id: i32) -> R<Value>
         .bind(o.get("description").and_then(Value::as_str))
         .bind(o.get("show_in_nav").and_then(Value::as_bool).unwrap_or(true))
         .bind(o.get("nav_order").and_then(Value::as_i64).unwrap_or(0) as i32)
-        .bind(ids(o, "visible_role_ids"))
         .bind(o.get("is_active").and_then(Value::as_bool).unwrap_or(true))
         .execute(&mut *conn)
         .await
@@ -283,7 +275,7 @@ pub async fn restore(conn: &mut PgConnection, id: i32, user_id: i32) -> R<Value>
     sqlx::query("UPDATE custom_views SET deleted_at = now(), show_in_nav = false, updated_at = now() WHERE deleted_at IS NULL AND id <> ALL($1)").bind(&view_ids).execute(&mut *conn).await.map_err(db)?;
     for v in arr(&t, "views") {
         sqlx::query(
-            "UPDATE custom_views SET label = $2, type = $3, config = $4, icon = $5, show_in_nav = $6, nav_order = $7, visible_role_ids = $8,
+            "UPDATE custom_views SET label = $2, type = $3, config = $4, icon = $5, show_in_nav = $6, nav_order = $7,
                deleted_at = NULL, updated_at = now() WHERE id = $1",
         )
         .bind(id_of(v) as i32)
@@ -293,11 +285,10 @@ pub async fn restore(conn: &mut PgConnection, id: i32, user_id: i32) -> R<Value>
         .bind(v.get("icon").and_then(Value::as_str))
         .bind(v.get("show_in_nav").and_then(Value::as_bool).unwrap_or(false))
         .bind(v.get("nav_order").and_then(Value::as_i64).unwrap_or(0) as i32)
-        .bind(ids(v, "visible_role_ids"))
         .execute(&mut *conn)
         .await
-            .map_err(db)
-            .and_then(|r| one_row(r, "màn xem", id_of(v)))?;
+        .map_err(db)
+        .and_then(|r| one_row(r, "màn xem", id_of(v)))?;
     }
     for f in arr(&t, "fields")
         .iter()

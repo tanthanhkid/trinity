@@ -1,12 +1,12 @@
 //! Xác thực MCP (`mcp-auth.service.ts`): danh tính CHỈ từ access token OAuth đã kiểm (băm → tra DB → chưa thu hồi/hết hạn, đúng
-//! audience, người dùng còn hoạt động; [`mod_oauth::OauthCtx::verify_access_token`]), rồi quyền `integrations.ai_connect` và scope
-//! `crm.read`. Người dùng được GIỚI HẠN cho AI ([`restrict_for_ai`]).
+//! audience, người dùng còn hoạt động; [`mod_oauth::OauthCtx::verify_access_token`]), rồi vai trò trong tổ chức (phải là thành
+//! viên đang hoạt động) và scope `crm.read`. AI luôn thấy SĐT đã che (các `Actor` của module đặt `mask_phones: true`).
 
 use std::sync::Arc;
 
 use mod_oauth::OauthCtx;
+use trinity_auth::OrgRole;
 use trinity_db::CompanyRef;
-use trinity_rbac::Grants;
 
 use crate::protocol::BoxFuture;
 
@@ -55,7 +55,7 @@ impl AuthError {
     }
 }
 
-/// Người gọi đã xác thực. `grants` đã bị gỡ `*.phone_full`; không có cờ admin (admin đã có mọi quyền ở `grants`).
+/// Người gọi đã xác thực, kèm vai trò trong tổ chức của token.
 #[derive(Debug, Clone)]
 pub struct Principal {
     pub company: CompanyRef,
@@ -64,14 +64,13 @@ pub struct Principal {
     pub client_id: String,
     pub scopes: Vec<String>,
     pub token_id: i64,
-    pub grants: Grants,
+    pub role: OrgRole,
 }
 
-/// Cho AI chỉ thấy tối đa những gì người dùng thấy, và SĐT luôn che: gỡ MỌI quyền `*.phone_full` khỏi grants (nghiệp vụ che qua
-/// `owner_ids(…phone_full)` ⇒ `None` ⇒ che hết).
-pub fn restrict_for_ai(mut grants: Grants) -> Grants {
-    grants.retain(|k, _| !k.ends_with(".phone_full"));
-    grants
+impl Principal {
+    pub fn is_admin(&self) -> bool {
+        self.role.is_admin()
+    }
 }
 
 /// Nguồn danh tính (trừu tượng để test không cần DB).
@@ -114,17 +113,28 @@ impl Identity for OauthIdentity {
                 user_id: v.user_id,
                 client_id: v.client_id.clone(),
             };
-            let g = self.oauth.perms.grants_for(v.company, v.user_id).await.map_err(|e| {
-                tracing::error!("MCP: không đọc được quyền của người dùng {}: {e}", who.user_id);
-                AuthError::new(AuthFailure::Internal, "Không kiểm được quyền của tài khoản", None)
-            })?;
-            if !g.is_admin && !trinity_rbac::can(&g.grants, "integrations.ai_connect", None) {
+            let role = {
+                let mut conn = self.oauth.conn(v.company).await.map_err(|e| {
+                    tracing::error!(
+                        "MCP: không mở được kết nối tổ chức của người dùng {}: {e:?}",
+                        who.user_id
+                    );
+                    AuthError::new(AuthFailure::Internal, "Không kiểm được vai trò của tài khoản", None)
+                })?;
+                trinity_rbac::membership::role_of(&mut conn, v.user_id)
+                    .await
+                    .map_err(|e| {
+                        tracing::error!("MCP: không đọc được vai trò của người dùng {}: {e}", who.user_id);
+                        AuthError::new(AuthFailure::Internal, "Không kiểm được vai trò của tài khoản", None)
+                    })?
+            };
+            let Some(role) = role else {
                 return Err(AuthError::new(
                     AuthFailure::InvalidToken,
-                    "Tài khoản không còn quyền kết nối AI",
+                    "Tài khoản không còn là thành viên của tổ chức",
                     Some(who),
                 ));
-            }
+            };
             if !v.scopes.iter().any(|s| s == "crm.read") {
                 return Err(AuthError::new(
                     AuthFailure::InsufficientScope,
@@ -139,7 +149,7 @@ impl Identity for OauthIdentity {
                 client_id: v.client_id,
                 scopes: v.scopes,
                 token_id: v.token_id,
-                grants: restrict_for_ai(g.grants.clone()),
+                role,
             })
         })
     }
@@ -163,7 +173,6 @@ pub fn ascii_header(v: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trinity_rbac::{Grant, Scope};
 
     #[test]
     fn bearer_dung_dinh_dang() {
@@ -182,13 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn gui_quyen_phone_full_va_header_latin1() {
-        let mut g = Grants::new();
-        g.insert("contacts.view".into(), Grant::Scope(Scope::All));
-        g.insert("contacts.phone_full".into(), Grant::Scope(Scope::All));
-        g.insert("custom_records.phone_full".into(), Grant::Scope(Scope::Own));
-        let r = restrict_for_ai(g);
-        assert_eq!(r.keys().map(String::as_str).collect::<Vec<_>>(), vec!["contacts.view"]);
+    fn header_latin1() {
         assert_eq!(ascii_header("Token không hợp lệ \"x\" đ"), "Token khong hop le 'x' d");
     }
 }

@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 use trinity_rbac::mask_phone;
 
 use crate::actions::{
-    ActionCx, ActionDef, NOTE_MAX, Prepared, bad, clean_text, clean_value, compact, covers, int_or_null, internal,
-    line, lines, load_contact, option_label, owner, shown,
+    ActionCx, ActionDef, NOTE_MAX, Prepared, bad, clean_text, clean_value, compact, int_or_null, internal, line, lines,
+    load_contact, option_label, shown,
 };
 use crate::args::opt_int;
 use crate::deps::{app_err, to_json};
@@ -82,8 +82,9 @@ fn display_name(name: Option<&str>) -> &str {
 fn contact_actor(cx: &ActionCx<'_>) -> mod_contacts::Actor {
     mod_contacts::Actor {
         user_id: cx.principal.user_id,
-        is_admin: false,
+        is_admin: cx.principal.is_admin(),
         email: Some(cx.principal.email.clone()),
+        mask_phones: true,
     }
 }
 
@@ -151,9 +152,8 @@ fn create_execute<'a>(
     Box::pin(async move {
         let dto = contact_dto(params)?;
         let p = cx.principal;
-        let scopes = cx.deps.contact_scopes(p).await?;
         let tenant = cx.deps.db.tenant(p.company).await.map_err(internal)?;
-        let res = mod_contacts::write::create(&tenant, &scopes, &contact_actor(cx), &dto)
+        let res = mod_contacts::write::create(&tenant, &contact_actor(cx), &dto)
             .await
             .map_err(app_err)?;
         let c = to_json(&res.contact)?;
@@ -207,15 +207,13 @@ fn note_execute<'a>(params: &'a Value, cx: &'a ActionCx<'a>, draft_id: i32) -> B
             return Err(bad("Dữ liệu đề xuất không hợp lệ"));
         };
         let p = cx.principal;
-        // Lõi chung với `POST /contacts/:id/notes`: khách còn + trong phạm vi `contacts.update`, không thì NotFound.
-        let update = owner(cx, "contacts.update").await?;
+        // Lõi chung với `POST /contacts/:id/notes`: khách còn tồn tại, không thì NotFound.
         let activity: i32 = {
             let mut c = cx.deps.conn(p.company).await?;
             let mut extra = Map::new();
             extra.insert("source".into(), json!("ai_action"));
             mod_contacts::notes::add_note(
                 &mut c,
-                update.as_ref(),
                 p.user_id,
                 id,
                 &note,
@@ -290,13 +288,12 @@ fn stage_execute<'a>(
             return Err(bad("Dữ liệu đề xuất không hợp lệ"));
         };
         let p = cx.principal;
-        let scopes = cx.deps.contact_scopes(p).await?;
         let tenant = cx.deps.db.tenant(p.company).await.map_err(internal)?;
         let dto = UpdateContact {
             stage_id: Some(Some(stage_id)),
             ..UpdateContact::default()
         };
-        mod_contacts::write::update(&tenant, &scopes, &contact_actor(cx), id, &dto)
+        mod_contacts::write::update(&tenant, &contact_actor(cx), id, &dto)
             .await
             .map_err(app_err)?;
         Ok(json!({ "contact_id": id, "stage_id": stage_id }))
@@ -324,23 +321,21 @@ fn assign_prepare<'a>(args: &'a Value, cx: &'a ActionCx<'a>) -> BoxFuture<'a, Re
         if c.assigned_to == Some(to) {
             return Err(bad("Người này đang là người phụ trách hiện tại"));
         }
-        // Người nhận PHẢI nằm trong phạm vi `contacts.transfer` của người dùng và đang hoạt động: AI không chọn được ai tuỳ ý.
-        let allowed = owner(cx, "contacts.transfer").await?;
+        // Người nhận PHẢI là thành viên đang hoạt động của tổ chức.
         let target: Option<String> = {
             let mut conn = cx.deps.conn(cx.principal.company).await?;
-            sqlx::query_scalar("SELECT full_name FROM users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL")
-                .bind(to)
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(internal)?
+            sqlx::query_scalar(
+                "SELECT full_name FROM org_users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL",
+            )
+            .bind(to)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(internal)?
         };
-        let target_name = match target {
-            Some(n) if covers(allowed.as_ref(), to) => n,
-            _ => {
-                return Err(bad(
-                    "Người nhận không hợp lệ hoặc nằm ngoài phạm vi chuyển khách của bạn (xem list_crm_options)",
-                ));
-            }
+        let Some(target_name) = target else {
+            return Err(bad(
+                "Người nhận không hợp lệ hoặc không còn hoạt động trong tổ chức (xem list_crm_options)",
+            ));
         };
         let reason = clean_value(args.get("reason"), 200);
         let mut m = Map::new();
@@ -384,9 +379,8 @@ fn assign_execute<'a>(
             format!("Do AI thực hiện: {extra}")
         };
         let p = cx.principal;
-        let scopes = cx.deps.contact_scopes(p).await?;
         let tenant = cx.deps.db.tenant(p.company).await.map_err(internal)?;
-        let res = mod_contacts::transfer::transfer(&tenant, &scopes, &contact_actor(cx), id, to, &reason)
+        let res = mod_contacts::transfer::transfer(&tenant, &contact_actor(cx), id, to, &reason)
             .await
             .map_err(app_err)?;
         Ok(json!({ "contact_id": res.contact_id, "from_user_id": res.from_user_id, "to_user_id": res.to_user_id }))

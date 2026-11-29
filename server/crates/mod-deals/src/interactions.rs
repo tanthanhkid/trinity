@@ -10,7 +10,6 @@ use trinity_db::models::{FacebookComment, FacebookConversation, FacebookMessage,
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::vn_time::{js_iso_string, vn_date, vn_to_utc};
 use trinity_rbac::plan::OrgFeatures;
-use trinity_rbac::{Grants, can};
 
 use crate::{db, http};
 
@@ -23,20 +22,20 @@ const MESSAGE_COLS: &str = "id, conversation_id, mid, direction, text, sent_by_u
 /// Facebook cho nhắn riêng một lần mỗi bình luận, trong 7 ngày.
 const PRIVATE_WINDOW_MS: i64 = 7 * 86_400_000;
 
-/// Nguồn nào người xem được thấy (công tắc tính năng + quyền).
+/// Nguồn nào người xem được thấy (công tắc tính năng của tổ chức).
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 pub struct Sources {
     pub facebook: bool,
     pub zalo: bool,
 }
 
-/// `OrgFeaturesService.get()` đã tính gói (K25) + quyền của người xem. Khoá vắng = bật (`!== false`).
-pub fn sources(features: &OrgFeatures, grants: &Grants) -> Sources {
+/// `OrgFeaturesService.get()` đã tính gói (K25); mọi thành viên thấy mọi nguồn tổ chức đã bật. Khoá vắng = bật (`!== false`).
+pub fn sources(features: &OrgFeatures) -> Sources {
     let on = |k: &str| features.get(k) != Some(false);
     let inbox = on("inbox");
     Sources {
-        facebook: inbox && on("facebook_page") && can(grants, "integrations.webhooks", None),
-        zalo: inbox && on("zalo_oa") && can(grants, "contacts.update", None),
+        facebook: inbox && on("facebook_page"),
+        zalo: inbox && on("zalo_oa"),
     }
 }
 

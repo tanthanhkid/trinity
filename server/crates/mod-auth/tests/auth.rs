@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use mod_auth::{AuthConfig, AuthFail, AuthService, GrantsSource, Patch, StaticGrants, Upload, UserGrants};
+use mod_auth::{AuthConfig, AuthFail, AuthService, Patch, Upload};
 use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
 use trinity_auth::jwt::{self, Claims};
@@ -55,16 +55,15 @@ async fn scalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::P
 }
 
 struct Env {
-    svc: AuthService<StaticGrants>,
+    svc: AuthService,
     auth: Authenticator,
     security: Arc<Security>,
     dir: std::path::PathBuf,
 }
 
-async fn setup_with<G: GrantsSource>(
-    grants: G,
+async fn setup_with(
     f: impl FnOnce(&mut AuthConfig),
-) -> (AuthService<G>, Authenticator, Arc<Security>, std::path::PathBuf) {
+) -> (AuthService, Authenticator, Arc<Security>, std::path::PathBuf) {
     let mut dbc = DbConfig::new(url());
     dbc.pool_size = 4;
     let db = Db::connect(&dbc).await.unwrap();
@@ -74,35 +73,19 @@ async fn setup_with<G: GrantsSource>(
     std::fs::create_dir_all(&dir).unwrap();
     let mut cfg = AuthConfig::from_lookup(|k| (k == "JWT_SECRET").then(|| SECRET.to_owned())).unwrap();
     f(&mut cfg);
-    let svc = AuthService::new(
-        db,
-        platform,
-        security.clone(),
-        grants,
-        LocalUploadsStore::new(&dir),
-        cfg,
-    );
+    let svc = AuthService::new(db, platform, security.clone(), LocalUploadsStore::new(&dir), cfg);
     let auth = Authenticator::new(security.clone(), SECRET, &[]);
     (svc, auth, security, dir)
 }
 
 async fn setup() -> Env {
     reset().await;
-    let (svc, auth, security, dir) = setup_with(StaticGrants(admin_grants()), |_| {}).await;
+    let (svc, auth, security, dir) = setup_with(|_| {}).await;
     Env {
         svc,
         auth,
         security,
         dir,
-    }
-}
-
-fn admin_grants() -> UserGrants {
-    let mut g = serde_json::Map::new();
-    g.insert("contacts.view".to_owned(), json!("all"));
-    UserGrants {
-        grants: g,
-        is_admin: false,
     }
 }
 
@@ -113,7 +96,6 @@ async fn reset() {
          DELETE FROM revoked_sessions WHERE user_id BETWEEN 9000 AND 9100;
          DELETE FROM token_blacklist WHERE user_id BETWEEN 9000 AND 9100;
          DELETE FROM active_sessions WHERE user_id BETWEEN 9000 AND 9100;
-         DELETE FROM user_roles WHERE user_id BETWEEN 9000 AND 9100;
          DELETE FROM settings WHERE key = 'single_session_enabled';
          DELETE FROM users WHERE id BETWEEN 9000 AND 9100;",
     )
@@ -122,12 +104,10 @@ async fn reset() {
     exec(&format!(
         "INSERT INTO users (id, email, password_hash, full_name, status, updated_at) VALUES
            (9001, 'NodeUser@Example.com', '{hash}', 'Người Một', 'active', now()),
-           (9002, 'khoa@example.com', '{hash}', 'Người Khoá', 'locked', now()),
+           (9002, 'khoa@example.com', '{hash}', 'Người Khoá', 'active', now()),
            (9003, 'lead@example.com', '{hash}', 'Trưởng', 'active', now());
-         UPDATE users SET id = id WHERE false;
-         INSERT INTO roles (id, name, is_system, updated_at) VALUES (9001, 'Vai thử', false, now())
-           ON CONFLICT (id) DO NOTHING;
-         INSERT INTO user_roles (user_id, role_id) VALUES (9001, 9001);"
+         -- Khoá là trạng thái của tư cách thành viên (migration 0036).
+         UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 9002;"
     ))
     .await;
 }
@@ -160,14 +140,17 @@ async fn dang_nhap_lam_moi_dang_xuat() {
     // Hình dạng phản hồi như bản TS.
     assert_eq!(
         r["user"],
-        json!({ "id": 9001, "email": "NodeUser@Example.com", "full_name": "Người Một", "avatar_url": null, "manager_id": null })
+        json!({ "id": 9001, "email": "NodeUser@Example.com", "full_name": "Người Một", "avatar_url": null })
     );
+    // Ba vai trò: không còn danh sách quyền; vai trò trong tổ chức và danh sách tổ chức của tôi.
+    assert!(r.get("permissions").is_none() && r.get("roles").is_none());
     assert_eq!(
-        r["roles"],
-        json!([{ "id": 9001, "name": "Vai thử", "is_system": false }])
+        (r["role"].clone(), r["isAdmin"].clone(), r["isOwner"].clone()),
+        (json!("member"), json!(false), json!(false))
     );
-    assert_eq!(r["permissions"], json!({ "contacts.view": "all" }));
-    assert_eq!(r["isAdmin"], json!(false));
+    assert_eq!(r["org"]["id"], json!(1));
+    assert_eq!(r["org"]["role"], json!("member"));
+    assert!(r["orgs"].as_array().unwrap().iter().any(|o| o["id"] == json!(1)));
     assert_eq!(
         r["company"],
         json!({ "id": 1, "name": "Công ty mặc định", "multi_tenant": true })

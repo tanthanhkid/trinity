@@ -41,7 +41,6 @@ async fn setup(c: &mut PgConnection) {
                END LOOP;
              END $$;
              INSERT INTO {S}.users (id, created_at, updated_at) SELECT g, now(), now() FROM generate_series(1, 30) g;
-             INSERT INTO {S}.users (id, manager_id) VALUES (31, 1);
              INSERT INTO {S}.products (id) VALUES (1), (2);
              INSERT INTO {S}.contacts (id, code, product_id, created_at, updated_at)
                SELECT g, 'KH-' || g, 1, now() - interval '2 day', now() - interval '1 day' FROM generate_series(1, 40) g;

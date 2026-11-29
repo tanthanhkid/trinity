@@ -25,7 +25,7 @@ Note: the docs.zalo site is an SPA, so the full text cannot be read automaticall
    (`localhost`, `127.0.0.1`, `::1`).
 
 ## Access model
-The Zalo OA inbox is an organisation-wide shared inbox: anyone with `contacts.update` (and the `zalo_oa` organisation feature) can list and reply to every conversation, regardless of their own/team data scope on contacts. Grant `contacts.update` only to roles that should see all OA conversations.
+The Zalo OA inbox is an organisation-wide shared inbox: every member of the organisation (with the `zalo_oa` organisation feature on) can list and reply to every conversation. Connecting or disconnecting the OA needs an Admin or the Owner (see [../thanh-vien.md](../thanh-vien.md)).
 
 ## Saving a phone number from a message into the customer record
 Inbox button «Lưu SĐT vào hồ sơ» under a customer bubble, and the MCP tool `save_phone_from_message` (see [mcp.md](mcp.md)).

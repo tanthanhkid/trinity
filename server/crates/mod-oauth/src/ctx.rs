@@ -8,7 +8,6 @@ use trinity_http::edge::client_ip::ClientIpResolver;
 use trinity_http::outbound::safe_get::SafeGetOptions;
 use trinity_http::rate_limit::FixedWindowLimiter;
 use trinity_integrations::audit::{self, AuditEntry, AuditStatus, Channel};
-use trinity_rbac::PermissionService;
 
 use crate::config::OauthConfig;
 use crate::error::{OAuthError, R};
@@ -42,7 +41,6 @@ impl Default for Limiters {
 pub struct OauthCtx {
     pub db: Db,
     pub platform: Platform,
-    pub perms: PermissionService,
     pub config: OauthConfig,
     pub ip: Arc<ClientIpResolver>,
     /// Client tải CIMD (SSRF theo `config.policy`). `None` ⇒ không tải được CIMD (client DCR vẫn dùng bình thường).

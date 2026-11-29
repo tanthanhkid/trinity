@@ -17,7 +17,6 @@ use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache, ScopeService};
 
 const JWT: &str = "m17-jwt-secret-0123456789abcdef0123456789abcdef";
 const CO: CompanyRef = CompanyRef::DEFAULT;
@@ -52,15 +51,9 @@ struct App {
 async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let security = Security::new(db.clone(), Platform::new(&db), false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
-    let ctx = Arc::new(Ctx {
-        db: db.clone(),
-        scopes: ScopeService::new(db, cache),
-    });
+    let ctx = Arc::new(Ctx { db: db.clone() });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });
@@ -117,10 +110,10 @@ fn msg(r: &Res) -> String {
     }
 }
 
-const MGR: i32 = 9501; // custom_objects.manage + custom_records.view/manage + contacts.view all
-const VIEWER_A: i32 = 9502; // custom_records.view, vai trò 9502
-const VIEWER_B: i32 = 9503; // custom_records.view, vai trò 9503
-const NONE: i32 = 9504; // không quyền
+const MGR: i32 = 9501; // admin
+const VIEWER_A: i32 = 9502; // member
+const VIEWER_B: i32 = 9503; // member
+const NONE: i32 = 9504; // member
 const B: &str = "/api/v1/custom-objects";
 
 async fn teardown() {
@@ -131,9 +124,7 @@ async fn teardown() {
           DELETE FROM custom_fields WHERE object_id IN (SELECT id FROM custom_objects WHERE key LIKE 'm17%');
           DELETE FROM custom_objects WHERE key LIKE 'm17%';
           DELETE FROM contacts WHERE phone LIKE 'm17-%';
-          DELETE FROM user_roles WHERE user_id BETWEEN 9501 AND 9599;
-          DELETE FROM role_permissions WHERE role_id BETWEEN 9501 AND 9599;
-          DELETE FROM roles WHERE id BETWEEN 9501 AND 9599;
+          DELETE FROM org_members WHERE user_id BETWEEN 9501 AND 9599;
           DELETE FROM users WHERE id BETWEEN 9501 AND 9599",
     )
     .await;
@@ -149,21 +140,16 @@ async fn setup() {
     ] {
         exec(&format!("INSERT INTO users (id, email, password_hash, full_name, updated_at) VALUES ({id}, 'u{id}@m17.test', 'x', '{name}', now())")).await;
     }
-    exec("INSERT INTO roles (id, name, is_system, updated_at) VALUES (9501, 'm17-manage', false, now()), (9502, 'm17-a', false, now()), (9503, 'm17-b', false, now());
-          INSERT INTO role_permissions (role_id, permission, scope) VALUES
-            (9501, 'custom_objects.manage', NULL), (9501, 'custom_records.view', 'all'), (9501, 'custom_records.manage', 'all'), (9501, 'contacts.view', 'all'),
-            (9502, 'custom_records.view', 'all'), (9503, 'custom_records.view', 'all');
-          INSERT INTO user_roles (user_id, role_id) VALUES (9501, 9501), (9502, 9502), (9503, 9503)").await;
+    exec("INSERT INTO org_members (org_id, user_id, role) VALUES (trinity_org_id(), 9501, 'admin') ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role;
+          INSERT INTO org_members (org_id, user_id, role) SELECT trinity_org_id(), u, 'member' FROM unnest(ARRAY[9502, 9503, 9504]) AS u ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role").await;
 }
 
 async fn actor_mgr() -> Actor {
-    let grants =
-        trinity_rbac::grants::grants_from_json(&json!({ "custom_objects.manage": true, "custom_records.view": "all" }));
     Actor {
         user_id: MGR,
         company: CO,
-        grants,
-        is_admin: false,
+        is_admin: true,
+        mask_phones: false,
     }
 }
 
@@ -182,9 +168,28 @@ async fn bang_quyen_va_hien_thi() {
     let a = app().await;
     // 401/403; kiểm dữ liệu strict: trường lạ và sai kiểu bị chặn bằng câu của class-validator.
     assert_eq!(call(&a, Method::GET, B, None, None).await.status, 401);
+    // Danh sách cấu trúc bảng và mọi thao tác cấu trúc chỉ Quản trị (admin): member bị 403; chi tiết một bảng thì member xem được.
     assert_eq!(call(&a, Method::GET, B, Some(VIEWER_A), None).await.status, 403);
     assert_eq!(
         call(&a, Method::POST, B, Some(VIEWER_A), Some(json!({}))).await.status,
+        403
+    );
+    assert_eq!(
+        call(
+            &a,
+            Method::PATCH,
+            &format!("{B}/m17_khach"),
+            Some(VIEWER_A),
+            Some(json!({ "label": "x" }))
+        )
+        .await
+        .status,
+        403
+    );
+    assert_eq!(
+        call(&a, Method::DELETE, &format!("{B}/m17_khach"), Some(VIEWER_A), None)
+            .await
+            .status,
         403
     );
     let bad = call(
@@ -282,7 +287,7 @@ async fn bang_quyen_va_hien_thi() {
             hs.body["visible_role_ids"].clone(),
             hs.body["nav_order"].as_i64()
         ),
-        (StatusCode::CREATED, Some("HSX"), json!([9502]), Some(7))
+        (StatusCode::CREATED, Some("HSX"), json!([]), Some(7))
     );
     let taken = call(
         &a,
@@ -296,15 +301,7 @@ async fn bang_quyen_va_hien_thi() {
         (taken.status, msg(&taken).as_str()),
         (StatusCode::CONFLICT, "Tiền tố mã “HSX” đã được bảng khác dùng")
     );
-    let nr = call(
-        &a,
-        Method::POST,
-        B,
-        Some(MGR),
-        Some(json!({ "key": "m17_nr", "label": "x", "label_plural": "x", "visible_role_ids": [999999] })),
-    )
-    .await;
-    assert_eq!(msg(&nr), "Có vai trò không tồn tại trong danh sách “được thấy”");
+    // `visible_role_ids` cũ được nhận và bỏ qua (không còn vai trò tuỳ biến).
 
     // Danh sách (quản lý) kèm số trường/bản ghi; sửa; đổi tiền tố có bí danh và đánh lại mã bản ghi.
     exec("INSERT INTO custom_records (object_id, data, code_seq, code, updated_at) SELECT id, '{}', 1, code_prefix || '001', now() FROM custom_objects WHERE key = 'm17_hs'").await;
@@ -382,7 +379,7 @@ async fn bang_quyen_va_hien_thi() {
         404
     );
 
-    // Menu và quyền thấy theo vai trò: m17_hs chỉ vai trò 9502; m17_khach mọi người; bảng tắt chỉ người quản lý.
+    // Menu và quyền thấy: mọi thành viên thấy mọi bảng đang bật; bảng tắt chỉ Quản trị.
     call(
         &a,
         Method::POST,
@@ -405,7 +402,7 @@ async fn bang_quyen_va_hien_thi() {
         }
     };
     assert_eq!(nav(VIEWER_A).await, ["m17_khach", "m17_hs"]);
-    assert_eq!(nav(VIEWER_B).await, ["m17_khach"]);
+    assert_eq!(nav(VIEWER_B).await, ["m17_khach", "m17_hs"]);
     assert_eq!(
         nav(MGR).await.len(),
         2,
@@ -415,7 +412,7 @@ async fn bang_quyen_va_hien_thi() {
         call(&a, Method::GET, &format!("{B}/nav"), Some(NONE), None)
             .await
             .status,
-        403
+        200
     );
     assert_eq!(
         call(&a, Method::GET, &format!("{B}/m17_hs"), Some(VIEWER_A), None)
@@ -423,10 +420,11 @@ async fn bang_quyen_va_hien_thi() {
             .status,
         200
     );
-    let hidden = call(&a, Method::GET, &format!("{B}/m17_hs"), Some(VIEWER_B), None).await;
     assert_eq!(
-        (hidden.status, msg(&hidden).as_str()),
-        (StatusCode::NOT_FOUND, "Không tìm thấy tính năng này")
+        call(&a, Method::GET, &format!("{B}/m17_hs"), Some(VIEWER_B), None)
+            .await
+            .status,
+        200
     );
     assert_eq!(
         call(&a, Method::GET, &format!("{B}/m17_tat"), Some(VIEWER_A), None)
@@ -469,8 +467,8 @@ async fn bang_quyen_va_hien_thi() {
     assert_eq!(def_mgr.body["fields"][0]["options"]["target_label"], json!("Hồ sơ"));
     let def_b = call(&a, Method::GET, &format!("{B}/m17_khach"), Some(VIEWER_B), None).await;
     assert!(
-        def_b.body["fields"][0]["options"].get("target_key").is_none(),
-        "người không thấy bảng đích không biết tên nó"
+        def_b.body["fields"][0]["options"].get("target_key").is_some(),
+        "member thấy mọi bảng đang bật nên biết bảng đích"
     );
     call(
         &a,
@@ -925,7 +923,6 @@ async fn man_xem_phien_ban_menu_tra_cuu() {
         cal.config.0,
         json!({ "date_field": "han", "mode": "week", "sort": { "dir": "desc", "field": "so" } })
     );
-    exec("UPDATE custom_views SET visible_role_ids = ARRAY[9502] WHERE key = 'lich'").await;
     drop(c);
     exec(&format!("UPDATE custom_fields SET options = jsonb_set(options, '{{choices}}', '[{{\"value\": \"moi\", \"label\": \"Mới\"}}]') WHERE object_id = {oid} AND key = 'trang_thai'")).await;
     let lv = call(&a, Method::GET, &format!("{B}/m17_vd/views"), Some(VIEWER_B), None).await;
@@ -938,7 +935,7 @@ async fn man_xem_phien_ban_menu_tra_cuu() {
             .map(|v| v["key"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>()
     };
-    assert_eq!(keys(&lv), ["bang"], "màn 'lich' chỉ vai trò 9502");
+    assert_eq!(keys(&lv), ["bang", "lich"], "member thấy mọi màn");
     assert_eq!(
         keys(&call(&a, Method::GET, &format!("{B}/m17_vd/views"), Some(VIEWER_A), None).await),
         ["bang", "lich"]
@@ -959,10 +956,7 @@ async fn man_xem_phien_ban_menu_tra_cuu() {
         (Some("/x/m17_vd/v/bang"), Some("m17_vd"), Some("kanban"))
     );
     let hid = call(&a, Method::GET, &format!("{B}/m17_vd/views/lich"), Some(VIEWER_B), None).await;
-    assert_eq!(
-        (hid.status, msg(&hid).as_str()),
-        (StatusCode::NOT_FOUND, "Không tìm thấy màn xem này")
-    );
+    assert_eq!(hid.status, 200);
     // Menu gồm màn gắn menu mà người xem thấy.
     let nav = call(&a, Method::GET, &format!("{B}/nav"), Some(VIEWER_A), None).await;
     let hrefs: Vec<&str> = nav
@@ -1067,7 +1061,7 @@ async fn man_xem_phien_ban_menu_tra_cuu() {
     assert!(err(versions::restore(&mut tx, v2, MGR).await).contains("Không khôi phục được: trường #"));
     drop(tx);
 
-    // Menu: đặt lại thứ tự và quyền thấy theo tên vai trò (không phân biệt hoa/thường); mục lặp bị từ chối.
+    // Menu: đặt lại thứ tự (`roles` được nhận và bỏ qua); mục lặp bị từ chối.
     let entries = [
         menu::MenuEntry {
             object: "m17_vd".into(),
@@ -1086,7 +1080,11 @@ async fn man_xem_phien_ban_menu_tra_cuu() {
         json!({ "shown": 2 })
     );
     tx.commit().await.unwrap();
-    assert_eq!(scalar::<String>("SELECT show_in_nav::text || '/' || nav_order::text || '/' || visible_role_ids::text FROM custom_objects WHERE key = 'm17_vd'").await, "true/2/{9502}");
+    assert_eq!(
+        scalar::<String>("SELECT show_in_nav::text || '/' || nav_order::text FROM custom_objects WHERE key = 'm17_vd'")
+            .await,
+        "true/2"
+    );
     assert_eq!(
         scalar::<String>("SELECT show_in_nav::text || '/' || nav_order::text FROM custom_views WHERE key = 'bang'")
             .await,
@@ -1100,7 +1098,7 @@ async fn man_xem_phien_ban_menu_tra_cuu() {
         view: None,
         roles: Some(vec!["không có".into()]),
     }];
-    assert!(err(menu::apply(&mut tx, &bad_role, MGR).await).contains("Không có vai trò “không có”. Vai trò hiện có:"));
+    assert!(menu::apply(&mut tx, &bad_role, MGR).await.is_ok(), "roles bị bỏ qua");
     drop(tx);
 
     // Tra cứu: người dùng trong phạm vi và khách (cần ≥ 2 ký tự).
@@ -1140,15 +1138,17 @@ async fn man_xem_phien_ban_menu_tra_cuu() {
             None
         )
         .await
-        .body,
-        json!([]),
-        "không có contacts.view: rỗng"
+        .body
+        .as_array()
+        .map(Vec::len),
+        Some(2),
+        "member thấy mọi khách"
     );
     assert_eq!(
         call(&a, Method::GET, &format!("{B}/lookup/contacts?q=m17"), Some(NONE), None)
             .await
             .status,
-        403
+        200
     );
     let bad = call(
         &a,

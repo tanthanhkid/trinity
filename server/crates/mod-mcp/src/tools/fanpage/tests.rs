@@ -277,10 +277,17 @@ fn dang_ky_dung_16_tool_khong_co_xoa() {
         assert_eq!(spec.scope.is_none(), read_only, "{n}: scope");
         assert!(!n.contains("delete") && !n.contains("remove"), "{n}");
     }
-    assert_eq!(r.get("cancel_scheduled_post").unwrap().permissions, &["social.post"]);
     assert_eq!(
-        r.get("send_messenger_broadcast").unwrap().permissions,
-        &["integrations.webhooks"]
+        r.get("cancel_scheduled_post").unwrap().access,
+        crate::exec::ToolAccess::Member
+    );
+    assert_eq!(
+        r.get("send_messenger_broadcast").unwrap().access,
+        crate::exec::ToolAccess::Member
+    );
+    assert_eq!(
+        r.get("get_page_admin_guide").unwrap().access,
+        crate::exec::ToolAccess::Admin
     );
 }
 

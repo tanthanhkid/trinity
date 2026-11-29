@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { closeDb, q } from '../../lib/db.js'
-import { ALL, BASE, a, count, getBytes, mk, postRaw, resetCustom, roleOf, st, type Body, type U } from '../../lib/custom.js'
+import { ALL, BASE, a, count, getBytes, mk, postRaw, resetCustom, st, type Body, type U } from '../../lib/custom.js'
 import { golden, snap } from '../../lib/golden.js'
 import { goldenThreeRoles } from '../../lib/roles.js'
 
@@ -66,29 +66,6 @@ describe('Thực thể tuỳ biến', () => {
     expect(nav.body).toEqual([expect.objectContaining({ key: 'hoc_sinh', label: 'Học viên', icon: 'graduation-cap' })])
     await st(a(t).patch(`${BASE}/hoc_sinh`, { show_in_nav: false }), 200)
     expect((await st(a(t).get(`${BASE}/nav`), 200)).body).toEqual([])
-  })
-
-  it('visible_role_ids chỉ THU HẸP: người ngoài vai trò → 404 + không có trong menu; người giữ manage vẫn thấy; không cấp thêm quyền', async () => {
-    const admin = await mk(ALL)
-    const inRole = await mk({ 'custom_records.view': 'all' })
-    const outRole = await mk({ 'custom_records.view': 'all' })
-    const roleId = await roleOf(inRole.id)
-    await mkObject(admin.token, 'bi_mat', { visible_role_ids: [roleId] })
-    expect((await st(a(inRole.token).get(`${BASE}/nav`), 200)).body).toHaveLength(1)
-    await st(a(inRole.token).get(`${BASE}/bi_mat`), 200)
-    expect((await st(a(outRole.token).get(`${BASE}/nav`), 200)).body).toHaveLength(0)
-    await st(a(outRole.token).get(`${BASE}/bi_mat`), 404)
-    await st(a(outRole.token).get(`${BASE}/bi_mat/records`), 404)
-    expect(((await st(a(admin.token).get(`${BASE}/bi_mat`), 200)).body as Body).key).toBe('bi_mat')
-    // vai trò có trong danh sách nhưng KHÔNG có quyền xem dữ liệu → vẫn 403 (không cấp thêm quyền)
-    const noPerm = await mk({})
-    const noPermRole = await roleOf(noPerm.id)
-    await st(a(admin.token).patch(`${BASE}/bi_mat`, { visible_role_ids: [noPermRole] }), 200)
-    await st(a(noPerm.token).get(`${BASE}/bi_mat/records`), 403)
-    // tắt thực thể: người thường 404, quản trị vẫn thấy
-    await st(a(admin.token).patch(`${BASE}/bi_mat`, { visible_role_ids: [], is_active: false }), 200)
-    await st(a(inRole.token).get(`${BASE}/bi_mat/records`), 404)
-    await st(a(admin.token).get(`${BASE}/bi_mat/records`), 200)
   })
 
   it('trường: kiểm kiểu, select cần lựa chọn, tiêu đề tự gán, khoá bất biến, công thức sai bị từ chối', async () => {
@@ -283,12 +260,6 @@ describe('Thực thể tuỳ biến', () => {
     // định nghĩa kèm khoá thực thể đích (để FE dựng liên kết), chỉ khi người xem thấy được thực thể đích
     const defA = (await st(a(u.token).get(`${BASE}/hoc_sinh`), 200)).body as Body
     expect(defA.fields.find((x: { key: string }) => x.key === 'phu_huynh').options).toMatchObject({ target_object_id: phObj.id, target_key: 'phu_huynh' })
-    const roleOfA = await roleOf(u.id)
-    const outsider = await mk({ 'custom_records.view': 'all' })
-    await st(a(admin.token).patch(`${BASE}/phu_huynh`, { visible_role_ids: [roleOfA] }), 200)
-    const defOutsider = (await st(a(outsider.token).get(`${BASE}/hoc_sinh`), 200)).body as Body
-    expect(defOutsider.fields.find((x: { key: string }) => x.key === 'phu_huynh').options.target_key).toBeUndefined()
-    await st(a(admin.token).patch(`${BASE}/phu_huynh`, { visible_role_ids: [] }), 200)
     // xoá thực thể đích khi còn liên kết → 409
     await st(a(admin.token).del(`${BASE}/phu_huynh`), 409)
     // lọc theo liên kết

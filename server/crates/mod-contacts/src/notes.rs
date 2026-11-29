@@ -14,9 +14,8 @@ use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use trinity_db::types::Timestamp;
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::OwnerIds;
 
-use crate::{assert_in_scope, db, http};
+use crate::{db, http};
 
 /// Trần nội dung một ghi chú (bằng `NOTE_MAX` của tool MCP), tính theo ký tự.
 pub const NOTE_MAX: usize = 2000;
@@ -77,25 +76,25 @@ pub fn parse_note_body(body: &Value) -> Result<String, AppError> {
     }
 }
 
-/// Thêm ghi chú cho khách `contact_id` trong phạm vi `update` (`contacts.update`). `extra` gộp vào `details` cạnh
+/// Thêm ghi chú cho khách `contact_id`. `extra` gộp vào `details` cạnh
 /// `description` (vd `source`), `metadata` vào cột `metadata` (`None` ⇒ `NULL`). Nội dung phải đã kiểm.
 pub async fn add_note(
     conn: &mut PgConnection,
-    update: Option<&OwnerIds>,
     user_id: i32,
     contact_id: i32,
     note: &str,
     extra: Map<String, Value>,
     metadata: Option<Value>,
 ) -> Result<NoteCreated, AppError> {
-    let owners: Option<(Option<i32>, Option<i32>)> =
-        sqlx::query_as("SELECT assigned_to, created_by_id FROM contacts WHERE id = $1 AND deleted_at IS NULL")
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM contacts WHERE id = $1 AND deleted_at IS NULL)")
             .bind(contact_id)
-            .fetch_optional(&mut *conn)
+            .fetch_one(&mut *conn)
             .await
             .map_err(db)?;
-    let (assigned_to, created_by) = owners.ok_or_else(|| http(HttpError::not_found("Không tìm thấy khách hàng")))?;
-    assert_in_scope(update, &[assigned_to, created_by])?;
+    if !exists {
+        return Err(http(HttpError::not_found("Không tìm thấy khách hàng")));
+    }
 
     let mut d = extra;
     d.insert("description".into(), json!(note));
@@ -121,24 +120,18 @@ pub async fn add_note(
     })
 }
 
-/// Thu hồi (Hoàn tác) ghi chú `note_id` của khách `contact_id`. Thứ tự kiểm để không lộ dữ liệu: khách không có/đã xoá/ngoài
-/// phạm vi `update` ⇒ 404; ghi chú không thuộc khách hoặc không phải `note` ⇒ 404; không phải người ghi ⇒ 403; quá
+/// Thu hồi (Hoàn tác) ghi chú `note_id` của khách `contact_id`. Thứ tự kiểm để không lộ dữ liệu: khách không có/đã xoá ⇒ 404; ghi chú không thuộc khách hoặc không phải `note` ⇒ 404; không phải người ghi ⇒ 403; quá
 /// [`NOTE_UNDO_SECONDS`] giây ⇒ 409. Khoá dòng (`FOR UPDATE`) rồi xoá trong cùng giao dịch.
-pub async fn revoke_note(
-    conn: &mut PgConnection,
-    update: Option<&OwnerIds>,
-    user_id: i32,
-    contact_id: i32,
-    note_id: i32,
-) -> Result<(), AppError> {
-    let owners: Option<(Option<i32>, Option<i32>)> =
-        sqlx::query_as("SELECT assigned_to, created_by_id FROM contacts WHERE id = $1 AND deleted_at IS NULL")
+pub async fn revoke_note(conn: &mut PgConnection, user_id: i32, contact_id: i32, note_id: i32) -> Result<(), AppError> {
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM contacts WHERE id = $1 AND deleted_at IS NULL)")
             .bind(contact_id)
-            .fetch_optional(&mut *conn)
+            .fetch_one(&mut *conn)
             .await
             .map_err(db)?;
-    let (assigned_to, created_by) = owners.ok_or_else(|| http(HttpError::not_found("Không tìm thấy khách hàng")))?;
-    assert_in_scope(update, &[assigned_to, created_by])?;
+    if !exists {
+        return Err(http(HttpError::not_found("Không tìm thấy khách hàng")));
+    }
 
     let mut tx = sqlx::Connection::begin(&mut *conn).await.map_err(db)?;
     let row: Option<(Option<i32>, bool)> = sqlx::query_as(

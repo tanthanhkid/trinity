@@ -77,11 +77,8 @@ pub fn list_leads_to_score<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFutu
         let (p, deps) = (ctx.principal, ctx.deps);
         let limit = clamp_limit(args.get("limit"));
         let only_missing = args.get("only_missing").and_then(Value::as_bool) != Some(false);
-        let scopes = deps.contact_scopes(p).await?;
         let mut conn = deps.conn(p.company).await?;
-        let wh = mod_contacts::filter::resolve(&mut conn, &scopes, &mod_contacts::filter::ContactFilters::default())
-            .await
-            .map_err(app_err)?;
+        let wh = mod_contacts::filter::resolve(&mod_contacts::filter::ContactFilters::default(), false);
         let mut qb = QueryBuilder::<Postgres>::new(
             "SELECT x.id, x.full_name, x.lead_score, x.lead_label, x.reminder_notes, x.updated_at, i.intent, i.updated_at
              FROM (SELECT c.id, c.full_name, c.lead_score, c.lead_label, c.reminder_notes, c.updated_at
@@ -186,16 +183,15 @@ pub fn set_lead_intent<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'
         if items.len() > MAX_INTENT_ITEMS {
             return Err(ToolError::User(format!("Tối đa {MAX_INTENT_ITEMS} khách mỗi lần.")));
         }
-        let scopes = deps.contact_scopes(p).await?;
         let mut conn = deps.conn(p.company).await?;
         let ids: Vec<Option<i32>> = items.iter().map(|i| Some(i.contact_id)).collect();
-        let visible = visible_contacts(&scopes, p, &mut conn, &ids).await?;
+        let visible = visible_contacts(&mut conn, &ids).await?;
         let client = slice16(&p.client_id, 120);
         // (contact_id, lỗi nếu không ghi được)
         let mut results: Vec<(i32, Option<&'static str>)> = Vec::with_capacity(items.len());
         for it in &items {
             if !visible.contains(&it.contact_id) {
-                results.push((it.contact_id, Some("Không tìm thấy khách trong phạm vi của bạn")));
+                results.push((it.contact_id, Some("Không tìm thấy khách hàng này")));
                 continue;
             }
             let reason = slice16(it.reason.as_deref().unwrap_or_default().trim(), REASON_MAX);

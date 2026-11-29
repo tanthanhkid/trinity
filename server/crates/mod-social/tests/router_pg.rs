@@ -20,13 +20,12 @@ use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_http::router::{AccessDeps, FeatureFuture, OrgFeatureGate};
-use trinity_rbac::{PermissionService, RbacCache};
 use trinity_storage::LocalDiskDriver;
 
 const JWT: &str = "x53-jwt-secret-0123456789abcdef0123456789abcdef";
 const B: &str = "/api/v1/social";
-const POSTER: i32 = 9801; // social.post
-const MANAGER: i32 = 9802; // social.post + social.manage
+const POSTER: i32 = 9801; // thành viên
+const MANAGER: i32 = 9802; // Quản trị tổ chức
 const NOBODY: i32 = 9803;
 
 struct Gate(bool);
@@ -55,11 +54,10 @@ fn root() -> std::path::PathBuf {
 }
 
 async fn app(feature_on: bool) -> Router {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let platform = Platform::new(&db);
     let security = Security::new(db.clone(), platform.clone(), false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache);
     let local = LocalDiskDriver::new(root());
     local.init().await.unwrap();
     let env: Env = Arc::new(|k| match k {
@@ -91,12 +89,11 @@ async fn app(feature_on: bool) -> Router {
     });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: Some(Arc::new(Gate(feature_on))),
         guards: Default::default(),
     });
     let (router, table) = api_router(deps).into_parts();
-    assert_eq!(table.len(), 50);
+    assert_eq!(table.len(), 51);
     router.with_state(state)
 }
 
@@ -174,9 +171,6 @@ async fn teardown() {
         "DELETE FROM social_media_assets WHERE name LIKE 'x53%';
           DELETE FROM social_drafts WHERE title LIKE 'x53%';
           DELETE FROM social_snippets WHERE name LIKE 'x53%';
-          DELETE FROM user_roles WHERE user_id BETWEEN 9801 AND 9899;
-          DELETE FROM role_permissions WHERE role_id BETWEEN 9801 AND 9899;
-          DELETE FROM roles WHERE id BETWEEN 9801 AND 9899;
           DELETE FROM users WHERE id BETWEEN 9801 AND 9899",
     )
     .await;
@@ -191,11 +185,12 @@ async fn setup() {
         ))
         .await;
     }
-    exec("INSERT INTO roles (id, name, is_system, updated_at) VALUES (9801, 'x53-poster', false, now()), (9802, 'x53-manager', false, now());
-          INSERT INTO role_permissions (role_id, permission, scope) VALUES
-            (9801, 'social.post', NULL), (9802, 'social.post', NULL), (9802, 'social.manage', NULL);
-          INSERT INTO user_roles (user_id, role_id) VALUES (9801, 9801), (9802, 9802)")
-        .await;
+    exec(
+        "INSERT INTO org_members (org_id, user_id, role) VALUES
+            (trinity_org_id(), 9801, 'member'), (trinity_org_id(), 9802, 'admin'), (trinity_org_id(), 9803, 'member')
+            ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -211,7 +206,7 @@ async fn quyen_va_tinh_nang_to_chuc() {
         call(&a, Method::GET, &format!("{B}/accounts"), Some(NOBODY), None)
             .await
             .status,
-        403
+        200
     );
     assert_eq!(
         call(&a, Method::GET, &format!("{B}/accounts"), Some(POSTER), None)
@@ -219,7 +214,7 @@ async fn quyen_va_tinh_nang_to_chuc() {
             .status,
         200
     );
-    // `social.manage` mới được liên kết/gỡ kênh.
+    // Chỉ Quản trị mới được liên kết/gỡ kênh.
     let url = format!("{B}/accounts/connect-url");
     let body = Some(json!({ "network": "facebook" }));
     assert_eq!(
@@ -525,7 +520,7 @@ async fn tai_media_va_tai_theo_phan() {
 async fn thong_ke_tick_so_lieu_va_dang_nhap() {
     setup().await;
     let a = app(true).await;
-    // Quyền: `social.post` cho cả năm route mới.
+    // Thành viên thường dùng được cả năm route mới.
     for (m, p) in [
         (Method::GET, "/stats"),
         (Method::POST, "/tick"),
@@ -535,7 +530,7 @@ async fn thong_ke_tick_so_lieu_va_dang_nhap() {
     ] {
         let path = format!("{B}{p}");
         assert_eq!(call(&a, m.clone(), &path, None, None).await.status, 401, "{p}");
-        assert_eq!(call(&a, m, &path, Some(NOBODY), None).await.status, 403, "{p}");
+        assert_ne!(call(&a, m, &path, Some(NOBODY), None).await.status, 403, "{p}");
     }
     // Thống kê: khoảng không có bài ⇒ số 0, `views` null; khoảng ngược hoặc quá 1 năm ⇒ 400.
     let r = call(

@@ -14,7 +14,6 @@ use mod_setup::build::{BuildInput, SETUP_BUILT_KEY};
 use mod_setup::catalog::{TObject, catalog, find_template};
 use mod_setup::industry;
 use serde_json::{Map, Value, json};
-use trinity_rbac::can;
 use trinity_rbac::plan::{ORG_FEATURES, is_org_feature_key};
 
 use super::structure::{
@@ -81,16 +80,6 @@ pub(crate) static INSTALL_OBJECT_TEMPLATE: ActionDef = ActionDef {
     structure: true,
 };
 
-/// Dữ liệu mẫu cần thêm quyền ghi bản ghi (kiểm cả lúc đề xuất lẫn lúc chạy: người duyệt có thể khác người đề xuất).
-fn assert_sample_allowed(ctx: &ActionCx<'_>, sample: bool) -> Result<(), ToolError> {
-    if sample && !can(&ctx.principal.grants, "custom_records.manage", None) {
-        return Err(ToolError::Forbidden(
-            "Tạo dữ liệu mẫu cần thêm quyền “Thêm/sửa dữ liệu của tính năng tuỳ biến”".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
 fn install_template_prepare<'a>(args: &'a Value, ctx: &'a ActionCx<'a>) -> BoxFuture<'a, Result<Prepared, ToolError>> {
     Box::pin(async move {
         let key = clean_text(args.get("template"), 64);
@@ -99,7 +88,6 @@ fn install_template_prepare<'a>(args: &'a Value, ctx: &'a ActionCx<'a>) -> BoxFu
             return Err(user(format!("Không có mẫu “{key}”. Mẫu hiện có: {}.", all.join(", "))));
         };
         let sample = args.get("with_sample_data").and_then(Value::as_bool) == Some(true);
-        assert_sample_allowed(ctx, sample)?;
         let live = live_keys(ctx).await?;
         let fresh: Vec<&TObject> = t.objects.iter().filter(|o| !live.contains(&o.key)).collect();
         if !fresh.is_empty() {
@@ -150,7 +138,6 @@ fn install_template_execute<'a>(
     Box::pin(async move {
         let key = params.get("template").and_then(Value::as_str).unwrap_or_default();
         let sample = params.get("with_sample_data").and_then(Value::as_bool) == Some(true);
-        assert_sample_allowed(ctx, sample)?;
         let r = mod_setup::templates::apply(&ctx.deps.setup_ctx(), &ctx.deps.setup_actor(ctx.principal), key, sample)
             .await
             .map_err(user_err)?;
@@ -412,46 +399,6 @@ fn default_menu(p: &Package) -> Vec<MenuEntry> {
         .collect()
 }
 
-/// Vai trò trong menu phải CÓ THẬT ngay lúc đề xuất.
-async fn check_roles(ctx: &ActionCx<'_>, menu: &[MenuEntry]) -> Result<(), ToolError> {
-    let mut wanted: Vec<String> = Vec::new();
-    for r in menu.iter().flat_map(|m| m.roles.iter().flatten()) {
-        let r = r.trim().to_owned();
-        if !r.is_empty() && !wanted.iter().any(|w| w.eq_ignore_ascii_case(&r)) {
-            wanted.push(r);
-        }
-    }
-    if wanted.is_empty() {
-        return Ok(());
-    }
-    let roles: Vec<String> = {
-        let mut c = ctx.deps.conn(ctx.principal.company).await?;
-        sqlx::query_scalar("SELECT name FROM roles ORDER BY id ASC LIMIT 100")
-            .fetch_all(&mut *c)
-            .await
-            .map_err(internal)?
-    };
-    let have: HashSet<String> = roles.iter().map(|r| r.trim().to_lowercase()).collect();
-    let missing: Vec<String> = wanted
-        .into_iter()
-        .filter(|r| !have.contains(&r.to_lowercase()))
-        .map(|r| format!("“{}”", r.chars().take(60).collect::<String>()))
-        .collect();
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(user(format!(
-        "Menu: không có vai trò {}. Vai trò hiện có: {}. Hãy dùng đúng tên vai trò có sẵn, bỏ trống roles (mọi người thấy), \
-         hoặc nhờ quản trị viên tạo vai trò ở Cài đặt › Vai trò rồi đề xuất lại.",
-        missing.join(", "),
-        if roles.is_empty() {
-            "(chưa có)".to_owned()
-        } else {
-            roles.join(", ")
-        }
-    )))
-}
-
 /// Kiểm cả gói KHÔNG ghi: bảng, màn (bảng tồn tại, loại màn do người dùng chọn, bảng có sẵn kiểm cả cấu hình), menu trỏ đúng chỗ.
 async fn check_package(ctx: &ActionCx<'_>, p: &Package) -> Result<(), ToolError> {
     check_objects(ctx, &p.objects).await?;
@@ -499,7 +446,6 @@ async fn check_package(ctx: &ActionCx<'_>, p: &Package) -> Result<(), ToolError>
         seen.push((v.object.clone(), v.spec.key.clone()));
     }
     let menu = p.menu.clone().unwrap_or_else(|| default_menu(p));
-    check_roles(ctx, &menu).await?;
     let mut known = live_keys(ctx).await?;
     known.extend(p.objects.iter().map(|o| o.key.clone()));
     for m in &menu {

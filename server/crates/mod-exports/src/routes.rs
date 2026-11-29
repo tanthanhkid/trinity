@@ -10,7 +10,6 @@ use axum::body::Body;
 use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use mod_contacts::Scopes;
 use mod_contacts::list::ListQuery;
 use serde::Deserialize;
 use serde_json::json;
@@ -19,19 +18,17 @@ use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, RouteSpec
 use trinity_http::validate::{Dto, ValidQuery};
 use trinity_jobs::{NewJob, Queue};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::ScopeService;
 
 use crate::store::{ExportStatus, Store, StoreError};
 use crate::worker::MAX_ATTEMPTS;
 use crate::{JOB_KIND, contacts};
 
 const ID: &[&str] = &["param.id:ParseIntPipe"];
-const CONTACTS_EXPORT: Access = Access::Can(&["contacts.export"]);
+const CONTACTS_EXPORT: Access = Access::Admin;
 
 /// Trạng thái dùng chung của router xuất nền.
 pub struct Ctx {
     pub db: Db,
-    pub scopes: ScopeService,
     pub queue: Queue,
     pub store: Store,
 }
@@ -40,10 +37,10 @@ pub struct Ctx {
 pub fn specs() -> Vec<RouteSpec> {
     vec![
         RouteSpec::new(Method::POST, "/api/v1/exports/contacts", CONTACTS_EXPORT).status_ok(202),
-        RouteSpec::new(Method::GET, "/api/v1/exports/:id", Access::AuthOnly)
+        RouteSpec::new(Method::GET, "/api/v1/exports/:id", Access::Member)
             .status_ok(200)
             .param_pipes(ID),
-        RouteSpec::new(Method::GET, "/api/v1/exports/:id/download", Access::AuthOnly)
+        RouteSpec::new(Method::GET, "/api/v1/exports/:id/download", Access::Member)
             .status_ok(200)
             .param_pipes(ID),
     ]
@@ -94,8 +91,7 @@ async fn enqueue_contacts(
     ValidQuery(QueryContactDto(q)): ValidQuery<QueryContactDto>,
 ) -> Response {
     let res = async {
-        let company = company_of(&u)?;
-        let scopes = Scopes::resolve(&c.scopes, company, u.user.user_id, &u.grants.grants).await?;
+        company_of(&u)?;
         let company_id = u.user.company_id;
         let id = c
             .store
@@ -109,7 +105,7 @@ async fn enqueue_contacts(
                 ))
             })?;
         let queued = async {
-            let payload = contacts::payload(id, &q.filters, &scopes).map_err(|e| e.to_string())?;
+            let payload = contacts::payload(id, &q.filters).map_err(|e| e.to_string())?;
             c.queue
                 .enqueue(NewJob::new(company_id, JOB_KIND, payload).max_attempts(MAX_ATTEMPTS))
                 .await
@@ -219,7 +215,7 @@ mod tests {
         assert!(
             t.iter()
                 .filter(|s| s.method == Method::GET)
-                .all(|s| s.access == Access::AuthOnly)
+                .all(|s| s.access == Access::Member)
         );
     }
 

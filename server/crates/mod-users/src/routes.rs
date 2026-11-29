@@ -20,12 +20,15 @@ use trinity_kernel::error::{AppError, HttpError};
 use crate::guards::Actor;
 use crate::members;
 use crate::pinned;
-use crate::service::{self, CreateUser, Ctx, ListParams, ManagerFilter, SortBy, UpdateUser};
+use crate::service::{self, CreateUser, Ctx, ListParams, SortBy, UpdateUser};
 
 const USERS: &str = "/api/v1/users";
 const MEMBERS: &str = "/api/v1/members";
 const ID_PIPE: &[&str] = &["param.id:ParseIntPipe"];
-const MANAGE: Access = Access::Can(&["users.manage"]);
+const UID_PIPE: &[&str] = &["param.uid:ParseIntPipe"];
+const ORG_MEMBERS: &str = "/api/v1/org/members";
+const ORG_MEMBER: &str = "/api/v1/org/members/:uid";
+const MANAGE: Access = Access::Admin;
 
 /// Bảng route của module (13 dòng cũ + 4 dòng trang Thành viên), so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
@@ -33,23 +36,31 @@ pub fn specs() -> Vec<RouteSpec> {
         RouteSpec::new(m, suffix, access).status_ok(200).param_pipes(ID_PIPE)
     };
     vec![
-        RouteSpec::new(Method::GET, USERS, Access::Can(&["users.view"])).status_ok(200),
+        RouteSpec::new(Method::GET, USERS, Access::Member).status_ok(200),
         RouteSpec::new(Method::POST, USERS, MANAGE).status_ok(201),
-        RouteSpec::new(Method::GET, "/api/v1/users/export", Access::Can(&["users.export"])),
-        RouteSpec::new(Method::GET, "/api/v1/users/me/pinned-menu", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::PUT, "/api/v1/users/me/pinned-menu", Access::AuthOnly).status_ok(200),
-        by_id(Method::GET, "/api/v1/users/:id", Access::Can(&["users.view"])),
+        RouteSpec::new(Method::GET, "/api/v1/users/export", Access::Admin),
+        RouteSpec::new(Method::GET, "/api/v1/users/me/pinned-menu", Access::Member).status_ok(200),
+        RouteSpec::new(Method::PUT, "/api/v1/users/me/pinned-menu", Access::Member).status_ok(200),
+        by_id(Method::GET, "/api/v1/users/:id", Access::Member),
         by_id(Method::PATCH, "/api/v1/users/:id", MANAGE),
         by_id(Method::DELETE, "/api/v1/users/:id", MANAGE),
-        by_id(Method::DELETE, "/api/v1/users/:id/permanent", MANAGE),
+        by_id(Method::DELETE, "/api/v1/users/:id/permanent", Access::Owner),
         by_id(Method::PATCH, "/api/v1/users/:id/reset-password", MANAGE),
         by_id(Method::GET, "/api/v1/users/:id/password-history", MANAGE),
         by_id(Method::PATCH, "/api/v1/users/:id/team", MANAGE),
-        by_id(Method::PUT, "/api/v1/users/:id/roles", MANAGE),
-        RouteSpec::new(Method::GET, MEMBERS, Access::Can(&["users.view"])).status_ok(200),
-        RouteSpec::new(Method::POST, "/api/v1/members/transfer-owner", MANAGE).status_ok(200),
+        RouteSpec::new(Method::GET, MEMBERS, Access::Member).status_ok(200),
+        RouteSpec::new(Method::POST, "/api/v1/members/transfer-owner", Access::Owner).status_ok(200),
         by_id(Method::PUT, "/api/v1/members/:id/role", MANAGE),
         by_id(Method::DELETE, "/api/v1/members/:id", MANAGE),
+        RouteSpec::new(Method::GET, ORG_MEMBERS, Access::Member).status_ok(200),
+        RouteSpec::new(Method::PATCH, ORG_MEMBER, MANAGE)
+            .status_ok(200)
+            .param_pipes(UID_PIPE),
+        RouteSpec::new(Method::DELETE, ORG_MEMBER, MANAGE)
+            .status_ok(200)
+            .param_pipes(UID_PIPE),
+        RouteSpec::new(Method::POST, "/api/v1/org/members/leave", Access::Member).status_ok(200),
+        RouteSpec::new(Method::POST, "/api/v1/org/transfer-owner", Access::Owner).status_ok(200),
     ]
 }
 
@@ -69,8 +80,7 @@ fn actor(u: &CurrentUser) -> Result<Actor, Response> {
         Ok(company) => Ok(Actor {
             user_id: u.user.user_id,
             company,
-            grants: u.grants.grants.clone(),
-            is_admin: u.grants.is_admin,
+            role: u.role(),
         }),
         Err(_) => Err(fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn"))),
     }
@@ -141,32 +151,26 @@ fn js_number(s: &str) -> Option<f64> {
 }
 
 /// Query của `GET /users` và `/users/export` như controller: `page`/`limit` (mặc định 1/20, trần 1000), `team_id`, `role`,
-/// `roles` (CSV), `manager_id` (`none` = chưa có quản lý), `search`, `status`, `sort_by`, `sort_order`.
+/// `roles` (CSV, `owner`/`admin`/`member`), `search`, `status`, `sort_by`, `sort_order`. `manager_id` (cây quản lý đã bỏ) bị bỏ qua.
 pub fn list_params(q: &HashMap<String, String>) -> ListParams {
     let get = |k: &str| q.get(k).map(String::as_str);
     let int = |k: &str| get(k).filter(|s| !s.is_empty()).and_then(js_number).map(|n| n as i64);
-    let roles = get("roles").filter(|s| !s.is_empty()).map(|r| {
-        r.split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    });
+    let mut roles: Vec<String> = get("roles")
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if let Some(r) = get("role").filter(|s| !s.is_empty()) {
+        roles.push(r.to_owned());
+    }
     ListParams {
         page: get("page").and_then(js_number).map_or(1, |n| n as i64).max(1),
         limit: get("limit").and_then(js_number).map_or(20, |n| (n as i64).min(1000)),
         // `team_id=0` (hay NaN) falsy trong JS ⇒ không lọc, như controller của bản Node.
         team_id: int("team_id").filter(|n| *n != 0).and_then(|n| i32::try_from(n).ok()),
-        role: get("role").filter(|s| !s.is_empty()).map(str::to_owned),
         roles,
-        manager: match get("manager_id") {
-            Some("none") => ManagerFilter::Nobody,
-            Some(s) if !s.is_empty() => int("manager_id")
-                .filter(|n| *n != 0)
-                .and_then(|n| i32::try_from(n).ok())
-                .map_or(ManagerFilter::Any, ManagerFilter::Is),
-            _ => ManagerFilter::Any,
-        },
         search: get("search").filter(|s| !s.is_empty()).map(str::to_owned),
         status: get("status").filter(|s| !s.is_empty()).map(str::to_owned),
         sort_by: get("sort_by").and_then(SortBy::parse),
@@ -303,12 +307,11 @@ async fn lock(
     Path(id): Path<String>,
     JsonBody(body): JsonBody,
 ) -> Response {
-    let to = match reassign_to(&body) {
-        Ok(t) => t,
-        Err(e) => return fail(e),
-    };
+    if let Err(e) = reassign_to(&body) {
+        return fail(e);
+    }
     match id_of(&id) {
-        Ok(id) => ok(service::lock(&c, &act!(u), id, to).await),
+        Ok(id) => ok(service::lock(&c, &act!(u), id).await),
         Err(e) => fail(e),
     }
 }
@@ -379,22 +382,6 @@ async fn team(
     }
 }
 
-async fn set_roles(
-    State(c): State<Arc<Ctx>>,
-    Extension(u): Extension<CurrentUser>,
-    Path(id): Path<String>,
-    JsonBody(body): JsonBody,
-) -> Response {
-    let ids = match service::parse_role_ids(&body) {
-        Ok(i) => i,
-        Err(e) => return fail(e),
-    };
-    match id_of(&id) {
-        Ok(id) => ok(service::set_roles(&c, &act!(u), id, &ids).await),
-        Err(e) => fail(e),
-    }
-}
-
 async fn pinned_get(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>) -> Response {
     let a = act!(u);
     let r = async {
@@ -444,9 +431,9 @@ async fn members_set_role(
     Path(id): Path<String>,
     JsonBody(body): JsonBody,
 ) -> Response {
-    let role = body.get("role").and_then(Value::as_str).unwrap_or_default();
+    let role = body.get("role").and_then(Value::as_str).unwrap_or_default().to_owned();
     match id_of(&id) {
-        Ok(id) => ok(members::set_role(&c, &act!(u), id, role).await),
+        Ok(id) => ok(members::update(&c, &act!(u), id, Some(&role), None).await),
         Err(e) => fail(e),
     }
 }
@@ -465,6 +452,24 @@ async fn members_remove(
         Ok(id) => ok(members::remove(&c, &act!(u), id, to).await),
         Err(e) => fail(e),
     }
+}
+
+async fn org_member_update(
+    State(c): State<Arc<Ctx>>,
+    Extension(u): Extension<CurrentUser>,
+    Path(uid): Path<String>,
+    JsonBody(body): JsonBody,
+) -> Response {
+    let role = body.get("role").and_then(Value::as_str).map(str::to_owned);
+    let status = body.get("status").and_then(Value::as_str).map(str::to_owned);
+    match id_of(&uid) {
+        Ok(id) => ok(members::update(&c, &act!(u), id, role.as_deref(), status.as_deref()).await),
+        Err(e) => fail(e),
+    }
+}
+
+async fn org_member_leave(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>) -> Response {
+    ok(members::leave(&c, &act!(u)).await)
 }
 
 /// Router của module: mọi route đi qua `ApiRouter` (khai quyền bắt buộc). Người gọi gắn state `Arc<Ctx>` khi lắp `serve`.
@@ -489,7 +494,6 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<Ctx>> {
         .route(spec(&Method::PATCH, "/api/v1/users/:id/reset-password"), reset_password)
         .route(spec(&Method::GET, "/api/v1/users/:id/password-history"), history)
         .route(spec(&Method::PATCH, "/api/v1/users/:id/team"), team)
-        .route(spec(&Method::PUT, "/api/v1/users/:id/roles"), set_roles)
         .route(spec(&Method::GET, MEMBERS), members_list)
         .route(
             spec(&Method::POST, "/api/v1/members/transfer-owner"),
@@ -497,6 +501,14 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<Ctx>> {
         )
         .route(spec(&Method::PUT, "/api/v1/members/:id/role"), members_set_role)
         .route(spec(&Method::DELETE, "/api/v1/members/:id"), members_remove)
+        .route(spec(&Method::GET, ORG_MEMBERS), members_list)
+        .route(spec(&Method::PATCH, ORG_MEMBER), org_member_update)
+        .route(spec(&Method::DELETE, ORG_MEMBER), members_remove)
+        .route(spec(&Method::POST, "/api/v1/org/members/leave"), org_member_leave)
+        .route(
+            spec(&Method::POST, "/api/v1/org/transfer-owner"),
+            members_transfer_owner,
+        )
 }
 
 #[cfg(test)]
@@ -509,16 +521,14 @@ mod tests {
     }
 
     #[test]
-    fn team_id_va_manager_id_bang_khong_la_khong_loc() {
-        let p = list_params(&q(&[("team_id", "0"), ("manager_id", "0")]));
-        assert_eq!(p.team_id, None);
-        assert!(matches!(p.manager, ManagerFilter::Any));
-        let p = list_params(&q(&[("team_id", "7"), ("manager_id", "9")]));
-        assert_eq!(p.team_id, Some(7));
-        assert!(matches!(p.manager, ManagerFilter::Is(9)));
-        let p = list_params(&q(&[("team_id", "abc"), ("manager_id", "none")]));
-        assert_eq!(p.team_id, None);
-        assert!(matches!(p.manager, ManagerFilter::Nobody));
+    fn team_id_bang_khong_la_khong_loc() {
+        assert_eq!(list_params(&q(&[("team_id", "0")])).team_id, None);
+        assert_eq!(list_params(&q(&[("team_id", "7")])).team_id, Some(7));
+        assert_eq!(list_params(&q(&[("team_id", "abc")])).team_id, None);
+        assert_eq!(
+            list_params(&q(&[("role", "admin"), ("roles", "member")])).roles,
+            ["member", "admin"]
+        );
         // `3.0` (JS Number) vẫn là 3.
         assert_eq!(list_params(&q(&[("team_id", "3.0")])).team_id, Some(3));
     }

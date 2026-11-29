@@ -6,12 +6,13 @@ import type { InboxChannel } from "@/components/inbox/inbox-ui"
  * (`integrations-meta.ts`), không nới thêm:
  *   - cả khung "Kết nối & AI" tắt theo công tắc tổ chức `integrations` ⇒ không kênh nào;
  *   - Zalo OA: quyền `contacts.update` + công tắc `zalo_oa` (BE `@RequireOrgFeature('zalo_oa')` trả 403 khi tắt);
- *   - Facebook Messenger: quyền `integrations.webhooks` + công tắc `facebook_page` (mục "Fanpage Facebook").
+ *   - Facebook Messenger: quyền `contacts.update` (mọi thành viên trả lời hộp thư; kết nối Page mới cần Quản trị) + công tắc
+ *     `facebook_page` (mục "Fanpage Facebook").
  * `features` không truyền (đang tải) ⇒ coi như bật, giống sidebar (fail-open chỉ cho việc ẩn/hiện; BE vẫn kiểm quyền).
  */
 export const INBOX_CHANNEL_PERMISSION: Record<InboxChannel, Permission> = {
   zalo: "contacts.update",
-  facebook: "integrations.webhooks",
+  facebook: "contacts.update",
 }
 
 export function inboxChannels(grants: Grants, features?: OrgFeatures): InboxChannel[] {

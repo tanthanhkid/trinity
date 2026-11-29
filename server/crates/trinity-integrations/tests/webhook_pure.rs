@@ -2,7 +2,7 @@
 //! (`tests/fixtures/gen-webhook.mjs`).
 
 use serde_json::Value;
-use trinity_integrations::webhooks::payload::{ActorScopes, Scope, evaluate_event};
+use trinity_integrations::webhooks::payload::{ActorScopes, evaluate_event};
 use trinity_integrations::webhooks::retry::next_retry_delay_sec;
 use trinity_integrations::webhooks::secret::{
     decrypt_secret, encrypt_secret, generate_webhook_secret, load_secret_key,
@@ -99,30 +99,10 @@ fn lich_thu_lai_khop_node() {
     }
 }
 
-fn scope(v: &Value) -> Scope {
-    match v {
-        Value::String(s) if s == "all" => Scope::All,
-        Value::Array(a) => Scope::Owners(a.iter().map(|x| i32::try_from(x.as_i64().unwrap()).unwrap()).collect()),
-        _ => Scope::None,
-    }
-}
-
 fn scopes(v: &Value) -> ActorScopes {
     ActorScopes {
-        contacts_view: scope(&v["contactsView"]),
-        deals_view: scope(&v["dealsView"]),
-        pos_sell: scope(&v["posSell"]),
-        phone_full: scope(&v["phoneFull"]),
-        custom_view: scope(&v["customView"]),
-        custom_phone_full: scope(&v["customPhoneFull"]),
-        role_ids: v["roleIds"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|x| i32::try_from(x.as_i64().unwrap()).unwrap())
-            .collect(),
+        mask_phones: v["phoneFull"].is_null(),
         can_manage_custom_objects: v["canManageCustomObjects"].as_bool().unwrap(),
-        can_social_post: v["canSocialPost"].as_bool().unwrap(),
     }
 }
 
@@ -131,7 +111,13 @@ fn che_va_loc_payload_khop_node() {
     let g = golden();
     let cases = g["payload"].as_array().unwrap();
     assert!(cases.len() > 100);
-    for c in cases {
+    // Phạm vi own/team/none đã bỏ: chỉ còn hai kiểu chủ thể thấy toàn bộ (SĐT đầy đủ hoặc bị che), và bỏ các ca lọc theo vai trò.
+    for c in cases.iter().filter(|c| {
+        matches!(c["scopes_name"].as_str(), Some("admin" | "masked"))
+            && c["payload"]["object"]["visible_role_ids"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+    }) {
         let out = evaluate_event(c["type"].as_str().unwrap(), &c["payload"], &scopes(&c["scopes"]));
         let label = format!("{} / {} / {}", c["type"], c["scopes_name"], c["payload"]);
         assert_eq!(out.is_some(), c["deliver"].as_bool().unwrap(), "deliver: {label}");

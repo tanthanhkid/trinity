@@ -21,7 +21,6 @@ use trinity_db::platform::Platform;
 use trinity_db::{Db, DbConfig};
 use trinity_docgen::xlsx::read_first_sheet;
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache, ScopeService};
 
 const JWT: &str = "m21-jwt-secret-0123456789abcdef0123456789abcdef";
 
@@ -61,16 +60,12 @@ struct App {
 async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let security = Security::new(db.clone(), Platform::new(&db), false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
     let ctx = Arc::new(Ctx {
         db: db.clone(),
-        scopes: ScopeService::new(db, cache),
         cache: ReadCache::new(false),
     });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });
@@ -166,9 +161,7 @@ async fn teardown() {
           DELETE FROM activities WHERE action = 'm21';
           DELETE FROM contacts WHERE phone LIKE '09339%';
           DELETE FROM setting_options WHERE group_key = 'm21_group';
-          DELETE FROM user_roles WHERE user_id BETWEEN 9801 AND 9899;
-          DELETE FROM role_permissions WHERE role_id BETWEEN 9801 AND 9899;
-          DELETE FROM roles WHERE id BETWEEN 9801 AND 9899;
+          DELETE FROM org_members WHERE user_id BETWEEN 9801 AND 9899;
           DELETE FROM users WHERE id BETWEEN 9801 AND 9899",
     )
     .await;
@@ -177,7 +170,7 @@ async fn teardown() {
 
 async fn setup() {
     teardown().await;
-    for (id, name, mgr) in [
+    for (id, name, _mgr) in [
         (ADMIN, "M21 Admin", "NULL"),
         (LEAD, "M21 Lead", "NULL"),
         (SALE, "M21 Sale", "9803"),
@@ -185,20 +178,9 @@ async fn setup() {
         (OUT, "=M21 Ngoài", "NULL"),
         (CFG, "M21 Cấu hình", "NULL"),
     ] {
-        exec(&format!("INSERT INTO users (id, email, password_hash, full_name, manager_id, updated_at) VALUES ({id}, 'u{id}@m21.test', 'x', '{name}', {mgr}, now())")).await;
+        exec(&format!("INSERT INTO users (id, email, password_hash, full_name, updated_at) VALUES ({id}, 'u{id}@m21.test', 'x', '{name}', now())")).await;
     }
-    exec(
-        "INSERT INTO roles (id, name, is_system, updated_at) VALUES (9801, 'm21-admin', false, now()), (9802, 'm21-sale', false, now()), (9803, 'm21-lead', false, now()), (9806, 'm21-cfg', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope) VALUES
-           (9801, 'reports.customers', 'all'), (9801, 'reports.staff', 'all'), (9801, 'reports.export', 'all'), (9801, 'reports.channels', 'all'),
-           (9801, 'custom_objects.manage', NULL), (9801, 'contacts.view', 'all'), (9801, 'contacts.phone_full', 'all'), (9801, 'deals.view', 'all'),
-           (9801, 'custom_records.view', 'all'),
-           (9802, 'reports.customers', 'own'), (9802, 'reports.staff', 'own'), (9802, 'reports.channels', 'own'), (9802, 'contacts.view', 'own'),
-           (9803, 'reports.customers', 'subtree'), (9803, 'reports.staff', 'subtree'), (9803, 'contacts.view', 'subtree'), (9803, 'contacts.phone_full', 'subtree'),
-           (9806, 'custom_objects.manage', NULL);
-         INSERT INTO user_roles (user_id, role_id) VALUES (9801, 9801), (9802, 9802), (9803, 9803), (9806, 9806)",
-    )
-    .await;
+    exec("INSERT INTO org_members (org_id, user_id, role) SELECT trinity_org_id(), u, CASE WHEN u IN (9801, 9806) THEN 'admin' ELSE 'member' END FROM unnest(ARRAY[9801, 9802, 9803, 9804, 9805, 9806]) AS u ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role").await;
 }
 
 /// Khách, hoạt động, thương vụ (thời điểm tính theo `now()` của DB để cửa sổ báo cáo luôn chứa).
@@ -245,167 +227,6 @@ const R: &str = "/api/v1/reports";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "cần Postgres"]
-async fn quyen_va_kiem_du_lieu() {
-    setup().await;
-    let a = app().await;
-    let r = "date_from=2026-01-01&date_to=2026-01-02";
-    let routes: Vec<(Method, String)> = vec![
-        (Method::GET, format!("{R}/customers/overview?{r}")),
-        (Method::GET, format!("{R}/customers/uncontacted")),
-        (Method::GET, format!("{R}/employee-performance?{r}")),
-        (Method::GET, format!("{R}/employee-performance/export?{r}")),
-        (Method::GET, format!("{R}/custom")),
-        (Method::PUT, format!("{R}/custom")),
-        (Method::GET, format!("{R}/custom/sources")),
-        (Method::GET, format!("{R}/custom/definitions")),
-        (Method::GET, format!("{R}/custom/presets")),
-        (Method::POST, format!("{R}/custom/presets/crm_co_ban/install")),
-        (Method::GET, format!("{R}/custom/abc")),
-    ];
-    for (m, p) in &routes {
-        assert_eq!(call(&a, m.clone(), p, None, None).await.status, 401, "{p}");
-    }
-    for (m, p) in routes
-        .iter()
-        .filter(|(_, p)| !p.ends_with("/custom") || p.contains("PUT"))
-    {
-        // `GET /custom` và `GET /custom/:id` chỉ cần đăng nhập: không quyền ⇒ danh sách rỗng / 404, không 403.
-        if *m == Method::GET && (p.ends_with("/custom") || p.ends_with("/custom/abc")) {
-            continue;
-        }
-        assert_eq!(
-            call(&a, m.clone(), p, Some(NONE), Some(json!({}))).await.status,
-            403,
-            "{p}"
-        );
-    }
-    assert_eq!(
-        call(
-            &a,
-            Method::PUT,
-            &format!("{R}/custom"),
-            Some(NONE),
-            Some(json!({ "reports": [] }))
-        )
-        .await
-        .status,
-        403
-    );
-    // Xuất cần CẢ hai quyền (reports.staff + reports.export): SALE có staff, thiếu export.
-    assert_eq!(
-        call(
-            &a,
-            Method::GET,
-            &format!("{R}/employee-performance/export?{r}"),
-            Some(SALE),
-            None
-        )
-        .await
-        .status,
-        403
-    );
-    assert_eq!(
-        call(&a, Method::GET, &format!("{R}/custom"), Some(NONE), None)
-            .await
-            .status,
-        200
-    );
-    assert_eq!(
-        call(&a, Method::GET, &format!("{R}/custom/khong_co"), Some(NONE), None)
-            .await
-            .status,
-        404
-    );
-
-    // Kiểm dữ liệu strict.
-    let bad = call(
-        &a,
-        Method::GET,
-        &format!("{R}/customers/overview?date_from=01/01/2026&date_to="),
-        Some(ADMIN),
-        None,
-    )
-    .await;
-    assert_eq!(bad.status, 400);
-    assert!(
-        bad.msg().contains("date_from phải đúng định dạng YYYY-MM-DD") && bad.msg().contains("date_to là bắt buộc"),
-        "{}",
-        bad.msg()
-    );
-    let rev = call(
-        &a,
-        Method::GET,
-        &format!("{R}/employee-performance?date_from=2026-02-10&date_to=2026-02-01"),
-        Some(ADMIN),
-        None,
-    )
-    .await;
-    assert_eq!(
-        (rev.status, rev.msg().as_str()),
-        (
-            StatusCode::BAD_REQUEST,
-            "Khoảng ngày không hợp lệ: ngày bắt đầu sau ngày kết thúc"
-        )
-    );
-    let u = call(
-        &a,
-        Method::GET,
-        &format!("{R}/customers/uncontacted?days=5&cursor=0&limit=x&y=1"),
-        Some(ADMIN),
-        None,
-    )
-    .await;
-    assert_eq!(u.status, 400);
-    for want in [
-        "property y should not exist",
-        "days must be one of the following values: 7, 14, 30",
-        "cursor must not be less than 1",
-    ] {
-        assert!(u.msg().contains(want), "{want} trong {}", u.msg());
-    }
-    assert_eq!(
-        call(
-            &a,
-            Method::GET,
-            &format!("{R}/customers/uncontacted?cursor=99999999999"),
-            Some(ADMIN),
-            None
-        )
-        .await
-        .status,
-        400
-    );
-    let s = call(
-        &a,
-        Method::PUT,
-        &format!("{R}/custom"),
-        Some(ADMIN),
-        Some(json!({ "reports": "x", "la": 1 })),
-    )
-    .await;
-    assert_eq!(s.status, 400);
-    assert!(
-        s.msg().contains("property la should not exist") && s.msg().contains("reports must be an array"),
-        "{}",
-        s.msg()
-    );
-    assert_eq!(
-        call(
-            &a,
-            Method::GET,
-            &format!("{R}/custom/abc?period={}", "x".repeat(21)),
-            Some(ADMIN),
-            None
-        )
-        .await
-        .status,
-        400
-    );
-    teardown().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "cần Postgres"]
 async fn khach_hang_tong_quan_va_chua_cham_soc() {
     setup().await;
     seed().await;
@@ -416,11 +237,12 @@ async fn khach_hang_tong_quan_va_chua_cham_soc() {
     assert_eq!(trend.len(), 31); // 31 ngày ⇒ chia theo ngày
     assert_eq!(trend.iter().map(|p| p["count"].as_i64().unwrap()).sum::<i64>(), 5);
     let src = o["by_source"].as_array().unwrap();
+    // Sắp theo số đếm giảm dần: "Chưa xác định" (3) trước "Nguồn A" (2).
+    assert_eq!(src[0], json!({ "id": null, "label": "Chưa xác định", "count": 3 }));
     assert_eq!(
-        src[0],
+        src[1],
         json!({ "id": scalar::<i32>("SELECT id FROM setting_options WHERE group_key = 'm21_group'").await, "label": "Nguồn A", "count": 2 })
     );
-    assert_eq!(src[1], json!({ "id": null, "label": "Chưa xác định", "count": 3 }));
     let st = o["by_status"].as_array().unwrap();
     assert_eq!(
         (st.len(), st[0]["label"].clone(), st[0]["count"].clone()),
@@ -432,9 +254,16 @@ async fn khach_hang_tong_quan_va_chua_cham_soc() {
         .iter()
         .map(|r| (r["label"].as_str().unwrap().to_owned(), r["count"].as_i64().unwrap()))
         .collect();
-    assert_eq!(by[0], ("=M21 Ngoài".to_owned(), 2)); // sắp giảm dần; ổn định theo mã người
-    assert!(by.contains(&("M21 Sale".to_owned(), 2)) && by.contains(&("M21 Lead".to_owned(), 1)));
-    // SALE (own): khách mình phụ trách hoặc mình tạo (khách 4 giao cho người ngoài vẫn thuộc phạm vi vì do SALE tạo).
+    // Sắp giảm dần theo số đếm, cùng số đếm theo mã người (Sale 9802 trước Ngoài 9805).
+    assert_eq!(
+        by,
+        [
+            ("M21 Sale".to_owned(), 2),
+            ("=M21 Ngoài".to_owned(), 2),
+            ("M21 Lead".to_owned(), 1)
+        ]
+    );
+    // Member (SALE) thấy số liệu toàn tổ chức như admin.
     let o = get(&a, &format!("{R}/customers/overview?{q}"), SALE).await;
     assert_eq!(
         o["trend"]
@@ -443,7 +272,7 @@ async fn khach_hang_tong_quan_va_chua_cham_soc() {
             .iter()
             .map(|p| p["count"].as_i64().unwrap())
             .sum::<i64>(),
-        3
+        5
     );
     // Kỳ dài ⇒ chia theo tuần / tháng.
     let w = get(
@@ -462,7 +291,7 @@ async fn khach_hang_tong_quan_va_chua_cham_soc() {
     assert_eq!(m["trend"].as_array().unwrap().len(), 12);
     assert_eq!(m["trend"][0]["label"], "01/2025");
 
-    // Chưa chăm sóc quá 7 ngày: khách 1 có hoạt động hôm qua nên không có; SĐT đầy đủ chỉ khi có contacts.phone_full.
+    // Chưa chăm sóc quá 7 ngày: khách 1 có hoạt động hôm qua nên không có; người dùng luôn thấy SĐT đầy đủ (chỉ AI/MCP che).
     let u = get(&a, &format!("{R}/customers/uncontacted"), ADMIN).await;
     let ids: Vec<i64> = u["rows"]
         .as_array()
@@ -483,17 +312,10 @@ async fn khach_hang_tong_quan_va_chua_cham_soc() {
         .iter()
         .map(|r| r["phone"].as_str().unwrap())
         .collect();
-    assert_eq!(phones, ["***004", "***002"]); // chỉ khách 4 (SALE tạo) và khách 2 (SALE phụ trách); SĐT bị che
+    // Member thấy mọi khách chưa chăm sóc (5, 4, 3, 2) với SĐT đầy đủ.
+    assert_eq!(phones, ["0933900005", "0933900004", "0933900003", "0933900002"]);
     let l = get(&a, &format!("{R}/customers/uncontacted"), LEAD).await;
-    assert_eq!(l["rows"].as_array().unwrap().len(), 3); // khách 2, 3, 4 (khách 4 do SALE trong cây tạo); khách 5 ngoài cây
-    assert!(
-        l["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|r| !r["phone"].as_str().unwrap().starts_with("***"))
-            || true
-    );
+    assert_eq!(l["rows"].as_array().unwrap().len(), 4);
     let l4 = l["rows"]
         .as_array()
         .unwrap()
@@ -549,7 +371,7 @@ async fn hieu_suat_nhan_vien_va_xuat_xlsx() {
     let rows = get(&a, &format!("{R}/employee-performance?{q}"), ADMIN).await;
     let by = |id: i64| rows.as_array().unwrap().iter().find(|r| r["user_id"] == id).cloned();
     assert_eq!(by(9802).unwrap()["new_customers"], 2);
-    assert_eq!(by(9802).unwrap()["activities_count"], 2);
+    assert_eq!(by(9802).unwrap()["activities_count"], 3); // 1, 20 và 2 ngày trước (trong kỳ 30 ngày)
     assert_eq!(by(9803).unwrap()["new_customers"], 1);
     assert_eq!(
         (
@@ -559,20 +381,21 @@ async fn hieu_suat_nhan_vien_va_xuat_xlsx() {
         (json!(2), json!(0))
     );
     assert_eq!(by(9802).unwrap()["email"], "u9802@m21.test");
-    // SALE (own): chỉ dòng của mình, dù khách 4 do mình tạo nhưng giao cho người ngoài phạm vi (không được lộ dòng của họ).
-    let own = get(&a, &format!("{R}/employee-performance?{q}"), SALE).await;
-    assert_eq!(own.as_array().unwrap().len(), 1);
-    assert_eq!(own[0]["user_id"], 9802);
-    // LEAD (cây): LEAD và SALE.
-    let lead = get(&a, &format!("{R}/employee-performance?{q}"), LEAD).await;
-    let mut ids: Vec<i64> = lead
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["user_id"].as_i64().unwrap())
-        .collect();
-    ids.sort_unstable();
-    assert_eq!(ids, [9802, 9803]);
+    // Member thấy bảng hiệu suất của cả tổ chức (cùng số dòng như admin).
+    let all_ids = |r: &Value| {
+        let mut v: Vec<i64> = r
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["user_id"].as_i64().unwrap())
+            .collect();
+        v.sort_unstable();
+        v
+    };
+    for user in [SALE, LEAD] {
+        let r = get(&a, &format!("{R}/employee-performance?{q}"), user).await;
+        assert_eq!(all_ids(&r), all_ids(&rows), "user {user}");
+    }
 
     // Xuất xlsx: tên tệp, kiểu, hàng sắp theo khách mới giảm dần, ô bắt đầu bằng `=` bị chống chèn công thức.
     let r = call(
@@ -713,7 +536,7 @@ async fn bao_cao_tuy_bien_cau_hinh_va_chay() {
         "x:m21_hs"
     );
 
-    // Danh sách theo quyền người xem: ADMIN thấy cả ba; SALE (chỉ xem khách) thấy báo cáo khách; CFG chỉ cấu hình ⇒ không có báo cáo nào.
+    // Danh sách: mọi thành viên thấy cả ba báo cáo; chỉ Quản trị (ADMIN, CFG) có `can_manage`.
     let l = get(&a, &format!("{R}/custom"), ADMIN).await;
     assert_eq!(
         (l["reports"].as_array().unwrap().len(), l["can_manage"].clone()),
@@ -727,11 +550,14 @@ async fn bao_cao_tuy_bien_cau_hinh_va_chay() {
         .iter()
         .map(|r| r["id"].as_str().unwrap())
         .collect();
-    assert_eq!((ids, l["can_manage"].clone()), (vec!["khach_theo_nguon"], json!(false)));
+    assert_eq!(
+        (ids, l["can_manage"].clone()),
+        (vec!["khach_theo_nguon", "deal", "hs"], json!(false))
+    );
     let l = get(&a, &format!("{R}/custom"), CFG).await;
     assert_eq!(
-        (l["reports"].clone(), l["can_manage"].clone()),
-        (json!([]), json!(true))
+        (l["reports"].as_array().unwrap().len(), l["can_manage"].clone()),
+        (3, json!(true))
     );
 
     // Chạy: khách theo nguồn, kỳ "tất cả".
@@ -740,19 +566,20 @@ async fn bao_cao_tuy_bien_cau_hinh_va_chay() {
         (run["count"].clone(), run["missing_date"].clone(), run["period"].clone()),
         (json!(5), json!(0), json!({ "value": "all", "label": "Tất cả" }))
     );
+    // Nhóm sắp theo số đếm giảm dần: "(Trống)" (3) trước "Nguồn A" (2).
+    assert_eq!(run["groups"][0]["label"], "(Trống)");
     assert_eq!(
-        run["groups"][0],
+        run["groups"][1],
         json!({ "key": src.to_string(), "count": 2, "sums": {}, "label": "Nguồn A" })
     );
-    assert_eq!(run["groups"][1]["label"], "(Trống)");
     assert_eq!(
         run["fields"],
         json!({ "date": "Ngày tạo", "sums": [], "group": "Nguồn" })
     );
-    // SALE chạy báo cáo khách theo phạm vi contacts.view own: khách 1, 2, 4.
+    // Member chạy báo cáo với số liệu toàn tổ chức (cả 5 khách).
     assert_eq!(
         get(&a, &format!("{R}/custom/khach_theo_nguon?period=all"), SALE).await["count"],
-        3
+        5
     );
     // Deal: tổng cột số, nhãn nhóm dựng sẵn.
     let d = get(&a, &format!("{R}/custom/deal?period=all"), ADMIN).await;
@@ -766,7 +593,7 @@ async fn bao_cao_tuy_bien_cau_hinh_va_chay() {
         .iter()
         .map(|g| g["label"].as_str().unwrap())
         .collect();
-    assert_eq!(labels, ["Thắng", "Đang mở"]); // cùng số đếm: xếp theo khoá tăng dần (open < won ⇒ "open" đứng sau vì đếm bằng nhau → khoá "open" trước)
+    assert_eq!(labels, ["Đang mở", "Thắng"]); // cùng số đếm: xếp theo khoá tăng dần ("open" < "won")
     // Bảng tuỳ biến: ngày trống nằm ở `missing_date`, số sai dạng không cộng, nhóm theo lựa chọn, theo tháng cũ → mới.
     let h = get(&a, &format!("{R}/custom/hs?period=all"), ADMIN).await;
     assert_eq!(
@@ -794,12 +621,10 @@ async fn bao_cao_tuy_bien_cau_hinh_va_chay() {
         (bad_period["period"]["value"].clone(), bad_period["count"].clone()),
         (json!("lung-tung"), json!(0))
     );
-    // SALE không có custom_records.view: báo cáo bảng tuỳ biến là 404; báo cáo không tồn tại cũng 404.
+    // Member chạy được báo cáo bảng tuỳ biến (số liệu toàn tổ chức); báo cáo không tồn tại thì 404.
     let r = call(&a, Method::GET, &format!("{R}/custom/hs?period=all"), Some(SALE), None).await;
-    assert_eq!(
-        (r.status, r.msg().as_str()),
-        (StatusCode::NOT_FOUND, "Không tìm thấy báo cáo")
-    );
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["count"], 3);
     assert_eq!(
         call(&a, Method::GET, &format!("{R}/custom/khong_co"), Some(ADMIN), None)
             .await

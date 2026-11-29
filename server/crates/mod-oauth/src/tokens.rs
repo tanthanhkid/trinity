@@ -1,15 +1,13 @@
 //! Đổi mã, xoay refresh, thu hồi và xác minh access token (`oauth-token.service.ts`).
 //!
 //! Mã và token mang tiền tố công ty (`c<id>.`, công ty 1 không có) nên endpoint công khai biết tra ở schema nào. Chỉ băm
-//! SHA-256 được lưu, không bao giờ lưu giá trị gốc. Mọi bước DB lấy kết nối riêng rồi trả ngay: không giữ kết nối trong khi
-//! gọi `PermissionService` (cũng xin kết nối).
+//! SHA-256 được lưu, không bao giờ lưu giá trị gốc. Mọi bước DB lấy kết nối riêng rồi trả ngay.
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
 use sqlx::FromRow;
 use trinity_db::CompanyRef;
 use trinity_integrations::audit::AuditStatus;
-use trinity_rbac::can;
 
 use crate::config::{ACCESS_TTL_SEC, OAUTH_SCOPES, REFRESH_TTL_MS, is_canonical_resource};
 use crate::crypto::{is_code_verifier, pkce_s256, safe_equal, sha256_hex};
@@ -119,11 +117,11 @@ impl OauthCtx {
         Ok(out)
     }
 
-    /// Người dùng còn dùng được (chưa khoá/xoá) VÀ còn quyền nối AI: kiểm MỖI lần đổi mã/refresh.
+    /// Người dùng còn dùng được (chưa khoá/xoá) VÀ còn là thành viên hoạt động: kiểm MỖI lần đổi mã/refresh.
     async fn user_still_allowed(&self, company: CompanyRef, user_id: i32) -> R<bool> {
         let row: Option<(String, Option<DateTime<Utc>>)> = {
             let mut c = self.conn(company).await?;
-            sqlx::query_as("SELECT status, deleted_at FROM users WHERE id = $1")
+            sqlx::query_as("SELECT status, deleted_at FROM org_users WHERE id = $1")
                 .bind(user_id)
                 .fetch_optional(&mut *c)
                 .await
@@ -133,12 +131,8 @@ impl OauthCtx {
         if deleted.is_some() || status != "active" {
             return Ok(false);
         }
-        let g = self
-            .perms
-            .grants_for(company, user_id)
-            .await
-            .map_err(|e| OAuthError::internal("quyền", e))?;
-        Ok(g.is_admin || can(&g.grants, "integrations.ai_connect", None))
+        // `integrations.ai_connect` ai trong tổ chức cũng có: còn là thành viên hoạt động là đủ.
+        Ok(true)
     }
 
     pub async fn revoke_family(&self, company: CompanyRef, family_id: &str) -> R<()> {
@@ -526,7 +520,7 @@ impl OauthCtx {
             return None;
         }
         let (status, deleted, email): (String, Option<DateTime<Utc>>, String) =
-            sqlx::query_as("SELECT status, deleted_at, email FROM users WHERE id = $1")
+            sqlx::query_as("SELECT status, deleted_at, email FROM org_users WHERE id = $1")
                 .bind(row.user_id)
                 .fetch_optional(&mut *c)
                 .await

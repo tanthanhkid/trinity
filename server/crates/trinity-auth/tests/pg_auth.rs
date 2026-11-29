@@ -34,14 +34,16 @@ async fn exec(sql: &str) {
 
 async fn setup() {
     teardown().await;
-    for (id, status, deleted) in [(9101, "active", false), (9102, "locked", false), (9103, "active", true)] {
-        let del = if deleted { "now()" } else { "NULL" };
+    // Khoá/xoá là trạng thái của tư cách thành viên (migration 0036): 9102 bị khoá, 9103 bị xoá khỏi tổ chức 1.
+    for id in [9101, 9102, 9103] {
         exec(&format!(
-            "INSERT INTO users (id, email, password_hash, full_name, status, deleted_at, updated_at)
-             VALUES ({id}, 'k11-{id}@example.test', 'x', 'K11 {id}', '{status}', {del}, now())"
+            "INSERT INTO users (id, email, password_hash, full_name, updated_at)
+             VALUES ({id}, 'k11-{id}@example.test', 'x', 'K11 {id}', now())"
         ))
         .await;
     }
+    exec("UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 9102").await;
+    exec("UPDATE org_members SET removed_at = now() WHERE org_id = 1 AND user_id = 9103").await;
 }
 
 async fn teardown() {
@@ -133,11 +135,11 @@ async fn guard_dung_thu_tu_va_cau_loi() {
     );
     assert_eq!(
         err(auth.authenticate(Some(&bearer(&access(9102, None, None)))).await),
-        AuthError::AccountLocked
+        AuthError::NotMember
     );
     assert_eq!(
         err(auth.authenticate(Some(&bearer(&access(9103, None, None)))).await),
-        AuthError::AccountDeleted
+        AuthError::NotMember
     );
 
     // Blacklist đứng trước phiên, phiên đứng trước tài khoản.
@@ -149,7 +151,7 @@ async fn guard_dung_thu_tu_va_cau_loi() {
     sec.remove_user(1, 9102).await;
     assert_eq!(
         err(auth.authenticate(Some(&bearer(&access(9102, None, None)))).await),
-        AuthError::AccountLocked
+        AuthError::NotMember
     );
 
     let s1 = sec.start_session(1, 9101).await;

@@ -142,7 +142,7 @@ async fn serializer_khop_ban_node() {
 #[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
 async fn models_khop_information_schema() {
     let db = pool().await;
-    assert_eq!(MODELS.len(), 90);
+    assert_eq!(MODELS.len(), 87);
     let mut bad = Vec::new();
     for m in MODELS {
         let rows = sqlx::query(

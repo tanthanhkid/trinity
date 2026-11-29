@@ -22,7 +22,6 @@ use trinity_http::rate_limit::{Hit, now_ms};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, RouteSpec};
 use trinity_integrations::audit::AuditStatus;
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::can;
 
 use crate::authorize::AuthorizeInput;
 use crate::consent::parse_granted;
@@ -31,8 +30,8 @@ use crate::error::OAuthError;
 use crate::metadata::{authorization_server_metadata, protected_resource_metadata};
 
 const BODY_LIMIT: usize = 5 * 1024 * 1024;
-const CONSENT: Access = Access::Can(&["integrations.ai_connect"]);
-const CONNECTIONS: Access = Access::CanAny(&["integrations.ai_connect", "integrations.ai_admin"]);
+const CONSENT: Access = Access::Member;
+const CONNECTIONS: Access = Access::Member;
 
 pub fn specs() -> Vec<RouteSpec> {
     vec![
@@ -402,7 +401,7 @@ async fn consent_decision(
 // ---------------------------------------------------------------- kết nối AI
 
 fn is_ai_admin(u: &CurrentUser) -> bool {
-    u.is_admin() || can(&u.grants.grants, "integrations.ai_admin", None)
+    u.is_admin()
 }
 
 async fn connections_list(

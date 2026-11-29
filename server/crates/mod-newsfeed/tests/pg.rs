@@ -38,6 +38,11 @@ async fn setup() -> (TenantDb, LocalDiskDriver) {
             .await
             .unwrap();
     }
+    // Khoá là trạng thái của tư cách thành viên (migration 0036): người "inactive" bị khoá trong tổ chức.
+    sqlx::query("UPDATE org_members SET status = 'locked' WHERE org_id = trinity_org_id() AND user_id IN (SELECT id FROM users WHERE status <> 'active')")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
     let dir = std::env::temp_dir().join(format!("m22-{}", uuid_like()));
     let store = LocalDiskDriver::new(dir);
     store.init().await.unwrap();

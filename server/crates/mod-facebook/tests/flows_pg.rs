@@ -76,6 +76,11 @@ async fn clean(c: &mut PgConnection) {
     exec(c, "DELETE FROM facebook_conversations WHERE page_id LIKE 'm50%'").await;
     exec(c, "DELETE FROM facebook_pages WHERE page_id LIKE 'm50%'").await;
     exec(c, "DELETE FROM setting_options WHERE value LIKE 'm50%'").await;
+    exec(
+        c,
+        "DELETE FROM notification_logs WHERE recipient_id IN (SELECT id FROM users WHERE email LIKE 'm50%@test.local')",
+    )
+    .await;
     exec(c, "DELETE FROM users WHERE email LIKE 'm50%@test.local'").await;
 }
 
@@ -368,7 +373,15 @@ async fn qua_24_gio_thi_het_han_khong_goi_graph() {
     }] });
     ingest.process(company, &[ev]).await.unwrap();
     assert_eq!(run_status(&f, fid).await.0, "expired");
-    assert_eq!(server.received_requests().await.unwrap_or_default().len(), 0);
+    // Chỉ tra tên/hội thoại của khách (GET) được phép; không có lệnh gửi tin nào (POST /messages).
+    let sends = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "POST")
+        .count();
+    assert_eq!(sends, 0);
 }
 
 /// Bọc `Arc<Mids>` để dùng chung giữa nhiều Mock.

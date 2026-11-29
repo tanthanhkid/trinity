@@ -8,9 +8,8 @@ function turnstileHeaders(token?: string) {
   return token ? { headers: { [TURNSTILE_HEADER]: token } } : undefined
 }
 
-// 🔴 RBAC quyền + phạm vi — BE trả `{ user, roles, permissions, isAdmin }`
-// cho CẢ `/auth/me` LẪN login/refresh (xem `services/auth/src/auth/auth.service.ts`
-// `toMeResponse()`). BE không gửi `role` đơn lẻ nên FE không alias vai trò.
+// BE trả `{ company, org, orgs, user, role, isAdmin, isOwner }` cho CẢ `/auth/me` LẪN login/refresh; quyền giao diện
+// suy từ `role` trong `useAuthStore.setAuth`.
 interface LoginResponseRaw extends AuthMe {
   access_token: string
   refresh_token: string
@@ -23,9 +22,13 @@ export interface LoginResult extends AuthMe {
 function toLoginResult(data: LoginResponseRaw): LoginResult {
   return {
     user: data.user,
+    role: data.role,
+    org: data.org,
+    orgs: data.orgs,
     roles: data.roles,
     permissions: data.permissions,
     isAdmin: data.isAdmin,
+    isOwner: data.isOwner,
     company: data.company,
     tokens: { accessToken: data.access_token, refreshToken: data.refresh_token },
   }
@@ -190,9 +193,13 @@ export async function acceptInvitation(input: { token: string; full_name: string
   const { data } = await apiClient.post<LoginResponseRaw>('/auth/invitations/accept', input)
   return {
     user: data.user,
+    role: data.role,
+    org: data.org,
+    orgs: data.orgs,
     roles: data.roles,
     permissions: data.permissions,
     isAdmin: data.isAdmin,
+    isOwner: data.isOwner,
     company: data.company,
     tokens: { accessToken: data.access_token, refreshToken: data.refresh_token },
   }

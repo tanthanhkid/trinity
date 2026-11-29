@@ -19,7 +19,6 @@ use trinity_db::{CompanyRef, Db};
 use trinity_http::edge::client_ip::{ClientIpResolver, resolve_client_ip};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, RouteSpec};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::{OwnerIds, ScopeService};
 
 use crate::settings;
 use crate::shop::{self, OrderLimits, RATE_LIMIT_MESSAGE, StoreError};
@@ -31,15 +30,10 @@ pub fn specs() -> Vec<RouteSpec> {
     let feature =
         |m: Method, p: &'static str, a: Access| RouteSpec::new(m, p, a).status_ok(200).org_feature("online_store");
     vec![
-        feature(Method::GET, "/api/v1/store/orders", Access::Can(&["deals.view"])),
-        feature(
-            Method::PATCH,
-            "/api/v1/store/orders/:id",
-            Access::Can(&["deals.manage"]),
-        )
-        .param_pipes(ID),
-        feature(Method::GET, "/api/v1/store/settings", Access::Can(&["pos.manage"])),
-        feature(Method::PUT, "/api/v1/store/settings", Access::Can(&["pos.manage"])),
+        feature(Method::GET, "/api/v1/store/orders", Access::Member),
+        feature(Method::PATCH, "/api/v1/store/orders/:id", Access::Member).param_pipes(ID),
+        feature(Method::GET, "/api/v1/store/settings", Access::Member),
+        feature(Method::PUT, "/api/v1/store/settings", Access::Admin),
         RouteSpec::new(Method::GET, "/api/v1/store/public/:slug", Access::Public).status_ok(200),
         RouteSpec::new(Method::POST, "/api/v1/store/public/:slug/orders", Access::Public).status_ok(201),
         RouteSpec::new(Method::GET, "/api/v1/store/public/:slug/orders/:code", Access::Public).status_ok(200),
@@ -50,7 +44,6 @@ pub fn specs() -> Vec<RouteSpec> {
 pub struct Ctx {
     pub db: Db,
     pub platform: Platform,
-    pub scopes: ScopeService,
     pub ip: Arc<ClientIpResolver>,
     pub limits: OrderLimits,
 }
@@ -74,18 +67,6 @@ impl Ctx {
         let mut conn = self.conn(company).await?;
         let features = mod_settings::features::get(&mut conn, ctx).await?;
         Ok(features.0.iter().any(|(k, v)| *k == FEATURE && *v == Some(true)))
-    }
-
-    async fn owner_ids(
-        &self,
-        company: CompanyRef,
-        u: &CurrentUser,
-        permission: &str,
-    ) -> Result<Option<OwnerIds>, AppError> {
-        self.scopes
-            .owner_ids(company, u.user.user_id, &u.grants.grants, permission)
-            .await
-            .map_err(AppError::internal)
     }
 }
 
@@ -199,13 +180,10 @@ async fn orders_list(
 ) -> Response {
     let co = company!(u);
     let r = async {
-        let view = c.owner_ids(co, &u, "deals.view").await?;
-        let phone_full = c.owner_ids(co, &u, "contacts.phone_full").await?;
         let mut conn = c.conn(co).await?;
         shop::list_orders(
             &mut conn,
-            view.as_ref(),
-            phone_full.as_ref(),
+            false,
             q.get("status").map(String::as_str),
             q.get("limit").map(String::as_str),
         )
@@ -230,10 +208,8 @@ async fn order_update(
     };
     let r = async {
         let id = order_id(&id)?;
-        let manage = c.owner_ids(co, &u, "deals.manage").await?;
-        let phone_full = c.owner_ids(co, &u, "contacts.phone_full").await?;
         let mut conn = c.conn(co).await?;
-        shop::update_order_status(&mut conn, manage.as_ref(), phone_full.as_ref(), id, &status).await
+        shop::update_order_status(&mut conn, false, id, &status).await
     }
     .await;
     ok(r)

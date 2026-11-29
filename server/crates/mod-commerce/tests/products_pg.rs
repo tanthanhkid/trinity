@@ -19,6 +19,8 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn tenant() -> TenantDb {
     let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
+    // Đồng bộ sequence (test khác `TRUNCATE … RESTART IDENTITY` rồi chèn id cố định).
+    drop(trinity_db::testing::connect_org1(&url).await.expect("nối DB"));
     let mut cfg = DbConfig::new(url);
     cfg.pool_size = 3;
     Db::connect(&cfg)
@@ -617,7 +619,10 @@ async fn san_pham_vong_doi() {
     let store = LocalUploadsStore::new(&dir);
     let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0];
     let url = save_product_image(&store, db.company(), Some(&png)).await.unwrap();
-    assert!(url.starts_with("/uploads/products/") && url.ends_with(".png"), "{url}");
+    assert!(
+        url.starts_with("/uploads/org_1/products/") && url.ends_with(".png"),
+        "{url}"
+    );
     let file = dir.join(url.trim_start_matches("/uploads/"));
     assert!(file.exists());
     let (p1, p2) = (

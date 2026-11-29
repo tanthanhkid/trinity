@@ -32,7 +32,6 @@ use trinity_db::Db;
 use trinity_db::platform::Platform;
 use trinity_http::edge::client_ip::ClientIpResolver;
 use trinity_http::rate_limit::FixedWindowLimiter;
-use trinity_rbac::{PermissionService, ScopeService};
 
 pub use guards::named_guards;
 pub use routes::{api_router, specs};
@@ -41,8 +40,6 @@ pub use routes::{api_router, specs};
 pub struct PublicCtx {
     pub db: Db,
     pub platform: Platform,
-    pub perms: PermissionService,
-    pub scopes: ScopeService,
     pub ip: Arc<ClientIpResolver>,
     /// 100 yêu cầu mỗi phút mỗi khoá (RAM, một tiến trình): dựng bằng [`PublicCtx::new_limiter`].
     pub limiter: Arc<FixedWindowLimiter>,

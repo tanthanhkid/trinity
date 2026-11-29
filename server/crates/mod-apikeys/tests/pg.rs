@@ -9,11 +9,9 @@ use mod_apikeys::api_keys::{self, Ctx, ValidatedApiKey, hash_key, validate_creat
 use mod_apikeys::teams;
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgConnection};
-use trinity_auth::Security;
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig, TenantDb};
 use trinity_kernel::error::AppError;
-use trinity_rbac::{PermissionService, RbacCache};
 
 const CO: CompanyRef = CompanyRef::DEFAULT;
 
@@ -21,7 +19,6 @@ struct Env {
     db: Db,
     platform: Platform,
     t: TenantDb,
-    perms: PermissionService,
 }
 
 async fn exec(c: &mut PgConnection, sql: &str) {
@@ -31,22 +28,19 @@ async fn exec(c: &mut PgConnection, sql: &str) {
         .unwrap_or_else(|e| panic!("{sql}: {e}"));
 }
 
-/// Người dùng: 1 Quản trị; 2 có `contacts.create`; 3 không có quyền nào; 4 bị khoá (có quyền); 5 có `contacts.create` +
-/// `deals.manage`. Vai trò: 1 hệ thống, 2 contacts.create, 3 deals.manage.
+/// Người dùng 1..5 đều là thành viên tổ chức 1 (1 là chủ sở hữu), 4 bị khoá tài khoản.
 async fn setup() -> Env {
     let mut cfg = DbConfig::new(std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL"));
     cfg.pool_size = 8;
     let db = Db::connect(&cfg).await.expect("kết nối DB");
     let platform = Platform::new(&db);
-    let security = Security::new(db.clone(), platform.clone(), false);
-    let perms = PermissionService::new(db.clone(), RbacCache::new(security));
     let t = db.tenant(CO).await.unwrap();
     let mut c = t.acquire().await.unwrap();
     exec(
         &mut trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL"))
             .await
             .unwrap(),
-        "TRUNCATE api_keys, teams, user_roles, role_permissions, roles, users RESTART IDENTITY CASCADE",
+        "TRUNCATE api_keys, teams, org_members, users RESTART IDENTITY CASCADE",
     )
     .await;
     for (id, status) in [
@@ -65,15 +59,21 @@ async fn setup() -> Env {
             .await
             .unwrap();
     }
-    exec(&mut c, "INSERT INTO roles (id, name, is_system, updated_at) VALUES (1, 'Quản trị', true, now()), (2, 'Tạo khách', false, now()), (3, 'Chốt deal', false, now())").await;
-    exec(&mut c, "INSERT INTO role_permissions (role_id, permission, scope) VALUES (2, 'contacts.create', 'all'), (3, 'deals.manage', 'all')").await;
+    // Người tạo trên kết nối tổ chức 1 thành Member (trigger); 1 là chủ sở hữu; 4 bị khoá trong tổ chức (khoá chỉ nằm ở
+    // tư cách thành viên, migration 0036).
     exec(
         &mut c,
-        "INSERT INTO user_roles (user_id, role_id) VALUES (1, 1), (2, 2), (4, 2), (5, 2), (5, 3)",
+        "UPDATE org_members SET role = 'owner' WHERE org_id = 1 AND user_id = 1;
+         UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 4;",
     )
     .await;
+    // Id cố định ở trên làm sequence lệch: chỉnh lại để test khác (insert không chỉ id) không đụng `users_pkey`.
+    sqlx::query("SELECT setval(pg_get_serial_sequence('users', 'id'), GREATEST((SELECT max(id) FROM users), 1))")
+        .execute(&mut *c)
+        .await
+        .unwrap();
     drop(c);
-    Env { db, platform, t, perms }
+    Env { db, platform, t }
 }
 
 fn status(e: AppError) -> (u16, String) {
@@ -105,10 +105,7 @@ async fn validate(env: &Env, key: &str, scope: &str) -> Result<ValidatedApiKey, 
 #[ignore = "cần TEST_DATABASE_URL"]
 async fn tao_khoa_va_kiem_owner() {
     let env = setup().await;
-    let ctx = Ctx {
-        company: CO,
-        permissions: &env.perms,
-    };
+    let ctx = Ctx { company: CO };
     let mut c = env.t.acquire().await.unwrap();
     let k = api_keys::create(&mut c, &ctx, &input(2, &["auth:login", "contacts:create"]), 1)
         .await
@@ -154,39 +151,27 @@ async fn tao_khoa_va_kiem_owner() {
     .unwrap();
     assert_eq!(leaked, 0);
 
-    // Chốt owner: không có, bị khoá, Quản trị, thiếu quyền của phạm vi.
+    // Chốt owner: phải là thành viên đang hoạt động (Quản trị/Chủ sở hữu cũng được).
     expect_err(
         api_keys::create(&mut c, &ctx, &input(99, &["contacts:create"]), 1).await,
         400,
-        "Không tìm thấy user ID 99 để gán owner",
+        "User ID 99 không phải thành viên đang hoạt động",
     );
     expect_err(
         api_keys::create(&mut c, &ctx, &input(4, &["contacts:create"]), 1).await,
         400,
-        "User ID 4 đang bị khoá — không thể gán làm owner",
+        "User ID 4 không phải thành viên đang hoạt động",
     );
-    expect_err(
-        api_keys::create(&mut c, &ctx, &input(1, &["contacts:create"]), 1).await,
-        400,
-        "User ID 1 là Quản trị",
-    );
-    expect_err(
-        api_keys::create(&mut c, &ctx, &input(3, &["contacts:create"]), 1).await,
-        400,
-        "User ID 3 không có quyền \\\"contacts.create\\\"",
-    );
-    expect_err(
-        api_keys::create(&mut c, &ctx, &input(2, &["deals:create", "tasks:create"]), 1).await,
-        400,
-        "\\\"deals.manage\\\", \\\"kanban.manage\\\"",
-    );
+    api_keys::create(&mut c, &ctx, &input(1, &["contacts:create"]), 1)
+        .await
+        .unwrap();
     api_keys::create(&mut c, &ctx, &input(5, &["contacts:create", "deals:create"]), 1)
         .await
         .unwrap();
 
     // Danh sách mới nhất trước, chi tiết, 404.
     let list = api_keys::find_all(&mut c).await.unwrap();
-    assert_eq!(list.len(), 2);
+    assert_eq!(list.len(), 3);
     assert!(list[0].id > list[1].id);
     assert_eq!(api_keys::find_by_id(&mut c, k.key.id).await.unwrap().name, "Landing");
     expect_err(api_keys::find_by_id(&mut c, 999).await, 404, "Không tìm thấy khoá API");
@@ -196,10 +181,7 @@ async fn tao_khoa_va_kiem_owner() {
 #[ignore = "cần TEST_DATABASE_URL"]
 async fn xoay_thu_hoi_va_xac_thuc() {
     let env = setup().await;
-    let ctx = Ctx {
-        company: CO,
-        permissions: &env.perms,
-    };
+    let ctx = Ctx { company: CO };
     let mut c = env.t.acquire().await.unwrap();
     let k = api_keys::create(&mut c, &ctx, &input(2, &["auth:login"]), 1)
         .await
@@ -304,7 +286,7 @@ async fn team() {
     assert_eq!(jv(&t1), json!({"id": t1.id, "name": "Kinh doanh", "team_lead_id": 2}));
     exec(
         &mut c,
-        &format!("UPDATE users SET team_id = {} WHERE id IN (2, 3, 4)", t1.id),
+        &format!("UPDATE org_members SET team_id = {} WHERE user_id IN (2, 3, 4)", t1.id),
     )
     .await;
     let list = teams::find_all(&mut c).await.unwrap();

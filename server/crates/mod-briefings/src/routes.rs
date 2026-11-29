@@ -26,8 +26,8 @@ use crate::service::{self, Error};
 use crate::types::Slot;
 
 const BASE: &str = "/api/v1/briefings";
-const VIEW: Access = Access::Can(&["reports.overview"]);
-const MANAGE: Access = Access::Can(&["settings.integrations"]);
+const VIEW: Access = Access::Member;
+const MANAGE: Access = Access::Admin;
 const ID: &[&str] = &["param.id:ParseIntPipe"];
 
 /// Trạng thái dùng chung của router bản tin.

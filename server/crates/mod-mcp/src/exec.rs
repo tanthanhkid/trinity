@@ -14,7 +14,6 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use trinity_db::{CompanyRef, Db};
 use trinity_integrations::audit::{self, AuditEntry, AuditStatus, Channel};
-use trinity_rbac::can;
 
 use crate::ai_output::{sanitize_for_ai, slice16};
 use crate::auth::Principal;
@@ -59,11 +58,41 @@ pub trait ToolRunner: Send + Sync {
     fn run<'a>(&'a self, args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>>;
 }
 
-/// Đăng ký một tool: `scope` (`crm.write` cho tool ghi) và `permissions` (mọi quyền đều phải có).
+/// Mức truy cập của một tool, KHAI RÕ từng tool ở [`crate::access`] và khớp mức của route REST tương ứng (`routes.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolAccess {
+    /// Mọi thành viên đang hoạt động.
+    Member,
+    /// Quản trị hoặc Chủ sở hữu.
+    Admin,
+    /// Chỉ Chủ sở hữu.
+    Owner,
+}
+
+impl ToolAccess {
+    pub fn allows(self, role: trinity_auth::OrgRole) -> bool {
+        match self {
+            Self::Member => true,
+            Self::Admin => role.is_admin(),
+            Self::Owner => role.is_owner(),
+        }
+    }
+
+    /// Chữ ghi ở cột `access` của `routes.json`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Member => "member",
+            Self::Admin => "admin",
+            Self::Owner => "owner",
+        }
+    }
+}
+
+/// Đăng ký một tool: `scope` (`crm.write` cho tool ghi) và `access` (vai trò tối thiểu được chạy).
 pub struct ToolSpec {
     pub name: &'static str,
     pub scope: Option<&'static str>,
-    pub permissions: &'static [&'static str],
+    pub access: ToolAccess,
     pub runner: Arc<dyn ToolRunner>,
 }
 
@@ -218,11 +247,13 @@ impl Executor {
                 "insufficient_scope: kết nối này chưa được cấp quyền ghi ({scope}). Người dùng cần kết nối lại và bật \"Cho phép AI thay đổi dữ liệu\" ở màn đồng ý (Cài đặt > Kết nối & AI > Kết nối AI). / This connection lacks the {scope} scope."
             ));
         }
-        if let Some(missing) = spec.permissions.iter().find(|perm| !can(&p.grants, perm, None)) {
-            log(AuditStatus::Denied, Some(format!("missing_permission:{missing}"))).await;
-            return CallResult::error(format!(
-                "Bạn không có quyền thực hiện thao tác này (cần quyền {missing}). / Permission denied: {missing} required."
-            ));
+        if !spec.access.allows(p.role) {
+            log(AuditStatus::Denied, Some(format!("access:{}", spec.access.as_str()))).await;
+            return CallResult::error(if spec.access == ToolAccess::Owner {
+                "Thao tác này chỉ dành cho chủ sở hữu của tổ chức. / Permission denied: owner role required."
+            } else {
+                "Thao tác này chỉ dành cho quản trị viên của tổ chức. / Permission denied: admin role required."
+            });
         }
         let ctx = ToolCtx {
             principal: p,

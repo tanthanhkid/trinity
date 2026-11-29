@@ -9,17 +9,13 @@ fn contract() -> Value {
     serde_json::from_str(CONTRACT).unwrap()
 }
 
-/// Hai route `can` thật của hợp đồng (một có pipe tham số); route có `org_feature` kiểm riêng ở test bên dưới.
+/// Hai route `admin` thật của hợp đồng (một có pipe tham số); route có `org_feature` kiểm riêng ở test bên dưới.
 fn good() -> Vec<RouteSpec> {
     vec![
-        RouteSpec::new(Method::GET, "/api/v1/api-keys", Access::Can(&["settings.integrations"])).status_ok(200),
-        RouteSpec::new(
-            Method::GET,
-            "/api/v1/api-keys/:id",
-            Access::Can(&["settings.integrations"]),
-        )
-        .status_ok(200)
-        .param_pipes(&["param.id:ParseIntPipe"]),
+        RouteSpec::new(Method::GET, "/api/v1/api-keys", Access::Admin).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", Access::Admin)
+            .status_ok(200)
+            .param_pipes(&["param.id:ParseIntPipe"]),
     ]
 }
 
@@ -30,11 +26,11 @@ fn hop_dong_that_tu_khop_va_bang_dung_khop() {
     let rep = check(&good(), &c, false);
     assert!(rep.ok(), "{:?}", rep.problems);
     assert_eq!(rep.declared, 2);
-    assert_eq!(rep.contract_total, 445, "457 dòng, health/live/ready lặp 5 lần");
-    assert_eq!(rep.missing.len(), 443);
+    assert_eq!(rep.contract_total, 451, "463 dòng, health/live/ready lặp 5 lần");
+    assert_eq!(rep.missing.len(), 449);
     // Bảng rỗng cũng hợp lệ khi chưa đòi đủ; đòi đủ thì mọi route chưa khai là lỗi.
     assert!(check_embedded(&[], false).ok());
-    assert_eq!(check_embedded(&[], true).problems.len(), 445);
+    assert_eq!(check_embedded(&[], true).problems.len(), 451);
 }
 
 #[test]
@@ -42,60 +38,34 @@ fn lech_tung_cot_deu_bi_bat() {
     let c = contract();
     let one = |s: RouteSpec| check(&[s], &c, false).problems;
     let base = || {
-        RouteSpec::new(
-            Method::GET,
-            "/api/v1/api-keys/:id",
-            Access::Can(&["settings.integrations"]),
-        )
-        .status_ok(200)
-        .param_pipes(&["param.id:ParseIntPipe"])
+        RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", Access::Admin)
+            .status_ok(200)
+            .param_pipes(&["param.id:ParseIntPipe"])
     };
     assert!(one(base()).is_empty());
     let has = |p: Vec<String>, s: &str| assert!(p.iter().any(|l| l.contains(s)), "thiếu `{s}` trong {p:?}");
     has(
-        one(RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", Access::AuthOnly)
+        one(RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", Access::Member)
             .status_ok(200)
             .param_pipes(&["param.id:ParseIntPipe"])),
         "access",
     );
     has(
-        one(
-            RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", Access::Can(&["users.view"]))
-                .status_ok(200)
-                .param_pipes(&["param.id:ParseIntPipe"]),
-        ),
-        "permissions",
-    );
-    has(
-        one(RouteSpec::new(
-            Method::GET,
-            "/api/v1/api-keys/:id",
-            Access::CanAny(&["settings.integrations"]),
-        )
-        .status_ok(200)
-        .param_pipes(&["param.id:ParseIntPipe"])),
-        "permission_mode",
+        one(RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", Access::Owner)
+            .status_ok(200)
+            .param_pipes(&["param.id:ParseIntPipe"])),
+        "access",
     );
     has(one(base().status_ok(201)), "status_ok");
     has(
-        one(RouteSpec::new(
-            Method::GET,
-            "/api/v1/api-keys/:id",
-            Access::Can(&["settings.integrations"]),
-        )
-        .param_pipes(&["param.id:ParseIntPipe"])),
+        one(RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", Access::Admin).param_pipes(&["param.id:ParseIntPipe"])),
         "status_ok",
     );
     has(one(base().org_feature("zalo_oa")), "org_feature");
     has(one(base().guards(&["ApiKeyGuard"])), "guards");
     has(one(base().param_pipes(&["param.id:ParseInt4Pipe"])), "param_pipes");
     has(
-        one(RouteSpec::new(
-            Method::GET,
-            "/api/v1/api-keys/:id",
-            Access::Can(&["settings.integrations"]),
-        )
-        .status_ok(200)),
+        one(RouteSpec::new(Method::GET, "/api/v1/api-keys/:id", Access::Admin).status_ok(200)),
         "param_pipes",
     );
     has(
@@ -115,13 +85,6 @@ fn route_co_tinh_nang_to_chuc_them_guard_org_feature() {
         .find(|r| r["org_feature"] == "zalo_oa" && r["method"] == "GET")
         .unwrap();
     let path: &'static str = Box::leak(row["path"].as_str().unwrap().to_owned().into_boxed_str());
-    let perms: Vec<&'static str> = row["permissions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| &*Box::leak(p.as_str().unwrap().to_owned().into_boxed_str()))
-        .collect();
-    let perms: &'static [&'static str] = Box::leak(perms.into_boxed_slice());
     let pipes: Vec<&'static str> = row["param_pipes"]
         .as_array()
         .unwrap()
@@ -132,12 +95,10 @@ fn route_co_tinh_nang_to_chuc_them_guard_org_feature() {
     let mut s = RouteSpec::new(
         Method::GET,
         path,
-        if row["permission_mode"] == "any" {
-            Access::CanAny(perms)
-        } else if row["access"] == "auth" {
-            Access::AuthOnly
-        } else {
-            Access::Can(perms)
+        match row["access"].as_str() {
+            Some("admin") => Access::Admin,
+            Some("owner") => Access::Owner,
+            _ => Access::Member,
         },
     )
     .param_pipes(pipes)
@@ -156,11 +117,13 @@ fn route_co_tinh_nang_to_chuc_them_guard_org_feature() {
 #[test]
 fn hop_dong_hong_bi_bat() {
     let mut c = contract();
-    c["routes"][0]["permissions"] = json!(["khong.co.quyen"]);
+    c["routes"][0]["permissions"] = json!(["contacts.view"]);
+    c["routes"][3]["access"] = json!("can");
     c["routes"][1]["org_feature"] = json!("khong_co");
     c["routes"][2]["validation"] = json!("sai");
     let p = validate_contract(&c);
-    assert!(p.iter().any(|l| l.contains("quyền khong.co.quyen")), "{p:?}");
+    assert!(p.iter().any(|l| l.contains("còn cột permissions")), "{p:?}");
+    assert!(p.iter().any(|l| l.contains("access \"can\" lạ")), "{p:?}");
     assert!(p.iter().any(|l| l.contains("org_feature khong_co")), "{p:?}");
     assert!(p.iter().any(|l| l.contains("validation")), "{p:?}");
 }

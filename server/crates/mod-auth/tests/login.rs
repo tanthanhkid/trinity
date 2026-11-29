@@ -11,7 +11,7 @@ use std::sync::Arc;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use mod_auth::google::{GoogleConfig, GoogleOutcome};
-use mod_auth::{AuthConfig, AuthFail, AuthService, LoginOptions, StaticGrants, UserGrants};
+use mod_auth::{AuthConfig, AuthFail, AuthService, LoginOptions};
 use serde_json::{Value, json};
 use sqlx::AssertSqlSafe;
 use trinity_auth::{Security, password};
@@ -68,17 +68,14 @@ async fn reset() {
     exec(&format!(
         "INSERT INTO users (id, email, password_hash, full_name, status, updated_at) VALUES
            (9201, 'Mot@Login.example.org', '{hash}', 'Người Một', 'active', now()),
-           (9202, 'khoa@login.example.org', '{hash}', 'Người Khoá', 'locked', now()),
-           (9203, 'khongmk@login.example.org', '', 'Không Mật Khẩu', 'active', now());"
+           (9202, 'khoa@login.example.org', '{hash}', 'Người Khoá', 'active', now()),
+           (9203, 'khongmk@login.example.org', '', 'Không Mật Khẩu', 'active', now());
+         UPDATE org_members SET status = 'locked' WHERE org_id = 1 AND user_id = 9202;"
     ))
     .await;
 }
 
-fn grants() -> StaticGrants {
-    StaticGrants(UserGrants::default())
-}
-
-async fn service(opts: LoginOptions) -> AuthService<StaticGrants> {
+async fn service(opts: LoginOptions) -> AuthService {
     let mut dbc = DbConfig::new(url());
     dbc.pool_size = 4;
     let db = Db::connect(&dbc).await.unwrap();
@@ -87,7 +84,7 @@ async fn service(opts: LoginOptions) -> AuthService<StaticGrants> {
     let dir = std::env::temp_dir().join(format!("i675-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let cfg = AuthConfig::from_lookup(|k| (k == "JWT_SECRET").then(|| SECRET.to_owned())).unwrap();
-    AuthService::new(db, platform, security, grants(), LocalUploadsStore::new(&dir), cfg).with_login_options(opts)
+    AuthService::new(db, platform, security, LocalUploadsStore::new(&dir), cfg).with_login_options(opts)
 }
 
 fn mem_opts(mail: &MemoryMailer) -> LoginOptions {
@@ -623,7 +620,7 @@ fn claims(nonce: &str, sub: &str, email: &str) -> Value {
 }
 
 /// Bắt đầu một lượt: (state, nonce) đọc từ URL Google.
-fn begin(svc: &AuthService<StaticGrants>, next: Option<&str>, link: Option<(CompanyRef, i32)>) -> (String, String) {
+fn begin(svc: &AuthService, next: Option<&str>, link: Option<(CompanyRef, i32)>) -> (String, String) {
     let (u, state) = svc.google_begin(next, link).unwrap().unwrap();
     let q: HashMap<String, String> = url::Url::parse(&u).unwrap().query_pairs().into_owned().collect();
     assert_eq!(q["state"], state);

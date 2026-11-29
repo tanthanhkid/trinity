@@ -1,14 +1,15 @@
-//! Đăng ký công ty và lời mời nhân viên (M02, docs/rust/PLAN.md mục 4.6). Chuyển từ `packages/rbac-nest/src/invitations.ts`,
-//! `plan-limits.ts`, `company-token.ts` và `register`/`previewInvitation`/`acceptInvitation` của `auth.service.ts`; bản TS là chuẩn
-//! hành vi (câu lỗi, thứ tự khoá, luật chống leo thang quyền).
+//! Đăng ký tổ chức và lời mời thành viên (mô hình Claude Team, PR C; docs/thanh-vien.md).
 //!
-//! Lời mời bằng link (chưa có dịch vụ gửi mail): token = `cN.` + 32 byte ngẫu nhiên base64url (công ty 1 không có tiền tố); DB chỉ
-//! giữ SHA-256 của token; hết hạn sau 7 ngày, dùng một lần, huỷ được; mỗi lời mời còn nhận được giữ một chỗ trong `maxUsers` của gói.
+//! Lời mời: token = 32 byte ngẫu nhiên base64url, DB chỉ giữ SHA-256; hết hạn sau 7 ngày, dùng một lần, huỷ/gửi lại được; vai trò
+//! `admin` hoặc `member`; mỗi lời mời còn nhận được giữ một chỗ trong `maxUsers` của gói. Mời nhiều email một lượt; có mailer thì
+//! gửi thư mời (link `/invite/<token>`).
 //!
-//! **Thứ tự khoá**: khoá advisory của công ty (`USER_SLOT_LOCK`, id công ty) là câu ĐẦU của mọi giao dịch đụng lời mời hay đếm chỗ
-//! (tạo, huỷ, mời lại, nhận, thêm người), rồi mới tới dòng lời mời: không thể khoá chéo nhau.
+//! Nhận lời mời phải chứng minh đúng email được mời: đang đăng nhập bằng tài khoản có email đó (mã email hay Google đều được),
+//! hoặc nhập mã 6 số gửi tới email đó (`/auth/invitations/send-code`). Email chưa có tài khoản ⇒ tạo tài khoản sau khi xác
+//! nhận; đã có tài khoản (kể cả đang ở tổ chức khác) ⇒ thêm tư cách thành viên, người đó thuộc nhiều tổ chức.
 //!
-//! Đây là lớp logic + DB như phần còn lại của module: nối route (K14), xác thực DTO và đọc IP khách làm ở router.
+//! **Thứ tự khoá**: khoá advisory của tổ chức (`USER_SLOT_LOCK`, id tổ chức) là câu ĐẦU của mọi giao dịch đụng lời mời hay đếm chỗ
+//! (tạo, huỷ, gửi lại, nhận, thêm người), rồi mới tới dòng lời mời: không thể khoá chéo nhau.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -17,33 +18,32 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::types::chrono::{DateTime, Utc};
 use sqlx::{AssertSqlSafe, PgConnection};
-use trinity_auth::password;
+use trinity_auth::{OrgRole, password};
 use trinity_db::provision::{ProvisionError, ProvisionInput, provision_company};
-use trinity_db::{CompanyRef, Db, TenantTx};
+use trinity_db::{CompanyRef, TenantTx};
 use trinity_kernel::error::HttpError;
-use trinity_rbac::{Grants, OwnerIds, ScopeService, catalog, is_subset, merge_grants, normalize_grant};
+use trinity_mail::template::invitation_mail;
+use trinity_rbac::catalog;
 
-use crate::{AuthFail, AuthService, GrantsSource, LoginReason, Res, UserGrants, internal};
+use crate::{AuthFail, AuthService, LoginReason, Res, internal, login::mask_email};
 
 pub const INVITE_TTL_DAYS: i64 = 7;
-/// Khoá advisory "đếm chỗ trống rồi thêm người" (khoá đôi: loại khoá + id công ty), như `USER_SLOT_LOCK` của bản TS.
+/// Khoá advisory "đếm chỗ trống rồi thêm người" (khoá đôi: loại khoá + id tổ chức).
 pub const USER_SLOT_LOCK: i32 = 726_354_004;
 pub const INVITATION_GONE_MESSAGE: &str =
-    "Lời mời không còn hiệu lực (đã dùng, đã bị huỷ hoặc hết hạn). Hãy nhờ chủ công ty gửi link mới.";
+    "Lời mời không còn hiệu lực (đã dùng, đã bị huỷ hoặc hết hạn). Hãy nhờ quản trị tổ chức gửi link mới.";
+/// Số email tối đa mỗi lượt mời.
+pub const MAX_EMAILS_PER_INVITE: usize = 50;
 
-/// Lời mời "nhận được thật": còn hạn, chưa dùng/huỷ, vai trò còn tồn tại, người mời còn hoạt động với quyền `users.manage`
-/// (vai trò hệ thống hoặc có dòng quyền). Bảng gọi không kèm schema nên theo `search_path` của công ty.
+/// Lời mời "nhận được thật": còn hạn, chưa dùng/huỷ, người mời còn là Admin/Owner đang hoạt động của tổ chức.
 pub const USABLE_INVITATION_SQL: &str = "
   i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()
-  AND i.role_id IS NOT NULL AND EXISTS (SELECT 1 FROM roles r0 WHERE r0.id = i.role_id)
   AND EXISTS (
-    SELECT 1 FROM users u WHERE u.id = i.invited_by AND u.status = 'active' AND u.deleted_at IS NULL
-      AND EXISTS (
-        SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-          LEFT JOIN role_permissions rp ON rp.role_id = r.id AND rp.permission = 'users.manage'
-         WHERE ur.user_id = u.id AND (r.is_system OR rp.role_id IS NOT NULL)))";
+    SELECT 1 FROM org_members m
+     WHERE m.org_id = i.org_id AND m.user_id = i.invited_by AND m.role IN ('owner', 'admin')
+       AND m.removed_at IS NULL AND m.status = 'active')";
 
-/// `unusable` = còn hạn nhưng không nhận được nữa (người mời mất quyền/bị khoá hoặc vai trò đã bị xoá).
+/// `unusable` = còn hạn nhưng không nhận được nữa (người mời không còn là quản trị / bị khoá).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InvitationStatus {
     Pending,
@@ -103,108 +103,43 @@ fn iso(t: DateTime<Utc>) -> String {
     t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
-/// Người thực hiện (đã xác thực, đã nạp quyền).
+/// Vai trò mời được: `admin` hoặc `member` (Owner chỉ có bằng chuyển quyền chủ).
+pub fn parse_invite_role(s: &str) -> Option<OrgRole> {
+    match OrgRole::parse(s.trim()) {
+        Some(r @ (OrgRole::Admin | OrgRole::Member)) => Some(r),
+        _ => None,
+    }
+}
+
+/// Id vai trò của API cũ (`/auth/invitations/roles`): 1 = Quản trị, 2 = Thành viên. Web cũ gửi `role_id`; web mới gửi `role`.
+pub const LEGACY_ADMIN_ROLE_ID: i32 = 1;
+pub const LEGACY_MEMBER_ROLE_ID: i32 = 2;
+
+pub fn role_from_legacy_id(id: i32) -> Option<OrgRole> {
+    match id {
+        LEGACY_ADMIN_ROLE_ID => Some(OrgRole::Admin),
+        LEGACY_MEMBER_ROLE_ID => Some(OrgRole::Member),
+        _ => None,
+    }
+}
+
+fn legacy_role_id(role: OrgRole) -> i32 {
+    if role.is_admin() {
+        LEGACY_ADMIN_ROLE_ID
+    } else {
+        LEGACY_MEMBER_ROLE_ID
+    }
+}
+
+/// Người thực hiện (đã xác thực, đã có vai trò).
 #[derive(Debug, Clone)]
 pub struct Actor {
     pub user_id: i32,
     pub company: CompanyRef,
-    pub is_admin: bool,
-    pub grants: Grants,
+    pub role: OrgRole,
 }
 
-/// Quyền của một người đọc thẳng trên kết nối đang dùng (`user_roles` + `role_permissions`), cùng luật gộp với
-/// `PermissionService.grantsFor`: có vai trò hệ thống ⇒ quản trị.
-async fn grants_in_tx(conn: &mut PgConnection, user: i32) -> Res<UserGrants> {
-    let rows: Vec<(i32, bool, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT r.id, r.is_system, rp.permission, rp.scope
-         FROM user_roles ur JOIN roles r ON r.id = ur.role_id
-         LEFT JOIN role_permissions rp ON rp.role_id = r.id
-         WHERE ur.user_id = $1",
-    )
-    .bind(user)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(|e| fail_sql("quyền người mời", e))?;
-    let is_admin = rows.iter().any(|r| r.1);
-    let grants = if is_admin {
-        trinity_rbac::admin_grants()
-    } else {
-        let mut per_role: std::collections::BTreeMap<i32, Grants> = std::collections::BTreeMap::new();
-        for (role, _, perm, scope) in &rows {
-            let g = per_role.entry(*role).or_default();
-            if let Some(p) = perm
-                && let Some(v) = normalize_grant(p, scope.as_deref())
-            {
-                g.insert(p.clone(), v);
-            }
-        }
-        merge_grants(per_role.values())
-    };
-    Ok(UserGrants {
-        grants: match trinity_rbac::grants::grants_to_json(&grants) {
-            Value::Object(m) => m,
-            _ => Default::default(),
-        },
-        is_admin,
-    })
-}
-
-/// Một vai trò kèm quyền (`role_permissions`).
-#[derive(Debug, Clone)]
-struct RoleWithGrants {
-    id: i32,
-    name: String,
-    is_system: bool,
-    grants: Grants,
-}
-
-/// Quyền gộp của các vai trò (`grantsOfRoles`).
-fn grants_of_roles(roles: &[&RoleWithGrants]) -> Grants {
-    merge_grants(roles.iter().map(|r| &r.grants))
-}
-
-fn grants_from_rows(rows: &[(String, Option<String>)]) -> Grants {
-    let mut g = Grants::new();
-    for (perm, scope) in rows {
-        if let Some(v) = normalize_grant(perm, scope.as_deref()) {
-            g.insert(perm.clone(), v);
-        }
-    }
-    g
-}
-
-async fn load_role(conn: &mut PgConnection, id: i32) -> Result<Option<RoleWithGrants>, sqlx::Error> {
-    let Some((name, is_system)) =
-        sqlx::query_as::<_, (String, bool)>("SELECT name, is_system FROM roles WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await?
-    else {
-        return Ok(None);
-    };
-    let rows: Vec<(String, Option<String>)> =
-        sqlx::query_as("SELECT permission, scope FROM role_permissions WHERE role_id = $1")
-            .bind(id)
-            .fetch_all(&mut *conn)
-            .await?;
-    Ok(Some(RoleWithGrants {
-        id,
-        name,
-        is_system,
-        grants: grants_from_rows(&rows),
-    }))
-}
-
-/// Đã có người dùng (chưa xoá mềm) mang email này trong công ty của kết nối.
-async fn email_taken(conn: &mut PgConnection, email: &str) -> Result<Option<i32>, sqlx::Error> {
-    sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL LIMIT 1")
-        .bind(email)
-        .fetch_optional(conn)
-        .await
-}
-
-/// Giờ của DB (`now()`, ổn định suốt giao dịch). Mọi so sánh hạn/ghi `revoked_at`/`accepted_at` dùng MỘT đồng hồ này, cùng đồng
-/// hồ với `expires_at > now()` trong SQL; đồng hồ app lệch DB thì lời mời bị đếm hết hạn ở chỗ này mà còn hạn ở chỗ kia.
+/// Giờ của DB (`now()`, ổn định suốt giao dịch). Mọi so sánh hạn dùng MỘT đồng hồ này.
 async fn db_now(conn: &mut PgConnection) -> Res<DateTime<Utc>> {
     sqlx::query_scalar("SELECT now()")
         .fetch_one(conn)
@@ -228,7 +163,7 @@ pub fn user_limit_message(max: i64) -> String {
     format!("Gói hiện tại tối đa {max} người, liên hệ để nâng gói.")
 }
 
-/// Lấy khoá advisory số chỗ của công ty đến hết giao dịch. Gọi TRƯỚC khi đụng lời mời / đếm chỗ.
+/// Lấy khoá advisory số chỗ của tổ chức đến hết giao dịch. Gọi TRƯỚC khi đụng lời mời / đếm chỗ.
 pub async fn lock_user_slots(conn: &mut PgConnection, company: CompanyRef) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock($1::int, $2::int)")
         .bind(USER_SLOT_LOCK)
@@ -245,10 +180,9 @@ fn plan_max_users(raw: Option<&str>, company: CompanyRef) -> Option<i64> {
     cat.plan(key).and_then(|p| p.max_users)
 }
 
-/// Chặn thêm/kích hoạt user khi `người active + lời mời đang chờ` đã đạt `maxUsers` của gói (`custom` = không giới hạn). PHẢI gọi
-/// trong giao dịch và TRƯỚC khi ghi người mới: lấy khoá advisory đến hết giao dịch nên hai lượt đồng thời ở ngưỡng chỉ một lượt qua.
+/// Chặn thêm người khi `thành viên đang hoạt động + lời mời đang chờ` đã đạt `maxUsers` của gói (`custom` = không giới hạn).
+/// PHẢI gọi trong giao dịch và TRƯỚC khi ghi người mới (lấy khoá advisory đến hết giao dịch).
 pub async fn assert_user_slot_available(conn: &mut PgConnection, company: CompanyRef) -> Res<()> {
-    // Khoá TRƯỚC khi đọc cài đặt: đọc gói rồi mới khoá thì hai lượt đồng thời có thể thấy cùng một con số cũ.
     lock_user_slots(conn, company)
         .await
         .map_err(|e| fail_sql("khoá chỗ", e))?;
@@ -259,8 +193,7 @@ pub async fn assert_user_slot_available(conn: &mut PgConnection, company: Compan
     let Some(max) = plan_max_users(raw.as_deref(), company) else {
         return Ok(());
     };
-    let active: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE status = 'active' AND deleted_at IS NULL")
-        .fetch_one(&mut *conn)
+    let active = trinity_rbac::membership::active_count(conn)
         .await
         .map_err(|e| fail_sql("đếm người", e))?;
     let pending: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -275,129 +208,53 @@ pub async fn assert_user_slot_available(conn: &mut PgConnection, company: Compan
     Ok(())
 }
 
-/// Phạm vi lời mời theo `users.manage`: `All` thấy/huỷ mọi lời mời; phạm vi hẹp chỉ lời mời do người trong phạm vi đó tạo.
-pub async fn invitation_scope(scope: &ScopeService, actor: &Actor) -> Res<OwnerIds> {
-    Ok(scope
-        .owner_ids(actor.company, actor.user_id, &actor.grants, "users.manage")
-        .await
-        .map_err(|e| internal("phạm vi users.manage", e))?
-        .unwrap_or(OwnerIds::Ids(Vec::new())))
-}
-
-fn owner_allows(owners: &OwnerIds, created_by: Option<i32>) -> bool {
-    match owners {
-        OwnerIds::All => true,
-        OwnerIds::Ids(ids) => created_by.is_some_and(|c| ids.contains(&c)),
-    }
-}
-
-/// Vai trò người dùng được phép mời vào (`invitableRoles`): ẩn vai trò hệ thống nếu không phải Quản trị, ẩn vai trò có quyền vượt mình.
-pub async fn invitable_roles(db: &Db, actor: &Actor) -> Res<Value> {
-    let mut c = db
-        .tenant(actor.company)
-        .await
-        .map_err(|e| internal("tenant", e))?
-        .acquire()
-        .await
-        .map_err(|e| internal("acquire", e))?;
-    type Row = (i32, String, bool, Option<String>, Option<String>);
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.id, r.name, r.is_system, rp.permission, rp.scope FROM
-           (SELECT id, name, is_system FROM roles ORDER BY id ASC LIMIT 200) r
-         LEFT JOIN role_permissions rp ON rp.role_id = r.id ORDER BY r.id ASC",
-    )
-    .fetch_all(&mut *c)
-    .await
-    .map_err(|e| fail_sql("vai trò", e))?;
-    let mut roles: Vec<RoleWithGrants> = Vec::new();
-    for (id, name, is_system, perm, scope) in rows {
-        if roles.last().is_none_or(|r| r.id != id) {
-            roles.push(RoleWithGrants {
-                id,
-                name,
-                is_system,
-                grants: Grants::new(),
-            });
-        }
-        if let (Some(p), Some(r)) = (perm, roles.last_mut())
-            && let Some(v) = normalize_grant(&p, scope.as_deref())
-        {
-            r.grants.insert(p, v);
-        }
-    }
-    let mut data = Vec::new();
-    for r in roles {
-        if actor.is_admin || (!r.is_system && is_subset(&grants_of_roles(&[&r]), &actor.grants)) {
-            data.push(json!({ "id": r.id, "name": r.name, "is_system": r.is_system }));
-        }
-    }
-    Ok(json!({ "data": data }))
-}
-
-/// Cùng luật chống leo thang quyền như gán vai trò: không mời được vào vai trò to hơn mình.
-async fn assert_can_invite_to_role(conn: &mut PgConnection, actor: &Actor, role_id: i32) -> Res<RoleWithGrants> {
-    let role = load_role(conn, role_id)
-        .await
-        .map_err(|e| fail_sql("vai trò", e))?
-        .ok_or_else(|| HttpError::not_found("Không tìm thấy vai trò"))?;
-    if !actor.is_admin {
-        if role.is_system {
-            return Err(HttpError::forbidden("Chỉ Quản trị mới được mời vào vai trò Quản trị").into());
-        }
-        if !is_subset(&grants_of_roles(&[&role]), &actor.grants) {
-            return Err(HttpError::forbidden("Không thể cấp quyền bạn không có").into());
-        }
-    }
-    Ok(role)
+/// Vai trò mời được (API cũ `GET /auth/invitations/roles`).
+pub fn invitable_roles() -> Value {
+    json!({ "data": [
+        { "id": LEGACY_ADMIN_ROLE_ID, "key": "admin", "name": OrgRole::Admin.label(), "is_system": true },
+        { "id": LEGACY_MEMBER_ROLE_ID, "key": "member", "name": OrgRole::Member.label(), "is_system": false },
+    ] })
 }
 
 #[derive(Debug, sqlx::FromRow)]
 pub(crate) struct InvRow {
     pub(crate) id: i32,
     pub(crate) email: String,
-    role_id: Option<i32>,
+    role: String,
     expires_at: DateTime<Utc>,
     accepted_at: Option<DateTime<Utc>>,
     revoked_at: Option<DateTime<Utc>>,
-    created_by: Option<i32>,
+    pub(crate) created_by: Option<i32>,
     created_at: DateTime<Utc>,
 }
 
-const INV_COLS: &str = "id, email, role_id, expires_at, accepted_at, revoked_at, invited_by AS created_by, created_at";
+impl InvRow {
+    fn role(&self) -> OrgRole {
+        parse_invite_role(&self.role).unwrap_or(OrgRole::Member)
+    }
+}
+
+const INV_COLS: &str = "id, email, role, expires_at, accepted_at, revoked_at, invited_by AS created_by, created_at";
 
 /// Thêm người trực tiếp cho một email đang có lời mời chờ: lời mời đó hết ý nghĩa, huỷ nó TRONG giao dịch thêm người và TRƯỚC khi
-/// kiểm chỗ, nếu không email đó tính hai chỗ. Lời mời còn hiệu lực của người ngoài phạm vi ⇒ 409 như khi mời.
-pub async fn revoke_pending_invitations_for_email(tx: &mut TenantTx, email: &str, owners: &OwnerIds) -> Res<()> {
+/// kiểm chỗ (không thì email đó tính hai chỗ).
+pub async fn revoke_pending_invitations_for_email(tx: &mut TenantTx, email: &str) -> Res<()> {
     let company = tx.company();
     lock_user_slots(tx, company)
         .await
         .map_err(|e| fail_sql("khoá chỗ", e))?;
-    let now = db_now(tx).await?;
-    let open: Vec<(i32, Option<i32>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT id, invited_by, expires_at FROM org_invitations WHERE email = $1 AND accepted_at IS NULL AND revoked_at IS NULL",
+    sqlx::query(
+        "UPDATE org_invitations SET revoked_at = now()
+          WHERE lower(email) = lower($1) AND accepted_at IS NULL AND revoked_at IS NULL",
     )
-    .bind(email.trim().to_lowercase())
-    .fetch_all(&mut **tx)
+    .bind(email.trim())
+    .execute(&mut **tx)
     .await
-    .map_err(|e| fail_sql("lời mời", e))?;
-    if open.iter().any(|(_, by, exp)| *exp > now && !owner_allows(owners, *by)) {
-        return Err(conflict(
-            "Email này đang có lời mời do người khác tạo. Nhờ người đó huỷ lời mời trước.",
-        ));
-    }
-    if !open.is_empty() {
-        let ids: Vec<i32> = open.iter().map(|o| o.0).collect();
-        sqlx::query("UPDATE org_invitations SET revoked_at = $2 WHERE id = ANY($1) AND accepted_at IS NULL AND revoked_at IS NULL")
-            .bind(ids)
-            .bind(now)
-            .execute(&mut **tx)
-            .await
-            .map_err(|e| fail_sql("huỷ lời mời", e))?;
-    }
+    .map_err(|e| fail_sql("huỷ lời mời", e))?;
     Ok(())
 }
 
-/// Người mời bị khoá/xoá: các lời mời còn chờ của họ chết cùng. Khoá advisory trước, dòng lời mời sau.
+/// Người mời bị khoá/xoá/hạ vai trò: các lời mời còn chờ của họ chết cùng. Khoá advisory trước, dòng lời mời sau.
 pub async fn revoke_pending_invitations_by(tx: &mut TenantTx, user_id: i32) -> Res<()> {
     let company = tx.company();
     lock_user_slots(tx, company)
@@ -411,21 +268,44 @@ pub async fn revoke_pending_invitations_by(tx: &mut TenantTx, user_id: i32) -> R
     Ok(())
 }
 
-/// Vai trò bị xoá: lời mời vào vai trò đó không nhận được nữa, huỷ cùng giao dịch xoá.
-pub async fn revoke_pending_invitations_for_role(tx: &mut TenantTx, role_id: i32) -> Res<()> {
-    let company = tx.company();
-    lock_user_slots(tx, company)
-        .await
-        .map_err(|e| fail_sql("khoá chỗ", e))?;
-    sqlx::query("UPDATE org_invitations SET revoked_at = now() WHERE role_id = $1 AND accepted_at IS NULL AND revoked_at IS NULL")
-        .bind(role_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(|e| fail_sql("huỷ lời mời", e))?;
-    Ok(())
+/// Cách người nhận lời mời chứng minh mình là chủ email được mời.
+#[derive(Debug, Clone)]
+pub enum InviteProof<'a> {
+    /// API cũ: đặt mật khẩu (tài khoản mới) hoặc nhập đúng mật khẩu (tài khoản đã có).
+    Password(&'a str),
+    /// Mã 6 số gửi tới email của lời mời.
+    Code(&'a str),
+    /// Đang đăng nhập (token hợp lệ) bằng tài khoản này: email của tài khoản phải trùng email được mời.
+    User(i32),
 }
 
-impl<G: GrantsSource> AuthService<G> {
+/// Một email trong lượt mời và kết quả của nó.
+fn invite_error(email: &str, message: &str) -> Value {
+    json!({ "email": email, "error": message })
+}
+
+/// Câu lỗi (chuỗi) của một `HttpError`, để gom vào danh sách kết quả của lượt mời.
+fn message_of(e: &HttpError) -> String {
+    match e.body().message {
+        trinity_kernel::error::Message::One(s) => s,
+        trinity_kernel::error::Message::Many(v) => v.join("; "),
+    }
+}
+
+fn basic_email_ok(email: &str) -> bool {
+    let e = email.trim();
+    let Some((local, domain)) = e.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && e.len() <= 255
+        && !e.chars().any(char::is_whitespace)
+}
+
+impl AuthService {
     pub(crate) async fn tenant_tx(&self, company: CompanyRef) -> Res<TenantTx> {
         self.db
             .tenant(company)
@@ -436,17 +316,8 @@ impl<G: GrantsSource> AuthService<G> {
             .map_err(|e| internal("begin", e))
     }
 
-    /// Email đã là tài khoản không thuộc tổ chức này ⇒ 409 (người đã có tài khoản vào tổ chức khác bằng lời mời: PR sau).
-    async fn assert_email_available(&self, company: CompanyRef, email: &str) -> Res<()> {
-        match self.platform.assert_email_available(email, company).await {
-            Ok(()) => Ok(()),
-            Err(trinity_db::platform::PlatformError::Conflict(m)) => Err(conflict(m)),
-            Err(e) => Err(internal("email", e)),
-        }
-    }
-
     /// Tổ chức của lời mời theo token (tra mã băm ở bảng toàn cục `org_invitations`); token lạ hoặc tổ chức ngưng hoạt
-    /// động ⇒ `None`. Token cũ có tiền tố `cN.` vẫn khớp vì mã băm tính trên cả chuỗi.
+    /// động ⇒ `None`.
     pub(crate) async fn invite_token_company(&self, raw: &str) -> Res<Option<CompanyRef>> {
         let org: Option<i64> = {
             let mut c = self
@@ -465,161 +336,236 @@ impl<G: GrantsSource> AuthService<G> {
         self.platform
             .active_company(org)
             .await
-            .map_err(|e| internal("công ty của token", e))
+            .map_err(|e| internal("tổ chức của token", e))
     }
 
-    /// `POST /auth/invitations`: tạo lời mời; token gốc chỉ có ở lần này (DB không giữ).
-    pub async fn create_invitation(&self, actor: &Actor, email: &str, role_id: i32, owners: &OwnerIds) -> Res<Value> {
-        let company = actor.company;
-        let email = email.trim().to_lowercase();
-        // Kiểm sớm để lỗi vai trò đến trước lỗi email; kiểm lại trong giao dịch (dưới khoá) ngay bên dưới.
-        {
-            let mut c = self.conn(company).await?;
-            assert_can_invite_to_role(&mut c, actor, role_id).await?;
-        }
-        // Email đã thuộc công ty khác ⇒ báo rõ ngay, đừng đợi tới lúc người ta mở link.
-        self.assert_email_available(company, &email).await?;
-        {
-            let mut c = self.conn(company).await?;
-            if email_taken(&mut c, &email)
+    async fn org_name(&self, company: CompanyRef) -> Res<String> {
+        Ok(self
+            .platform
+            .company(company.id())
+            .await
+            .map_err(|e| internal("tổ chức", e))?
+            .map(|r| r.name)
+            .unwrap_or_default())
+    }
+
+    /// Email của một tài khoản (bảng toàn cục, không phụ thuộc tổ chức).
+    async fn account_email(&self, user_id: i32) -> Res<Option<String>> {
+        let mut c = self
+            .db
+            .platform()
+            .acquire()
+            .await
+            .map_err(|e| internal("platform", e))?;
+        sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&mut *c)
+            .await
+            .map_err(|e| fail_sql("email tài khoản", e))
+    }
+
+    /// Gửi thư mời (nền; lỗi SMTP chỉ ghi log). Trả `true` nếu có mailer để gửi.
+    async fn send_invitation_mail(
+        &self,
+        company: CompanyRef,
+        inviter: i32,
+        email: &str,
+        role: OrgRole,
+        token: &str,
+    ) -> bool {
+        let Some(mailer) = self.login_options().mailer.clone() else {
+            return false;
+        };
+        let org = self.org_name(company).await.unwrap_or_default();
+        let inviter_name = match self.conn(company).await {
+            Ok(mut c) => sqlx::query_scalar::<_, String>("SELECT full_name FROM users WHERE id = $1")
+                .bind(inviter)
+                .fetch_optional(&mut *c)
                 .await
-                .map_err(|e| fail_sql("tìm email", e))?
-                .is_some()
-            {
-                return Err(conflict("Email này đã có tài khoản trong công ty của bạn"));
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        let inviter_name = if inviter_name.trim().is_empty() {
+            "Quản trị tổ chức".to_owned()
+        } else {
+            inviter_name
+        };
+        let link = self
+            .login_options()
+            .public_url
+            .as_deref()
+            .map(|base| format!("{base}{}", invite_path(token)));
+        let mail = invitation_mail(
+            email,
+            &org,
+            &inviter_name,
+            role.label(),
+            link.as_deref(),
+            u32::try_from(INVITE_TTL_DAYS).unwrap_or(7),
+        );
+        let to = mask_email(email);
+        tokio::spawn(async move {
+            if let Err(e) = mailer.send(mail).await {
+                tracing::error!("[auth] gửi thư mời tới {to} lỗi: {e}");
             }
-        }
-        let token = new_invite_token().map_err(|e| internal("token", e))?;
-        let mut tx = self.tenant_tx(company).await?;
-        // Khoá TRƯỚC khi đụng lời mời: hai lượt mời cùng email đồng thời không cùng thấy "chưa có lời mời".
-        lock_user_slots(&mut tx, company)
-            .await
-            .map_err(|e| fail_sql("khoá chỗ", e))?;
-        let now = db_now(&mut tx).await?;
-        // Vai trò đọc lại dưới khoá: vai trò vừa bị xoá hoặc đổi quyền giữa lúc kiểm sớm và giờ không lọt qua.
-        let role = assert_can_invite_to_role(&mut tx, actor, role_id).await?;
-        let old: Vec<(i32, Option<i32>, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT id, invited_by, expires_at FROM org_invitations WHERE email = $1 AND accepted_at IS NULL AND revoked_at IS NULL",
+        });
+        true
+    }
+
+    /// Tạo một lời mời trong giao dịch đã khoá chỗ. `Err` mang câu lỗi cho email này (không huỷ cả lượt).
+    async fn invite_one(&self, tx: &mut TenantTx, actor: &Actor, email: &str, role: OrgRole) -> Res<(Value, String)> {
+        let company = actor.company;
+        let now = db_now(tx).await?;
+        // Đã là thành viên đang hoạt động ⇒ không mời nữa. (Đã bị xoá/khoá ⇒ mời lại được: nhận lời mời thì hoạt động lại.)
+        let member: Option<(Option<DateTime<Utc>>, String)> = sqlx::query_as(
+            "SELECT m.removed_at, m.status FROM org_members m JOIN users u ON u.id = m.user_id
+              WHERE m.org_id = trinity_org_id() AND lower(u.email) = lower($1)",
         )
-        .bind(&email)
-        .fetch_all(&mut *tx)
+        .bind(email)
+        .fetch_optional(&mut **tx)
         .await
-        .map_err(|e| fail_sql("lời mời cũ", e))?;
-        // Mời lại cùng email = thay lời mời cũ (link cũ chết), nhưng chỉ thay được lời mời còn hiệu lực do người trong phạm vi
-        // của mình tạo; của người ngoài phạm vi thì 409 (không huỷ lời mời mình không thấy).
-        if old.iter().any(|(_, by, exp)| *exp > now && !owner_allows(owners, *by)) {
-            return Err(conflict(
-                "Email này đã có lời mời do người khác tạo. Nhờ người đó huỷ lời mời trước khi mời lại.",
-            ));
+        .map_err(|e| fail_sql("thành viên theo email", e))?;
+        if matches!(member, Some((None, ref st)) if st == "active") {
+            return Err(conflict("Email này đã là thành viên của tổ chức"));
         }
-        // Dưới khoá: kiểm lại email chưa có user (accept đồng thời có thể vừa tạo xong).
-        if email_taken(&mut tx, &email)
-            .await
-            .map_err(|e| fail_sql("tìm email", e))?
-            .is_some()
-        {
-            return Err(conflict("Email này đã có tài khoản trong công ty của bạn"));
-        }
-        if !old.is_empty() {
-            let ids: Vec<i32> = old.iter().map(|o| o.0).collect();
-            sqlx::query("UPDATE org_invitations SET revoked_at = $2 WHERE id = ANY($1) AND accepted_at IS NULL AND revoked_at IS NULL")
-                .bind(ids)
-                .bind(now)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| fail_sql("huỷ lời mời cũ", e))?;
-        }
-        // Đếm người active + lời mời đang chờ dưới khoá advisory của công ty (cùng luật với mọi đường thêm người).
-        assert_user_slot_available(&mut tx, company).await?;
+        // Mời lại cùng email = thay lời mời cũ (link cũ chết) TRƯỚC khi đếm chỗ (không thì email đó tính hai chỗ).
+        sqlx::query(
+            "UPDATE org_invitations SET revoked_at = $2
+              WHERE lower(email) = lower($1) AND accepted_at IS NULL AND revoked_at IS NULL",
+        )
+        .bind(email)
+        .bind(now)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| fail_sql("huỷ lời mời cũ", e))?;
+        assert_user_slot_available(tx, company).await?;
+        let token = new_invite_token().map_err(|e| internal("token", e))?;
         let expires = now + TimeDelta::days(INVITE_TTL_DAYS);
         let (id, created_at): (i32, DateTime<Utc>) = sqlx::query_as(
-            "INSERT INTO org_invitations (email, role_id, token_hash, expires_at, invited_by, role)
-             VALUES ($1, $2, $3, $4, $5,
-                     CASE WHEN EXISTS (SELECT 1 FROM roles WHERE id = $2 AND is_system) THEN 'admin' ELSE 'member' END)
-             RETURNING id, created_at",
+            "INSERT INTO org_invitations (email, token_hash, expires_at, invited_by, role)
+             VALUES ($1, $2, $3, $4, $5) RETURNING id, created_at",
         )
-        .bind(&email)
-        .bind(role.id)
+        .bind(email)
         .bind(hash_invite_token(&token))
         .bind(expires)
         .bind(actor.user_id)
-        .fetch_one(&mut *tx)
+        .bind(role.as_str())
+        .fetch_one(&mut **tx)
         .await
         .map_err(|e| fail_sql("tạo lời mời", e))?;
-        tx.commit().await.map_err(|e| internal("commit", e))?;
-        Ok(json!({
-            "id": id,
-            "email": email,
-            "role_id": role.id,
-            "role_name": role.name,
-            "status": "pending",
-            "expires_at": iso(expires),
-            "created_at": iso(created_at),
-            "token": token,
-            "path": invite_path(&token),
-        }))
+        Ok((
+            json!({
+                "id": id,
+                "email": email,
+                "role": role.as_str(),
+                "role_id": legacy_role_id(role),
+                "role_name": role.label(),
+                "status": "pending",
+                "expires_at": iso(expires),
+                "created_at": iso(created_at),
+                "token": token,
+                "path": invite_path(&token),
+            }),
+            token,
+        ))
     }
 
-    /// `GET /auth/invitations`: mới nhất trước; `pending_only` = chỉ cái còn hiệu lực.
-    pub async fn list_invitations(
-        &self,
-        company: CompanyRef,
-        pending_only: bool,
-        limit: Option<i64>,
-        owners: &OwnerIds,
-    ) -> Res<Value> {
+    /// `POST /org/invitations`: mời nhiều email một lượt với cùng vai trò. Mỗi email một kết quả (`invited` hoặc `errors`);
+    /// hết chỗ của gói ở email nào thì email đó và các email sau báo lỗi. Token gốc chỉ có ở lần này (DB không giữ).
+    pub async fn create_invitations(&self, actor: &Actor, emails: &[String], role: OrgRole) -> Res<Value> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut list: Vec<String> = Vec::new();
+        for e in emails {
+            let e = e.trim().to_lowercase();
+            if !e.is_empty() && seen.insert(e.clone()) {
+                list.push(e);
+            }
+        }
+        if list.is_empty() {
+            return Err(HttpError::bad_request("Cần ít nhất một email").into());
+        }
+        if list.len() > MAX_EMAILS_PER_INVITE {
+            return Err(HttpError::bad_request(format!("Mỗi lượt mời tối đa {MAX_EMAILS_PER_INVITE} email")).into());
+        }
+        let mut invited = Vec::new();
+        let mut errors = Vec::new();
+        for email in list {
+            if !basic_email_ok(&email) {
+                errors.push(invite_error(&email, "Email không hợp lệ"));
+                continue;
+            }
+            // Mỗi email một giao dịch: email lỗi (đã là thành viên, hết chỗ) không làm hỏng email khác.
+            let mut tx = self.tenant_tx(actor.company).await?;
+            lock_user_slots(&mut tx, actor.company)
+                .await
+                .map_err(|e| fail_sql("khoá chỗ", e))?;
+            match self.invite_one(&mut tx, actor, &email, role).await {
+                Ok((mut v, token)) => {
+                    tx.commit().await.map_err(|e| internal("commit", e))?;
+                    let sent = self
+                        .send_invitation_mail(actor.company, actor.user_id, &email, role, &token)
+                        .await;
+                    v["email_sent"] = json!(sent);
+                    invited.push(v);
+                }
+                Err(e) if e.error().status() < 500 => {
+                    errors.push(invite_error(&email, &message_of(e.error())));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(json!({ "invited": invited, "errors": errors }))
+    }
+
+    /// `POST /auth/invitations` (API cũ, một email): lỗi trả thẳng như trước.
+    pub async fn create_invitation(&self, actor: &Actor, email: &str, role: OrgRole) -> Res<Value> {
+        let email = email.trim().to_lowercase();
+        let mut tx = self.tenant_tx(actor.company).await?;
+        lock_user_slots(&mut tx, actor.company)
+            .await
+            .map_err(|e| fail_sql("khoá chỗ", e))?;
+        let (mut v, token) = self.invite_one(&mut tx, actor, &email, role).await?;
+        tx.commit().await.map_err(|e| internal("commit", e))?;
+        let sent = self
+            .send_invitation_mail(actor.company, actor.user_id, &email, role, &token)
+            .await;
+        v["email_sent"] = json!(sent);
+        Ok(v)
+    }
+
+    /// `GET /org/invitations` (và `/auth/invitations`): mới nhất trước; `pending_only` = chỉ cái còn hiệu lực.
+    pub async fn list_invitations(&self, company: CompanyRef, pending_only: bool, limit: Option<i64>) -> Res<Value> {
         let mut c = self.conn(company).await?;
         let now = db_now(&mut c).await?;
         let limit = limit.unwrap_or(100).clamp(1, 200);
-        let (scope_sql, ids): (&str, Vec<i32>) = match owners {
-            OwnerIds::All => ("TRUE", Vec::new()),
-            OwnerIds::Ids(ids) => ("invited_by = ANY($2)", ids.clone()),
-        };
         let rows: Vec<InvRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {INV_COLS} FROM org_invitations
-             WHERE (NOT $1 OR (accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now())) AND {scope_sql}
+             WHERE (NOT $1 OR (accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()))
              ORDER BY id DESC LIMIT {limit}"
         )))
         .bind(pending_only)
-        .bind_if(matches!(owners, OwnerIds::Ids(_)), ids)
         .fetch_all(&mut *c)
         .await
         .map_err(|e| fail_sql("danh sách lời mời", e))?;
-        let role_ids: Vec<i32> = {
-            let mut v: Vec<i32> = rows.iter().filter_map(|r| r.role_id).collect();
-            v.sort_unstable();
-            v.dedup();
-            v
-        };
-        let names: std::collections::HashMap<i32, String> = if role_ids.is_empty() {
-            Default::default()
-        } else {
-            sqlx::query_as::<_, (i32, String)>("SELECT id, name FROM roles WHERE id = ANY($1)")
-                .bind(&role_ids)
+        let usable: std::collections::HashSet<i32> = sqlx::query_scalar::<_, i32>(AssertSqlSafe(format!(
+            "SELECT i.id FROM org_invitations i WHERE {USABLE_INVITATION_SQL}"
+        )))
+        .fetch_all(&mut *c)
+        .await
+        .map_err(|e| fail_sql("lời mời nhận được", e))?
+        .into_iter()
+        .collect();
+        let inviter_ids: Vec<i32> = rows.iter().filter_map(|r| r.created_by).collect();
+        let names: std::collections::HashMap<i32, String> =
+            sqlx::query_as::<_, (i32, String)>("SELECT id, full_name FROM users WHERE id = ANY($1)")
+                .bind(&inviter_ids)
                 .fetch_all(&mut *c)
                 .await
-                .map_err(|e| fail_sql("vai trò", e))?
+                .map_err(|e| fail_sql("người mời", e))?
                 .into_iter()
-                .collect()
-        };
-        let pending_ids: Vec<i32> = rows
-            .iter()
-            .filter(|r| invitation_status(r.accepted_at, r.revoked_at, r.expires_at, now) == InvitationStatus::Pending)
-            .map(|r| r.id)
-            .collect();
-        let usable: std::collections::HashSet<i32> = if pending_ids.is_empty() {
-            Default::default()
-        } else {
-            sqlx::query_scalar::<_, i32>(AssertSqlSafe(format!(
-                "SELECT i.id FROM org_invitations i WHERE i.id = ANY($1::int[]) AND {USABLE_INVITATION_SQL}"
-            )))
-            .bind(&pending_ids)
-            .fetch_all(&mut *c)
-            .await
-            .map_err(|e| fail_sql("lời mời nhận được", e))?
-            .into_iter()
-            .collect()
-        };
+                .collect();
         let data: Vec<Value> = rows
             .iter()
             .map(|r| {
@@ -627,12 +573,16 @@ impl<G: GrantsSource> AuthService<G> {
                 if st == InvitationStatus::Pending && !usable.contains(&r.id) {
                     st = InvitationStatus::Unusable;
                 }
+                let role = r.role();
                 json!({
                     "id": r.id,
                     "email": r.email,
-                    "role_id": r.role_id,
-                    "role_name": r.role_id.and_then(|id| names.get(&id)),
+                    "role": role.as_str(),
+                    "role_id": legacy_role_id(role),
+                    "role_name": role.label(),
                     "status": st.as_str(),
+                    "invited_by": r.created_by,
+                    "invited_by_name": r.created_by.and_then(|id| names.get(&id)),
                     "expires_at": iso(r.expires_at),
                     "created_at": iso(r.created_at),
                 })
@@ -641,32 +591,36 @@ impl<G: GrantsSource> AuthService<G> {
         Ok(json!({ "data": data }))
     }
 
-    /// `POST /auth/invitations/:id/revoke`: huỷ lời mời còn hiệu lực (link chết ngay).
-    pub async fn revoke_invitation(&self, company: CompanyRef, id: i32, owners: &OwnerIds) -> Res<Value> {
-        let mut tx = self.tenant_tx(company).await?;
-        lock_user_slots(&mut tx, company)
-            .await
-            .map_err(|e| fail_sql("khoá chỗ", e))?;
+    async fn pending_by_id(&self, tx: &mut TenantTx, id: i32) -> Res<InvRow> {
         let row: Option<InvRow> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT {INV_COLS} FROM org_invitations WHERE id = $1"
         )))
         .bind(id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await
         .map_err(|e| fail_sql("lời mời", e))?;
-        // Ngoài phạm vi users.manage của người huỷ ⇒ 404 như chưa từng có.
-        let Some(row) = row.filter(|r| owner_allows(owners, r.created_by)) else {
+        // Lời mời của tổ chức khác không hiện (RLS) ⇒ 404 như chưa từng có.
+        let Some(row) = row else {
             return Err(HttpError::not_found("Không tìm thấy lời mời").into());
         };
-        let now = db_now(&mut tx).await?;
+        let now = db_now(tx).await?;
         if invitation_status(row.accepted_at, row.revoked_at, row.expires_at, now) != InvitationStatus::Pending {
-            return Err(conflict("Lời mời này không còn hiệu lực để huỷ"));
+            return Err(conflict("Lời mời này không còn hiệu lực"));
         }
+        Ok(row)
+    }
+
+    /// `DELETE /org/invitations/:id` (và `POST /auth/invitations/:id/revoke`): huỷ lời mời còn hiệu lực (link chết ngay).
+    pub async fn revoke_invitation(&self, company: CompanyRef, id: i32) -> Res<Value> {
+        let mut tx = self.tenant_tx(company).await?;
+        lock_user_slots(&mut tx, company)
+            .await
+            .map_err(|e| fail_sql("khoá chỗ", e))?;
+        self.pending_by_id(&mut tx, id).await?;
         sqlx::query(
-            "UPDATE org_invitations SET revoked_at = $2 WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL",
+            "UPDATE org_invitations SET revoked_at = now() WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL",
         )
         .bind(id)
-        .bind(now)
         .execute(&mut *tx)
         .await
         .map_err(|e| fail_sql("huỷ lời mời", e))?;
@@ -674,71 +628,109 @@ impl<G: GrantsSource> AuthService<G> {
         Ok(json!({ "message": "Đã huỷ lời mời" }))
     }
 
+    /// `POST /org/invitations/:id/resend`: đổi token (link cũ chết), gia hạn 7 ngày tính từ bây giờ, gửi lại thư.
+    pub async fn resend_invitation(&self, actor: &Actor, id: i32) -> Res<Value> {
+        let mut tx = self.tenant_tx(actor.company).await?;
+        lock_user_slots(&mut tx, actor.company)
+            .await
+            .map_err(|e| fail_sql("khoá chỗ", e))?;
+        let row = self.pending_by_id(&mut tx, id).await?;
+        let now = db_now(&mut tx).await?;
+        let token = new_invite_token().map_err(|e| internal("token", e))?;
+        let expires = now + TimeDelta::days(INVITE_TTL_DAYS);
+        // Người gửi lại thành người mời (lời mời của quản trị đã bị hạ vai trò sống lại theo người gửi lại).
+        sqlx::query("UPDATE org_invitations SET token_hash = $2, expires_at = $3, invited_by = $4 WHERE id = $1")
+            .bind(id)
+            .bind(hash_invite_token(&token))
+            .bind(expires)
+            .bind(actor.user_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| fail_sql("gửi lại lời mời", e))?;
+        tx.commit().await.map_err(|e| internal("commit", e))?;
+        let role = row.role();
+        let sent = self
+            .send_invitation_mail(actor.company, actor.user_id, &row.email, role, &token)
+            .await;
+        Ok(json!({
+            "id": id,
+            "email": row.email,
+            "role": role.as_str(),
+            "status": "pending",
+            "expires_at": iso(expires),
+            "token": token,
+            "path": invite_path(&token),
+            "email_sent": sent,
+        }))
+    }
+
     /// Tìm lời mời còn hiệu lực theo token gốc; không có hoặc không còn hiệu lực ⇒ 410.
     pub(crate) async fn find_pending_invitation(&self, company: CompanyRef, raw: &str) -> Res<InvRow> {
         let mut c = self.conn(company).await?;
         let row: Option<InvRow> = sqlx::query_as(AssertSqlSafe(format!(
-            "SELECT {INV_COLS} FROM org_invitations WHERE token_hash = $1"
+            "SELECT {INV_COLS} FROM org_invitations i WHERE i.token_hash = $1 AND {USABLE_INVITATION_SQL}"
         )))
         .bind(hash_invite_token(raw))
         .fetch_optional(&mut *c)
         .await
         .map_err(|e| fail_sql("lời mời", e))?;
-        let now = db_now(&mut c).await?;
-        row.filter(|r| invitation_status(r.accepted_at, r.revoked_at, r.expires_at, now) == InvitationStatus::Pending)
-            .ok_or_else(gone)
+        row.ok_or_else(gone)
     }
 
-    /// `POST /auth/invitations/preview` (công khai): tên công ty, email, vai trò. Token sai, hết hạn, đã dùng hay đã huỷ đều
-    /// trả cùng một câu 410: không để dò token.
+    /// `POST /auth/invitations/preview` (API cũ, công khai): tên tổ chức, email, vai trò.
     pub async fn preview_invitation(&self, raw_token: &str) -> Res<Value> {
         let token = raw_token.trim();
         let Some(company) = self.invite_token_company(token).await? else {
             return Err(gone());
         };
         let inv = self.find_pending_invitation(company, token).await?;
-        let role_name: Option<String> = match inv.role_id {
-            Some(id) => {
-                let mut c = self.conn(company).await?;
-                sqlx::query_scalar("SELECT name FROM roles WHERE id = $1")
-                    .bind(id)
-                    .fetch_optional(&mut *c)
-                    .await
-                    .map_err(|e| fail_sql("vai trò", e))?
-            }
-            None => None,
-        };
-        let company_name = self
-            .platform
-            .company(company.id())
-            .await
-            .map_err(|e| internal("công ty", e))?
-            .map(|r| r.name)
-            .unwrap_or_default();
         Ok(json!({
-            "company_name": company_name,
+            "company_name": self.org_name(company).await?,
             "email": inv.email,
-            "role_name": role_name,
+            "role_name": inv.role().label(),
             "expires_at": iso(inv.expires_at),
         }))
     }
 
-    /// `POST /auth/invitations/accept` (công khai): tạo user trong ĐÚNG công ty của lời mời (công ty đọc từ tiền tố token), gán vai
-    /// trò chủ chọn lúc mời, đăng nhập luôn. Dùng một lần: đánh dấu bằng UPDATE có điều kiện nên hai lần bấm cùng lúc chỉ một lần thắng.
-    pub async fn accept_invitation(
-        &self,
-        token: &str,
-        full_name: &str,
-        password_in: &str,
-        ip: Option<&str>,
-        ip_trusted: bool,
-    ) -> Res<Value> {
-        self.accept_invitation_with(token, full_name, InviteProof::Password(password_in), ip, ip_trusted)
+    /// `GET /invite/:token` (công khai): tên tổ chức, người mời, email đã che, vai trò, hạn, và email đó đã có tài khoản chưa
+    /// (để web chọn "đăng nhập" hay "xác nhận email"). Token sai/hết hạn/đã dùng/đã huỷ đều cùng một câu 410.
+    pub async fn invite_preview(&self, raw_token: &str) -> Res<Value> {
+        let token = raw_token.trim();
+        let Some(company) = self.invite_token_company(token).await? else {
+            return Err(gone());
+        };
+        let inv = self.find_pending_invitation(company, token).await?;
+        let inviter: Option<String> = match inv.created_by {
+            Some(id) => {
+                let mut c = self.conn(company).await?;
+                sqlx::query_scalar("SELECT full_name FROM users WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&mut *c)
+                    .await
+                    .map_err(|e| fail_sql("người mời", e))?
+            }
+            None => None,
+        };
+        let has_account = self
+            .platform
+            .user_id_by_email(&inv.email)
             .await
+            .map_err(|e| internal("tài khoản", e))?
+            .is_some();
+        let role = inv.role();
+        Ok(json!({
+            "org": { "id": company.id(), "name": self.org_name(company).await? },
+            "inviter_name": inviter,
+            "email_masked": mask_email(&inv.email),
+            "role": role.as_str(),
+            "role_name": role.label(),
+            "expires_at": iso(inv.expires_at),
+            "has_account": has_account,
+        }))
     }
 
-    /// Nhận lời mời bằng mật khẩu (cũ) hoặc bằng mã 6 số gửi tới email của lời mời (#675: xác nhận email, không bắt đặt
-    /// mật khẩu; tài khoản tạo ra chưa có mật khẩu, `password_hash = ''`).
+    /// Nhận lời mời rồi đăng nhập vào tổ chức của lời mời. Dùng một lần: đánh dấu bằng UPDATE có điều kiện nên hai lần bấm cùng
+    /// lúc chỉ một lần thắng. `full_name` chỉ dùng khi phải tạo tài khoản mới.
     pub async fn accept_invitation_with(
         &self,
         token: &str,
@@ -779,34 +771,74 @@ impl<G: GrantsSource> AuthService<G> {
                 return Err(e);
             }
         };
-        self.assert_email_available(company, &inv.email).await?;
-        let (password_hash, challenge) = match proof {
-            InviteProof::Password(p) => (
-                password::hash(p.to_owned())
-                    .await
-                    .map_err(|e| internal("băm mật khẩu", e))?,
-                None,
-            ),
+        let email = Self::norm_email(&inv.email);
+        let existing = self
+            .platform
+            .user_id_by_email(&email)
+            .await
+            .map_err(|e| internal("tài khoản", e))?;
+        let mut challenge = None;
+        let mut new_password_hash = String::new();
+        let method = match proof {
+            InviteProof::User(uid) => {
+                let mine = self.account_email(uid).await?;
+                if mine.as_deref().map(Self::norm_email).as_deref() != Some(email.as_str()) {
+                    return Err(HttpError::forbidden(format!(
+                        "Lời mời này dành cho {}. Hãy đăng nhập bằng đúng email đó.",
+                        mask_email(&email)
+                    ))
+                    .into());
+                }
+                "invite_session"
+            }
             InviteProof::Code(code) => {
                 if !self.email_login_enabled() {
                     return Err(HttpError::bad_request(
-                        "Bản cài đặt này chưa gửi được mail: hãy đặt mật khẩu để nhận lời mời",
+                        "Bản cài đặt này chưa gửi được mail: hãy đăng nhập rồi nhận lời mời",
                     )
                     .into());
                 }
-                let email = Self::norm_email(&inv.email);
                 match self.check_code(company, &email, "invite", Some(inv.id), code).await? {
-                    crate::login::CodeCheck::Ok { id, .. } => (String::new(), Some(id)),
+                    crate::login::CodeCheck::Ok { id, .. } => challenge = Some(id),
                     crate::login::CodeCheck::Fail(e, _) => {
                         record_failure(self);
                         return Err(e);
                     }
                 }
+                "email_code"
+            }
+            InviteProof::Password(p) => {
+                if existing.is_some() {
+                    // Đã có tài khoản: mật khẩu phải khớp tài khoản đó (không đặt lại mật khẩu của người khác qua link mời).
+                    let hash: Option<String> = {
+                        let mut c = self
+                            .db
+                            .platform()
+                            .acquire()
+                            .await
+                            .map_err(|e| internal("platform", e))?;
+                        sqlx::query_scalar("SELECT password_hash FROM users WHERE lower(email) = lower($1)")
+                            .bind(&email)
+                            .fetch_optional(&mut *c)
+                            .await
+                            .map_err(|e| fail_sql("mật khẩu", e))?
+                    };
+                    if !crate::login::verify_password(p, hash.as_deref().unwrap_or("")).await {
+                        record_failure(self);
+                        return Err(
+                            HttpError::conflict("Email này đã có tài khoản — hãy đăng nhập rồi nhận lời mời").into(),
+                        );
+                    }
+                } else {
+                    new_password_hash = password::hash(p.to_owned())
+                        .await
+                        .map_err(|e| internal("băm mật khẩu", e))?;
+                }
+                "password"
             }
         };
-        let method = if challenge.is_some() { "email_code" } else { "password" };
         let user_id = match self
-            .accept_tx(company, &inv, full_name, &password_hash, challenge)
+            .accept_tx(company, &inv, existing, full_name, &new_password_hash, challenge)
             .await
         {
             Ok(id) => id,
@@ -817,43 +849,42 @@ impl<G: GrantsSource> AuthService<G> {
                 return Err(e);
             }
         };
-        // Nhật ký đổi mật khẩu: người thực hiện là người mời; lỗi ghi chỉ ghi log.
-        let _ = self.log_user_create(company, inv.created_by, user_id, ip).await;
         let user = self
             .find_by_id(company, user_id)
             .await?
-            .ok_or_else(|| HttpError::nest(500, Some("Chưa tạo được tài khoản, vui lòng thử lại".into())))?;
-        // Cùng cổng với login(): "1 tài khoản 1 phiên".
-        self.log_login_via(company, Some(user.id), &user.email, true, ip, LoginReason::Ok, method)
-            .await;
-        self.security.remove_user(company.id(), user.id).await;
-        let sid = if self.single_session_active(company).await {
-            Some(self.security.start_session(company.id(), user.id).await)
-        } else {
-            None
-        };
-        self.token_response(company, &user, sid, uuid::Uuid::new_v4().to_string())
-            .await
+            .ok_or_else(|| HttpError::nest(500, Some("Chưa nhận được lời mời, vui lòng thử lại".into())))?;
+        self.complete_login(company, user, ip, method).await
     }
 
     async fn accept_tx(
         &self,
         company: CompanyRef,
         inv: &InvRow,
+        existing: Option<i32>,
         full_name: &str,
         password_hash: &str,
         challenge: Option<i32>,
     ) -> Res<i32> {
         let mut tx = self.tenant_tx(company).await?;
-        // Khoá advisory của công ty là câu ĐẦU của giao dịch: cùng thứ tự với tạo/huỷ/mời lại nên không khoá chéo nhau.
+        // Khoá advisory của tổ chức là câu ĐẦU của giao dịch: cùng thứ tự với tạo/huỷ/gửi lại nên không khoá chéo nhau.
         lock_user_slots(&mut tx, company)
             .await
             .map_err(|e| fail_sql("khoá chỗ", e))?;
-        // Mã xác nhận email tiêu thụ trong CÙNG giao dịch: tạo tài khoản lỗi thì mã còn dùng lại được; hai lần bấm chỉ một lần thắng.
         if let Some(id) = challenge
             && !Self::consume_challenge(&mut tx, id).await?
         {
             return Err(HttpError::bad_request("Mã không đúng hoặc đã hết hạn. Hãy gửi lại mã mới.").into());
+        }
+        // Người mời vẫn phải là quản trị đang hoạt động (đọc trên chính giao dịch này).
+        let usable: bool = sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT EXISTS (SELECT 1 FROM org_invitations i WHERE i.id = $1 AND {USABLE_INVITATION_SQL})"
+        )))
+        .bind(inv.id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| fail_sql("lời mời", e))?;
+        if !usable {
+            return Err(gone());
         }
         let now = db_now(&mut tx).await?;
         // Giành lời mời (một lần; từ đây không còn tính là lời mời đang chờ). Lùi cả giao dịch nếu bước sau lỗi: link còn dùng được.
@@ -869,136 +900,92 @@ impl<G: GrantsSource> AuthService<G> {
         if claimed != 1 {
             return Err(gone());
         }
-        // Người mời phải còn hoạt động, còn users.manage, và vai trò được mời không vượt quyền của họ (như lúc tạo).
-        let inviter: Option<(i32, Option<i32>)> = match inv.created_by {
-            None => None,
-            Some(id) => sqlx::query_as(
-                "SELECT id, team_id FROM users WHERE id = $1 AND status = 'active' AND deleted_at IS NULL",
-            )
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|e| fail_sql("người mời", e))?,
-        };
-        // Quyền người mời đọc trên CHÍNH giao dịch này (không xin kết nối thứ hai khi đang giữ khoá, không đọc cache).
-        let inviter_grants: Option<UserGrants> = match inviter {
-            Some((id, _)) => Some(grants_in_tx(&mut tx, id).await?),
-            None => None,
-        };
-        let (Some((inviter_id, inviter_team)), Some(ig)) = (inviter, inviter_grants) else {
-            return Err(gone());
-        };
-        if !(ig.is_admin || ig.can("users.manage")) {
-            return Err(gone());
-        }
-        let role = match inv.role_id {
-            None => None,
-            Some(id) => load_role(&mut tx, id).await.map_err(|e| fail_sql("vai trò", e))?,
-        };
-        let Some(role) = role else {
-            return Err(conflict(
-                "Vai trò của lời mời này đã bị xoá. Hãy nhờ chủ công ty mời lại.",
-            ));
-        };
-        let inviter_g: Grants = trinity_rbac::grants::grants_from_json(&Value::Object(ig.grants.clone()));
-        if !ig.is_admin && (role.is_system || !is_subset(&grants_of_roles(&[&role]), &inviter_g)) {
-            return Err(gone());
-        }
-        let existing: Option<i32> =
-            sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL LIMIT 1")
-                .bind(&inv.email)
+        let role = inv.role();
+        let user_id = match existing {
+            Some(uid) => {
+                let current: Option<(String, Option<DateTime<Utc>>, String)> = sqlx::query_as(
+                    "SELECT role, removed_at, status FROM org_members WHERE org_id = trinity_org_id() AND user_id = $1",
+                )
+                .bind(uid)
                 .fetch_optional(&mut *tx)
                 .await
-                .map_err(|e| fail_sql("tìm email", e))?;
-        if existing.is_some() {
-            return Err(conflict("Email này đã có tài khoản trong công ty — hãy đăng nhập"));
-        }
-        assert_user_slot_available(&mut tx, company).await?;
-        // Người mời có phạm vi hẹp (own/team/subtree): gắn người mới dưới người mời để họ quản lý được người họ mời.
-        let manage = ig.grants.get("users.manage");
-        let narrow =
-            !ig.is_admin && !matches!(manage, Some(Value::Bool(true)) | Some(Value::String(_)) if is_full(manage));
-        let team_id = if narrow && manage.and_then(Value::as_str) == Some("team") {
-            inviter_team
-        } else {
-            None
-        };
-        // Người dùng đã xoá mềm giữ email gốc ⇒ đổi tên để nhường chỗ (cùng cách users.service.create).
-        let old: Option<i32> = sqlx::query_scalar(
-            "SELECT id FROM users WHERE lower(email) = lower($1) AND deleted_at IS NOT NULL LIMIT 1",
-        )
-        .bind(&inv.email)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| fail_sql("tài khoản đã xoá", e))?;
-        if let Some(old) = old {
-            sqlx::query("UPDATE users SET email = $2, updated_at = now() WHERE id = $1")
-                .bind(old)
-                .bind(format!("deleted_{old}_{}@removed.invalid", now.timestamp_millis()))
+                .map_err(|e| fail_sql("thành viên", e))?;
+                let already_active = matches!(&current, Some((_, None, st)) if st == "active");
+                if !already_active {
+                    assert_user_slot_available(&mut tx, company).await?;
+                }
+                // Thêm (hoặc kích hoạt lại) tư cách thành viên; vai trò theo lời mời, không hạ chủ sở hữu.
+                sqlx::query(
+                    "INSERT INTO org_members (org_id, user_id, role, joined_at, last_used_at)
+                     VALUES (trinity_org_id(), $1, $2, now(), now())
+                     ON CONFLICT (org_id, user_id) DO UPDATE SET
+                       role = CASE WHEN org_members.role = 'owner' THEN 'owner'
+                                   WHEN org_members.removed_at IS NULL AND org_members.status = 'active'
+                                        AND org_members.role = 'admin' THEN 'admin'
+                                   ELSE EXCLUDED.role END,
+                       joined_at = CASE WHEN org_members.removed_at IS NOT NULL THEN now() ELSE org_members.joined_at END,
+                       removed_at = NULL, status = 'active', last_used_at = now()",
+                )
+                .bind(uid)
+                .bind(role.as_str())
                 .execute(&mut *tx)
                 .await
-                .map_err(|e| fail_sql("đổi tên tài khoản đã xoá", e))?;
-        }
-        let user_id: i32 = sqlx::query_scalar(
-            "INSERT INTO users (email, full_name, password_hash, password_updated_at, status, manager_id, team_id, updated_at)
-             VALUES ($1, $2, $3, $4, 'active', $5, $6, now()) RETURNING id",
-        )
-        .bind(&inv.email)
-        .bind(full_name.trim())
-        .bind(password_hash)
-        // Tài khoản nhận bằng mã email chưa có mật khẩu: không ghi mốc đặt mật khẩu.
-        .bind((!password_hash.is_empty()).then_some(now))
-        .bind(narrow.then_some(inviter_id))
-        .bind(team_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|e| fail_sql("tạo người dùng", e))?;
-        sqlx::query("INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2)")
-            .bind(user_id)
-            .bind(role.id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| fail_sql("gán vai trò", e))?;
-        // Người dùng tạo trên kết nối của tổ chức đã thành thành viên (trigger); vai trò tổ chức theo lời mời.
-        sqlx::query(
-            "UPDATE org_members m SET role = i.role FROM org_invitations i
-              WHERE i.id = $1 AND m.org_id = i.org_id AND m.user_id = $2 AND m.role <> 'owner'",
-        )
-        .bind(inv.id)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| fail_sql("vai trò tổ chức", e))?;
+                .map_err(|e| fail_sql("thêm thành viên", e))?;
+                uid
+            }
+            None => {
+                assert_user_slot_available(&mut tx, company).await?;
+                let name = full_name.trim();
+                let name = if name.is_empty() {
+                    inv.email.split('@').next().unwrap_or("Thành viên").to_owned()
+                } else {
+                    name.to_owned()
+                };
+                // Tạo trên kết nối của tổ chức: trigger thêm tư cách thành viên `member`; vai trò theo lời mời ngay sau.
+                let uid: i32 = sqlx::query_scalar(
+                    "INSERT INTO users (email, full_name, password_hash, password_updated_at, status, updated_at)
+                     VALUES ($1, $2, $3, $4, 'active', now()) RETURNING id",
+                )
+                .bind(Self::norm_email(&inv.email))
+                .bind(name)
+                .bind(password_hash)
+                .bind((!password_hash.is_empty()).then_some(now))
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| fail_sql("tạo người dùng", e))?;
+                sqlx::query(
+                    "UPDATE org_members SET role = $2, last_used_at = now()
+                      WHERE org_id = trinity_org_id() AND user_id = $1 AND role <> 'owner'",
+                )
+                .bind(uid)
+                .bind(role.as_str())
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| fail_sql("vai trò tổ chức", e))?;
+                uid
+            }
+        };
         sqlx::query("UPDATE org_invitations SET accepted_user_id = $2 WHERE id = $1")
             .bind(inv.id)
             .bind(user_id)
             .execute(&mut *tx)
             .await
             .map_err(|e| fail_sql("ghi người nhận", e))?;
+        sqlx::query(
+            "INSERT INTO rbac_audit_log (actor_id, action, target_type, target_id, before, after)
+             VALUES ($1, 'member.join', 'user', $1, NULL, $2)",
+        )
+        .bind(user_id)
+        .bind(json!({ "role": role.as_str(), "invitation_id": inv.id, "invited_by": inv.created_by }))
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| fail_sql("nhật ký thành viên", e))?;
         tx.commit().await.map_err(|e| internal("commit", e))?;
         Ok(user_id)
     }
 
-    async fn log_user_create(&self, company: CompanyRef, actor: Option<i32>, target: i32, ip: Option<&str>) -> Res<()> {
-        let mut c = self.conn(company).await?;
-        let res = sqlx::query(
-            "INSERT INTO audit_logs (user_id, action, resource, resource_id, ip_address, metadata)
-             VALUES ($1, 'password_change', 'users', $2, $3, $4)",
-        )
-        .bind(actor)
-        .bind(target)
-        .bind(ip)
-        .bind(json!({ "method": "user_create", "actor_role": null, "target_user_id": target }))
-        .execute(&mut *c)
-        .await;
-        if let Err(e) = res {
-            tracing::error!("[auth] không ghi được nhật ký đổi mật khẩu [method=user_create target={target}]: {e}");
-        }
-        Ok(())
-    }
-
-    /// `POST /auth/register`: đăng ký tự phục vụ. Công ty mới (schema riêng, CRM trống) có đúng một người dùng là chủ, rồi trả
-    /// phản hồi token như đăng nhập, ký trong công ty mới. Công ty dựng bằng migrator Rust (K07/K09).
+    /// `POST /auth/register`: đăng ký tự phục vụ. Tổ chức mới có đúng một người dùng là chủ sở hữu, rồi trả phản hồi token như
+    /// đăng nhập, ký trong tổ chức mới.
     pub async fn register(
         &self,
         company_name: &str,
@@ -1011,8 +998,6 @@ impl<G: GrantsSource> AuthService<G> {
         if !self.signup_enabled() {
             return Err(HttpError::not_found("Bản cài đặt này không mở đăng ký").into());
         }
-        // IP không tin được: khoá theo email + trần chung, CHỈ đếm lần thất bại (đăng ký thành công của người này không làm hết
-        // lượt của người khác).
         let norm = Self::norm_email(email);
         let keys: Vec<String> = if ip_trusted {
             vec![format!("register:{}", ip.unwrap_or("unknown"))]
@@ -1051,7 +1036,7 @@ impl<G: GrantsSource> AuthService<G> {
                     ProvisionError::EmailTaken => HttpError::new(409, "Email này đã được dùng — hãy đăng nhập").into(),
                     other => {
                         tracing::error!("register failed: {other}");
-                        HttpError::nest(500, Some("Chưa tạo được công ty, vui lòng thử lại".into())).into()
+                        HttpError::nest(500, Some("Chưa tạo được tổ chức, vui lòng thử lại".into())).into()
                     }
                 });
             }
@@ -1060,43 +1045,13 @@ impl<G: GrantsSource> AuthService<G> {
         let user = self.find_by_email(company, &norm).await?.ok_or_else(|| {
             AuthFail::from(HttpError::nest(
                 500,
-                Some("Chưa tạo được công ty, vui lòng thử lại".into()),
+                Some("Chưa tạo được tổ chức, vui lòng thử lại".into()),
             ))
         })?;
         self.log_login(company, Some(user.id), &norm, true, ip, LoginReason::Ok)
             .await;
         self.token_response(company, &user, None, uuid::Uuid::new_v4().to_string())
             .await
-    }
-}
-
-/// Cách người nhận lời mời chứng minh mình: đặt mật khẩu (cũ) hoặc mã gửi tới email của lời mời.
-#[derive(Debug, Clone, Copy)]
-pub enum InviteProof<'a> {
-    Password(&'a str),
-    Code(&'a str),
-}
-
-/// `users.manage` đủ rộng để không cần gắn người mới dưới người mời: `true` hoặc phạm vi `all`.
-fn is_full(v: Option<&Value>) -> bool {
-    matches!(v, Some(Value::Bool(true))) || v.and_then(Value::as_str) == Some("all")
-}
-
-trait BindIf<'q>: Sized {
-    fn bind_if<T: 'q + sqlx::Encode<'q, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send>(
-        self,
-        cond: bool,
-        v: T,
-    ) -> Self;
-}
-
-impl<'q, O> BindIf<'q> for sqlx::query::QueryAs<'q, sqlx::Postgres, O, <sqlx::Postgres as sqlx::Database>::Arguments> {
-    fn bind_if<T: 'q + sqlx::Encode<'q, sqlx::Postgres> + sqlx::Type<sqlx::Postgres> + Send>(
-        self,
-        cond: bool,
-        v: T,
-    ) -> Self {
-        if cond { self.bind(v) } else { self }
     }
 }
 
@@ -1135,7 +1090,6 @@ mod tests {
     #[test]
     fn goi_giai_duoc_nhu_ban_ts() {
         let me = CompanyRef::new(2).unwrap();
-        // Tổ chức 1: `custom` (không giới hạn); tổ chức ≥ 2: gói đăng ký mặc định (10 người).
         assert_eq!(plan_max_users(None, CompanyRef::DEFAULT), None);
         assert_eq!(plan_max_users(None, me), Some(10));
         assert_eq!(plan_max_users(Some("rác"), me), Some(10));
@@ -1144,8 +1098,18 @@ mod tests {
     }
 
     #[test]
-    fn full_scope() {
-        assert!(is_full(Some(&Value::Bool(true))) && is_full(Some(&json!("all"))));
-        assert!(!is_full(Some(&json!("team"))) && !is_full(None));
+    fn vai_tro_moi_duoc() {
+        assert_eq!(parse_invite_role("admin"), Some(OrgRole::Admin));
+        assert_eq!(parse_invite_role(" member "), Some(OrgRole::Member));
+        assert_eq!(parse_invite_role("owner"), None);
+        assert_eq!(role_from_legacy_id(1), Some(OrgRole::Admin));
+        assert_eq!(role_from_legacy_id(2), Some(OrgRole::Member));
+        assert_eq!(role_from_legacy_id(3), None);
+    }
+
+    #[test]
+    fn email_co_ban() {
+        assert!(basic_email_ok("a@b.vn"));
+        assert!(!basic_email_ok("a@b") && !basic_email_ok("@b.vn") && !basic_email_ok("a b@c.vn"));
     }
 }

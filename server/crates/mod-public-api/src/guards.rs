@@ -82,12 +82,10 @@ impl NamedGuard for ApiKeyGuard {
                 .acquire()
                 .await
                 .map_err(|e| http_of(AppError::internal(e)))?;
-            let status: Option<String> = sqlx::query_scalar("SELECT status FROM users WHERE id = $1")
-                .bind(key.owner_user_id)
-                .fetch_optional(&mut *c)
+            let role = trinity_rbac::membership::role_of(&mut c, key.owner_user_id)
                 .await
                 .map_err(|e| http_of(AppError::internal(e)))?;
-            if status.as_deref() != Some("active") {
+            if role.is_none() {
                 return Err(HttpError::unauthorized("Owner user của khoá API không còn hoạt động"));
             }
             req.extensions_mut().insert(KeyInfo {

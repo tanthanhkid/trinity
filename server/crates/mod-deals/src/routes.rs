@@ -25,22 +25,21 @@ use trinity_db::{CompanyRef, Db, TenantConn};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, RouteSpec};
 use trinity_http::validate::{Dto, ValidJson, ValidQuery};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::ScopeService;
 use trinity_rbac::plan::{OrgFeatures, resolve_org_features};
 
 use crate::deals::{CreateDeal, DealQuery, UpdateDeal};
 use crate::interactions::InteractionQuery;
-use crate::{Actor, Scopes, activities, deals, interactions};
+use crate::{Actor, activities, deals, interactions};
 
 const ID: &[&str] = &["param.id:ParseIntPipe"];
 
 /// 1 route hoạt động theo khách, 6 route `/deals`, 3 route `/interactions`.
 pub fn routes() -> Vec<RouteSpec> {
-    let view = Access::Can(&["deals.view"]);
-    let manage = Access::Can(&["deals.manage"]);
-    let delete = Access::Can(&["deals.delete"]);
+    let view = Access::Member;
+    let manage = Access::Member;
+    let delete = Access::Member;
     vec![
-        RouteSpec::new(Method::GET, "/api/v1/contacts/:contactId/activities", Access::AuthOnly)
+        RouteSpec::new(Method::GET, "/api/v1/contacts/:contactId/activities", Access::Member)
             .status_ok(200)
             .param_pipes(&["param.contactId:ParseIntPipe"]),
         RouteSpec::new(Method::GET, "/api/v1/deals", view).status_ok(200),
@@ -55,21 +54,15 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(Method::DELETE, "/api/v1/deals/:id", delete)
             .status_ok(200)
             .param_pipes(ID),
-        RouteSpec::new(Method::GET, "/api/v1/interactions", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/interactions/stats", Access::AuthOnly).status_ok(200),
-        RouteSpec::new(
-            Method::GET,
-            "/api/v1/interactions/comments/:id/thread",
-            Access::AuthOnly,
-        )
-        .status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/interactions", Access::Member).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/interactions/stats", Access::Member).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/interactions/comments/:id/thread", Access::Member).status_ok(200),
     ]
 }
 
 /// Trạng thái dùng chung của router thương vụ.
 pub struct Ctx {
     pub db: Db,
-    pub scopes: ScopeService,
 }
 
 fn fail(e: impl Into<AppError>) -> Response {
@@ -94,33 +87,29 @@ fn company_of(u: &CurrentUser) -> Result<CompanyRef, Response> {
         .map_err(|_| fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn")))
 }
 
-/// Người gọi đã dựng xong: công ty, người thực hiện và phạm vi.
+/// Người gọi đã dựng xong: công ty và người thực hiện.
 struct Req {
     company: CompanyRef,
     actor: Actor,
-    scopes: Scopes,
 }
 
-async fn prepare(c: &Ctx, u: &CurrentUser) -> Result<Req, Response> {
+fn prepare(u: &CurrentUser) -> Result<Req, Response> {
     let company = company_of(u)?;
-    let scopes = Scopes::resolve(&c.scopes, company, u.user.user_id, &u.grants.grants)
-        .await
-        .map_err(fail)?;
     Ok(Req {
         company,
         actor: Actor {
             user_id: u.user.user_id,
-            is_admin: u.grants.is_admin,
+            is_admin: u.is_admin(),
             email: Some(u.user.email.clone()).filter(|e| !e.is_empty()),
+            mask_phones: false,
         },
-        scopes,
     })
 }
 
-/// `prepare(&c, &u)` hoặc trả ngay phản hồi lỗi.
+/// `prepare(&u)` hoặc trả ngay phản hồi lỗi.
 macro_rules! prep {
     ($c:expr, $u:expr) => {
-        match prepare(&$c, &$u).await {
+        match prepare(&$u) {
             Ok(r) => r,
             Err(resp) => return resp,
         }
@@ -316,7 +305,7 @@ async fn timeline(
     let res = async {
         let mut cn = conn(&c, r.company).await?;
         let get = |k: &str| q.get(k).map(String::as_str);
-        activities::find_by_contact(&mut cn, &r.scopes, id, get("cursor"), get("limit")).await
+        activities::find_by_contact(&mut cn, id, get("cursor"), get("limit")).await
     }
     .await;
     ok(res)
@@ -330,7 +319,7 @@ async fn deal_list(
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        deals::find_all(&mut cn, &r.scopes, &q).await
+        deals::find_all(&mut cn, r.actor.mask_phones, &q).await
     }
     .await;
     ok(res)
@@ -344,7 +333,7 @@ async fn deal_create(
     let r = prep!(c, u);
     let res = async {
         let t = c.db.tenant(r.company).await.map_err(AppError::internal)?;
-        deals::create(&t, &r.scopes, &r.actor, &dto).await
+        deals::create(&t, &r.actor, &dto).await
     }
     .await;
     ok(res.map(|created| created.deal))
@@ -358,7 +347,7 @@ async fn search_sales(
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        deals::search_sales(&mut cn, &r.scopes, q.get("q").map(String::as_str)).await
+        deals::search_sales(&mut cn, q.get("q").map(String::as_str)).await
     }
     .await;
     ok(res)
@@ -372,7 +361,7 @@ async fn deal_get(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        deals::find_one(&mut cn, &r.scopes, id).await
+        deals::find_one(&mut cn, r.actor.mask_phones, id).await
     }
     .await;
     ok(res)
@@ -395,7 +384,7 @@ async fn deal_update(
     let r = prep!(c, u);
     let res = async {
         let t = c.db.tenant(r.company).await.map_err(AppError::internal)?;
-        deals::update(&t, &r.scopes, &r.actor, id, &dto).await
+        deals::update(&t, &r.actor, id, &dto).await
     }
     .await;
     ok(res)
@@ -413,7 +402,7 @@ async fn deal_remove(
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        deals::remove(&mut cn, &r.scopes, id).await
+        deals::remove(&mut cn, id).await
     }
     .await;
     ok(res)
@@ -444,7 +433,7 @@ async fn interaction_list(
     let res = async {
         let mut cn = conn(&c, company).await?;
         let features = org_features(&c, &mut cn, company).await;
-        let src = interactions::sources(&features, &u.grants.grants);
+        let src = interactions::sources(&features);
         interactions::list(&mut cn, src, &query).await
     }
     .await;
@@ -456,7 +445,7 @@ async fn interaction_stats(State(c): State<Arc<Ctx>>, Extension(u): Extension<Cu
     let res = async {
         let mut cn = conn(&c, company).await?;
         let features = org_features(&c, &mut cn, company).await;
-        let src = interactions::sources(&features, &u.grants.grants);
+        let src = interactions::sources(&features);
         interactions::stats(&mut cn, src, Utc::now()).await
     }
     .await;
@@ -472,7 +461,7 @@ async fn interaction_thread(
     let res = async {
         let mut cn = conn(&c, company).await?;
         let features = org_features(&c, &mut cn, company).await;
-        let src = interactions::sources(&features, &u.grants.grants);
+        let src = interactions::sources(&features);
         interactions::thread(&mut cn, src, &id, Utc::now()).await
     }
     .await;

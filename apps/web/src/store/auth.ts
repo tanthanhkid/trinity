@@ -2,17 +2,22 @@
 
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
-import type { Grants } from '@trinity/rbac'
-import type { AuthMe, AuthTokens, Company, Role, User } from '../types/auth'
+import { ROLE_LABELS, grantsForRole, roleFlags, type Grants, type OrgRole } from '@trinity/rbac'
+import type { AuthMe, AuthTokens, Company, OrgSummary, Role, User } from '../types/auth'
 
 const EMPTY_GRANTS: Grants = {}
 
 interface AuthState {
   user: User | null
   roles: Role[]
-  /** RBAC quyền + phạm vi — nguồn DUY NHẤT cho `usePermissions()`. */
+  /** Vai trò trong tổ chức đang chọn (owner/admin/member). */
+  role: OrgRole | null
+  org: OrgSummary | null
+  orgs: OrgSummary[]
+  /** Quyền giao diện suy từ `role` — nguồn cho `usePermissions()`. */
   permissions: Grants
   isAdmin: boolean
+  isOwner: boolean
   company: Company | null
   accessToken: string | null
   refreshToken: string | null
@@ -53,29 +58,47 @@ export const useAuthStore = create<AuthState>()(
     (set) => ({
       user: null,
       roles: [],
+      role: null,
+      org: null,
+      orgs: [],
       permissions: EMPTY_GRANTS,
       isAdmin: false,
+      isOwner: false,
       company: null,
       accessToken: null,
       refreshToken: null,
       _hasHydrated: false,
       setAuth: (auth: AuthMe, tokens: AuthTokens) =>
-        set((prev) => ({
-          // Responses that omit `company` (older servers, partial refresh payloads) keep the known one.
-          company: auth.company ?? prev.company,
-          user: auth.user,
-          roles: auth.roles,
-          permissions: auth.permissions,
-          isAdmin: auth.isAdmin,
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
-        })),
+        set((prev) => {
+          const role = auth.role ?? auth.org?.role ?? null
+          const flags = role ? roleFlags(role) : null
+          return {
+            // Responses that omit `company` (older servers, partial refresh payloads) keep the known one.
+            company: auth.company ?? prev.company,
+            user: auth.user,
+            role,
+            org: auth.org ?? prev.org,
+            orgs: auth.orgs ?? prev.orgs,
+            roles:
+              auth.roles ??
+              (role ? [{ id: 0, name: auth.org?.role_name ?? ROLE_LABELS[role], is_system: true }] : prev.roles),
+            permissions: role ? grantsForRole(role) : (auth.permissions ?? prev.permissions),
+            isAdmin: flags?.is_admin ?? auth.isAdmin ?? prev.isAdmin,
+            isOwner: flags?.is_owner ?? auth.isOwner ?? false,
+            accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+          }
+        }),
       clearAuth: () => {
         set({
           user: null,
           roles: [],
+          role: null,
+          org: null,
+          orgs: [],
           permissions: EMPTY_GRANTS,
           isAdmin: false,
+          isOwner: false,
           company: null,
           accessToken: null,
           refreshToken: null,

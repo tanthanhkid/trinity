@@ -8,7 +8,6 @@ use mod_custom::views::VIEW_TYPES;
 use serde_json::{Map, Value, json};
 use trinity_db::models::{CustomField, CustomObject, CustomView};
 use trinity_kernel::json::js_json;
-use trinity_rbac::{Grant, Grants, can};
 
 use super::wrapped;
 use crate::ai_output::{DATA_NOTICE, sanitize_at, slice16};
@@ -19,15 +18,6 @@ use crate::protocol::BoxFuture;
 
 fn internal(e: sqlx::Error) -> ToolError {
     ToolError::Internal(e.to_string())
-}
-
-/// own | team | subtree | all (`true` ⇒ all); không có quyền ⇒ null (`scopeName`).
-pub(super) fn scope_name(g: &Grants, perm: &str) -> Value {
-    match g.get(perm) {
-        None => Value::Null,
-        Some(Grant::Full) => json!("all"),
-        Some(Grant::Scope(s)) => json!(s.as_str()),
-    }
 }
 
 const MAX_TABLES: i64 = 60;
@@ -47,9 +37,6 @@ struct Core {
     key: &'static str,
     label: &'static str,
     prefix: &'static str,
-    view: &'static str,
-    create: &'static str,
-    update: &'static str,
     note: &'static str,
     filters: &'static [&'static str],
     extras: &'static [(&'static str, &'static str)],
@@ -60,10 +47,7 @@ const CORE: [Core; 3] = [
         key: "contacts",
         label: "Khách hàng",
         prefix: "KH",
-        view: "contacts.view",
-        create: "contacts.create",
-        update: "contacts.update",
-        note: "Khách hàng: Sale thấy khách mình phụ trách, Trưởng nhóm thấy thêm khách của cấp dưới. Khách tạo mới do chính người dùng phụ trách. Không có tuỳ biến cấu trúc cho bảng lõi — muốn thêm dữ liệu theo ngành hãy tạo bảng tuỳ biến có trường liên kết tới khách hàng.",
+        note: "Khách hàng: mọi thành viên thấy khách của cả tổ chức. Khách tạo mới do chính người dùng phụ trách. Không có tuỳ biến cấu trúc cho bảng lõi — muốn thêm dữ liệu theo ngành hãy tạo bảng tuỳ biến có trường liên kết tới khách hàng.",
         filters: &[
             "stage_id",
             "contact_status_id",
@@ -90,10 +74,7 @@ const CORE: [Core; 3] = [
         key: "deals",
         label: "Deal",
         prefix: "DL",
-        view: "deals.view",
-        create: "deals.manage",
-        update: "deals.manage",
-        note: "Thương vụ: Sale thấy deal của mình, Trưởng nhóm thấy thêm của cấp dưới.",
+        note: "Thương vụ: mọi thành viên thấy deal của cả tổ chức.",
         filters: &["status", "assigned_to"],
         extras: &[
             ("id", "ID bản ghi"),
@@ -107,9 +88,6 @@ const CORE: [Core; 3] = [
         key: "tasks",
         label: "Việc (Kanban)",
         prefix: "CV",
-        view: "kanban.view",
-        create: "kanban.manage",
-        update: "kanban.manage",
         note: "Việc Kanban: tạo mới luôn giao cho chính người dùng. Chỉ thấy thẻ trong board và phạm vi của bạn.",
         filters: &["board_id", "column_id", "contact_id", "assignee_id", "overdue"],
         extras: &[
@@ -206,11 +184,8 @@ fn core_fields(key: &str) -> Vec<Value> {
 }
 
 /// `CORE_TABLES[..].describe(user)`: `None` khi không có quyền xem.
-fn describe_core(c: &Core, g: &Grants) -> Option<Value> {
-    if !can(g, c.view, None) {
-        return None;
-    }
-    let (can_create, can_update) = (can(g, c.create, None), can(g, c.update, None));
+fn describe_core(c: &Core, _g: &Principal) -> Option<Value> {
+    let (can_create, can_update) = (true, true);
     let mut write: Vec<&str> = Vec::new();
     if can_create {
         write.push("create_record");
@@ -222,7 +197,7 @@ fn describe_core(c: &Core, g: &Grants) -> Option<Value> {
         "key": c.key, "label": c.label, "label_plural": c.label, "kind": "core", "description": c.note, "is_active": true,
         "code_prefix": c.prefix, "code_example": format!("{}001", c.prefix),
         "permissions": { "view": true, "create": can_create, "update": can_update },
-        "data_scope": scope_name(g, c.view),
+        "data_scope": "all",
         "fields": core_fields(c.key), "filters": c.filters,
         "read_only_fields": c.extras.iter().map(|(k, help)| json!({ "key": k, "help": help })).collect::<Vec<_>>(),
         "tools": { "read": ["list_records", "get_record"], "write": write },
@@ -315,9 +290,6 @@ pub(super) async fn describe_custom_tables(
     p: &Principal,
     only: Option<&str>,
 ) -> Result<Vec<Value>, ToolError> {
-    if !can(&p.grants, "custom_records.view", None) {
-        return Ok(Vec::new());
-    }
     let actor = deps.custom_actor(p);
     let mut conn = deps.conn(p.company).await?;
     let access = load_access(&mut conn, &actor).await.map_err(app_err)?;
@@ -345,9 +317,8 @@ pub(super) async fn describe_custom_tables(
     .fetch_all(&mut *conn)
     .await
     .map_err(internal)?;
-    let can_write = can(&p.grants, "custom_records.manage", None);
-    let can_archive = can(&p.grants, "custom_records.delete", None);
-    let data_scope = scope_name(&p.grants, "custom_records.view");
+    let (can_write, can_archive) = (true, true);
+    let data_scope = "all";
     let mut out = Vec::new();
     for o in picked {
         let fs: Vec<Value> = fields
@@ -386,8 +357,8 @@ pub(super) async fn describe_custom_tables(
 }
 
 /// Phần AI cần để dựng cấu trúc (chỉ người có quyền quản trị tính năng tuỳ biến mới thấy chi tiết).
-fn describe_structure(g: &Grants) -> Value {
-    if !can(g, "custom_objects.manage", None) {
+fn describe_structure(g: &Principal) -> Value {
+    if !g.is_admin() {
         return json!({ "can_edit": false, "note": "Bạn không có quyền sửa cấu trúc bảng (chỉ quản trị viên). Hãy nhờ quản trị viên." });
     }
     json!({
@@ -413,7 +384,7 @@ pub fn describe_schema<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'
         let core: Vec<Value> = CORE
             .iter()
             .filter(|c| only.is_none_or(|k| c.key == k))
-            .filter_map(|c| describe_core(c, &p.grants))
+            .filter_map(|c| describe_core(c, p))
             .collect();
         let custom = describe_custom_tables(deps, p, only).await?;
         if let Some(k) = only
@@ -428,7 +399,7 @@ pub fn describe_schema<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'
         let other_tables: Option<Vec<Value>> = match only {
             Some(k) => {
                 let every_custom = describe_custom_tables(deps, p, None).await?;
-                let every_core = CORE.iter().filter_map(|c| describe_core(c, &p.grants));
+                let every_core = CORE.iter().filter_map(|c| describe_core(c, p));
                 Some(
                     every_core
                         .chain(every_custom)
@@ -440,7 +411,7 @@ pub fn describe_schema<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'
             None => None,
         };
         let tables: Vec<Value> = core.into_iter().chain(custom).collect();
-        let mut data = json!({ "tables": tables, "structure": describe_structure(&p.grants) });
+        let mut data = json!({ "tables": tables, "structure": describe_structure(p) });
         if let (Some(o), Some(map)) = (other_tables, data.as_object_mut()) {
             map.insert("other_tables".into(), Value::Array(o));
         }
@@ -504,10 +475,7 @@ pub fn list_screen_types<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture
             "create_with".into(),
             json!("create_view (một màn) hoặc propose_workspace.views (khi dựng cả gói); sửa: update_view; đưa lên menu: show_in_nav hoặc set_menu."),
         );
-        data.insert(
-            "can_create".into(),
-            json!(can(&p.grants, "custom_objects.manage", None)),
-        );
+        data.insert("can_create".into(), json!(p.is_admin()));
         let key = args
             .get("object")
             .and_then(Value::as_str)

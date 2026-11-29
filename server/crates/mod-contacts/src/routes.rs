@@ -32,22 +32,21 @@ use trinity_db::{CompanyRef, Db, TenantConn};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, RouteSpec};
 use trinity_http::validate::{Dto, ValidJson, ValidQuery};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::ScopeService;
 
 use crate::list::{CountCache, ListQuery};
 use crate::write::{CreateContact, UpdateContact};
-use crate::{Actor, Scopes, export, list, notes, read, recent, transfer, write};
+use crate::{Actor, export, list, notes, read, recent, transfer, write};
 
 const BASE: &str = "/api/v1/contacts";
 const NOTES: &str = "/api/v1/contacts/:id/notes";
 const NOTE: &str = "/api/v1/contacts/:id/notes/:noteId";
 const ID: &[&str] = &["param.id:ParseIntPipe"];
-const VIEW: Access = Access::Can(&["contacts.view"]);
-const CREATE: Access = Access::Can(&["contacts.create"]);
-const UPDATE: Access = Access::Can(&["contacts.update"]);
-const DELETE: Access = Access::Can(&["contacts.delete"]);
-const TRANSFER: Access = Access::Can(&["contacts.transfer"]);
-const EXPORT: Access = Access::Can(&["contacts.export"]);
+const VIEW: Access = Access::Member;
+const CREATE: Access = Access::Member;
+const UPDATE: Access = Access::Member;
+const DELETE: Access = Access::Member;
+const TRANSFER: Access = Access::Member;
+const EXPORT: Access = Access::Admin;
 
 /// Future của một hook (không trả gì: lỗi của hook tự ghi log).
 pub type HookFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
@@ -137,7 +136,6 @@ impl Hooks for NoHooks {
 /// Trạng thái dùng chung của router khách hàng.
 pub struct Ctx {
     pub db: Db,
-    pub scopes: ScopeService,
     /// Cache đếm tổng của danh sách (xoá sau khi tạo, xoá, khôi phục).
     pub cache: CountCache,
     /// Việc phụ sau khi ghi (module khác); `Arc::new(NoHooks)` khi không có.
@@ -187,35 +185,31 @@ fn ok<T: Serialize>(r: Result<T, AppError>) -> Response {
     }
 }
 
-/// Người gọi đã dựng xong: công ty (token sai ⇒ 401, không rơi về công ty mặc định), người thực hiện và phạm vi.
+/// Người gọi đã dựng xong: công ty (token sai ⇒ 401, không rơi về công ty mặc định), người thực hiện.
 struct Req {
     company: CompanyRef,
     actor: Actor,
-    scopes: Scopes,
 }
 
-async fn prepare(c: &Ctx, u: &CurrentUser) -> Result<Req, Response> {
+fn prepare(u: &CurrentUser) -> Result<Req, Response> {
     let Ok(company) = CompanyRef::new(i64::from(u.user.company_id)) else {
         return Err(fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn")));
     };
-    let scopes = Scopes::resolve(&c.scopes, company, u.user.user_id, &u.grants.grants)
-        .await
-        .map_err(fail)?;
     Ok(Req {
         company,
         actor: Actor {
             user_id: u.user.user_id,
-            is_admin: u.grants.is_admin,
+            is_admin: u.is_admin(),
             email: Some(u.user.email.clone()).filter(|e| !e.is_empty()),
+            mask_phones: false,
         },
-        scopes,
     })
 }
 
-/// `prepare(&c, &u)` hoặc trả ngay phản hồi lỗi.
+/// `prepare(&u)` hoặc trả ngay phản hồi lỗi.
 macro_rules! prep {
     ($c:expr, $u:expr) => {
-        match prepare(&$c, &$u).await {
+        match prepare(&$u) {
             Ok(r) => r,
             Err(resp) => return resp,
         }
@@ -405,7 +399,7 @@ async fn list_all(
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        list::find_all(&mut cn, &r.scopes, &r.actor, &q, &c.cache).await
+        list::find_all(&mut cn, &r.actor, &q, &c.cache).await
     }
     .await;
     ok(res)
@@ -419,7 +413,7 @@ async fn export_xlsx(
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        export::export_xlsx(&mut cn, &r.scopes, &q.filters).await
+        export::export_xlsx(&mut cn, &q.filters, r.actor.mask_phones).await
     }
     .await;
     match res {
@@ -451,7 +445,7 @@ async fn search(
     let term = q.get("q").map_or("", String::as_str);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        read::search(&mut cn, &r.scopes, term).await
+        read::search(&mut cn, r.actor.mask_phones, term).await
     }
     .await;
     ok(res)
@@ -461,7 +455,7 @@ async fn assignable_users(State(c): State<Arc<Ctx>>, Extension(u): Extension<Cur
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        read::assignable_users(&mut cn, &r.scopes).await
+        read::assignable_users(&mut cn).await
     }
     .await;
     ok(res)
@@ -471,7 +465,7 @@ async fn assignable_sales(State(c): State<Arc<Ctx>>, Extension(u): Extension<Cur
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        transfer::assignable_sales(&mut cn, &r.scopes).await
+        transfer::assignable_sales(&mut cn).await
     }
     .await;
     ok(res)
@@ -489,7 +483,7 @@ async fn bulk_transfer(
     let r = prep!(c, u);
     let res = async {
         let t = c.db.tenant(r.company).await.map_err(AppError::internal)?;
-        transfer::bulk_transfer(&t, &r.scopes, &r.actor, &ids, to, &reason).await
+        transfer::bulk_transfer(&t, &r.actor, &ids, to, &reason).await
     }
     .await;
     ok(res)
@@ -512,7 +506,7 @@ async fn transfer_one(
     let r = prep!(c, u);
     let res = async {
         let t = c.db.tenant(r.company).await.map_err(AppError::internal)?;
-        transfer::transfer(&t, &r.scopes, &r.actor, id, to, &reason).await
+        transfer::transfer(&t, &r.actor, id, to, &reason).await
     }
     .await;
     ok(res)
@@ -535,16 +529,7 @@ async fn add_note(
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        notes::add_note(
-            &mut cn,
-            r.scopes.update.as_ref(),
-            r.actor.user_id,
-            id,
-            &note,
-            Map::new(),
-            None,
-        )
-        .await
+        notes::add_note(&mut cn, r.actor.user_id, id, &note, Map::new(), None).await
     }
     .await;
     if let Ok(a) = &res {
@@ -565,7 +550,7 @@ async fn revoke_note(
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        notes::revoke_note(&mut cn, r.scopes.update.as_ref(), r.actor.user_id, id, note_id).await
+        notes::revoke_note(&mut cn, r.actor.user_id, id, note_id).await
     }
     .await;
     if res.is_ok() {
@@ -585,7 +570,7 @@ async fn recent_list(
     let limit = limit.map(|n| n as i64);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        recent::list_recent(&mut cn, &r.scopes, &r.actor, limit).await
+        recent::list_recent(&mut cn, &r.actor, limit).await
     }
     .await;
     ok(res)
@@ -599,7 +584,7 @@ async fn viewed(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>,
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        recent::record_view(&mut cn, &r.scopes, &r.actor, id).await?;
+        recent::record_view(&mut cn, &r.actor, id).await?;
         Ok::<_, AppError>(json!({ "success": true }))
     }
     .await;
@@ -614,7 +599,7 @@ async fn get_one(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>
     let r = prep!(c, u);
     let res = async {
         let mut cn = conn(&c, r.company).await?;
-        read::find_by_id(&mut cn, &r.scopes, id).await
+        read::find_by_id(&mut cn, r.actor.mask_phones, id).await
     }
     .await;
     ok(res)
@@ -628,7 +613,7 @@ async fn create(
     let r = prep!(c, u);
     let res = async {
         let t = c.db.tenant(r.company).await.map_err(AppError::internal)?;
-        write::create(&t, &r.scopes, &r.actor, &dto).await
+        write::create(&t, &r.actor, &dto).await
     }
     .await;
     if let Ok(created) = &res {
@@ -651,7 +636,7 @@ async fn update(
     let r = prep!(c, u);
     let res = async {
         let t = c.db.tenant(r.company).await.map_err(AppError::internal)?;
-        write::update(&t, &r.scopes, &r.actor, id, &dto).await
+        write::update(&t, &r.actor, id, &dto).await
     }
     .await;
     if res.is_ok()
@@ -670,7 +655,7 @@ async fn remove(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>,
     let r = prep!(c, u);
     let res = async {
         let t = c.db.tenant(r.company).await.map_err(AppError::internal)?;
-        write::remove(&t, &r.scopes, &r.actor, id).await
+        write::remove(&t, &r.actor, id).await
     }
     .await;
     if res.is_ok() {
@@ -688,7 +673,7 @@ async fn restore(State(c): State<Arc<Ctx>>, Extension(u): Extension<CurrentUser>
     let r = prep!(c, u);
     let res = async {
         let t = c.db.tenant(r.company).await.map_err(AppError::internal)?;
-        write::restore(&t, &r.scopes, &r.actor, id).await
+        write::restore(&t, &r.actor, id).await
     }
     .await;
     if res.is_ok() {

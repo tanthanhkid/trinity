@@ -14,7 +14,6 @@ use trinity_db::types::Timestamp;
 use trinity_db::{CompanyRef, Db};
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::instant::parse_instant_with;
-use trinity_rbac::{PermissionService, can};
 
 /// Tiền tố khoá. `extract_prefix` cắt theo ĐỘ DÀI nên không được đổi: khoá đã phát hành sẽ bị cắt sai.
 const KEY_PREFIX: &str = "trinity_live_";
@@ -22,16 +21,6 @@ const KEY_PREFIX: &str = "trinity_live_";
 const RANDOM_BYTES: usize = 24;
 
 pub const API_KEY_SCOPES: [&str; 4] = ["auth:login", "contacts:create", "deals:create", "tasks:create"];
-
-/// Quyền nghiệp vụ owner phải có cho từng phạm vi.
-fn owner_permission(scope: &str) -> Option<&'static str> {
-    match scope {
-        "auth:login" | "contacts:create" => Some("contacts.create"),
-        "deals:create" => Some("deals.manage"),
-        "tasks:create" => Some("kanban.manage"),
-        _ => None,
-    }
-}
 
 fn db(e: sqlx::Error) -> AppError {
     app_error(&e)
@@ -260,65 +249,31 @@ fn extract_prefix(plain: &str) -> String {
     plain[..end].to_owned()
 }
 
-/// Dịch vụ quyền để kiểm owner của khoá.
-pub struct Ctx<'a> {
+/// Tổ chức của khoá.
+pub struct Ctx {
     pub company: CompanyRef,
-    pub permissions: &'a PermissionService,
 }
 
-/// Owner phải còn hoạt động, KHÔNG là Quản trị (khoá mang đúng quyền của owner, nên Quản trị làm owner là phát hành khoá
-/// toàn quyền trá hình) và có ĐÚNG quyền nghiệp vụ mà từng phạm vi dùng tới.
-async fn assert_owner(conn: &mut PgConnection, ctx: &Ctx<'_>, user_id: i32, scopes: &[String]) -> Result<(), AppError> {
-    let status: Option<String> = sqlx::query_scalar("SELECT status FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?;
-    let Some(status) = status else {
-        return Err(bad_request(format!("Không tìm thấy user ID {user_id} để gán owner")));
-    };
-    if status != "active" {
+/// Owner của khoá phải là thành viên đang hoạt động của tổ chức (khoá hành động với quyền thành viên của owner, giới hạn ở các
+/// phạm vi của khoá). Không còn luật "owner không được là Quản trị": vai trò quản trị chỉ mở cài đặt, không mở thêm dữ liệu.
+async fn assert_owner(conn: &mut PgConnection, user_id: i32) -> Result<(), AppError> {
+    let role = trinity_rbac::membership::role_of(conn, user_id).await.map_err(db)?;
+    if role.is_none() {
         return Err(bad_request(format!(
-            "User ID {user_id} đang bị khoá — không thể gán làm owner"
-        )));
-    }
-    let g = ctx
-        .permissions
-        .grants_for(ctx.company, user_id)
-        .await
-        .map_err(AppError::internal)?;
-    if g.is_admin {
-        return Err(bad_request(format!(
-            "User ID {user_id} là Quản trị — không được phép làm owner của API key. Chọn một tài khoản nhân viên có đúng quyền cần dùng."
-        )));
-    }
-    let mut missing: Vec<&str> = Vec::new();
-    for p in scopes.iter().filter_map(|s| owner_permission(s)) {
-        if !missing.contains(&p) && !can(&g.grants, p, None) {
-            missing.push(p);
-        }
-    }
-    if !missing.is_empty() {
-        let list = missing
-            .iter()
-            .map(|p| format!("\"{p}\""))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(bad_request(format!(
-            "User ID {user_id} không có quyền {list} — không được phép làm owner của API key với các phạm vi đã chọn."
+            "User ID {user_id} không phải thành viên đang hoạt động của tổ chức — không thể gán làm owner"
         )));
     }
     Ok(())
 }
 
-/// `POST /api-keys` (`settings.integrations`, 201).
+/// `POST /api-keys` (Admin, 201).
 pub async fn create(
     conn: &mut PgConnection,
-    ctx: &Ctx<'_>,
+    _ctx: &Ctx,
     input: &CreateApiKey,
     created_by: i32,
 ) -> Result<Created, AppError> {
-    assert_owner(conn, ctx, input.owner_user_id, &input.scopes).await?;
+    assert_owner(conn, input.owner_user_id).await?;
     let plain = generate_plain_key()?;
     let row = sqlx::query(concat!(
         "INSERT INTO api_keys (name, prefix, key_hash, scopes, owner_user_id, created_by, expires_at, updated_at)
@@ -374,7 +329,7 @@ pub async fn find_by_id(conn: &mut PgConnection, id: i32) -> Result<ApiKeyView, 
 }
 
 /// `POST /api-keys/:id/rotate`: giữ nguyên dòng, thay hash và prefix; khoá cũ vô hiệu ngay. Khoá đã thu hồi ⇒ 400.
-pub async fn rotate(conn: &mut PgConnection, _ctx: &Ctx<'_>, id: i32, rotated_by: i32) -> Result<Rotated, AppError> {
+pub async fn rotate(conn: &mut PgConnection, _ctx: &Ctx, id: i32, rotated_by: i32) -> Result<Rotated, AppError> {
     let revoked: Option<Option<DateTime<Utc>>> = sqlx::query_scalar("SELECT revoked_at FROM api_keys WHERE id = $1")
         .bind(id)
         .fetch_optional(&mut *conn)

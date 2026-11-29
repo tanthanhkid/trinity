@@ -1,7 +1,7 @@
 //! Router bắt buộc khai quyền (K14, docs/rust/PLAN.md mục 4.7).
 //!
 //! Route chỉ thêm được qua [`ApiRouter::route`], và hàm đó nhận một [`RouteSpec`] mà [`RouteSpec::new`] bắt buộc có
-//! [`Access`] (`Can`, `CanAny`, `AuthOnly`, `Public`, `Internal`): thiếu khai báo thì không biên dịch được, không có cửa
+//! [`Access`] (`Member`, `Admin`, `Owner`, `Public`, `Internal`): thiếu khai báo thì không biên dịch được, không có cửa
 //! sau (trường `axum::Router` bên trong là riêng tư). Phương thức HTTP lấy từ spec nên không lệch bảng route.
 //!
 //! ```compile_fail
@@ -13,7 +13,7 @@
 //! }
 //! ```
 //!
-//! Mỗi route được bọc một lớp thực thi đúng thứ tự của `PermissionGuard` (xác thực → phân quyền, admin qua hết) rồi
+//! Mỗi route được bọc một lớp thực thi: xác thực (kèm vai trò trong tổ chức) → so vai trò tối thiểu của route, rồi
 //! cổng tính năng của tổ chức (`OrgFeatureGuard`, chạy sau, như guard cấp route của Nest). Bảng route đã khai được so với
 //! `contracts/routes.json` lúc khởi động và trong CI ([`check`]).
 
@@ -28,21 +28,22 @@ use axum::handler::Handler;
 use axum::http::Method;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{MethodFilter, on};
+use trinity_auth::OrgRole;
 
 pub use enforce::{
     AccessDeps, CurrentUser, FeatureFuture, GuardFuture, KeepStatus, NamedGuard, OrgFeatureGate,
-    feature_disabled_message,
+    feature_disabled_message, role_denied_message,
 };
 
-/// Loại truy cập của route, tương ứng `AccessMeta` của `@Can`/`@CanAny`/`@AuthOnly`/`@Public`/`@Internal`.
+/// Mức truy cập của route (mô hình Claude Team, PR C): vai trò tối thiểu trong tổ chức, hoặc không cần đăng nhập.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
-    /// Cần mọi quyền trong danh sách (`mode: 'all'`).
-    Can(&'static [&'static str]),
-    /// Cần ít nhất một quyền (`mode: 'any'`).
-    CanAny(&'static [&'static str]),
-    /// Chỉ cần đăng nhập.
-    AuthOnly,
+    /// Mọi thành viên đang hoạt động của tổ chức (dữ liệu nghiệp vụ, thông tin của chính mình).
+    Member,
+    /// Admin hoặc Owner: cài đặt quan trọng của tổ chức (danh sách ở `docs/thanh-vien.md`).
+    Admin,
+    /// Chỉ Owner (chủ sở hữu chính): chuyển quyền chủ, xoá tổ chức.
+    Owner,
     /// Không xác thực.
     Public,
     /// Chỉ giữa các tiến trình: header `x-service-secret`.
@@ -53,27 +54,27 @@ impl Access {
     /// Giá trị cột `access` của `routes.json`.
     pub fn kind(&self) -> &'static str {
         match self {
-            Access::Can(_) | Access::CanAny(_) => "can",
-            Access::AuthOnly => "auth",
+            Access::Member => "member",
+            Access::Admin => "admin",
+            Access::Owner => "owner",
             Access::Public => "public",
             Access::Internal => "internal",
         }
     }
 
-    pub fn permissions(&self) -> &'static [&'static str] {
+    /// Vai trò tối thiểu; `None` với route không cần đăng nhập.
+    pub fn min_role(&self) -> Option<OrgRole> {
         match self {
-            Access::Can(p) | Access::CanAny(p) => p,
-            _ => &[],
+            Access::Member => Some(OrgRole::Member),
+            Access::Admin => Some(OrgRole::Admin),
+            Access::Owner => Some(OrgRole::Owner),
+            Access::Public | Access::Internal => None,
         }
     }
 
-    /// Giá trị cột `permission_mode` (`None` với route không đòi quyền).
-    pub fn mode(&self) -> Option<&'static str> {
-        match self {
-            Access::Can(_) => Some("all"),
-            Access::CanAny(_) => Some("any"),
-            _ => None,
-        }
+    /// Route cần đăng nhập (có tổ chức và vai trò).
+    pub fn needs_login(&self) -> bool {
+        self.min_role().is_some()
     }
 }
 

@@ -39,7 +39,6 @@ pub const SOFT_FKS: &[(&str, &str, &str)] = &[
     ("kanban_card_assignees", "user_id", "users"),
     ("pos_order_items", "product_id", "products"),
     ("pos_orders", "created_by", "users"),
-    ("users", "manager_id", "users"),
     ("teams", "team_lead_id", "users"),
 ];
 

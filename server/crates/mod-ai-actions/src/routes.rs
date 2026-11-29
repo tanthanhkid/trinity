@@ -22,42 +22,32 @@ const ID: &[&str] = &["param.id:ParseIntPipe"];
 
 pub fn specs() -> Vec<RouteSpec> {
     vec![
-        RouteSpec::new(Method::GET, BASE, Access::AuthOnly).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/integrations/ai-actions/:id", Access::AuthOnly)
+        RouteSpec::new(Method::GET, BASE, Access::Member).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/integrations/ai-actions/:id", Access::Member)
             .status_ok(200)
             .param_pipes(ID),
         RouteSpec::new(
             Method::POST,
             "/api/v1/integrations/ai-actions/:id/approve",
-            Access::AuthOnly,
+            Access::Member,
         )
         .status_ok(200)
         .param_pipes(ID),
         RouteSpec::new(
             Method::POST,
             "/api/v1/integrations/ai-actions/:id/reject",
-            Access::AuthOnly,
+            Access::Member,
         )
         .status_ok(200)
         .param_pipes(ID),
         RouteSpec::new(
             Method::GET,
             "/api/v1/integrations/ai-actions/pending-count",
-            Access::AuthOnly,
+            Access::Member,
         )
         .status_ok(200),
-        RouteSpec::new(
-            Method::GET,
-            "/api/v1/integrations/ai-actions/settings",
-            Access::AuthOnly,
-        )
-        .status_ok(200),
-        RouteSpec::new(
-            Method::PATCH,
-            "/api/v1/integrations/ai-actions/settings",
-            Access::Can(&["integrations.ai_admin"]),
-        )
-        .status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/integrations/ai-actions/settings", Access::Member).status_ok(200),
+        RouteSpec::new(Method::PATCH, "/api/v1/integrations/ai-actions/settings", Access::Admin).status_ok(200),
     ]
 }
 
@@ -92,8 +82,7 @@ fn who(u: &CurrentUser) -> Result<ActionUser, Response> {
     Ok(ActionUser {
         user_id: u.user.user_id,
         email: u.user.email.clone(),
-        is_admin: u.is_admin(),
-        grants: u.grants.grants.clone(),
+        role: u.role(),
         company,
     })
 }

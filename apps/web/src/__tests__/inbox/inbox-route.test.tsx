@@ -59,8 +59,9 @@ describe("inboxChannels / tab", () => {
   const both: Grants = { "contacts.update": "own", "integrations.webhooks": true }
   it("theo quyền từng kênh + công tắc", () => {
     expect(inboxChannels(both, ALL_ON)).toEqual(["zalo", "facebook"])
-    expect(inboxChannels({ "contacts.update": "own" }, ALL_ON)).toEqual(["zalo"])
-    expect(inboxChannels({ "integrations.webhooks": true }, ALL_ON)).toEqual(["facebook"])
+    // Ba vai trò: mọi thành viên (có `contacts.update`) trả lời cả Zalo lẫn Messenger.
+    expect(inboxChannels({ "contacts.update": "own" }, ALL_ON)).toEqual(["zalo", "facebook"])
+    expect(inboxChannels({ "integrations.webhooks": true }, ALL_ON)).toEqual([])
     expect(inboxChannels(both, off("facebook_page"))).toEqual(["zalo"])
     expect(inboxChannels(both, off("zalo_oa"))).toEqual(["facebook"])
     expect(inboxChannels(both, off("inbox"))).toEqual([])
@@ -140,15 +141,6 @@ describe("<InboxScreen>", () => {
     expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=facebook", { scroll: false })
   })
 
-  it("chỉ quyền Zalo: tab Tương tác + Zalo, không gọi API Messenger", async () => {
-    grant({ "contacts.update": "own" })
-    nav.search = new URLSearchParams("kenh=zalo")
-    wrap()
-    expect(await screen.findByText("Zalo 1")).toBeTruthy()
-    expect(within(screen.getByRole("tablist", { name: "Kênh" })).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Tương tác", "Zalo"])
-    expect(mockGet.mock.calls.some(([u]) => u === "/facebook/conversations")).toBe(false)
-  })
-
   it("không quyền kênh nào: báo chưa có quyền, không gọi API hộp thư", () => {
     grant({ "contacts.view": "all" })
     wrap()
@@ -188,7 +180,7 @@ describe("<InboxScreen>", () => {
       if (url === "/settings/org-features") return { data: {} }
       throw Object.assign(new Error("Forbidden"), { response: { status: 403 } })
     })
-    grant({ "integrations.webhooks": true })
+    grant({ "contacts.update": "own" })
     nav.search = new URLSearchParams("kenh=facebook")
     wrap()
     expect(await screen.findByText(/Kênh Fanpage Facebook chưa bật/)).toBeTruthy()

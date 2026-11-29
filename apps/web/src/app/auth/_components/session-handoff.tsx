@@ -49,7 +49,7 @@ export function SessionHandoff({ kind }: { kind: "email" | "ticket" }) {
         clearAuth()
         setAccessToken(res.tokens.accessToken)
         setRefreshToken(res.tokens.refreshToken)
-        setAuth({ user: res.user, roles: res.roles, permissions: res.permissions, isAdmin: res.isAdmin, company: res.company }, res.tokens)
+        setAuth(res, res.tokens)
         router.replace(next ?? "/dashboard")
       })
       .catch((err: unknown) => {

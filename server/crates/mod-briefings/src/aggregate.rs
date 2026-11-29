@@ -40,7 +40,7 @@ pub async fn collect(
     };
     let people_count = match owners {
         Owners::All => {
-            sqlx::query_scalar("SELECT count(*) FROM users WHERE status = 'active' AND deleted_at IS NULL")
+            sqlx::query_scalar("SELECT count(*) FROM org_users WHERE status = 'active' AND deleted_at IS NULL")
                 .fetch_one(&mut *conn)
                 .await?
         }

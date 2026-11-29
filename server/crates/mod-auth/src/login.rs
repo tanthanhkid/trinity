@@ -26,7 +26,7 @@ use trinity_mail::MailSender;
 use trinity_mail::template::{CodePurpose, login_code_mail};
 
 use crate::google::{GoogleConfig, GoogleState};
-use crate::{AuthFail, AuthService, GrantsSource, LoginReason, Res, UserRow, internal};
+use crate::{AuthFail, AuthService, LoginReason, Res, UserRow, internal};
 
 /// Hạn của mã/link.
 pub const CHALLENGE_TTL_MINUTES: i64 = 10;
@@ -296,7 +296,7 @@ fn bad(msg: &str) -> AuthFail {
     HttpError::bad_request(msg).into()
 }
 
-impl<G: GrantsSource> AuthService<G> {
+impl AuthService {
     pub fn login_options(&self) -> &LoginOptions {
         &self.login.opts
     }

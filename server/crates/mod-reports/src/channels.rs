@@ -8,7 +8,6 @@ use sqlx::PgConnection;
 use trinity_rbac::plan::{
     OrgFeatures, PlanKey, apply_plan_to_features, blank_system_features, plan_from_setting, resolve_org_features,
 };
-use trinity_rbac::{Scope, can};
 
 use crate::period::{VnRange, today_range};
 use crate::{Actor, Ctx, R, db, now};
@@ -70,8 +69,6 @@ pub async fn get(ctx: &Ctx, actor: &Actor) -> R<Value> {
 pub async fn get_at(ctx: &Ctx, actor: &Actor, at: DateTime<Utc>) -> R<Value> {
     let mut c = ctx.conn(actor.company).await?;
     let f = load_features(&mut c, actor.company.id()).await;
-    let any = |p: &[&str]| p.iter().any(|x| can(&actor.grants, x, None));
-    let org_wide_deals = any(&["integrations.webhooks"]) || can(&actor.grants, "deals.view", Some(Scope::All));
     let on = |k: &str| f.get(k) != Some(false);
     let today = today_range(at);
     let mut channels: Vec<Value> = Vec::new();
@@ -83,16 +80,16 @@ pub async fn get_at(ctx: &Ctx, actor: &Actor, at: DateTime<Utc>) -> R<Value> {
         }
         Err(e) => tracing::warn!("Kênh Tổng quan lỗi ({name}): {e}"),
     };
-    if on("facebook_page") && any(&["integrations.webhooks"]) {
+    if on("facebook_page") && actor.is_admin {
         add("facebook_page", facebook(&mut c, today).await);
     }
-    if on("zalo_oa") && any(&["integrations.webhooks", "contacts.update"]) {
+    if on("zalo_oa") {
         add("zalo_oa", zalo(&mut c, today).await);
     }
-    if on("social_posting") && any(&["social.post"]) {
+    if on("social_posting") {
         add("social", social(&mut c, today).await);
     }
-    if on("online_store") && (any(&["pos.manage"]) || org_wide_deals) {
+    if on("online_store") {
         add("store", store(&mut c, today).await);
     }
     let kind = |v: &Value| rank(v.get("kind").and_then(Value::as_str).unwrap_or(""));

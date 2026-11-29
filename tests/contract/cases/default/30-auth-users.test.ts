@@ -154,12 +154,6 @@ describe('PATCH /users/:id/reset-password', () => {
     expect((await patch(`/users/${target.id}/reset-password`, u, { password: 'NewPassword123' })).status).toBe(403)
   })
 
-  it('target có quyền cao hơn actor → 403', async () => {
-    const target = await user({ 'roles.manage': true })
-    const actor = await user({ 'users.manage': 'all' })
-    expect((await patch(`/users/${target.id}/reset-password`, actor, { password: 'NewPassword123' })).status).toBe(403)
-  })
-
   it('hợp lệ → 200, KHÔNG trả password trong response', async () => {
     const target = await user()
     const actor = await user({ 'users.manage': 'all' })

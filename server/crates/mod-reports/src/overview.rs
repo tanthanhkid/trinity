@@ -3,26 +3,17 @@
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use trinity_rbac::{OwnerIds, Scope, scope_of};
 
 use crate::period::{Period, delta_metric, parse_period, previous_period};
-use crate::{Actor, Ctx, R, db, now};
+use crate::{Actor, Ctx, R, Who, db, now};
 
-pub fn scope_label(s: Option<Scope>) -> &'static str {
-    match s {
-        Some(Scope::Own) => "Của mình",
-        Some(Scope::Team) => "Nhóm",
-        Some(Scope::Subtree) => "Toàn bộ cấp dưới",
-        Some(Scope::All) | None => "Toàn công ty",
-    }
+/// Mọi thành viên xem số liệu toàn tổ chức.
+pub fn scope_label() -> &'static str {
+    "Toàn công ty"
 }
 
-async fn bundle(conn: &mut PgConnection, owner: &OwnerIds, p: Period) -> R<(i64, i64)> {
-    let ids: Vec<i32> = match owner {
-        OwnerIds::All => Vec::new(),
-        OwnerIds::Ids(v) => v.clone(),
-    };
-    let all = matches!(owner, OwnerIds::All);
+async fn bundle(conn: &mut PgConnection, owner: &Who, p: Period) -> R<(i64, i64)> {
+    let (all, ids) = owner.split();
     let customers: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM contacts WHERE deleted_at IS NULL AND created_at >= $1 AND created_at <= $2
            AND ($3 OR assigned_to = ANY($4) OR created_by_id = ANY($4))",
@@ -59,12 +50,9 @@ pub async fn get_at(
     at: DateTime<Utc>,
 ) -> R<Value> {
     let period = parse_period(date_from, date_to, at)?;
-    let owner = ctx
-        .owner_ids(actor, "reports.overview")
-        .await?
-        .unwrap_or(OwnerIds::Ids(Vec::new()));
-    let label = scope_label(scope_of(&actor.grants, "reports.overview"));
-    if matches!(&owner, OwnerIds::Ids(v) if v.is_empty()) {
+    let owner = Who::All;
+    let label = scope_label();
+    if matches!(&owner, Who::Ids(v) if v.is_empty()) {
         let zero = delta_metric(0, 0);
         return Ok(json!({ "new_customers": zero, "activities": zero, "scope_label": label }));
     }

@@ -11,14 +11,13 @@ import { config } from './config.js'
 export interface RouteRow {
   method: string
   path: string
+  /** `public` | `member` | `admin` | `owner` | `internal`. */
   access: string
-  permissions: string[]
   controller: string
   status_ok: number | null
   upload: unknown
   raw_response: boolean
   param_pipes: string[]
-  shape_permissions: string[]
   deprecated: boolean
 }
 

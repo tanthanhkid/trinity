@@ -18,7 +18,6 @@ use sqlx::PgConnection;
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_integrations::webhooks::secret::{decrypt_secret, load_secret_key};
-use trinity_rbac::OwnerIds;
 use wiremock::matchers::{header, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -63,9 +62,18 @@ async fn exec(c: &mut PgConnection, sql: &str) {
 }
 
 async fn clean(c: &mut PgConnection) {
-    exec(c, "DELETE FROM facebook_pages WHERE page_id LIKE 'm46%'").await;
+    exec(c, "DELETE FROM facebook_pages").await;
     exec(c, "DELETE FROM social_accounts WHERE external_id LIKE 'm46%'").await;
-    exec(c, "DELETE FROM setting_options WHERE value LIKE 'm46%'").await;
+    exec(
+        c,
+        "DELETE FROM setting_options WHERE value LIKE 'm46%' OR value LIKE 'facebook%' OR value ~ '^m[0-9]+[a-z]*_fb$'",
+    )
+    .await;
+    exec(
+        c,
+        "DELETE FROM notification_logs WHERE recipient_id IN (SELECT id FROM users WHERE email LIKE 'm46%@test.local')",
+    )
+    .await;
     exec(c, "DELETE FROM users WHERE email LIKE 'm46%@test.local'").await;
 }
 
@@ -319,55 +327,39 @@ async fn ket_noi_fanpage_day_du() {
     let id_b = list.iter().find(|p| p.page_id == "m46b").unwrap().id;
     let id_c = list.iter().find(|p| p.page_id == "m46c").unwrap().id;
 
-    // Cập nhật: người nhận phải đang hoạt động; ngoài phạm vi contacts.transfer ⇒ 403; nguồn phải là contact_source đang bật.
+    // Cập nhật: người nhận phải đang hoạt động; nguồn phải là contact_source đang bật.
     let up = |a: Option<i32>, s: Option<i32>, act: Option<bool>| UpdatePage {
         default_assignee_id: a,
         contact_source_id: s,
         is_active: act,
     };
-    let nobody: Option<&OwnerIds> = None; // không có quyền contacts.transfer: chỉ tự gán cho mình
     assert_eq!(
         status(
-            pages::update(&mut c, id_a, &up(Some(gone), None, None), actor, Some(&OwnerIds::All))
+            pages::update(&mut c, id_a, &up(Some(gone), None, None), actor)
                 .await
                 .unwrap_err()
         )
         .0,
         400
     );
-    assert_eq!(
-        status(
-            pages::update(&mut c, id_a, &up(Some(other), None, None), actor, nobody)
-                .await
-                .unwrap_err()
-        )
-        .0,
-        403
-    );
     let v = json_of(
-        &pages::update(
-            &mut c,
-            id_a,
-            &up(Some(other), Some(src_other), None),
-            actor,
-            Some(&OwnerIds::Ids(vec![other])),
-        )
-        .await
-        .unwrap(),
+        &pages::update(&mut c, id_a, &up(Some(other), Some(src_other), None), actor)
+            .await
+            .unwrap(),
     );
     assert_eq!(
         (v["default_assignee_id"].as_i64(), v["contact_source_id"].as_i64()),
         (Some(i64::from(other)), Some(i64::from(src_other)))
     );
     assert!(
-        pages::update(&mut c, id_a, &up(Some(actor), None, None), actor, nobody)
+        pages::update(&mut c, id_a, &up(Some(actor), None, None), actor)
             .await
             .is_ok(),
         "tự gán cho mình thì không cần phạm vi"
     );
     assert_eq!(
         status(
-            pages::update(&mut c, id_a, &up(None, Some(stage), None), actor, nobody)
+            pages::update(&mut c, id_a, &up(None, Some(stage), None), actor)
                 .await
                 .unwrap_err()
         )
@@ -376,7 +368,7 @@ async fn ket_noi_fanpage_day_du() {
     );
     assert_eq!(
         status(
-            pages::update(&mut c, id_a, &up(None, Some(2_000_000_000), None), actor, nobody)
+            pages::update(&mut c, id_a, &up(None, Some(2_000_000_000), None), actor)
                 .await
                 .unwrap_err()
         )
@@ -385,7 +377,7 @@ async fn ket_noi_fanpage_day_du() {
     );
     assert_eq!(
         status(
-            pages::update(&mut c, 2_000_000_000, &up(None, None, Some(false)), actor, nobody)
+            pages::update(&mut c, 2_000_000_000, &up(None, None, Some(false)), actor)
                 .await
                 .unwrap_err()
         )
@@ -393,7 +385,7 @@ async fn ket_noi_fanpage_day_du() {
         404
     );
     assert!(
-        !pages::update(&mut c, id_a, &up(None, None, Some(false)), actor, nobody)
+        !pages::update(&mut c, id_a, &up(None, None, Some(false)), actor)
             .await
             .unwrap()
             .is_active
@@ -493,7 +485,7 @@ async fn ket_noi_fanpage_day_du() {
     assert_eq!(dv["disconnected"], true);
     assert_eq!(
         status(
-            pages::update(&mut c, id_c, &up(None, None, Some(true)), actor, nobody)
+            pages::update(&mut c, id_c, &up(None, None, Some(true)), actor)
                 .await
                 .unwrap_err()
         )

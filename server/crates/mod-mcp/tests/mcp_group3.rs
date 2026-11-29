@@ -1,5 +1,5 @@
-//! Nhóm tool hộp thư và lời mời (M44c) so với hợp đồng đóng băng, không cần DB: đủ 7 tool, không có tool mật khẩu (tiêu chí của
-//! issue), tool gửi ra ngoài/ghi không đánh dấu chỉ-đọc, kiểm đối số bằng chính schema đó.
+//! Nhóm tool hộp thư và tổ chức/thành viên/lời mời so với hợp đồng đóng băng, không cần DB: đủ tool, không có tool mật khẩu hay tool
+//! phá huỷ (xoá/thu hồi/rời/chuyển chủ/đổi tổ chức), tool ghi không đánh dấu chỉ-đọc, kiểm đối số bằng chính schema đó.
 
 use mod_mcp::frozen::{Frozen, TOOLS_JSON};
 use serde_json::{Value, json};
@@ -10,8 +10,37 @@ const INBOX: [&str; 4] = [
     "get_conversation_messages",
     "reply_to_customer",
 ];
-const INVITES: [&str; 3] = ["list_invitations", "create_invitation", "cancel_invitation"];
-const WRITES: [&str; 3] = ["reply_to_customer", "create_invitation", "cancel_invitation"];
+const INVITES: [&str; 9] = [
+    "list_my_orgs",
+    "get_org",
+    "create_org",
+    "update_org",
+    "list_org_members",
+    "update_org_member_role",
+    "list_org_invitations",
+    "invite_org_members",
+    "resend_org_invitation",
+];
+const WRITES: [&str; 6] = [
+    "reply_to_customer",
+    "create_org",
+    "update_org",
+    "update_org_member_role",
+    "invite_org_members",
+    "resend_org_invitation",
+];
+/// Thao tác phá huỷ hoặc chỉ có nghĩa với phiên đăng nhập: cố ý KHÔNG có tool.
+const FORBIDDEN: [&str; 9] = [
+    "delete_org",
+    "remove_org_member",
+    "revoke_org_invitation",
+    "cancel_invitation",
+    "leave_org",
+    "transfer_org_owner",
+    "switch_org",
+    "list_invitations",
+    "create_invitation",
+];
 
 fn tools() -> Vec<Value> {
     let v: Value = serde_json::from_str(TOOLS_JSON).expect("tools.json hợp lệ");
@@ -31,7 +60,10 @@ fn du_bay_tool_va_khong_co_tool_mat_khau() {
     for name in INBOX.iter().chain(INVITES.iter()) {
         assert!(frozen.tool(name).is_some(), "{name}");
     }
-    assert_eq!(INBOX.len() + INVITES.len(), 7);
+    assert_eq!(INBOX.len() + INVITES.len(), 13);
+    for n in FORBIDDEN {
+        assert!(frozen.tool(n).is_none(), "{n} không được có trong hợp đồng");
+    }
     let secret_words = ["password", "mat_khau", "matkhau", "secret", "token"];
     for name in INBOX.iter().chain(INVITES.iter()) {
         let t = find(name);
@@ -106,23 +138,36 @@ fn doi_so_theo_schema() {
         json!({ "id": "messenger:1", "text": "x".repeat(2001) })
     ));
     assert!(!ok("reply_to_customer", json!({ "text": "thiếu id" })));
-    // Lời mời.
-    assert!(ok("list_invitations", json!({ "all": true })));
+    // Tổ chức, thành viên, lời mời.
+    assert!(ok("list_my_orgs", json!({})));
+    assert!(ok("get_org", json!({})));
+    assert!(ok("list_org_members", json!({})));
+    assert!(ok("create_org", json!({ "name": "Công ty mới" })));
+    assert!(ok("create_org", json!({ "name": "A", "confirmed_by_user": "ok" })));
+    assert!(!ok("create_org", json!({})));
+    assert!(!ok("create_org", json!({ "name": "" })));
+    assert!(ok("update_org", json!({ "name": "Tên mới" })));
+    assert!(ok("update_org", json!({ "logo_url": null })));
+    assert!(ok("update_org_member_role", json!({ "user_id": 5, "role": "admin" })));
+    assert!(!ok("update_org_member_role", json!({ "user_id": 5, "role": "owner" })));
+    assert!(!ok("update_org_member_role", json!({ "user_id": 0, "role": "member" })));
+    assert!(!ok("update_org_member_role", json!({ "role": "member" })));
+    assert!(ok("list_org_invitations", json!({ "all": true, "limit": 20 })));
+    assert!(!ok("list_org_invitations", json!({ "limit": 201 })));
     assert!(ok(
-        "create_invitation",
-        json!({ "email": "nv@congty.vn", "role_id": 3 })
+        "invite_org_members",
+        json!({ "emails": ["a@b.vn", "c@d.vn"], "role": "member" })
     ));
-    assert!(ok(
-        "create_invitation",
-        json!({ "email": "nv@congty.vn", "role_name": "Sales" })
-    ));
-    assert!(!ok("create_invitation", json!({ "email": "khong-phai-email" })));
-    assert!(!ok("create_invitation", json!({ "role_id": 3 })));
+    assert!(!ok("invite_org_members", json!({ "emails": [], "role": "member" })));
     assert!(!ok(
-        "create_invitation",
-        json!({ "email": "nv@congty.vn", "role_id": 0 })
+        "invite_org_members",
+        json!({ "emails": ["a@b.vn"], "role": "owner" })
     ));
-    assert!(ok("cancel_invitation", json!({ "invitation_id": 7 })));
-    assert!(!ok("cancel_invitation", json!({})));
-    assert!(!ok("cancel_invitation", json!({ "invitation_id": 2_147_483_648_i64 })));
+    assert!(!ok("invite_org_members", json!({ "role": "member" })));
+    assert!(ok("resend_org_invitation", json!({ "invitation_id": 7 })));
+    assert!(!ok("resend_org_invitation", json!({})));
+    assert!(!ok(
+        "resend_org_invitation",
+        json!({ "invitation_id": 2_147_483_648_i64 })
+    ));
 }

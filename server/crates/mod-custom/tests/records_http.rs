@@ -16,7 +16,6 @@ use trinity_auth::{Authenticator, Security};
 use trinity_db::platform::Platform;
 use trinity_db::{Db, DbConfig};
 use trinity_http::router::AccessDeps;
-use trinity_rbac::{PermissionService, RbacCache, ScopeService};
 
 const JWT: &str = "m18-jwt-secret-0123456789abcdef0123456789abcdef";
 
@@ -49,15 +48,9 @@ struct App {
 async fn app() -> App {
     let db = Db::connect(&DbConfig::new(url())).await.unwrap();
     let security = Security::new(db.clone(), Platform::new(&db), false);
-    let cache = RbacCache::new(security.clone());
-    let perms = PermissionService::new(db.clone(), cache.clone());
-    let ctx = Arc::new(Ctx {
-        db: db.clone(),
-        scopes: ScopeService::new(db, cache),
-    });
+    let ctx = Arc::new(Ctx { db: db.clone() });
     let deps = Arc::new(AccessDeps {
         auth: Arc::new(Authenticator::new(security, JWT, &[])),
-        permissions: perms,
         features: None,
         guards: Default::default(),
     });
@@ -118,12 +111,12 @@ fn msg(r: &Res) -> String {
     }
 }
 
-const MGR: i32 = 9601; // mọi quyền bản ghi (all) + custom_objects.manage + contacts/deals/kanban.view
-const OWN: i32 = 9602; // view/manage/delete/export phạm vi own
-const OWN2: i32 = 9603; // như OWN, người khác
-const VIEW: i32 = 9604; // chỉ custom_records.view all
-const NONE: i32 = 9605; // không quyền
-const NARROW: i32 = 9606; // sửa mọi bản ghi (manage all) nhưng chỉ xem phần của mình (view own)
+const MGR: i32 = 9601; // admin
+const OWN: i32 = 9602; // member
+const OWN2: i32 = 9603; // member
+const VIEW: i32 = 9604; // member
+const NONE: i32 = 9605; // member
+const NARROW: i32 = 9606; // member
 const B: &str = "/api/v1/custom-objects";
 const OBJ: &str = "m18_hs";
 const REC: &str = "/api/v1/custom-objects/m18_hs/records";
@@ -138,9 +131,7 @@ async fn teardown() {
           DELETE FROM custom_fields WHERE object_id IN (SELECT id FROM custom_objects WHERE key LIKE 'm18%');
           DELETE FROM custom_objects WHERE key LIKE 'm18%';
           DELETE FROM contacts WHERE phone LIKE 'm18-%';
-          DELETE FROM user_roles WHERE user_id BETWEEN 9601 AND 9699;
-          DELETE FROM role_permissions WHERE role_id BETWEEN 9601 AND 9699;
-          DELETE FROM roles WHERE id BETWEEN 9601 AND 9699;
+          DELETE FROM org_members WHERE user_id BETWEEN 9601 AND 9699;
           DELETE FROM users WHERE id BETWEEN 9601 AND 9699",
     )
     .await;
@@ -158,25 +149,9 @@ async fn setup() {
     ] {
         exec(&format!("INSERT INTO users (id, email, password_hash, full_name, updated_at) VALUES ({id}, 'u{id}@m18.test', 'x', '{name}', now())")).await;
     }
-    let own = |role: i32| {
-        ["view", "manage", "delete", "export"]
-            .iter()
-            .map(|p| format!("({role}, 'custom_records.{p}', 'own')"))
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    exec(&format!(
-        "INSERT INTO roles (id, name, is_system, updated_at) VALUES (9601, 'm18-mgr', false, now()), (9602, 'm18-own', false, now()), (9603, 'm18-own2', false, now()), (9604, 'm18-view', false, now()), (9605, 'm18-narrow', false, now());
-         INSERT INTO role_permissions (role_id, permission, scope) VALUES
-           (9601, 'custom_objects.manage', NULL), (9601, 'custom_records.view', 'all'), (9601, 'custom_records.manage', 'all'),
-           (9601, 'custom_records.delete', 'all'), (9601, 'custom_records.export', 'all'), (9601, 'custom_records.phone_full', 'all'),
-           (9601, 'contacts.view', 'all'), (9601, 'deals.view', 'all'), (9601, 'kanban.view', 'all'),
-           {}, {}, (9604, 'custom_records.view', 'all'), (9605, 'custom_records.view', 'own'), (9605, 'custom_records.manage', 'all');
-         INSERT INTO user_roles (user_id, role_id) VALUES (9601, 9601), (9602, 9602), (9603, 9603), (9604, 9604), (9606, 9605)",
-        own(9602),
-        own(9603)
-    ))
-    .await;
+    exec("INSERT INTO org_members (org_id, user_id, role) VALUES (trinity_org_id(), 9601, 'admin') ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role;
+          INSERT INTO org_members (org_id, user_id, role) SELECT trinity_org_id(), u, 'member' FROM unnest(ARRAY[9602, 9603, 9604, 9605, 9606]) AS u ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role")
+        .await;
 }
 
 async fn make_object(a: &App) -> i64 {
@@ -243,10 +218,9 @@ async fn ghi_doc_loc_sap_xep() {
     let a = app().await;
     make_object(&a).await;
 
-    // Quyền: 401, 403 (thiếu manage), kiểm dữ liệu strict trước.
+    // Quyền: 401; mọi thành viên xem được bản ghi của tổ chức; kiểm dữ liệu strict trước.
     assert_eq!(call(&a, Method::GET, REC, None, None).await.status, 401);
-    assert_eq!(call(&a, Method::GET, REC, Some(NONE), None).await.status, 403);
-    assert_eq!(post(&a, VIEW, json!({ "ten": "x" })).await.status, 403);
+    assert_eq!(call(&a, Method::GET, REC, Some(NONE), None).await.status, 200);
     let bad = call(&a, Method::POST, REC, Some(MGR), Some(json!({ "data": "x", "la": 1 }))).await;
     assert_eq!(bad.status, 400);
     assert!(
@@ -464,7 +438,7 @@ async fn ghi_doc_loc_sap_xep() {
         assert_eq!(by(q).await.status, 400, "{q}");
     }
 
-    // Chi tiết, ngoài phạm vi → 404, id không phải số → 400, id quá lớn → 404.
+    // Chi tiết: member nào cũng xem được; id không phải số → 400, id quá lớn → 404.
     let one = call(&a, Method::GET, &format!("{REC}/{id1}"), Some(MGR), None).await;
     assert_eq!(one.status, 200);
     assert_eq!(one.body["id"], id1);
@@ -472,7 +446,7 @@ async fn ghi_doc_loc_sap_xep() {
         call(&a, Method::GET, &format!("{REC}/{id1}"), Some(OWN), None)
             .await
             .status,
-        404
+        200
     );
     assert_eq!(
         call(&a, Method::GET, &format!("{REC}/abc"), Some(MGR), None)
@@ -534,7 +508,7 @@ async fn ghi_doc_loc_sap_xep() {
         .status,
         400
     );
-    // giao người phụ trách: ngoài phạm vi 400; người không tồn tại 400
+    // giao người phụ trách: member giao được cho thành viên khác; người không tồn tại 400
     let as_own = post(&a, OWN, json!({ "ten": "Của OWN" })).await;
     assert_eq!(as_own.status, 201);
     let own_id = as_own.body["id"].as_i64().unwrap();
@@ -546,11 +520,8 @@ async fn ghi_doc_loc_sap_xep() {
         Some(json!({ "data": {}, "owner_id": OWN2 })),
     )
     .await;
-    assert_eq!(give.status, 400);
-    assert_eq!(
-        errs(&give)["owner_id"],
-        "Không giao được cho người này (ngoài phạm vi của bạn)"
-    );
+    assert_eq!(give.status, 200, "{:?}", give.body);
+    assert_eq!(give.body["owner_id"], OWN2);
     let ghost = call(
         &a,
         Method::PATCH,
@@ -570,65 +541,56 @@ async fn ghi_doc_loc_sap_xep() {
     .await;
     assert_eq!(moved.status, 200);
     assert_eq!(moved.body["owner_id"], OWN2);
-    // OWN không còn thấy bản ghi này (đã chuyển; created_by vẫn là OWN nên vẫn thấy): kiểm theo created_by
-    assert_eq!(
-        call(&a, Method::GET, &format!("{REC}/{own_id}"), Some(OWN), None)
-            .await
-            .status,
-        200
-    );
-    assert_eq!(
-        call(&a, Method::GET, &format!("{REC}/{own_id}"), Some(OWN2), None)
-            .await
-            .status,
-        200
-    );
-    assert_eq!(
-        call(&a, Method::GET, &format!("{REC}/{id1}"), Some(OWN2), None)
-            .await
-            .status,
-        404
-    );
+    // Mọi thành viên xem, sửa, xoá được mọi bản ghi.
+    for u in [OWN, OWN2] {
+        assert_eq!(
+            call(&a, Method::GET, &format!("{REC}/{own_id}"), Some(u), None)
+                .await
+                .status,
+            200
+        );
+        assert_eq!(
+            call(&a, Method::GET, &format!("{REC}/{id1}"), Some(u), None)
+                .await
+                .status,
+            200
+        );
+    }
     assert_eq!(
         call(
             &a,
             Method::PATCH,
-            &format!("{REC}/{id1}"),
+            &format!("{REC}/{own_id}"),
             Some(OWN2),
-            Some(json!({ "data": { "ten": "x" } }))
+            Some(json!({ "data": {} }))
         )
         .await
         .status,
-        404
+        200
     );
     assert_eq!(
-        call(&a, Method::DELETE, &format!("{REC}/{id1}"), Some(OWN2), None)
+        call(&a, Method::DELETE, &format!("{REC}/{own_id}"), Some(OWN2), None)
             .await
             .status,
-        404
-    );
-    assert_eq!(
-        call(&a, Method::DELETE, &format!("{REC}/{id1}"), Some(VIEW), None)
-            .await
-            .status,
-        403
+        200
     );
 
-    // Lookup: chỉ {id, code, title} trong phạm vi; `%` không phải ký tự đại diện... (Prisma contains không thoát, như Node)
+    // Lookup: chỉ {id, code, title}; `%` không phải ký tự đại diện... (Prisma contains không thoát, như Node)
     let lk = call(&a, Method::GET, &format!("{B}/{OBJ}/lookup?q=nguy"), Some(MGR), None).await;
     assert_eq!(lk.status, 200);
     assert_eq!(
         lk.body,
         json!([{ "id": id1, "code": "HSM001", "title": "Nguyễn Văn An" }])
     );
-    assert_eq!(
+    assert!(
         call(&a, Method::GET, &format!("{B}/{OBJ}/lookup"), Some(OWN), None)
             .await
             .body
             .as_array()
             .unwrap()
-            .len(),
-        1
+            .iter()
+            .any(|r| r["id"] == id1),
+        "member thấy bản ghi của người khác"
     );
 
     // `%` và `_` trong ô tìm của lookup không là ký tự đại diện; id người phụ trách ngoài int4 ⇒ 400, không 500.
@@ -664,7 +626,7 @@ async fn ghi_doc_loc_sap_xep() {
         .await,
         1
     );
-    for (ev, n) in [("created", 6), ("updated", 2), ("deleted", 1)] {
+    for (ev, n) in [("created", 6), ("updated", 4), ("deleted", 2)] {
         let c: i64 = scalar(&format!("SELECT count(*) FROM integration_events WHERE event_type = 'custom_record.{ev}' AND payload->'object'->>'key' = '{OBJ}'")).await;
         assert_eq!(c, n, "sự kiện {ev}");
     }
@@ -676,46 +638,7 @@ async fn ghi_doc_loc_sap_xep() {
         "snapshot không có công thức"
     );
     assert_eq!(snap["object"]["key"], OBJ);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "cần Postgres"]
-async fn che_sdt_theo_quyen() {
-    setup().await;
-    let a = app().await;
-    make_object(&a).await;
-    let r = post(&a, OWN, json!({ "ten": "Của OWN", "sdt": "0901234567" })).await;
-    assert_eq!(r.status, 201);
-    // OWN không có phone_full ⇒ số bị che ngay cả trong phản hồi của chính mình; MGR (phone_full all) thấy số thật.
-    assert_eq!(r.body["data"]["sdt"], "***567");
-    let id = r.body["id"].as_i64().unwrap();
-    assert_eq!(
-        call(&a, Method::GET, &format!("{REC}/{id}"), Some(MGR), None)
-            .await
-            .body["data"]["sdt"],
-        "0901234567"
-    );
-    let list = call(&a, Method::GET, REC, Some(VIEW), None).await;
-    assert_eq!(list.body["items"][0]["data"]["sdt"], "***567");
-    // Ghi: PATCH bởi người giữ phone_full cũng trả số thật; người không có thì che.
-    let up = call(
-        &a,
-        Method::PATCH,
-        &format!("{REC}/{id}"),
-        Some(MGR),
-        Some(json!({ "data": { "ten": "Đổi" } })),
-    )
-    .await;
-    assert_eq!(up.body["data"]["sdt"], "0901234567");
-    let own_up = call(
-        &a,
-        Method::PATCH,
-        &format!("{REC}/{id}"),
-        Some(OWN),
-        Some(json!({ "data": { "ten": "Đổi 2" } })),
-    )
-    .await;
-    assert_eq!(own_up.body["data"]["sdt"], "***567");
+    teardown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -740,6 +663,7 @@ async fn chen_dong_thoi_50_ban_ghi_khong_trung_ma() {
     assert_eq!(codes.len(), 50, "50 mã khác nhau");
     assert_eq!(codes.first().map(String::as_str), Some("HSM001"));
     assert_eq!(codes.last().map(String::as_str), Some("HSM050"));
+    teardown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -812,9 +736,9 @@ async fn xuat_csv_chong_chen_cong_thuc() {
     )
     .await;
     assert_eq!(f.headers.get("x-total-rows").and_then(|v| v.to_str().ok()), Some("1"));
-    // Phạm vi xuất ∩ phạm vi xem: OWN không thấy bản ghi của MGR nên xuất 0.
-    let o = call(&a, Method::GET, &x, Some(OWN), None).await;
-    assert_eq!(o.headers.get("x-total-rows").and_then(|v| v.to_str().ok()), Some("0"));
+    // Xuất tệp chỉ Quản trị: member bị 403 dù xem được dữ liệu.
+    assert_eq!(call(&a, Method::GET, &x, Some(OWN), None).await.status, 403);
+    teardown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -881,8 +805,8 @@ async fn lien_ket_tham_chieu_va_truy_nguoc() {
         "{:?}",
         errs(&miss)
     );
-    let hidden = post(&a, OWN, json!({ "ten": "y", "lk": ["HSM001"] })).await;
-    assert_eq!(hidden.status, 400, "người ghi không thấy bản ghi đích");
+    let visible = post(&a, OWN, json!({ "ten": "y", "lk": ["HSM001"] })).await;
+    assert_eq!(visible.status, 201, "member liên kết được bản ghi của người khác");
 
     // Sửa: chỉ ghi lại cạnh của trường liên kết đã đổi; gỡ thẻ thì cạnh biến mất.
     let up = call(
@@ -918,7 +842,7 @@ async fn lien_ket_tham_chieu_va_truy_nguoc() {
     assert_eq!(rl.body[0]["field"], json!({ "key": "hs", "label": "Hồ sơ" }));
     assert_eq!(rl.body[0]["total"], 1);
     assert_eq!(rl.body[0]["items"][0]["title"], "Đăng ký 1");
-    // người ghi trường quan hệ phải thấy đích: OWN không chọn được hồ sơ của MGR
+    // member chọn được hồ sơ của người khác ở trường quan hệ
     let own_rel = call(
         &a,
         Method::POST,
@@ -927,13 +851,7 @@ async fn lien_ket_tham_chieu_va_truy_nguoc() {
         Some(json!({ "data": { "tieude": "z", "hs": [id1] } })),
     )
     .await;
-    assert_eq!(own_rel.status, 400);
-    assert!(
-        errs(&own_rel)["hs"]
-            .as_str()
-            .unwrap()
-            .contains("không tồn tại hoặc bạn không có quyền chọn")
-    );
+    assert_eq!(own_rel.status, 201, "{:?}", own_rel.body);
 
     // /refs: gợi ý theo mã, theo tên không dấu; resolve; xem nhanh; truy ngược; quyền.
     let sg = call(&a, Method::GET, "/api/v1/refs/suggest?q=@hsm", Some(MGR), None).await;
@@ -946,7 +864,7 @@ async fn lien_ket_tham_chieu_va_truy_nguoc() {
         call(&a, Method::GET, "/api/v1/refs/suggest?q=hs", Some(NONE), None)
             .await
             .status,
-        403
+        200
     );
     assert_eq!(
         call(&a, Method::GET, "/api/v1/refs/suggest?limit=99", Some(MGR), None)
@@ -998,7 +916,7 @@ async fn lien_ket_tham_chieu_va_truy_nguoc() {
         )
         .await
         .status,
-        404
+        200
     );
     assert_eq!(
         call(&a, Method::GET, "/api/v1/refs/loai/1/preview", Some(MGR), None)
@@ -1048,86 +966,7 @@ async fn lien_ket_tham_chieu_va_truy_nguoc() {
         )
         .await
         .status,
-        404
+        200
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "cần Postgres"]
-async fn phan_hoi_ghi_khong_ro_ri_ngoai_pham_vi_xem() {
-    setup().await;
-    let a = app().await;
-    make_object(&a).await;
-    let r = post(&a, MGR, json!({ "ten": "Của MGR", "sdt": "0901234567" })).await;
-    let id = r.body["id"].as_i64().unwrap();
-    // NARROW sửa được mọi bản ghi nhưng chỉ xem phần của mình: PATCH thành công mà phản hồi chỉ có {id}, không đọc lộ dữ liệu.
-    let up = call(
-        &a,
-        Method::PATCH,
-        &format!("{REC}/{id}"),
-        Some(NARROW),
-        Some(json!({ "data": { "ten": "Đổi bởi NARROW" } })),
-    )
-    .await;
-    assert_eq!((up.status, up.body), (StatusCode::OK, json!({ "id": id })));
-    assert_eq!(
-        call(&a, Method::GET, &format!("{REC}/{id}"), Some(NARROW), None)
-            .await
-            .status,
-        404
-    );
-    assert_eq!(
-        call(&a, Method::GET, &format!("{REC}/{id}"), Some(MGR), None)
-            .await
-            .body["data"]["ten"],
-        "Đổi bởi NARROW"
-    );
-    // Bản ghi của chính NARROW: phản hồi đầy đủ.
-    let own = post(&a, NARROW, json!({ "ten": "Của NARROW" })).await;
-    assert_eq!(own.status, 201);
-    assert_eq!(own.body["data"]["ten"], "Của NARROW");
-    // Giao người phụ trách ngoài phạm vi sửa của người ghi bị chặn; trong phạm vi (all) thì cho.
-    let ok = call(
-        &a,
-        Method::PATCH,
-        &format!("{REC}/{id}"),
-        Some(NARROW),
-        Some(json!({ "data": {}, "owner_id": OWN })),
-    )
-    .await;
-    assert_eq!(ok.status, 200, "{:?}", ok.body);
-    // Quyền ghi bị thu thì tạo bị chặn ở tầng service (403 từ guard của route, không lọt xuống DB).
-    assert_eq!(post(&a, VIEW, json!({ "ten": "x" })).await.status, 403);
-    // Hai PATCH song song khác trường không ghi đè nhau (khoá dòng, không lost update).
-    let a2 = Arc::new(a);
-    let (x, y) = (Arc::clone(&a2), Arc::clone(&a2));
-    let path = format!("{REC}/{}", own.body["id"]);
-    let (p1, p2) = (path.clone(), path.clone());
-    let t1 = tokio::spawn(async move {
-        call(
-            &x,
-            Method::PATCH,
-            &p1,
-            Some(NARROW),
-            Some(json!({ "data": { "gia": 11 } })),
-        )
-        .await
-    });
-    let t2 = tokio::spawn(async move {
-        call(
-            &y,
-            Method::PATCH,
-            &p2,
-            Some(NARROW),
-            Some(json!({ "data": { "sl": 22 } })),
-        )
-        .await
-    });
-    assert_eq!(t1.await.unwrap().status, 200);
-    assert_eq!(t2.await.unwrap().status, 200);
-    let fin = call(&a2, Method::GET, &path, Some(NARROW), None).await;
-    assert_eq!(
-        (fin.body["data"]["gia"].as_i64(), fin.body["data"]["sl"].as_i64()),
-        (Some(11), Some(22))
-    );
+    teardown().await;
 }

@@ -7,7 +7,6 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use trinity_kernel::error::HttpError;
-use trinity_rbac::{Grants, can};
 
 use crate::build::{SETUP_BUILT_KEY, SETUP_INDUSTRY_KEY, is_built};
 use crate::{Actor, Ctx, R, bad, db, js_parse_date, now_iso, read_setting, samples, write_setting};
@@ -30,14 +29,9 @@ fn step_of(s: &str) -> Option<&'static str> {
     STEPS.iter().copied().find(|k| *k == s)
 }
 
-/// Quyền cần để TỰ làm bước (thiếu thì bước vẫn bắt buộc, màn hình nhờ quản trị viên làm).
-fn step_permissions(step: &str) -> &'static [&'static str] {
-    match step {
-        "industry" | "modules" => &["custom_objects.manage", "settings.features"],
-        "channels" => &["social.manage"],
-        "post" => &["social.post"],
-        _ => &[],
-    }
+/// Bước cần Quản trị (Admin/Owner) để TỰ làm (thiếu thì bước vẫn bắt buộc, màn hình nhờ quản trị viên làm).
+fn step_needs_admin(step: &str) -> bool {
+    matches!(step, "industry" | "modules" | "channels")
 }
 
 /// Chưa đạt thì nói rõ thiếu gì và làm sao — lời cho người dùng thường, không thuật ngữ.
@@ -307,10 +301,6 @@ async fn is_exempt(c: &mut PgConnection, user_id: i32, cfg: &Config) -> R<bool> 
     Ok(created_at(c, user_id).await?.is_some_and(|u| u < before))
 }
 
-fn lacks(grants: &Grants, perms: &[&str]) -> bool {
-    perms.iter().any(|p| !can(grants, p, None))
-}
-
 pub async fn view(ctx: &Ctx, actor: &Actor) -> R<View> {
     let cfg = {
         let mut c = ctx.conn(actor.company).await?;
@@ -344,7 +334,7 @@ pub async fn view(ctx: &Ctx, actor: &Actor) -> R<View> {
             done: ck.of(key),
             skipped: !ck.of(key) && skip.contains(&key) && cfg.skippable.contains(&key),
             can_skip: cfg.skippable.contains(&key),
-            needs_admin: lacks(&actor.grants, step_permissions(key)),
+            needs_admin: !actor.is_admin && step_needs_admin(key),
         })
         .collect();
     let current = list.iter().find(|s| !s.done && !s.skipped).map(|s| s.key);

@@ -25,7 +25,6 @@ use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, TenantConn};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, CurrentUser, OrgFeatureGate, RouteSpec};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::ScopeService;
 
 use crate::broadcast::{BroadcastInput, parse_preview, parse_send};
 use crate::chat_links::{ChatLinkInput, LinkUrls};
@@ -47,13 +46,9 @@ pub fn routes() -> Vec<RouteSpec> {
     v.extend(comment_routes());
     v.extend(crate::broadcast::broadcast_routes());
     v.push(
-        RouteSpec::new(
-            Method::POST,
-            "/api/v1/facebook/tick",
-            Access::Can(&["integrations.webhooks"]),
-        )
-        .status_ok(200)
-        .org_feature("facebook_page"),
+        RouteSpec::new(Method::POST, "/api/v1/facebook/tick", Access::Member)
+            .status_ok(200)
+            .org_feature("facebook_page"),
     );
     v
 }
@@ -61,18 +56,21 @@ pub fn routes() -> Vec<RouteSpec> {
 /// 7 route của `FacebookController` (kết nối) và `callback`, 2 route webhook (M47a), 3 route hộp thư (M48), 4 route link mở chat
 /// và `go/:code` (M50 phần 1).
 pub fn connect_routes() -> Vec<RouteSpec> {
-    let manage = Access::Can(&["integrations.webhooks"]);
-    // Tính năng tổ chức `facebook_page` (kèm `OrgFeatureGuard`) áp cho mọi route quản trị; callback công khai không có.
-    let r =
-        |m: Method, p: &'static str, ok: u16| RouteSpec::new(m, p, manage).status_ok(ok).org_feature("facebook_page");
+    // Kết nối/gỡ/sửa Page là cài đặt cấp tổ chức (Admin); hộp thư, link chat, xem trạng thái là việc của mọi thành viên.
+    // Tính năng tổ chức `facebook_page` (kèm `OrgFeatureGuard`) áp cho mọi route đăng nhập; callback công khai không có.
+    let at = |a: Access, m: Method, p: &'static str, ok: u16| {
+        RouteSpec::new(m, p, a).status_ok(ok).org_feature("facebook_page")
+    };
+    let manage = |m: Method, p: &'static str, ok: u16| at(Access::Admin, m, p, ok);
+    let r = |m: Method, p: &'static str, ok: u16| at(Access::Member, m, p, ok);
     vec![
         r(Method::GET, "/api/v1/facebook/status", 200),
-        r(Method::POST, "/api/v1/facebook/connect-url", 200),
+        manage(Method::POST, "/api/v1/facebook/connect-url", 200),
         r(Method::GET, "/api/v1/facebook/pages", 200),
-        r(Method::PATCH, "/api/v1/facebook/pages/:id", 200).param_pipes(ID),
-        r(Method::POST, "/api/v1/facebook/pages/:id/check", 200).param_pipes(ID),
-        r(Method::POST, "/api/v1/facebook/pages/:id/admin-guide", 200).param_pipes(ID),
-        r(Method::DELETE, "/api/v1/facebook/pages/:id", 204).param_pipes(ID),
+        manage(Method::PATCH, "/api/v1/facebook/pages/:id", 200).param_pipes(ID),
+        manage(Method::POST, "/api/v1/facebook/pages/:id/check", 200).param_pipes(ID),
+        manage(Method::POST, "/api/v1/facebook/pages/:id/admin-guide", 200).param_pipes(ID),
+        manage(Method::DELETE, "/api/v1/facebook/pages/:id", 204).param_pipes(ID),
         // Hộp thư Messenger (M48).
         r(Method::GET, "/api/v1/facebook/conversations", 200),
         r(Method::GET, "/api/v1/facebook/conversations/:id/messages", 200).param_pipes(ID),
@@ -92,7 +90,8 @@ pub fn connect_routes() -> Vec<RouteSpec> {
 
 /// 7 route bình luận và luật tự động của `FacebookController` (M49); [`routes`] gộp vào bảng chung.
 pub fn comment_routes() -> Vec<RouteSpec> {
-    let manage = Access::Can(&["integrations.webhooks"]);
+    // Bình luận và luật trả lời tự động: việc của mọi thành viên.
+    let manage = Access::Member;
     let r =
         |m: Method, p: &'static str, ok: u16| RouteSpec::new(m, p, manage).status_ok(ok).org_feature("facebook_page");
     vec![
@@ -119,13 +118,12 @@ pub fn graph_factory(env: Env, guard: ChannelGuard) -> GraphFactory {
     })
 }
 
-/// Trạng thái của router: DB, nền tảng đa công ty, env, phạm vi quyền, Graph và bộ nhận webhook (xử lý bằng
+/// Trạng thái của router: DB, nền tảng đa công ty, env, Graph và bộ nhận webhook (xử lý bằng
 /// [`FacebookIngest`] của M47b).
 pub struct FacebookState {
     pub db: Db,
     pub platform: Platform,
     pub env: Env,
-    pub scopes: ScopeService,
     pub graph_for: GraphFactory,
     pub receiver: Receiver,
     /// Dịch vụ hộp thư, bình luận, link chat, gửi hàng loạt (cùng bản cài `EntryProcessor` của `receiver`).
@@ -139,14 +137,7 @@ pub struct FacebookState {
 const KICK_BUDGET: Duration = Duration::from_secs(25);
 
 impl FacebookState {
-    pub fn new(
-        db: Db,
-        platform: Platform,
-        env: Env,
-        scopes: ScopeService,
-        guard: ChannelGuard,
-        features: Arc<dyn OrgFeatureGate>,
-    ) -> Self {
+    pub fn new(db: Db, platform: Platform, env: Env, guard: ChannelGuard, features: Arc<dyn OrgFeatureGate>) -> Self {
         let graph_for = graph_factory(env.clone(), guard.clone());
         let ingest = Arc::new(
             FacebookIngest::new(db.clone(), env.clone(), graph_for.clone()).with_guard(Arc::new(guard.clone())),
@@ -167,7 +158,6 @@ impl FacebookState {
             db,
             platform,
             env,
-            scopes,
             graph_for,
             receiver,
             ingest,
@@ -334,18 +324,9 @@ async fn update(
         Ok(id) => id,
         Err(e) => return fail(e),
     };
-    // Phạm vi `contacts.transfer` của người gọi, để kiểm người nhận Lead Ads.
-    let transfer = match s
-        .scopes
-        .owner_ids(company, u.user.user_id, &u.grants.grants, "contacts.transfer")
-        .await
-    {
-        Ok(t) => t,
-        Err(e) => return fail(AppError::internal(e)),
-    };
     let view = async {
         let mut conn = tenant_conn(&s.db, company).await?;
-        pages::update(&mut conn, id, &input, u.user.user_id, transfer.as_ref()).await
+        pages::update(&mut conn, id, &input, u.user.user_id).await
     }
     .await;
     ok(view)

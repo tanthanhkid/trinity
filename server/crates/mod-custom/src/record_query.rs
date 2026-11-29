@@ -12,7 +12,6 @@ use serde_json::Value;
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row};
 use trinity_db::types::{JsonValue, Timestamp};
 use trinity_kernel::vi::{SQL_FOLD_FROM, SQL_FOLD_TO, escape_like, fold_contains, fold_vi, trim_js};
-use trinity_rbac::{OwnerIds, push_scope};
 
 use crate::access::ObjectDef;
 use crate::dates::{iso, parse_instant, valid_ymd};
@@ -652,21 +651,10 @@ pub struct RowPage {
     pub total: Option<i64>,
 }
 
-fn push_base(
-    qb: &mut QueryBuilder<Postgres>,
-    def: &ObjectDef,
-    scopes: &[OwnerIds],
-    filters: &[Filter],
-    q: Option<&str>,
-) {
+fn push_base(qb: &mut QueryBuilder<Postgres>, def: &ObjectDef, filters: &[Filter], q: Option<&str>) {
     qb.push("(object_id = ")
         .push_bind(def.obj.id)
         .push(") AND (deleted_at IS NULL)");
-    for s in scopes {
-        qb.push(" AND (");
-        push_scope(qb, s, &["owner_id", "created_by"]);
-        qb.push(")");
-    }
     for f in filters {
         qb.push(" AND (");
         push_filter(qb, f);
@@ -680,15 +668,9 @@ fn push_base(
 }
 
 /// Đếm theo cùng điều kiện nền.
-pub async fn count_where(
-    conn: &mut PgConnection,
-    def: &ObjectDef,
-    scopes: &[OwnerIds],
-    filters: &[Filter],
-    q: Option<&str>,
-) -> R<i64> {
+pub async fn count_where(conn: &mut PgConnection, def: &ObjectDef, filters: &[Filter], q: Option<&str>) -> R<i64> {
     let mut qb = QueryBuilder::<Postgres>::new("SELECT count(*)::bigint FROM custom_records WHERE ");
-    push_base(&mut qb, def, scopes, filters, q);
+    push_base(&mut qb, def, filters, q);
     qb.build_query_scalar::<i64>().fetch_one(&mut *conn).await.map_err(db)
 }
 
@@ -705,8 +687,8 @@ pub fn read_row(r: &sqlx::postgres::PgRow) -> Result<RawRow, sqlx::Error> {
     })
 }
 
-/// Truy vấn lõi, dùng chung cho danh sách và xuất tệp. `scopes` PHẢI chứa điều kiện phạm vi (mỗi phần tử là một phạm vi, GIAO).
-pub async fn query_rows(conn: &mut PgConnection, def: &ObjectDef, scopes: &[OwnerIds], o: &RowQuery) -> R<RowPage> {
+/// Truy vấn lõi, dùng chung cho danh sách và xuất tệp.
+pub async fn query_rows(conn: &mut PgConnection, def: &ObjectDef, o: &RowQuery) -> R<RowPage> {
     let sort = build_sort(def, o.sort.as_deref())?;
     let filters = build_filters(def, o.filter.as_deref())?;
     let q = o.q.as_deref().map(trim_js).filter(|s| !s.is_empty());
@@ -721,7 +703,7 @@ pub async fn query_rows(conn: &mut PgConnection, def: &ObjectDef, scopes: &[Owne
         qb.push(")::text");
     }
     qb.push(" AS sort_v FROM custom_records WHERE ");
-    push_base(&mut qb, def, scopes, &filters, q);
+    push_base(&mut qb, def, &filters, q);
     if let Some(c) = &cursor {
         qb.push(" AND (");
         push_cursor(&mut qb, &sort, o.desc, c)?;
@@ -757,7 +739,7 @@ pub async fn query_rows(conn: &mut PgConnection, def: &ObjectDef, scopes: &[Owne
         _ => None,
     };
     let total = if o.with_total {
-        Some(count_where(conn, def, scopes, &filters, q).await?)
+        Some(count_where(conn, def, &filters, q).await?)
     } else {
         None
     };

@@ -18,7 +18,6 @@ use trinity_http::router::{AccessDeps, ApiRouter, CurrentUser};
 use trinity_http::validate::extract::query_to_json;
 use trinity_http::validate::{Mode, validate_value};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::{Grants, OwnerIds};
 
 use crate::catalog::{self, MenuQuery, UpdateSettings};
 use crate::layout::{self, CreateArea, CreateModifier, CreateTable, UpdateArea, UpdateModifier, UpdateTable};
@@ -30,7 +29,6 @@ use crate::{Ctx, MAX_MONEY, finish, range};
 type S = State<Arc<Ctx>>;
 type U = Extension<CurrentUser>;
 
-const SELL: &str = "pos.sell";
 const INT4_MAX: i64 = 2_147_483_647;
 
 fn fail(e: impl Into<AppError>) -> Response {
@@ -57,7 +55,6 @@ fn out<T: Serialize>(r: Result<T, AppError>) -> Response {
 struct Who {
     user_id: i32,
     company: CompanyRef,
-    grants: Grants,
 }
 
 /// Công ty của token không hợp lệ ⇒ 401 (đóng, KHÔNG rơi về công ty mặc định).
@@ -66,7 +63,6 @@ fn who(u: &CurrentUser) -> Result<Who, Response> {
         Ok(company) => Ok(Who {
             user_id: u.user.user_id,
             company,
-            grants: u.grants.grants.clone(),
         }),
         Err(_) => Err(fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn"))),
     }
@@ -80,14 +76,6 @@ macro_rules! act {
             Err(r) => return r,
         }
     };
-}
-
-/// Phạm vi dữ liệu của `pos.sell`; không có quyền (`None`) ⇒ tập rỗng, như `?? []` của bản TS.
-async fn owner(c: &Ctx, w: &Who) -> Result<OwnerIds, AppError> {
-    let g = &w.grants;
-    let found = c.scopes.owner_ids(w.company, w.user_id, g, SELL).await;
-    let found = found.map_err(AppError::internal)?;
-    Ok(found.unwrap_or(OwnerIds::Ids(vec![])))
 }
 
 /// `ParseInt4Pipe` đã chạy ở router: số ngoài khoảng int4 thì không có bản ghi nào.
@@ -259,7 +247,7 @@ async fn modifiers_list(State(c): S, Extension(u): U, uri: Uri) -> Response {
         let v = validate_value("ListModifiersQueryDto", &query_of(&uri), Mode::Strict)?;
         let flag = v.get("include_inactive").and_then(Value::as_bool);
         let include = flag.unwrap_or(false);
-        let can_manage = trinity_rbac::can(&w.grants, "pos.manage", None);
+        let can_manage = true;
         let mut conn = c.conn(w.company).await?;
         layout::list_modifiers(&mut conn, include, can_manage).await
     };
@@ -382,9 +370,8 @@ async fn shifts_list(State(c): S, Extension(u): U, uri: Uri) -> Response {
             limit,
         };
         q.validate()?;
-        let scope = owner(&c, &w).await?;
         let mut conn = c.conn(w.company).await?;
-        shifts::list(&mut conn, &q, &scope).await
+        shifts::list(&mut conn, &q).await
     };
     out(r.await)
 }
@@ -393,9 +380,8 @@ async fn shift_summary(State(c): S, Extension(u): U, Path(id): Path<String>) -> 
     let w = act!(u);
     let r = async {
         let id = id_of(&id)?;
-        let scope = owner(&c, &w).await?;
         let mut conn = c.conn(w.company).await?;
-        shifts::summary(&mut conn, id, &scope).await
+        shifts::summary(&mut conn, id).await
     };
     out(r.await)
 }
@@ -407,9 +393,8 @@ async fn shift_close(State(c): S, Extension(u): U, Path(id): Path<String>, JsonB
         input.normalize();
         input.validate()?;
         let id = id_of(&id)?;
-        let scope = owner(&c, &w).await?;
         let mut conn = c.conn(w.company).await?;
-        shifts::close(&mut conn, id, &input, w.user_id, &scope).await
+        shifts::close(&mut conn, id, &input, w.user_id).await
     };
     out(r.await)
 }
@@ -456,9 +441,8 @@ async fn orders_list(State(c): S, Extension(u): U, uri: Uri) -> Response {
             limit,
         };
         q.validate()?;
-        let scope = owner(&c, &w).await?;
         let mut conn = c.conn(w.company).await?;
-        orders::list(&mut conn, &q, &scope).await
+        orders::list(&mut conn, &q).await
     };
     out(r.await)
 }
@@ -469,9 +453,8 @@ async fn order_create(State(c): S, Extension(u): U, JsonBody(b): JsonBody) -> Re
         let mut input: CreateOrder = dto("CreateOrderDto", &b)?;
         input.normalize();
         input.validate()?;
-        let scope = owner(&c, &w).await?;
         let mut conn = c.conn(w.company).await?;
-        orders::create(&mut conn, w.user_id, &input, chrono::Utc::now(), &scope).await
+        orders::create(&mut conn, w.user_id, &input, chrono::Utc::now()).await
     };
     out(r.await)
 }
@@ -480,9 +463,8 @@ async fn order_get(State(c): S, Extension(u): U, Path(id): Path<String>) -> Resp
     let w = act!(u);
     let r = async {
         let id = id_of(&id)?;
-        let scope = owner(&c, &w).await?;
         let mut conn = c.conn(w.company).await?;
-        orders::get_by_id(&mut conn, id, &scope).await
+        orders::get_by_id(&mut conn, id).await
     };
     out(r.await)
 }
@@ -494,9 +476,8 @@ async fn order_update(State(c): S, Extension(u): U, Path(id): Path<String>, Json
         input.normalize();
         input.validate()?;
         let id = id_of(&id)?;
-        let scope = owner(&c, &w).await?;
         let mut conn = c.conn(w.company).await?;
-        orders::update(&mut conn, id, &input, &scope).await
+        orders::update(&mut conn, id, &input).await
     };
     out(r.await)
 }
@@ -524,9 +505,8 @@ async fn order_pay(State(c): S, Extension(u): U, Path(id): Path<String>, JsonBod
     let r = async {
         let input = pay_input(&b)?;
         let id = id_of(&id)?;
-        let scope = owner(&c, &w).await?;
         let mut conn = c.conn(w.company).await?;
-        orders::pay(&mut conn, id, w.user_id, &input, &scope).await
+        orders::pay(&mut conn, id, w.user_id, &input).await
     };
     out(r.await)
 }
@@ -538,10 +518,9 @@ async fn order_void(State(c): S, Extension(u): U, Path(id): Path<String>, JsonBo
         input.normalize();
         input.validate()?;
         let id = id_of(&id)?;
-        let can_manage = trinity_rbac::can(&w.grants, "pos.manage", None);
-        let scope = owner(&c, &w).await?;
+        let can_manage = true;
         let mut conn = c.conn(w.company).await?;
-        orders::void_order(&mut conn, id, w.user_id, &input, can_manage, &scope).await
+        orders::void_order(&mut conn, id, w.user_id, &input, can_manage).await
     };
     out(r.await)
 }

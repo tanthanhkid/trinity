@@ -18,25 +18,25 @@ use trinity_kernel::error::{AppError, HttpError};
 use crate::build::BuildInput;
 use crate::{Actor, Ctx, build, connect, status, templates, wizard};
 
-const BUILD: Access = Access::Can(&["custom_objects.manage", "settings.features"]);
-const MANAGE: Access = Access::Can(&["custom_objects.manage"]);
-const FEATURES: Access = Access::Can(&["settings.features"]);
+const BUILD: Access = Access::Admin;
+const MANAGE: Access = Access::Admin;
+const FEATURES: Access = Access::Admin;
 
 /// 13 dòng của bảng route, so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
     let s = |m: Method, p: &'static str, a: Access, ok: u16| RouteSpec::new(m, p, a).status_ok(ok);
     vec![
-        s(Method::GET, "/api/v1/setup/status", Access::AuthOnly, 200),
-        s(Method::GET, "/api/v1/setup/connect-prompt", Access::AuthOnly, 200),
-        s(Method::GET, "/api/v1/setup/onboarding", Access::AuthOnly, 200),
-        s(Method::POST, "/api/v1/setup/onboarding/seen", Access::AuthOnly, 200),
+        s(Method::GET, "/api/v1/setup/status", Access::Member, 200),
+        s(Method::GET, "/api/v1/setup/connect-prompt", Access::Member, 200),
+        s(Method::GET, "/api/v1/setup/onboarding", Access::Member, 200),
+        s(Method::POST, "/api/v1/setup/onboarding/seen", Access::Member, 200),
         s(Method::POST, "/api/v1/setup/complete", MANAGE, 200),
         s(Method::POST, "/api/v1/setup/build", BUILD, 200),
-        s(Method::GET, "/api/v1/setup/wizard", Access::AuthOnly, 200),
+        s(Method::GET, "/api/v1/setup/wizard", Access::Member, 200),
         s(Method::GET, "/api/v1/setup/wizard/config", FEATURES, 200),
         s(Method::PUT, "/api/v1/setup/wizard/config", FEATURES, 200),
-        s(Method::POST, "/api/v1/setup/wizard/confirm", Access::AuthOnly, 200),
-        s(Method::POST, "/api/v1/setup/wizard/skip", Access::AuthOnly, 200),
+        s(Method::POST, "/api/v1/setup/wizard/confirm", Access::Member, 200),
+        s(Method::POST, "/api/v1/setup/wizard/skip", Access::Member, 200),
         s(Method::GET, "/api/v1/custom-objects/templates", MANAGE, 200),
         s(
             Method::POST,
@@ -69,8 +69,7 @@ fn actor(u: &CurrentUser) -> Result<Actor, Response> {
         Ok(company) => Ok(Actor {
             user_id: u.user.user_id,
             company,
-            grants: u.grants.grants.clone(),
-            is_admin: u.grants.is_admin,
+            is_admin: u.is_admin(),
         }),
         Err(_) => Err(fail(HttpError::unauthorized("Token không hợp lệ hoặc đã hết hạn"))),
     }

@@ -333,13 +333,14 @@ impl Platform {
         Ok(rows.into_iter().filter_map(org_ref).collect())
     }
 
-    /// Tổ chức (đang hoạt động) mà người dùng thuộc về, tổ chức dùng gần nhất trước, rồi theo id.
+    /// Tổ chức (đang hoạt động) mà người dùng đang là thành viên hoạt động (không bị khoá, chưa bị xoá khỏi tổ chức), tổ chức
+    /// dùng gần nhất trước, rồi theo id.
     pub async fn memberships(&self, user_id: i32) -> Result<Vec<Membership>, DbError> {
         let mut conn = self.pdb.acquire().await?;
         type Row = (i64, String, String, Option<DateTime<Utc>>);
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT o.id, o.name, m.role, m.last_used_at FROM org_members m JOIN orgs o ON o.id = m.org_id
-              WHERE m.user_id = $1 AND o.status = 'active'
+              WHERE m.user_id = $1 AND o.status = 'active' AND m.removed_at IS NULL AND m.status = 'active'
               ORDER BY m.last_used_at DESC NULLS LAST, o.id",
         )
         .bind(user_id)

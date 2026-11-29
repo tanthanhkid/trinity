@@ -12,7 +12,7 @@
 //! Thanh toán chỉ còn COD và QR VietQR tĩnh ([`vietqr`], bảng ca dùng chung với bản TS `server/contracts/cases/vietqr.json`);
 //! không cổng thanh toán, không tự khớp tiền. Địa chỉ cửa hàng (`slug`) thuộc MỘT công ty ([`settings::save`] giữ chỗ bằng
 //! `Platform::claim_route`), nên link công khai không cần `?cid=`. Router axum ở [`routes::api_router`] lo cờ tính năng,
-//! quyền và phạm vi (`deals.view`, `deals.manage`, `contacts.phone_full` do `ScopeService`), chọn công ty cho đường công khai
+//! quyền (mọi thành viên thấy toàn bộ đơn của tổ chức), chọn công ty cho đường công khai
 //! (`?cid=` hoặc `Platform::company_for_route(StoreSlug, slug)`, không có ⇒ 404 "Không có cửa hàng này."), IP khách
 //! ([`shop::OrderLimits::client_key`]) và đẩy 429 kèm `Retry-After`.
 

@@ -22,7 +22,6 @@ use trinity_db::{CompanyRef, Db, TenantConn};
 use trinity_http::router::{AccessDeps, ApiRouter, CurrentUser, RouteSpec};
 use trinity_http::validate::{Dto, ValidJson, ValidQuery};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::{ScopeService, can};
 
 use crate::activities::CreateComment;
 use crate::attachments::CreateAttachment;
@@ -63,7 +62,6 @@ pub trait MentionSink: Send + Sync {
 /// Trạng thái dùng chung của router Kanban.
 pub struct Ctx {
     pub db: Db,
-    pub scopes: ScopeService,
     /// `None` = không đồng bộ thẻ @ (test, lắp ráp tối giản).
     pub mentions: Option<Arc<dyn MentionSink>>,
 }
@@ -94,43 +92,21 @@ async fn conn(c: &Ctx, company: CompanyRef) -> Result<TenantConn, AppError> {
     t.acquire().await.map_err(AppError::internal)
 }
 
-/// `Access` của người gọi (vai trò đọc bằng một kết nối ngắn, trả NGAY trước khi giữ kết nối của handler).
-async fn access_of(c: &Ctx, company: CompanyRef, u: &CurrentUser) -> Result<Access, AppError> {
-    let role_ids: Vec<i32> = {
-        let mut cn = conn(c, company).await?;
-        sqlx::query_scalar("SELECT role_id FROM user_roles WHERE user_id = $1")
-            .bind(u.user.user_id)
-            .fetch_all(&mut *cn)
-            .await
-            .map_err(AppError::internal)?
-    };
+/// `Access` của người gọi: mọi thành viên quản lý được mọi board.
+async fn access_of(_c: &Ctx, _company: CompanyRef, _u: &CurrentUser) -> Result<Access, AppError> {
     Ok(Access {
-        can_manage_boards: can(&u.grants.grants, "kanban.boards", None),
-        role_ids,
+        can_manage_boards: true,
+        role_ids: Vec::new(),
     })
 }
 
-/// Người gọi cho thao tác trên thẻ: [`Access`] cộng phạm vi `kanban.view` và quyền Danh bạ.
+/// Người gọi cho thao tác trên thẻ (route HTTP: luôn thấy SĐT đầy đủ).
 async fn actor_of(c: &Ctx, company: CompanyRef, u: &CurrentUser) -> Result<Actor, AppError> {
-    let grants = &u.grants.grants;
-    let user = u.user.user_id;
-    let owner = |perm: &'static str| async move {
-        c.scopes
-            .owner_ids(company, user, grants, perm)
-            .await
-            .map_err(AppError::internal)
-    };
-    let card_owner = owner("kanban.view").await?;
-    let contact_view = owner("contacts.view").await?;
-    let contact_phone_full = owner("contacts.phone_full").await?;
     Ok(Actor {
-        user_id: user,
-        is_admin: u.grants.is_admin,
+        user_id: u.user.user_id,
+        is_admin: u.is_admin(),
         access: access_of(c, company, u).await?,
-        card_owner,
-        can_view_contacts: can(grants, "contacts.view", None),
-        contact_view,
-        contact_phone_full,
+        mask_phones: false,
     })
 }
 

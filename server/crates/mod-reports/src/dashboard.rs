@@ -7,12 +7,11 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use trinity_rbac::{OwnerIds, Scope, scope_of};
 
 use crate::cache::ReadCache;
 use crate::filter::{self, Filter};
 use crate::period::{VnRange, month_label, month_range, num};
-use crate::{Actor, Ctx, R, db, now, owner_part};
+use crate::{Actor, Ctx, R, Who, db, now, owner_part};
 
 pub const TTL: Duration = Duration::from_secs(300);
 const CACHE_VERSION: &str = "v3";
@@ -21,15 +20,11 @@ const MONTHS: i32 = 6;
 /// `value`, `updated_at`, `won_at` của thương vụ thắng.
 type WonRow = (Option<i64>, DateTime<Utc>, Option<DateTime<Utc>>);
 
-fn label(actor: &Actor, filtered: bool) -> &'static str {
+fn label(filtered: bool) -> &'static str {
     if filtered {
-        return "theo bộ lọc";
-    }
-    match scope_of(&actor.grants, "reports.overview") {
-        Some(Scope::Own) => "cá nhân",
-        Some(Scope::Team) => "team",
-        Some(Scope::Subtree) => "phòng",
-        _ => "toàn hệ thống",
+        "theo bộ lọc"
+    } else {
+        "toàn hệ thống"
     }
 }
 
@@ -49,10 +44,7 @@ pub async fn get_overview(ctx: &Ctx, actor: &Actor, f: &Filter) -> R<Value> {
 }
 
 pub async fn get_overview_at(ctx: &Ctx, actor: &Actor, f: &Filter, at: DateTime<Utc>) -> R<Value> {
-    let owner = ctx
-        .owner_ids(actor, "reports.overview")
-        .await?
-        .unwrap_or(OwnerIds::Ids(Vec::new()));
+    let owner = Who::All;
     let mut c = ctx.conn(actor.company).await?;
     let filter_ids = filter::resolve_ids(&mut c, actor, f).await?;
     let scope = filter::compose(&owner, filter_ids.as_deref());
@@ -68,27 +60,18 @@ pub async fn get_overview_at(ctx: &Ctx, actor: &Actor, f: &Filter, at: DateTime<
     if let Some(hit) = ctx.cache.get(&key) {
         return Ok(hit);
     }
-    let result = compute(&mut c, actor, &scope, filter_ids.is_some(), at).await?;
+    let result = compute(&mut c, &scope, filter_ids.is_some(), at).await?;
     ctx.cache.set(key, result.clone(), TTL);
     Ok(result)
 }
 
-async fn compute(
-    conn: &mut PgConnection,
-    actor: &Actor,
-    scope: &OwnerIds,
-    filtered: bool,
-    at: DateTime<Utc>,
-) -> R<Value> {
+async fn compute(conn: &mut PgConnection, scope: &Who, filtered: bool, at: DateTime<Utc>) -> R<Value> {
     let offsets: Vec<i32> = (0..MONTHS).map(|i| MONTHS - 1 - i).collect(); // cũ → mới
     let months: Vec<String> = offsets.iter().map(|o| month_label(*o, at)).collect();
-    let (ids, all) = match scope {
-        OwnerIds::All => (Vec::new(), true),
-        OwnerIds::Ids(v) => (v.clone(), false),
-    };
+    let (all, ids) = scope.split();
     if !all && ids.is_empty() {
         return Ok(json!({
-            "scope_label": label(actor, filtered),
+            "scope_label": label(filtered),
             "customers": { "total": 0, "new_this_month": 0, "new_last_month": 0 },
             "opportunities": { "open": 0, "new_this_month": 0, "new_last_month": 0 },
             "revenue": { "this_month": null, "last_month": null },
@@ -158,7 +141,7 @@ async fn compute(
     let last = usize::try_from(MONTHS - 1).unwrap_or(5);
     let rev = |i: usize| revenue_by_month[i].map_or(Value::Null, num);
     Ok(json!({
-        "scope_label": label(actor, filtered),
+        "scope_label": label(filtered),
         "customers": { "total": total, "new_this_month": customers_by_month[last], "new_last_month": customers_by_month[last - 1] },
         "opportunities": { "open": st("open"), "new_this_month": new_deals[last], "new_last_month": new_deals[last - 1] },
         "revenue": { "this_month": rev(last), "last_month": rev(last - 1) },

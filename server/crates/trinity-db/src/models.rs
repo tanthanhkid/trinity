@@ -51,8 +51,6 @@ pub struct User {
     pub full_name: String,
     pub phone: Option<String>,
     pub avatar_url: Option<String>,
-    pub team_id: Option<i32>,
-    pub manager_id: Option<i32>,
     pub status: String,
     pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -73,79 +71,11 @@ impl Model for User {
             Column { name: "full_name", pg_type: "text", nullable: false },
             Column { name: "phone", pg_type: "text", nullable: true },
             Column { name: "avatar_url", pg_type: "text", nullable: true },
-            Column { name: "team_id", pg_type: "int4", nullable: true },
-            Column { name: "manager_id", pg_type: "int4", nullable: true },
             Column { name: "status", pg_type: "text", nullable: false },
             Column { name: "deleted_at", pg_type: "timestamptz", nullable: true },
             Column { name: "created_at", pg_type: "timestamptz", nullable: false },
             Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
             Column { name: "pinned_menu_keys", pg_type: "_text", nullable: true },
-        ],
-    };
-}
-
-/// Model `Role`, bảng `roles`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct Role {
-    pub id: i32,
-    pub name: String,
-    pub description: Option<String>,
-    pub is_system: bool,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-}
-
-impl Model for Role {
-    const INFO: ModelInfo = ModelInfo {
-        name: "Role",
-        table: "roles",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "name", pg_type: "text", nullable: false },
-            Column { name: "description", pg_type: "text", nullable: true },
-            Column { name: "is_system", pg_type: "bool", nullable: false },
-            Column { name: "created_at", pg_type: "timestamptz", nullable: false },
-            Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
-        ],
-    };
-}
-
-/// Model `UserRole`, bảng `user_roles`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct UserRole {
-    pub id: i32,
-    pub user_id: i32,
-    pub role_id: i32,
-}
-
-impl Model for UserRole {
-    const INFO: ModelInfo = ModelInfo {
-        name: "UserRole",
-        table: "user_roles",
-        columns: &[
-            Column { name: "id", pg_type: "int4", nullable: false },
-            Column { name: "user_id", pg_type: "int4", nullable: false },
-            Column { name: "role_id", pg_type: "int4", nullable: false },
-        ],
-    };
-}
-
-/// Model `RolePermission`, bảng `role_permissions`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, sqlx::FromRow)]
-pub struct RolePermission {
-    pub role_id: i32,
-    pub permission: String,
-    pub scope: Option<String>,
-}
-
-impl Model for RolePermission {
-    const INFO: ModelInfo = ModelInfo {
-        name: "RolePermission",
-        table: "role_permissions",
-        columns: &[
-            Column { name: "role_id", pg_type: "int4", nullable: false },
-            Column { name: "permission", pg_type: "text", nullable: false },
-            Column { name: "scope", pg_type: "text", nullable: true },
         ],
     };
 }
@@ -519,7 +449,6 @@ impl Model for RevokedSession {
 pub struct UserInvitation {
     pub id: i32,
     pub email: String,
-    pub role_id: Option<i32>,
     pub role: String,
     pub token_hash: String,
     pub expires_at: Timestamp,
@@ -537,7 +466,6 @@ impl Model for UserInvitation {
         columns: &[
             Column { name: "id", pg_type: "int4", nullable: false },
             Column { name: "email", pg_type: "varchar", nullable: false },
-            Column { name: "role_id", pg_type: "int4", nullable: true },
             Column { name: "role", pg_type: "varchar", nullable: false },
             Column { name: "token_hash", pg_type: "varchar", nullable: false },
             Column { name: "expires_at", pg_type: "timestamptz", nullable: false },
@@ -1002,7 +930,6 @@ pub struct KanbanBoard {
     pub icon: Option<String>,
     pub color: Option<String>,
     pub is_active: bool,
-    pub visibility_role_ids: PgList<i32>,
     pub card_prefix: Option<String>,
     pub settings: JsonValue,
     pub label_defs: JsonValue,
@@ -1023,7 +950,6 @@ impl Model for KanbanBoard {
             Column { name: "icon", pg_type: "varchar", nullable: true },
             Column { name: "color", pg_type: "varchar", nullable: true },
             Column { name: "is_active", pg_type: "bool", nullable: false },
-            Column { name: "visibility_role_ids", pg_type: "_int4", nullable: true },
             Column { name: "card_prefix", pg_type: "varchar", nullable: true },
             Column { name: "settings", pg_type: "jsonb", nullable: false },
             Column { name: "label_defs", pg_type: "jsonb", nullable: false },
@@ -1921,7 +1847,6 @@ pub struct CustomObject {
     pub description: Option<String>,
     pub show_in_nav: bool,
     pub nav_order: i32,
-    pub visible_role_ids: PgList<i32>,
     pub is_active: bool,
     pub code_prefix: Option<String>,
     pub code_prefix_aliases: PgList<String>,
@@ -1945,7 +1870,6 @@ impl Model for CustomObject {
             Column { name: "description", pg_type: "varchar", nullable: true },
             Column { name: "show_in_nav", pg_type: "bool", nullable: false },
             Column { name: "nav_order", pg_type: "int4", nullable: false },
-            Column { name: "visible_role_ids", pg_type: "_int4", nullable: true },
             Column { name: "is_active", pg_type: "bool", nullable: false },
             Column { name: "code_prefix", pg_type: "varchar", nullable: true },
             Column { name: "code_prefix_aliases", pg_type: "_varchar", nullable: true },
@@ -2052,7 +1976,6 @@ pub struct CustomView {
     pub icon: Option<String>,
     pub show_in_nav: bool,
     pub nav_order: i32,
-    pub visible_role_ids: PgList<i32>,
     pub created_by: Option<i32>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -2073,7 +1996,6 @@ impl Model for CustomView {
             Column { name: "icon", pg_type: "varchar", nullable: true },
             Column { name: "show_in_nav", pg_type: "bool", nullable: false },
             Column { name: "nav_order", pg_type: "int4", nullable: false },
-            Column { name: "visible_role_ids", pg_type: "_int4", nullable: true },
             Column { name: "created_by", pg_type: "int4", nullable: true },
             Column { name: "created_at", pg_type: "timestamptz", nullable: false },
             Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
@@ -3149,12 +3071,9 @@ impl Model for ActiveSession {
     };
 }
 
-/// Mọi model còn dùng (90 model).
+/// Mọi model còn dùng (87 model).
 pub const MODELS: &[ModelInfo] = &[
     User::INFO,
-    Role::INFO,
-    UserRole::INFO,
-    RolePermission::INFO,
     RbacAuditLog::INFO,
     Team::INFO,
     Contact::INFO,

@@ -28,7 +28,7 @@ use trinity_db::platform::Platform;
 use trinity_db::types::Timestamp;
 use trinity_http::router::OrgFeatureGate;
 use trinity_kernel::error::AppError;
-use trinity_rbac::{can, mask_phone};
+use trinity_rbac::mask_phone;
 
 use super::confirm::is_user_confirmation;
 use super::wrapped;
@@ -75,10 +75,6 @@ fn contact_url(base: &str, id: Option<i32>) -> Value {
 
 fn manage_url(base: &str) -> String {
     format!("{base}{INBOX_URL}")
-}
-
-fn can_zalo(p: &Principal) -> bool {
-    can(&p.grants, "contacts.update", None)
 }
 
 /// Lỗi của dịch vụ gửi: 400/404 ⇒ lỗi người dùng (câu nguyên văn, như `BadRequestException`/`NotFoundException` bản TS); còn lại
@@ -227,8 +223,6 @@ pub(crate) fn list_unanswered_messages<'a>(
         if want("zalo_oa") {
             if !zalo_enabled(d, p).await {
                 notes.push(json!("Zalo OA: tính năng đang tắt hoặc chưa kết nối."));
-            } else if !can_zalo(p) {
-                notes.push(json!("Zalo OA: cần quyền sửa khách hàng để xem hộp thư Zalo."));
             } else {
                 let rows = {
                     let mut conn = ctx.deps.conn(p.company).await?;
@@ -352,8 +346,6 @@ pub(crate) fn list_conversations<'a>(
         if want("zalo_oa") {
             if !zalo_enabled(d, p).await {
                 notes.push(json!("Zalo OA: tính năng đang tắt hoặc chưa kết nối."));
-            } else if !can_zalo(p) {
-                notes.push(json!("Zalo OA: cần quyền sửa khách hàng để xem hộp thư Zalo."));
             } else {
                 let rows = {
                     let mut conn = ctx.deps.conn(p.company).await?;
@@ -468,11 +460,6 @@ pub(crate) fn get_conversation_messages<'a>(
         if !zalo_enabled(d, p).await {
             return Err(user("Zalo OA chưa bật hoặc chưa kết nối. / Zalo OA is not available."));
         }
-        if !can_zalo(p) {
-            return Err(user(
-                "Cần quyền sửa khách hàng để xem hộp thư Zalo OA. / Missing contacts.update permission.",
-            ));
-        }
         let mut conn = ctx.deps.conn(p.company).await?;
         let Some(t) = (match id {
             Some(i) => find_zalo_thread(&mut conn, i).await?,
@@ -575,11 +562,6 @@ pub(crate) fn reply_to_customer<'a>(
                 if !zalo_enabled(d, p).await {
                     return Err(user("Zalo OA chưa bật hoặc chưa kết nối. / Zalo OA is not available."));
                 }
-                if !can_zalo(p) {
-                    return Err(user(
-                        "Cần quyền sửa khách hàng để nhắn Zalo OA. / Missing contacts.update permission.",
-                    ));
-                }
                 let t = {
                     let mut conn = ctx.deps.conn(p.company).await?;
                     match id {
@@ -655,11 +637,6 @@ pub(crate) fn save_phone_from_message<'a>(
         };
         if !zalo_enabled(d, p).await {
             return Err(user("Zalo OA chưa bật hoặc chưa kết nối. / Zalo OA is not available."));
-        }
-        if !can_zalo(p) {
-            return Err(user(
-                "Cần quyền sửa khách hàng để lưu SĐT từ Zalo OA. / Missing contacts.update permission.",
-            ));
         }
         let not_found = || ToolError::User(format!("Không có hội thoại {raw}. / Conversation not found."));
         let Some(id) = num.parse::<i32>().ok() else {

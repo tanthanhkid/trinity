@@ -96,20 +96,4 @@ describe('vòng đời phiên đăng nhập', () => {
     // Token cấp TRƯỚC lúc khoá không sống lại sau khi mở khoá.
     expect((await refresh(a.refresh_token)).status).toBe(401)
   })
-
-  it('xoá (soft-delete) nhân viên khoá tài khoản đăng nhập liên kết và thu hồi phiên; email giữ nguyên', async () => {
-    const u = await loginUser()
-    const a = await login(u.email)
-    const [emp] = await q<{ id: number }>(`INSERT INTO employees (user_id, position) VALUES ($1, 'sales') RETURNING id`, [u.id])
-    const hr = await seedUser({ label: 'sess-hr', grants: { 'employees.manage': 'all', 'employees.view': 'all' } })
-    const ht = await loginSeeded(hr)
-    await sleepToNextSecond()
-    expect((await withToken('del', `/management/employees/${emp.id}`, ht.token)).status).toBe(200)
-
-    const [row] = await q<{ status: string; email: string; deleted_at: unknown }>('SELECT status, email, deleted_at FROM users WHERE id = $1', [u.id])
-    expect(row).toMatchObject({ status: 'locked', email: u.email, deleted_at: null })
-    expect((await q<{ d: unknown }>('SELECT deleted_at AS d FROM employees WHERE id = $1', [emp.id]))[0].d).not.toBeNull()
-    expect((await refresh(a.refresh_token)).status).toBe(401)
-    expect((await api.post('/auth/login', { body: { email: u.email, password: PASSWORD }, ip: freshIp() })).status).toBe(401)
-  })
 })

@@ -170,6 +170,8 @@ describe("Khối nhấn — «+ Thêm số điện thoại»", () => {
   })
 
   it("không có quyền hộp thư Messenger: không hỏi máy chủ, không có nút", () => {
+    // Ba vai trò: mọi thành viên (có `contacts.update`) dùng hộp thư; người không có quyền này không thấy nút.
+    perms.list = ["contacts.phone_full"]
     get.mockReset()
     wrap(<ContactHero contactId={7} name="Hà" phone="0912345678" withActions />)
     expect(screen.queryByRole("link", { name: "Messenger" })).toBeNull()

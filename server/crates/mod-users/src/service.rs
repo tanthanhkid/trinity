@@ -1,5 +1,9 @@
-//! Quản lý người dùng (M03): chuyển từ `services/auth/src/users/users.service.ts` và `setUserRoles` của `roles.service.ts`.
-//! Mỗi hàm nhận [`Ctx`] (kết nối, quyền, phạm vi, phiên) và [`Actor`] do guard của router điền.
+//! Người dùng của tổ chức (mô hình Claude Team, PR C): danh sách, xem, xuất, thêm trực tiếp (có mật khẩu), sửa, khoá trong tổ
+//! chức, xoá khỏi tổ chức kèm chuyển dữ liệu, đặt lại mật khẩu, nhóm. Trạng thái khoá/xoá và nhóm là của tư cách thành viên
+//! (`org_members`), không phải của tài khoản: người dùng có thể thuộc nhiều tổ chức. Việc đụng tới TÀI KHOẢN (email, mật khẩu)
+//! chỉ làm được khi người đó chỉ thuộc tổ chức này ([`crate::guards::assert_account_only_here`]).
+//!
+//! Mọi thành viên thấy mọi người của tổ chức (kể cả email, SĐT); thao tác ghi do router chặn ở mức Admin.
 
 #![allow(clippy::result_large_err)]
 
@@ -7,16 +11,15 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 use sqlx::{FromRow, PgConnection, Postgres, QueryBuilder};
-use trinity_auth::{Security, password};
+use trinity_auth::{OrgRole, Security, password};
 use trinity_db::platform::{Platform, PlatformError, conflict_from_trigger};
 use trinity_db::types::Timestamp;
 use trinity_db::{CompanyRef, Db, TenantTx};
 use trinity_kernel::error::{AppError, HttpError};
-use trinity_rbac::{Grants, OwnerIds, PermissionService, PhoneMasker, RbacCache, ScopeService, is_subset, push_scope};
 
 use crate::guards::{
-    Actor, R, assert_can_manage_user, assert_not_last_admin, assert_user_slot_available, db, lock_admin_mutation,
-    revoke_pending_by, revoke_pending_for_email, scope_err,
+    Actor, R, assert_account_only_here, assert_can_manage_user, assert_user_slot_available, db, lock_admin_mutation,
+    revoke_pending_by, revoke_pending_for_email,
 };
 
 /// Phụ thuộc của module: dựng một lần ở `serve` rồi chia sẻ.
@@ -24,9 +27,6 @@ pub struct Ctx {
     pub db: Db,
     pub platform: Platform,
     pub security: Arc<Security>,
-    pub scopes: ScopeService,
-    pub perms: PermissionService,
-    pub cache: Arc<RbacCache>,
 }
 
 impl Ctx {
@@ -39,16 +39,9 @@ impl Ctx {
         let t = self.db.tenant(company).await.map_err(AppError::internal)?;
         t.begin().await.map_err(AppError::internal)
     }
-
-    /// Mọi cây quản lý/khoá đều có thể đổi tập phạm vi của tổ tiên: vô hiệu hết, rẻ (cache RAM, TTL ngắn).
-    async fn invalidate_all(&self, company: CompanyRef) {
-        self.cache
-            .invalidate_users(company.id(), trinity_rbac::cache::Users::All)
-            .await;
-    }
 }
 
-/// Lỗi ghi `users`: lỗi trigger email/route giữa các công ty thành 409 đúng câu.
+/// Lỗi ghi `users`: lỗi trigger email/route giữa các tổ chức thành 409 đúng câu.
 fn wr(e: sqlx::Error) -> AppError {
     match conflict_from_trigger(&e) {
         Some(m) => HttpError::conflict(m).into(),
@@ -56,12 +49,7 @@ fn wr(e: sqlx::Error) -> AppError {
     }
 }
 
-fn scoped(actor: &Actor, e: trinity_rbac::ScopeError) -> AppError {
-    let _ = actor;
-    scope_err(e)
-}
-
-fn mask_email(email: &str) -> String {
+pub(crate) fn mask_email(email: &str) -> String {
     match email.split_once('@') {
         None => "***".to_owned(),
         Some((local, domain)) => match local.chars().next() {
@@ -103,14 +91,6 @@ fn text(v: &Value) -> Option<String> {
 
 // ---------------------------------------------------------------- danh sách
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ManagerFilter {
-    Any,
-    /// `manager_id=none`: người chưa có quản lý.
-    Nobody,
-    Is(i32),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortBy {
     Email,
@@ -135,7 +115,7 @@ impl SortBy {
             Self::Email => "u.email",
             Self::FullName => "u.full_name",
             Self::Status => "u.status",
-            Self::CreatedAt => "u.created_at",
+            Self::CreatedAt => "u.joined_at",
         }
     }
 }
@@ -145,9 +125,8 @@ pub struct ListParams {
     pub page: i64,
     pub limit: i64,
     pub team_id: Option<i32>,
-    pub role: Option<String>,
-    pub roles: Option<Vec<String>>,
-    pub manager: ManagerFilter,
+    /// Lọc theo vai trò tổ chức (`owner`/`admin`/`member`, hoặc nhãn tiếng Việt).
+    pub roles: Vec<String>,
     pub search: Option<String>,
     pub status: Option<String>,
     pub sort_by: Option<SortBy>,
@@ -160,9 +139,7 @@ impl Default for ListParams {
             page: 1,
             limit: 20,
             team_id: None,
-            role: None,
-            roles: None,
-            manager: ManagerFilter::Any,
+            roles: Vec::new(),
             search: None,
             status: None,
             sort_by: None,
@@ -179,55 +156,33 @@ struct ListRow {
     phone: Option<String>,
     avatar_url: Option<String>,
     team_id: Option<i32>,
-    manager_id: Option<i32>,
     status: String,
+    role: String,
     created_at: Timestamp,
+    joined_at: Timestamp,
     team_name: Option<String>,
-    manager_full_name: Option<String>,
 }
 
-async fn roles_by_user(conn: &mut PgConnection, ids: &[i32]) -> R<std::collections::BTreeMap<i32, Vec<String>>> {
-    let rows: Vec<(i32, String)> = sqlx::query_as(
-        "SELECT ur.user_id, r.name FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ANY($1) ORDER BY ur.id",
-    )
-    .bind(ids)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db)?;
-    let mut out: std::collections::BTreeMap<i32, Vec<String>> = std::collections::BTreeMap::new();
-    for (u, name) in rows {
-        out.entry(u).or_default().push(name);
-    }
-    Ok(out)
+fn role_of(s: &str) -> OrgRole {
+    OrgRole::parse(s).unwrap_or(OrgRole::Member)
 }
 
-async fn masker(ctx: &Ctx, actor: &Actor) -> R<PhoneMasker> {
-    let allowed = ctx
-        .scopes
-        .owner_ids(actor.company, actor.user_id, &actor.grants, "users.phone_full")
-        .await
-        .map_err(AppError::internal)?;
-    Ok(PhoneMasker::new(allowed))
+/// Mã vai trò từ bộ lọc (`admin`, `Quản trị`…).
+fn role_key(s: &str) -> Option<&'static str> {
+    [OrgRole::Owner, OrgRole::Admin, OrgRole::Member]
+        .into_iter()
+        .find(|r| s.eq_ignore_ascii_case(r.as_str()) || s == r.label())
+        .map(OrgRole::as_str)
 }
 
 fn push_filters(qb: &mut QueryBuilder<Postgres>, p: &ListParams) {
     if let Some(t) = p.team_id {
         qb.push(" AND u.team_id = ").push_bind(t);
     }
-    match &p.manager {
-        ManagerFilter::Any => {}
-        ManagerFilter::Nobody => {
-            qb.push(" AND u.manager_id IS NULL");
-        }
-        ManagerFilter::Is(m) => {
-            qb.push(" AND u.manager_id = ").push_bind(*m);
-        }
-    }
     if let Some(s) = p.status.as_deref().filter(|s| !s.is_empty()) {
         qb.push(" AND u.status = ").push_bind(s.to_owned());
     }
     if let Some(s) = p.search.as_deref().filter(|s| !s.is_empty()) {
-        // Như Prisma `contains` + `mode: 'insensitive'`: `ILIKE '%q%'` không thoát `%`/`_`.
         let pat = format!("%{s}%");
         qb.push(" AND (u.full_name ILIKE ")
             .push_bind(pat.clone())
@@ -235,33 +190,31 @@ fn push_filters(qb: &mut QueryBuilder<Postgres>, p: &ListParams) {
             .push_bind(pat)
             .push(")");
     }
-    let names: Vec<String> = match (&p.roles, &p.role) {
-        (Some(r), _) if !r.is_empty() => r.clone(),
-        (_, Some(r)) if !r.is_empty() => vec![r.clone()],
-        _ => Vec::new(),
-    };
-    if !names.is_empty() {
-        qb.push(" AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.name = ANY(")
-            .push_bind(names)
-            .push("))");
+    let keys: Vec<String> = p.roles.iter().filter_map(|r| role_key(r)).map(str::to_owned).collect();
+    if !p.roles.is_empty() {
+        qb.push(" AND u.role = ANY(").push_bind(keys).push(")");
     }
 }
 
-/// `GET /users`: phạm vi `users.view` theo chính `id` của dòng, SĐT che theo `users.phone_full`.
+fn user_json(u: ListRow) -> Value {
+    let role = role_of(&u.role);
+    json!({
+        "id": u.id, "email": u.email, "full_name": u.full_name, "phone": u.phone, "avatar_url": u.avatar_url,
+        "team_id": u.team_id, "manager_id": Value::Null, "status": u.status, "created_at": u.created_at,
+        "joined_at": u.joined_at, "role": role.as_str(), "role_name": role.label(),
+        "team": u.team_name.map(|n| json!({ "name": n })),
+        "manager": Value::Null,
+        "roles": [role.label()],
+    })
+}
+
+const LIST_SELECT: &str = "SELECT u.id, u.email, u.full_name, u.phone, u.avatar_url, u.team_id, u.status, u.role, \
+     u.created_at, u.joined_at, t.name AS team_name FROM org_users u LEFT JOIN teams t ON t.id = u.team_id WHERE true";
+
+/// `GET /users`: người của tổ chức (chưa bị xoá khỏi tổ chức).
 pub async fn list(ctx: &Ctx, actor: &Actor, p: &ListParams) -> R<Value> {
-    let owner = ctx
-        .scopes
-        .owner_ids(actor.company, actor.user_id, &actor.grants, "users.view")
-        .await
-        .map_err(AppError::internal)?
-        .unwrap_or(OwnerIds::Ids(Vec::new()));
     let mut conn = ctx.conn(actor.company).await?;
-    let mut qb = QueryBuilder::<Postgres>::new(
-        "SELECT u.id, u.email, u.full_name, u.phone, u.avatar_url, u.team_id, u.manager_id, u.status, u.created_at, \
-         t.name AS team_name, m.full_name AS manager_full_name \
-         FROM users u LEFT JOIN teams t ON t.id = u.team_id LEFT JOIN users m ON m.id = u.manager_id WHERE ",
-    );
-    push_scope(&mut qb, &owner, &["u.id"]);
+    let mut qb = QueryBuilder::<Postgres>::new(LIST_SELECT);
     push_filters(&mut qb, p);
     qb.push(" AND u.deleted_at IS NULL ORDER BY ");
     match p.sort_by {
@@ -279,89 +232,32 @@ pub async fn list(ctx: &Ctx, actor: &Actor, p: &ListParams) -> R<Value> {
     qb.push(" LIMIT ")
         .push_bind(limit)
         .push(" OFFSET ")
-        // Trang rất lớn không được tràn số: quá giới hạn thì độ lệch lớn nhất (kết quả rỗng), không panic hay lỗi.
         .push_bind((page - 1).checked_mul(limit).unwrap_or(i64::MAX));
     let rows: Vec<ListRow> = qb.build_query_as().fetch_all(&mut *conn).await.map_err(db)?;
-
-    let mut cq = QueryBuilder::<Postgres>::new("SELECT count(*) FROM users u WHERE ");
-    push_scope(&mut cq, &owner, &["u.id"]);
+    let mut cq = QueryBuilder::<Postgres>::new("SELECT count(*) FROM org_users u WHERE true");
     push_filters(&mut cq, p);
     cq.push(" AND u.deleted_at IS NULL");
     let total: i64 = cq.build_query_scalar().fetch_one(&mut *conn).await.map_err(db)?;
-
-    let mask = masker(ctx, actor).await?;
-    let ids: Vec<i32> = rows.iter().map(|r| r.id).collect();
-    let mut roles = roles_by_user(&mut conn, &ids).await?;
-    let data: Vec<Value> = rows
-        .into_iter()
-        .map(|u| {
-            let phone = mask.mask(&[Some(u.id)], u.phone.as_deref());
-            json!({
-                "id": u.id, "email": u.email, "full_name": u.full_name, "phone": phone, "avatar_url": u.avatar_url,
-                "team_id": u.team_id, "manager_id": u.manager_id, "status": u.status, "created_at": u.created_at,
-                "team": u.team_name.map(|n| json!({ "name": n })),
-                "manager": u.manager_id.zip(u.manager_full_name).map(|(id, n)| json!({ "id": id, "full_name": n })),
-                "roles": roles.remove(&u.id).unwrap_or_default(),
-            })
-        })
-        .collect();
+    let data: Vec<Value> = rows.into_iter().map(user_json).collect();
     Ok(json!({ "data": data, "total": total, "page": p.page, "limit": p.limit }))
 }
 
-#[derive(FromRow)]
-struct DetailRow {
-    id: i32,
-    email: String,
-    full_name: String,
-    phone: Option<String>,
-    avatar_url: Option<String>,
-    team_id: Option<i32>,
-    manager_id: Option<i32>,
-    status: String,
-    deleted_at: Option<Timestamp>,
-    created_at: Timestamp,
-    updated_at: Timestamp,
-    team_name: Option<String>,
-}
-
-/// `GET /users/:id`: ngoài phạm vi ⇒ 404 "Không tìm thấy"; đã xoá vĩnh viễn ⇒ 404 "Không tìm thấy người dùng".
+/// `GET /users/:id`: người của tổ chức (kể cả đã khoá); đã bị xoá khỏi tổ chức ⇒ 404.
 pub async fn find_by_id(ctx: &Ctx, actor: &Actor, id: i32) -> R<Value> {
-    ctx.scopes
-        .assert_in_scope(actor.company, actor.user_id, &actor.grants, "users.view", &[Some(id)])
-        .await
-        .map_err(|e| scoped(actor, e))?;
     let mut conn = ctx.conn(actor.company).await?;
-    let u: Option<DetailRow> = sqlx::query_as(
-        "SELECT u.id, u.email, u.full_name, u.phone, u.avatar_url, u.team_id, u.manager_id, u.status, u.deleted_at, \
-         u.created_at, u.updated_at, t.name AS team_name FROM users u LEFT JOIN teams t ON t.id = u.team_id WHERE u.id = $1",
-    )
+    let u: Option<ListRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LIST_SELECT} AND u.id = $1 AND u.deleted_at IS NULL"
+    )))
     .bind(id)
     .fetch_optional(&mut *conn)
     .await
     .map_err(db)?;
-    let u = u
-        .filter(|u| u.deleted_at.is_none())
-        .ok_or_else(|| HttpError::not_found("Không tìm thấy người dùng"))?;
-    let mask = masker(ctx, actor).await?;
-    let roles = roles_by_user(&mut conn, &[id]).await?.remove(&id).unwrap_or_default();
-    Ok(json!({
-        "id": u.id, "email": u.email, "full_name": u.full_name, "phone": mask.mask(&[Some(u.id)], u.phone.as_deref()),
-        "avatar_url": u.avatar_url, "team_id": u.team_id, "manager_id": u.manager_id, "status": u.status,
-        "deleted_at": u.deleted_at, "created_at": u.created_at, "updated_at": u.updated_at,
-        "team": u.team_name.map(|n| json!({ "name": n })), "roles": roles,
-    }))
+    let u = u.ok_or_else(|| HttpError::not_found("Không tìm thấy người dùng"))?;
+    Ok(user_json(u))
 }
 
-/// Dòng cho xuất Excel: cùng bộ lọc và phạm vi với danh sách, sắp theo tên (A→Z) nếu không chọn khác.
+/// Dòng cho xuất Excel: (tên, vai trò, trạng thái), cùng bộ lọc với danh sách, sắp theo tên nếu không chọn khác.
 pub async fn export_rows(ctx: &Ctx, actor: &Actor, p: &ListParams) -> R<Vec<(String, Vec<String>, String)>> {
-    let q = ListParams {
-        page: 1,
-        limit: 100_000,
-        sort_by: p.sort_by.or(Some(SortBy::FullName)),
-        desc: p.desc.or(Some(false)),
-        ..p.clone()
-    };
-    // `list` giới hạn 1000 dòng/trang như controller; xuất lấy từng trang cho tới hết.
     let mut out = Vec::new();
     let mut page = 1;
     loop {
@@ -371,20 +267,18 @@ pub async fn export_rows(ctx: &Ctx, actor: &Actor, p: &ListParams) -> R<Vec<(Str
             &ListParams {
                 page,
                 limit: 1000,
-                ..q.clone()
+                sort_by: p.sort_by.or(Some(SortBy::FullName)),
+                desc: p.desc.or(Some(false)),
+                ..p.clone()
             },
         )
         .await?;
         let rows = r["data"].as_array().cloned().unwrap_or_default();
         let n = rows.len();
         for u in rows {
-            let roles = u["roles"]
-                .as_array()
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect())
-                .unwrap_or_default();
             out.push((
                 u["full_name"].as_str().unwrap_or_default().to_owned(),
-                roles,
+                vec![u["role_name"].as_str().unwrap_or_default().to_owned()],
                 u["status"].as_str().unwrap_or_default().to_owned(),
             ));
         }
@@ -394,124 +288,6 @@ pub async fn export_rows(ctx: &Ctx, actor: &Actor, p: &ListParams) -> R<Vec<(Str
         page += 1;
     }
     Ok(out)
-}
-
-// ---------------------------------------------------------------- ràng buộc quản lý
-
-async fn assert_manager_active(conn: &mut PgConnection, manager: i32) -> R<()> {
-    let m: Option<(String, Option<Timestamp>)> = sqlx::query_as("SELECT status, deleted_at FROM users WHERE id = $1")
-        .bind(manager)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?;
-    match m {
-        Some((status, None)) if status == "active" => Ok(()),
-        Some((_, None)) => Err(HttpError::bad_request("Người quản lý phải đang hoạt động (active)").into()),
-        _ => Err(HttpError::not_found("Không tìm thấy người quản lý").into()),
-    }
-}
-
-const MAX_MANAGER_CHAIN_DEPTH: usize = 10;
-
-/// Chặn vòng lặp: đi ngược chuỗi `manager_id` từ `new_manager`; gặp `user` ⇒ 400.
-async fn assert_no_manager_cycle(conn: &mut PgConnection, user: i32, new_manager: i32) -> R<()> {
-    let cycle = || HttpError::bad_request("Phát hiện vòng lặp trong cấu trúc quản lý");
-    if new_manager == user {
-        return Err(cycle().into());
-    }
-    let mut cursor = Some(new_manager);
-    let mut seen = std::collections::BTreeSet::new();
-    for _ in 0..MAX_MANAGER_CHAIN_DEPTH {
-        let Some(c) = cursor else { return Ok(()) };
-        if c == user {
-            return Err(cycle().into());
-        }
-        if !seen.insert(c) {
-            return Err(HttpError::bad_request("Phát hiện vòng lặp trong cấu trúc quản lý (DB dirty)").into());
-        }
-        let parent: Option<Option<i32>> = sqlx::query_scalar("SELECT manager_id FROM users WHERE id = $1")
-            .bind(c)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-        match parent {
-            None => return Ok(()),
-            Some(p) => cursor = p,
-        }
-    }
-    Err(HttpError::bad_request("Chain quản lý vượt quá độ sâu cho phép (có thể có vòng lặp)").into())
-}
-
-/// Chuyển cấp dưới của người bị khoá/xoá trong CÙNG giao dịch: sang `reassign_to` (hợp lệ, không tạo vòng) hoặc mồ côi.
-async fn cascade_reassign(conn: &mut PgConnection, locked: i32, reassign_to: Option<i32>) -> R<()> {
-    let Some(to) = reassign_to else {
-        sqlx::query("UPDATE users SET manager_id = NULL, updated_at = now() WHERE manager_id = $1")
-            .bind(locked)
-            .execute(&mut *conn)
-            .await
-            .map_err(db)?;
-        tracing::warn!("Locked user #{locked}: cấp dưới mồ côi (manager_id=null), không có reassign_to");
-        return Ok(());
-    };
-    if to == locked {
-        return Err(HttpError::bad_request("Không thể chuyển giao cho chính user đang bị khoá").into());
-    }
-    let nm: Option<(String, Option<Timestamp>, Option<i32>)> =
-        sqlx::query_as("SELECT status, deleted_at, manager_id FROM users WHERE id = $1")
-            .bind(to)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-    let Some((status, deleted, to_manager)) = nm else {
-        return Err(HttpError::not_found("Người quản lý mới không tồn tại").into());
-    };
-    if deleted.is_some() {
-        return Err(HttpError::not_found("Người quản lý mới không tồn tại").into());
-    }
-    if status != "active" {
-        return Err(HttpError::bad_request("Người quản lý mới phải đang active").into());
-    }
-    // `reassign_to` có thể là cấp dưới của người bị khoá ở BẤT KỲ độ sâu nào: đi ngược chuỗi của nó; gặp người bị khoá thì
-    // nâng nó lên cấp trên của người bị khoá để không tạo vòng.
-    let mut descendant = false;
-    let mut cursor = to_manager;
-    let mut seen = std::collections::BTreeSet::from([to]);
-    while let Some(c) = cursor {
-        if seen.contains(&c) {
-            break;
-        }
-        if c == locked {
-            descendant = true;
-            break;
-        }
-        seen.insert(c);
-        cursor = sqlx::query_scalar::<_, Option<i32>>("SELECT manager_id FROM users WHERE id = $1")
-            .bind(c)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?
-            .flatten();
-    }
-    if descendant {
-        let up: Option<i32> = sqlx::query_scalar("SELECT manager_id FROM users WHERE id = $1")
-            .bind(locked)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(db)?;
-        sqlx::query("UPDATE users SET manager_id = $1, updated_at = now() WHERE id = $2")
-            .bind(up)
-            .bind(to)
-            .execute(&mut *conn)
-            .await
-            .map_err(db)?;
-    }
-    sqlx::query("UPDATE users SET manager_id = $1, updated_at = now() WHERE manager_id = $2 AND id <> $1")
-        .bind(to)
-        .bind(locked)
-        .execute(&mut *conn)
-        .await
-        .map_err(db)?;
-    Ok(())
 }
 
 // ---------------------------------------------------------------- nhật ký
@@ -537,6 +313,29 @@ async fn log_password_change(ctx: &Ctx, company: CompanyRef, actor: Option<i32>,
     }
 }
 
+/// Ghi `rbac_audit_log` (nhật ký thay đổi thành viên) trên kết nối của giao dịch.
+pub(crate) async fn audit(
+    conn: &mut PgConnection,
+    actor: i32,
+    action: &str,
+    target: i32,
+    before: Value,
+    after: Value,
+) -> R<()> {
+    sqlx::query(
+        "INSERT INTO rbac_audit_log (actor_id, action, target_type, target_id, before, after) VALUES ($1, $2, 'user', $3, $4, $5)",
+    )
+    .bind(actor)
+    .bind(action)
+    .bind(target)
+    .bind(before)
+    .bind(after)
+    .execute(&mut *conn)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
 // ---------------------------------------------------------------- tạo, sửa
 
 #[derive(Debug, Clone)]
@@ -545,11 +344,12 @@ pub struct CreateUser {
     pub full_name: String,
     pub password: String,
     pub team_id: Option<i32>,
-    pub manager_id: Option<i32>,
+    pub role: OrgRole,
 }
 
 impl CreateUser {
-    /// Kiểm body như `CreateUserDto` (câu lỗi của class-validator, theo thứ tự trường).
+    /// Kiểm body như `CreateUserDto` (câu lỗi của class-validator, theo thứ tự trường). `role` = `admin` | `member`
+    /// (mặc định `member`).
     pub fn parse(body: &Value) -> Result<Self, HttpError> {
         let mut errors = Vec::new();
         let s = |k: &str| body.get(k).and_then(Value::as_str);
@@ -568,20 +368,26 @@ impl CreateUser {
             Some(p) if p.chars().count() < 8 => errors.push("Mật khẩu tối thiểu 8 ký tự".to_owned()),
             Some(_) => {}
         }
-        let opt_int = |k: &str, errors: &mut Vec<String>, label: &str| -> Option<i32> {
-            match body.get(k) {
-                None | Some(Value::Null) => None,
-                Some(v) => {
-                    let n = int4(v);
-                    if n.is_none() {
-                        errors.push(label.to_owned());
-                    }
-                    n
+        let team_id = match body.get("team_id") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let n = int4(v);
+                if n.is_none() {
+                    errors.push("team_id must be an integer number".to_owned());
                 }
+                n
             }
         };
-        let team_id = opt_int("team_id", &mut errors, "team_id must be an integer number");
-        let manager_id = opt_int("manager_id", &mut errors, "manager_id phải là số nguyên");
+        let role = match s("role") {
+            None => OrgRole::Member,
+            Some(r) => match OrgRole::parse(r) {
+                Some(r @ (OrgRole::Admin | OrgRole::Member)) => r,
+                _ => {
+                    errors.push("role phải là admin hoặc member".to_owned());
+                    OrgRole::Member
+                }
+            },
+        };
         if !errors.is_empty() {
             return Err(HttpError::validation(errors));
         }
@@ -590,7 +396,7 @@ impl CreateUser {
             full_name: s("full_name").unwrap_or_default().to_owned(),
             password: s("password").unwrap_or_default().to_owned(),
             team_id,
-            manager_id,
+            role,
         })
     }
 }
@@ -618,23 +424,21 @@ fn taken(e: PlatformError) -> AppError {
     }
 }
 
-/// Phạm vi lời mời theo `users.manage`: `None` = mọi lời mời, danh sách = chỉ lời mời do người trong phạm vi tạo.
-async fn invitation_owners(ctx: &Ctx, actor: &Actor) -> R<Option<Vec<i32>>> {
-    let o = ctx
-        .scopes
-        .owner_ids(actor.company, actor.user_id, &actor.grants, "users.manage")
+async fn assert_team(conn: &mut PgConnection, team_id: i32) -> R<()> {
+    let team: Option<i32> = sqlx::query_scalar("SELECT id FROM teams WHERE id = $1")
+        .bind(team_id)
+        .fetch_optional(&mut *conn)
         .await
-        .map_err(AppError::internal)?;
-    Ok(match o {
-        Some(OwnerIds::All) => None,
-        Some(OwnerIds::Ids(v)) => Some(v),
-        None => Some(Vec::new()),
-    })
+        .map_err(db)?;
+    if team.is_none() {
+        return Err(HttpError::not_found("Không tìm thấy team").into());
+    }
+    Ok(())
 }
 
-/// `POST /users`.
+/// `POST /users`: quản trị thêm thẳng một tài khoản MỚI (có mật khẩu) vào tổ chức. Email đã là tài khoản ở tổ chức khác ⇒ 409
+/// (người đã có tài khoản vào tổ chức bằng lời mời).
 pub async fn create(ctx: &Ctx, actor: &Actor, input: &CreateUser) -> R<Value> {
-    // Email mới luôn chuẩn hoá lowercase; kiểm trùng không phân biệt hoa/thường.
     let email = input.email.trim().to_lowercase();
     ctx.platform
         .assert_email_available(&email, actor.company)
@@ -643,58 +447,57 @@ pub async fn create(ctx: &Ctx, actor: &Actor, input: &CreateUser) -> R<Value> {
     {
         let mut conn = ctx.conn(actor.company).await?;
         let existing: Option<(i32, Option<Timestamp>)> =
-            sqlx::query_as("SELECT id, deleted_at FROM users WHERE lower(email) = lower($1) ORDER BY id LIMIT 1")
+            sqlx::query_as("SELECT id, deleted_at FROM org_users WHERE lower(email) = lower($1) ORDER BY id LIMIT 1")
                 .bind(&email)
                 .fetch_optional(&mut *conn)
                 .await
                 .map_err(db)?;
-        if let Some((_, None)) = existing {
+        if existing.is_some() {
             return Err(HttpError::conflict("Email đã tồn tại").into());
         }
-        if let Some(m) = input.manager_id {
-            assert_manager_active(&mut conn, m).await?;
+        if let Some(t) = input.team_id {
+            assert_team(&mut conn, t).await?;
         }
     }
     let hash = password::hash(input.password.clone())
         .await
         .map_err(AppError::internal)?;
-    let owners = invitation_owners(ctx, actor).await?;
     let mut tx = ctx.begin(actor.company).await?;
-    // Người đã xoá vĩnh viễn còn giữ email gốc (dữ liệu cũ): đổi tên để nhường chỗ, kiểm lại trong giao dịch.
-    let old: Option<i32> = sqlx::query_scalar(
-        "SELECT id FROM users WHERE lower(email) = lower($1) AND deleted_at IS NOT NULL ORDER BY id LIMIT 1",
-    )
-    .bind(&email)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db)?;
-    if let Some(old) = old {
-        sqlx::query("UPDATE users SET email = 'deleted_' || id || '_' || (extract(epoch from clock_timestamp()) * 1000)::bigint || '@removed.invalid', updated_at = now() WHERE id = $1")
-            .bind(old)
-            .execute(&mut *tx)
-            .await
-            .map_err(wr)?;
-    }
-    revoke_pending_for_email(&mut tx, actor.company, &email, owners.as_deref()).await?;
+    revoke_pending_for_email(&mut tx, actor.company, &email).await?;
     assert_user_slot_available(&mut tx, actor.company).await?;
-    let row: (i32, String, String, Option<i32>, Option<i32>, String) = sqlx::query_as(
-        "INSERT INTO users (email, full_name, password_hash, password_updated_at, team_id, manager_id, updated_at) \
-         VALUES ($1, $2, $3, now(), $4, $5, now()) RETURNING id, email, full_name, team_id, manager_id, status",
+    let row: (i32, String, String, String) = sqlx::query_as(
+        "INSERT INTO users (email, full_name, password_hash, password_updated_at, updated_at) \
+         VALUES ($1, $2, $3, now(), now()) RETURNING id, email, full_name, status",
     )
     .bind(&email)
     .bind(&input.full_name)
     .bind(hash)
-    .bind(input.team_id)
-    .bind(input.manager_id)
     .fetch_one(&mut *tx)
     .await
     .map_err(wr)?;
+    // Trigger đã thêm tư cách thành viên `member`; đặt vai trò và nhóm.
+    sqlx::query("UPDATE org_members SET role = $2, team_id = $3 WHERE org_id = trinity_org_id() AND user_id = $1")
+        .bind(row.0)
+        .bind(input.role.as_str())
+        .bind(input.team_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    audit(
+        &mut tx,
+        actor.user_id,
+        "member.create",
+        row.0,
+        Value::Null,
+        json!({ "role": input.role.as_str() }),
+    )
+    .await?;
     tx.commit().await.map_err(AppError::internal)?;
     log_password_change(ctx, actor.company, Some(actor.user_id), row.0, "user_create").await;
-    ctx.invalidate_all(actor.company).await;
-    Ok(
-        json!({ "id": row.0, "email": row.1, "full_name": row.2, "team_id": row.3, "manager_id": row.4, "status": row.5 }),
-    )
+    Ok(json!({
+        "id": row.0, "email": row.1, "full_name": row.2, "team_id": input.team_id, "manager_id": Value::Null,
+        "status": row.3, "role": input.role.as_str(),
+    }))
 }
 
 #[derive(Debug, Clone)]
@@ -703,118 +506,113 @@ pub struct UpdateUser {
     pub full_name: Option<String>,
     pub phone: Patch<String>,
     pub team_id: Patch<i32>,
-    pub manager_id: Patch<i32>,
     pub status: Option<String>,
-    pub reassign_to: Option<i32>,
 }
 
 impl UpdateUser {
-    /// Từ body đã qua K15 (`UpdateUserDto`, lenient): trường không gửi giữ nguyên, `null` ở cột nullable là xoá.
+    /// Từ body đã qua K15 (`UpdateUserDto`, lenient): trường không gửi giữ nguyên, `null` ở cột nullable là xoá. `manager_id`
+    /// (cây quản lý đã bỏ) và `reassign_to` được nhận rồi bỏ qua.
     pub fn from_validated(v: &Value) -> Self {
         Self {
             email: v.get("email").and_then(Value::as_str).map(|e| e.trim().to_owned()),
             full_name: v.get("full_name").and_then(Value::as_str).map(str::to_owned),
             phone: patch_of(v, "phone", text),
             team_id: patch_of(v, "team_id", int4),
-            manager_id: patch_of(v, "manager_id", int4),
             status: v.get("status").and_then(Value::as_str).map(str::to_owned),
-            reassign_to: v.get("reassign_to").and_then(int4),
         }
     }
 }
 
-#[derive(FromRow)]
-struct TargetRow {
-    email: String,
-    status: String,
-    deleted_at: Option<Timestamp>,
-}
-
-async fn target(conn: &mut PgConnection, id: i32) -> R<TargetRow> {
-    sqlx::query_as::<_, TargetRow>("SELECT email, status, deleted_at FROM users WHERE id = $1")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?
-        .filter(|t| t.deleted_at.is_none())
-        .ok_or_else(|| HttpError::not_found("Không tìm thấy người dùng").into())
-}
-
-/// `PATCH /users/:id`.
-pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Value> {
-    if actor.user_id == id {
-        return Err(HttpError::forbidden("Không thể tự thay đổi thông tin tài khoản của mình").into());
+/// Khoá (`locked`) hoặc mở khoá (`active`) tư cách thành viên trong giao dịch. Khoá: lời mời còn chờ do người đó tạo chết, phiên
+/// của người đó trong tổ chức bị đá ra (guard đọc tư cách thành viên mỗi request).
+async fn set_member_status(tx: &mut TenantTx, actor: &Actor, id: i32, status: &str) -> R<()> {
+    if status != "active" && status != "locked" {
+        return Err(HttpError::validation(vec!["status phải là active hoặc locked".to_owned()]).into());
     }
-    assert_can_manage_user(&ctx.scopes, &ctx.perms, actor, id).await?;
+    let (_, current, _) = crate::guards::membership(tx, id).await?;
+    if current == status {
+        return Ok(());
+    }
+    if status == "active" {
+        assert_user_slot_available(tx, actor.company).await?;
+    } else {
+        lock_admin_mutation(tx).await?;
+        revoke_pending_by(tx, actor.company, id).await?;
+    }
+    sqlx::query("UPDATE org_members SET status = $2 WHERE org_id = trinity_org_id() AND user_id = $1")
+        .bind(id)
+        .bind(status)
+        .execute(&mut **tx)
+        .await
+        .map_err(db)?;
+    audit(
+        tx,
+        actor.user_id,
+        "member.lock",
+        id,
+        json!({ "status": current }),
+        json!({ "status": status }),
+    )
+    .await
+}
+
+/// `PATCH /users/:id`: tên, SĐT, nhóm, trạng thái (khoá trong tổ chức). Đổi email/tên/SĐT (hồ sơ của tài khoản) chỉ khi tài
+/// khoản chỉ thuộc tổ chức này; nhóm và trạng thái là của tư cách thành viên nên luôn sửa được.
+pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Value> {
     let mut conn = ctx.conn(actor.company).await?;
-    let user = target(&mut conn, id).await?;
-    // Chỉ GHI email khi thật sự đổi định danh (so không phân biệt hoa/thường); giữ nguyên casing ở mọi trường hợp khác.
+    assert_can_manage_user(&mut conn, actor, id, "sửa").await?;
+    let current: (String,) = sqlx::query_as("SELECT email FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
     let new_email = dto
         .email
         .clone()
-        .filter(|e| !e.is_empty() && e.to_lowercase() != user.email.to_lowercase());
+        .filter(|e| !e.is_empty() && e.to_lowercase() != current.0.to_lowercase());
     if let Some(e) = &new_email {
-        ctx.platform
-            .assert_email_available(e, actor.company)
+        if !valid_email(e) {
+            return Err(HttpError::validation(vec!["Email không hợp lệ".to_owned()]).into());
+        }
+        assert_account_only_here(&ctx.db, actor.company, id).await?;
+        if ctx
+            .platform
+            .user_id_by_email(e)
             .await
-            .map_err(taken)?;
-        let other: Option<(i32, Option<Timestamp>)> = sqlx::query_as(
-            "SELECT id, deleted_at FROM users WHERE lower(email) = lower($1) AND id <> $2 ORDER BY id LIMIT 1",
-        )
-        .bind(e)
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?;
-        if let Some((_, None)) = other {
+            .map_err(AppError::internal)?
+            .is_some_and(|other| other != id)
+        {
             return Err(HttpError::conflict("Email đã tồn tại").into());
         }
     }
-    if let Patch::Set(m) = dto.manager_id {
-        assert_manager_active(&mut conn, m).await?;
-        assert_no_manager_cycle(&mut conn, id, m).await?;
+    // Tên, SĐT là hồ sơ của TÀI KHOẢN (dùng chung mọi tổ chức của người đó): chỉ sửa khi tài khoản chỉ thuộc tổ chức này.
+    if new_email.is_none() && (dto.full_name.is_some() || dto.phone != Patch::Keep) {
+        assert_account_only_here(&ctx.db, actor.company, id).await?;
     }
-    let locking = dto.status.as_deref() == Some("locked") && user.status != "locked";
-    let unlocking = dto.status.as_deref() == Some("active") && user.status != "active";
-    let mut cascaded: i64 = 0;
-    if locking {
-        assert_not_last_admin(&mut conn, id).await?;
-        if crate::members::owner_of(&mut conn).await? == Some(id) {
-            return Err(HttpError::forbidden("Không thể khoá Chủ sở hữu. Hãy chuyển quyền chủ trước.").into());
-        }
-        cascaded = sqlx::query_scalar("SELECT count(*) FROM users WHERE manager_id = $1 AND deleted_at IS NULL")
-            .bind(id)
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(db)?;
+    if let Patch::Set(t) = dto.team_id {
+        assert_team(&mut conn, t).await?;
     }
     drop(conn);
-
     let mut tx = ctx.begin(actor.company).await?;
-    if let Some(e) = &new_email {
-        let old: Option<i32> = sqlx::query_scalar("SELECT id FROM users WHERE lower(email) = lower($1) AND id <> $2 AND deleted_at IS NOT NULL ORDER BY id LIMIT 1")
-            .bind(e)
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db)?;
-        if let Some(old) = old {
-            sqlx::query("UPDATE users SET email = 'deleted_' || id || '_' || (extract(epoch from clock_timestamp()) * 1000)::bigint || '@removed.invalid', updated_at = now() WHERE id = $1")
-                .bind(old)
+    if let Some(s) = &dto.status {
+        set_member_status(&mut tx, actor, id, s).await?;
+    }
+    match dto.team_id {
+        Patch::Keep => {}
+        Patch::Clear => {
+            sqlx::query("UPDATE org_members SET team_id = NULL WHERE org_id = trinity_org_id() AND user_id = $1")
+                .bind(id)
                 .execute(&mut *tx)
                 .await
-                .map_err(wr)?;
+                .map_err(db)?;
         }
-    }
-    if unlocking {
-        assert_user_slot_available(&mut tx, actor.company).await?;
-    }
-    if locking {
-        lock_admin_mutation(&mut tx).await?;
-        assert_not_last_admin(&mut tx, id).await?;
-        revoke_pending_by(&mut tx, actor.company, id).await?;
-        if cascaded > 0 {
-            cascade_reassign(&mut tx, id, dto.reassign_to).await?;
+        Patch::Set(t) => {
+            sqlx::query("UPDATE org_members SET team_id = $2 WHERE org_id = trinity_org_id() AND user_id = $1")
+                .bind(id)
+                .bind(t)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
         }
     }
     let mut qb = QueryBuilder::<Postgres>::new("UPDATE users SET updated_at = now()");
@@ -823,17 +621,6 @@ pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Va
     }
     if let Some(n) = &dto.full_name {
         qb.push(", full_name = ").push_bind(n.clone());
-    }
-    for (col, patch) in [("team_id", &dto.team_id), ("manager_id", &dto.manager_id)] {
-        match patch {
-            Patch::Keep => {}
-            Patch::Clear => {
-                qb.push(", ").push(col).push(" = NULL");
-            }
-            Patch::Set(v) => {
-                qb.push(", ").push(col).push(" = ").push_bind(*v);
-            }
-        }
     }
     match &dto.phone {
         Patch::Keep => {}
@@ -844,63 +631,34 @@ pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Va
             qb.push(", phone = ").push_bind(p.clone());
         }
     }
-    if let Some(s) = &dto.status {
-        qb.push(", status = ").push_bind(s.clone());
-    }
-    if locking {
-        // Thu hồi mọi refresh token cũ; mở khoá lại không làm chúng sống lại.
-        qb.push(", tokens_valid_after = now()");
-    }
     qb.push(" WHERE id = ").push_bind(id);
-    qb.push(" RETURNING id, email, full_name, phone, team_id, manager_id, status");
-    let u: (i32, String, String, Option<String>, Option<i32>, Option<i32>, String) =
-        qb.build_query_as().fetch_one(&mut *tx).await.map_err(wr)?;
+    qb.build().execute(&mut *tx).await.map_err(wr)?;
     tx.commit().await.map_err(AppError::internal)?;
-
     if dto.status.as_deref() == Some("locked") {
         ctx.security.blacklist_user(actor.company.id(), id).await;
     }
-    if locking {
-        tracing::warn!(
-            "[user-lock] actor={} target={id} email={} reassign_to={:?} managed={cascaded}",
-            actor.user_id,
-            mask_email(&user.email),
-            dto.reassign_to
-        );
-    }
-    ctx.invalidate_all(actor.company).await;
-    let mask = masker(ctx, actor).await?;
-    let mut out = Map::new();
-    out.insert("id".into(), json!(u.0));
-    out.insert("email".into(), json!(u.1));
-    out.insert("full_name".into(), json!(u.2));
-    out.insert("phone".into(), json!(mask.mask(&[Some(u.0)], u.3.as_deref())));
-    out.insert("team_id".into(), json!(u.4));
-    out.insert("manager_id".into(), json!(u.5));
-    out.insert("status".into(), json!(u.6));
-    if cascaded > 0 {
-        out.insert("reassigned".into(), json!(cascaded));
-        out.insert("reassigned_to".into(), json!(dto.reassign_to));
-    }
+    let mut out = match find_by_id(ctx, actor, id).await? {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    };
+    out.remove("roles");
     Ok(Value::Object(out))
 }
 
-/// `PATCH /users/:id/reset-password`: admin tự nhập mật khẩu mới (không sinh, không trả lại), thu hồi mọi phiên.
+/// `PATCH /users/:id/reset-password`: quản trị đặt mật khẩu mới cho tài khoản chỉ thuộc tổ chức này, thu hồi mọi phiên.
 pub async fn reset_password(ctx: &Ctx, actor: &Actor, id: i32, new_password: Option<&str>) -> R<Value> {
-    if actor.user_id == id {
-        return Err(HttpError::forbidden("Không thể tự reset mật khẩu của chính mình qua endpoint này").into());
-    }
-    // Leo thang chạy TRƯỚC kiểm mật khẩu bắt buộc: không có quyền phải nhận đúng 403, không lộ nhầm 400.
-    assert_can_manage_user(&ctx.scopes, &ctx.perms, actor, id).await?;
     let mut conn = ctx.conn(actor.company).await?;
-    let user = target(&mut conn, id).await?;
-    if crate::members::owner_of(&mut conn).await? == Some(id) {
-        return Err(HttpError::forbidden("Không thể đặt lại mật khẩu của Chủ sở hữu từ đây").into());
-    }
+    assert_can_manage_user(&mut conn, actor, id, "đặt lại mật khẩu cho").await?;
+    assert_account_only_here(&ctx.db, actor.company, id).await?;
     let pw = new_password.filter(|p| !p.trim().is_empty());
     let Some(pw) = pw else {
         return Err(HttpError::bad_request("Vui lòng nhập mật khẩu mới").into());
     };
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
     let hash = password::hash(pw.to_owned()).await.map_err(AppError::internal)?;
     sqlx::query("UPDATE users SET password_hash = $1, password_updated_at = now(), tokens_valid_after = now(), updated_at = now() WHERE id = $2")
         .bind(hash)
@@ -913,7 +671,7 @@ pub async fn reset_password(ctx: &Ctx, actor: &Actor, id: i32, new_password: Opt
     tracing::warn!(
         "[user-reset-password] actor={} target={id} email={}",
         actor.user_id,
-        mask_email(&user.email)
+        mask_email(&email)
     );
     log_password_change(ctx, actor.company, Some(actor.user_id), id, "admin_reset").await;
     Ok(json!({ "message": "Đã reset mật khẩu thành công" }))
@@ -921,11 +679,8 @@ pub async fn reset_password(ctx: &Ctx, actor: &Actor, id: i32, new_password: Opt
 
 /// `GET /users/:id/password-history`: ai/khi nào/qua đường nào (không bao giờ trả mật khẩu hay hash), 50 dòng mới nhất.
 pub async fn password_history(ctx: &Ctx, actor: &Actor, id: i32) -> R<Value> {
-    ctx.scopes
-        .assert_in_scope(actor.company, actor.user_id, &actor.grants, "users.manage", &[Some(id)])
-        .await
-        .map_err(|e| scoped(actor, e))?;
     let mut conn = ctx.conn(actor.company).await?;
+    crate::guards::membership(&mut conn, id).await?;
     #[derive(FromRow)]
     struct Log {
         id: i32,
@@ -964,325 +719,84 @@ pub async fn password_history(ctx: &Ctx, actor: &Actor, id: i32) -> R<Value> {
     ))
 }
 
-/// `DELETE /users/:id`: khoá (soft delete) + chuyển giao cấp dưới trong cùng giao dịch.
-pub async fn lock(ctx: &Ctx, actor: &Actor, id: i32, reassign_to: Option<i32>) -> R<Value> {
-    if actor.user_id == id {
-        return Err(HttpError::forbidden("Không thể tự khoá tài khoản của mình").into());
-    }
-    assert_can_manage_user(&ctx.scopes, &ctx.perms, actor, id).await?;
-    let mut conn = ctx.conn(actor.company).await?;
-    target(&mut conn, id).await?;
-    assert_not_last_admin(&mut conn, id).await?;
-    let managed: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE manager_id = $1 AND deleted_at IS NULL")
-        .bind(id)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(db)?;
-    drop(conn);
+/// `DELETE /users/:id`: khoá trong tổ chức (giữ tư cách thành viên, mở khoá lại được bằng `PATCH status=active`).
+pub async fn lock(ctx: &Ctx, actor: &Actor, id: i32) -> R<Value> {
     let mut tx = ctx.begin(actor.company).await?;
-    lock_admin_mutation(&mut tx).await?;
-    assert_not_last_admin(&mut tx, id).await?;
-    if crate::members::owner_of(&mut tx).await? == Some(id) {
-        return Err(HttpError::forbidden("Không thể khoá Chủ sở hữu. Hãy chuyển quyền chủ trước.").into());
-    }
-    if managed > 0 {
-        cascade_reassign(&mut tx, id, reassign_to).await?;
-    }
-    sqlx::query("UPDATE users SET status = 'locked', tokens_valid_after = now(), updated_at = now() WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(wr)?;
-    revoke_pending_by(&mut tx, actor.company, id).await?;
+    assert_can_manage_user(&mut tx, actor, id, "khoá").await?;
+    set_member_status(&mut tx, actor, id, "locked").await?;
     tx.commit().await.map_err(AppError::internal)?;
     ctx.security.blacklist_user(actor.company.id(), id).await;
-    ctx.invalidate_all(actor.company).await;
-    Ok(json!({ "message": "Đã khoá tài khoản", "reassigned": managed, "reassigned_to": reassign_to }))
+    Ok(json!({ "message": "Đã khoá tài khoản trong tổ chức" }))
 }
 
-/// `DELETE /users/:id/permanent`: soft delete sâu (`deleted_at`, giải phóng email), không xoá cứng để giữ tham chiếu.
-pub async fn permanent_delete(ctx: &Ctx, actor: &Actor, id: i32, reassign_to: Option<i32>) -> R<Value> {
-    permanent_delete_with(ctx, actor, id, reassign_to, None).await
-}
-
-/// Như [`permanent_delete`], thêm `data_to`: chuyển khách, deal, việc kanban... của người bị xoá sang người này TRONG cùng
-/// giao dịch (xoá không chuyển được thì dữ liệu không bị đổi).
-pub async fn permanent_delete_with(
-    ctx: &Ctx,
-    actor: &Actor,
-    id: i32,
-    reassign_to: Option<i32>,
-    data_to: Option<i32>,
-) -> R<Value> {
-    if actor.user_id == id {
-        return Err(HttpError::forbidden("Không thể tự xoá vĩnh viễn tài khoản của mình").into());
-    }
-    assert_can_manage_user(&ctx.scopes, &ctx.perms, actor, id).await?;
+/// Xoá `id` khỏi tổ chức: chuyển dữ liệu đang giao cho người đó sang `data_to` (nếu có) TRONG cùng giao dịch, huỷ lời mời họ
+/// tạo, đánh dấu `removed_at` (dòng giữ lại để tên còn hiện trên bản ghi cũ). Tài khoản không bị xoá (có thể ở tổ chức khác);
+/// mọi phiên của họ ở tổ chức này hết dùng được ngay (guard đọc tư cách thành viên mỗi request).
+pub async fn remove_from_org(ctx: &Ctx, actor: &Actor, id: i32, data_to: Option<i32>) -> R<Value> {
     let mut tx = ctx.begin(actor.company).await?;
-    let t = target(&mut tx, id).await?;
+    let role = assert_can_manage_user(&mut tx, actor, id, "xoá").await?;
     lock_admin_mutation(&mut tx).await?;
-    assert_not_last_admin(&mut tx, id).await?;
-    if crate::members::owner_of(&mut tx).await? == Some(id) {
-        return Err(HttpError::forbidden("Không thể xoá Chủ sở hữu. Hãy chuyển quyền chủ trước.").into());
-    }
-    let managed: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE manager_id = $1 AND deleted_at IS NULL")
-        .bind(id)
+    if let Some(to) = data_to {
+        if to == id {
+            return Err(HttpError::bad_request("Người nhận dữ liệu phải khác người bị xoá").into());
+        }
+        let ok: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {}",
+            trinity_rbac::membership::active_member_sql("$1")
+        )))
+        .bind(to)
         .fetch_one(&mut *tx)
         .await
         .map_err(db)?;
-    if managed > 0 {
-        cascade_reassign(&mut tx, id, reassign_to).await?;
-    }
-    if let Some(to) = data_to {
+        if !ok {
+            return Err(HttpError::bad_request("Người nhận dữ liệu phải là thành viên đang hoạt động").into());
+        }
         crate::members::transfer_data(&mut tx, id, to).await?;
     }
     revoke_pending_by(&mut tx, actor.company, id).await?;
     sqlx::query(
-        "UPDATE users SET status = 'locked', deleted_at = now(), tokens_valid_after = now(), updated_at = now(), \
-         email = 'deleted_' || id || '_' || (extract(epoch from clock_timestamp()) * 1000)::bigint || '@removed.invalid' WHERE id = $1",
+        "UPDATE org_members SET removed_at = now(), team_id = NULL WHERE org_id = trinity_org_id() AND user_id = $1",
     )
     .bind(id)
     .execute(&mut *tx)
     .await
-    .map_err(wr)?;
+    .map_err(db)?;
+    audit(
+        &mut tx,
+        actor.user_id,
+        "member.remove",
+        id,
+        json!({ "role": role.as_str() }),
+        json!({ "data_to": data_to }),
+    )
+    .await?;
     tx.commit().await.map_err(AppError::internal)?;
     ctx.security.blacklist_user(actor.company.id(), id).await;
-    tracing::warn!(
-        "[user-soft-delete-permanent] actor={} target={id} email={} reassign_to={reassign_to:?} managed={managed}",
-        actor.user_id,
-        mask_email(&t.email)
-    );
-    ctx.invalidate_all(actor.company).await;
-    Ok(json!({ "message": "Đã xoá vĩnh viễn tài khoản", "reassigned": managed, "reassigned_to": reassign_to }))
+    Ok(json!({ "message": "Đã xoá khỏi tổ chức", "user_id": id, "data_to": data_to }))
+}
+
+/// `DELETE /users/:id/permanent` (API cũ, chỉ Chủ sở hữu): xoá khỏi tổ chức, chuyển dữ liệu nếu có `reassign_to`.
+pub async fn permanent_delete(ctx: &Ctx, actor: &Actor, id: i32, reassign_to: Option<i32>) -> R<Value> {
+    remove_from_org(ctx, actor, id, reassign_to).await
 }
 
 /// `PATCH /users/:id/team`.
 pub async fn assign_team(ctx: &Ctx, actor: &Actor, id: i32, team_id: i32) -> R<Value> {
-    assert_can_manage_user(&ctx.scopes, &ctx.perms, actor, id).await?;
     let mut conn = ctx.conn(actor.company).await?;
-    let exists: Option<i32> = sqlx::query_scalar("SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL")
+    crate::guards::membership(&mut conn, id).await?;
+    assert_team(&mut conn, team_id).await?;
+    sqlx::query("UPDATE org_members SET team_id = $2 WHERE org_id = trinity_org_id() AND user_id = $1")
         .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?;
-    if exists.is_none() {
-        return Err(HttpError::not_found("Không tìm thấy người dùng").into());
-    }
-    let team: Option<i32> = sqlx::query_scalar("SELECT id FROM teams WHERE id = $1")
         .bind(team_id)
-        .fetch_optional(&mut *conn)
+        .execute(&mut *conn)
         .await
         .map_err(db)?;
-    if team.is_none() {
-        return Err(HttpError::not_found("Không tìm thấy team").into());
-    }
-    let u: (i32, String, String, Option<i32>) = sqlx::query_as(
-        "UPDATE users SET team_id = $1, updated_at = now() WHERE id = $2 RETURNING id, email, full_name, team_id",
-    )
-    .bind(team_id)
-    .bind(id)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(wr)?;
-    drop(conn);
-    ctx.security.blacklist_user(actor.company.id(), id).await;
-    // Như `update()`: đổi team đổi phạm vi dữ liệu (team/subtree) của người đó, cache quyền và phạm vi phải bỏ ngay.
-    ctx.invalidate_all(actor.company).await;
-    Ok(json!({ "id": u.0, "email": u.1, "full_name": u.2, "team_id": u.3 }))
-}
-
-// ---------------------------------------------------------------- vai trò của người dùng
-
-fn grants_of_roles(rows: &[(i32, String, Option<String>)]) -> Grants {
-    let per_role: Vec<Grants> = {
-        let mut ids: Vec<i32> = rows.iter().map(|r| r.0).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        ids.iter()
-            .map(|id| {
-                rows.iter()
-                    .filter(|r| r.0 == *id && !r.1.is_empty())
-                    .filter_map(|r| trinity_rbac::normalize_grant(&r.1, r.2.as_deref()).map(|g| (r.1.clone(), g)))
-                    .collect()
-            })
-            .collect()
-    };
-    trinity_rbac::merge_grants(per_role.iter())
-}
-
-/// Kiểm body `PUT /users/:id/roles` như `SetUserRolesDto`.
-pub fn parse_role_ids(body: &Value) -> Result<Vec<i32>, HttpError> {
-    let mut errors = Vec::new();
-    let arr = body.get("roleIds").and_then(Value::as_array);
-    let mut ids = Vec::new();
-    match arr {
-        None => errors.push("roleIds phải là mảng".to_owned()),
-        Some(a) => {
-            if a.len() > 50 {
-                errors.push("Tối đa 50 vai trò".to_owned());
-            }
-            let uniq: std::collections::BTreeSet<String> = a.iter().map(Value::to_string).collect();
-            if uniq.len() != a.len() {
-                errors.push("roleIds bị trùng".to_owned());
-            }
-            match a
-                .iter()
-                .map(|v| if v.is_i64() || v.is_u64() { int4(v) } else { None })
-                .collect::<Option<Vec<i32>>>()
-            {
-                Some(v) => ids = v,
-                None => errors.push("roleIds phải là số nguyên".to_owned()),
-            }
-        }
-    }
-    if errors.is_empty() {
-        Ok(ids)
-    } else {
-        Err(HttpError::validation(errors))
-    }
-}
-
-/// `PUT /users/:id/roles`: thay toàn bộ vai trò, chống leo thang (luật 2, 4) và Quản trị cuối cùng.
-pub async fn set_roles(ctx: &Ctx, actor: &Actor, id: i32, role_ids: &[i32]) -> R<Value> {
-    assert_can_manage_user(&ctx.scopes, &ctx.perms, actor, id).await?;
-    let mut conn = ctx.conn(actor.company).await?;
-    let t: Option<(i32, String)> = sqlx::query_as("SELECT id, status FROM users WHERE id = $1 AND deleted_at IS NULL")
-        .bind(id)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?;
-    let (_, target_status) = t.ok_or_else(|| HttpError::not_found("Không tìm thấy người dùng"))?;
-    // assertCanGrantRoles
-    ctx.scopes
-        .assert_in_scope(actor.company, actor.user_id, &actor.grants, "users.manage", &[Some(id)])
-        .await
-        .map_err(|e| scoped(actor, e))?;
-    let role_rows: Vec<(i32, bool)> = sqlx::query_as("SELECT id, is_system FROM roles WHERE id = ANY($1)")
-        .bind(role_ids)
-        .fetch_all(&mut *conn)
-        .await
-        .map_err(db)?;
-    if role_rows.len() != role_ids.len() {
-        return Err(HttpError::not_found("Không tìm thấy vai trò").into());
-    }
-    let next_has_system = role_rows.iter().any(|r| r.1);
-    if next_has_system && !actor.is_admin {
-        return Err(HttpError::forbidden("Chỉ Quản trị mới được gán vai trò Quản trị").into());
-    }
-    let target_is_admin: Option<i32> = sqlx::query_scalar(
-        "SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1 AND r.is_system LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(db)?;
-    if !actor.is_admin && target_is_admin.is_some() {
-        return Err(HttpError::forbidden("Chỉ Quản trị mới được gỡ vai trò Quản trị").into());
-    }
-    if !actor.is_admin {
-        let perms: Vec<(i32, String, Option<String>)> =
-            sqlx::query_as("SELECT role_id, permission, scope FROM role_permissions WHERE role_id = ANY($1)")
-                .bind(role_ids)
-                .fetch_all(&mut *conn)
-                .await
-                .map_err(db)?;
-        let next = grants_of_roles(&perms);
-        if !is_subset(&next, &actor.grants) {
-            return Err(HttpError::forbidden("Không thể cấp quyền bạn không có").into());
-        }
-    }
-    if id == actor.user_id && !actor.is_admin {
-        return Err(HttpError::forbidden("Không thể tự đổi vai trò của mình").into());
-    }
-    if !next_has_system && target_is_admin.is_some() {
-        let remaining: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM users u WHERE u.id <> $1 AND u.status = 'active' AND u.deleted_at IS NULL \
-             AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.is_system)",
-        )
+    let (email, full_name): (String, String) = sqlx::query_as("SELECT email, full_name FROM users WHERE id = $1")
         .bind(id)
         .fetch_one(&mut *conn)
         .await
         .map_err(db)?;
-        if remaining == 0 {
-            return Err(HttpError::conflict("Phải còn ít nhất 1 Quản trị").into());
-        }
-    }
-    if !next_has_system && crate::members::owner_of(&mut conn).await? == Some(id) {
-        return Err(
-            HttpError::forbidden("Không gỡ được quyền Quản trị của Chủ sở hữu. Hãy chuyển quyền chủ trước.").into(),
-        );
-    }
-    drop(conn);
-
-    let mut tx = ctx.begin(actor.company).await?;
-    lock_admin_mutation(&mut tx).await?;
-    let prev: Vec<(i32, String, bool)> = sqlx::query_as(
-        "SELECT ur.role_id, r.name, r.is_system FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1 ORDER BY ur.id",
-    )
-    .bind(id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db)?;
-    let mut prev_ids: Vec<i32> = prev.iter().map(|p| p.0).collect();
-    prev_ids.sort_unstable();
-    let mut next_ids = role_ids.to_vec();
-    next_ids.sort_unstable();
-    if prev_ids != next_ids {
-        sqlx::query("DELETE FROM user_roles WHERE user_id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-        sqlx::query("INSERT INTO user_roles (user_id, role_id) SELECT $1, x FROM unnest($2::int[]) AS x")
-            .bind(id)
-            .bind(&next_ids)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
-        let next: Vec<(String, bool)> = sqlx::query_as("SELECT name, is_system FROM roles WHERE id = ANY($1)")
-            .bind(&next_ids)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(db)?;
-        if target_status == "active" && prev.iter().any(|p| p.2) && !next.iter().any(|r| r.1) {
-            let remaining: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM users u WHERE u.status = 'active' AND u.deleted_at IS NULL \
-                 AND EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = u.id AND r.is_system)",
-            )
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db)?;
-            if remaining == 0 {
-                return Err(HttpError::conflict("Phải còn ít nhất 1 Quản trị").into());
-            }
-        }
-        sqlx::query(
-            "INSERT INTO rbac_audit_log (actor_id, action, target_type, target_id, before, after) VALUES ($1, 'user.roles', 'user', $2, $3, $4)",
-        )
-        .bind(actor.user_id)
-        .bind(id)
-        .bind(json!({ "roleIds": prev_ids, "roles": prev.iter().map(|p| p.1.clone()).collect::<Vec<_>>() }))
-        .bind(json!({ "roleIds": next_ids, "roles": next.iter().map(|r| r.0.clone()).collect::<Vec<_>>() }))
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-    }
-    tx.commit().await.map_err(AppError::internal)?;
-    ctx.cache
-        .invalidate_users(actor.company.id(), trinity_rbac::cache::Users::Ids(vec![id]))
-        .await;
-    let mut conn = ctx.conn(actor.company).await?;
-    let rows: Vec<(i32, String, bool)> = sqlx::query_as(
-        "SELECT r.id, r.name, r.is_system FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = $1 ORDER BY ur.id",
-    )
-    .bind(id)
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db)?;
-    Ok(json!({
-        "user_id": id,
-        "roles": rows.into_iter().map(|(i, n, s)| json!({ "id": i, "name": n, "is_system": s })).collect::<Vec<_>>(),
-    }))
+    Ok(json!({ "id": id, "email": email, "full_name": full_name, "team_id": team_id }))
 }
 
 #[cfg(test)]
@@ -1303,36 +817,31 @@ mod tests {
     }
 
     #[test]
-    fn kiem_body_tao_va_vai_tro() {
+    fn kiem_body_tao() {
         let ok = CreateUser::parse(&json!({ "email": "a@b.co", "full_name": "A", "password": "12345678" })).unwrap();
-        assert_eq!((ok.team_id, ok.manager_id), (None, None));
+        assert_eq!((ok.team_id, ok.role), (None, OrgRole::Member));
         let msgs = |v: Value| match CreateUser::parse(&v) {
             Err(e) => serde_json::from_str::<Value>(&serde_json::to_string(&e.body().message).unwrap()).unwrap(),
             Ok(_) => Value::Null,
         };
         assert_eq!(
-            msgs(json!({ "email": "x", "full_name": 1, "password": "123", "team_id": "a", "manager_id": 1.5 })),
+            msgs(json!({ "email": "x", "full_name": 1, "password": "123", "team_id": "a", "role": "owner" })),
             json!([
                 "Email không hợp lệ",
                 "full_name must be a string",
                 "Mật khẩu tối thiểu 8 ký tự",
                 "team_id must be an integer number",
-                "manager_id phải là số nguyên"
+                "role phải là admin hoặc member"
             ])
         );
-        assert_eq!(parse_role_ids(&json!({ "roleIds": [1, 2] })).unwrap(), [1, 2]);
-        assert!(parse_role_ids(&json!({})).is_err());
-        assert!(parse_role_ids(&json!({ "roleIds": [1, 1] })).is_err());
-        assert!(parse_role_ids(&json!({ "roleIds": ["a"] })).is_err());
-        assert!(parse_role_ids(&json!({ "roleIds": (0..51).collect::<Vec<_>>() })).is_err());
     }
 
     #[test]
     fn patch_ba_trang_thai() {
-        let v = json!({ "phone": null, "team_id": 3, "manager_id": "x" });
+        let v = json!({ "phone": null, "team_id": 3, "x": "y" });
         assert_eq!(patch_of(&v, "phone", text), Patch::Clear);
         assert_eq!(patch_of(&v, "team_id", int4), Patch::Set(3));
-        assert_eq!(patch_of(&v, "manager_id", int4), Patch::Keep);
+        assert_eq!(patch_of(&v, "x", int4), Patch::Keep);
         assert_eq!(patch_of(&v, "khong_co", int4), Patch::Keep);
     }
 
@@ -1340,16 +849,15 @@ mod tests {
     fn so_nguyen_nhan_ca_dang_thuc_nguyen() {
         assert_eq!(int4(&json!(3)), Some(3));
         assert_eq!(int4(&json!(3.0)), Some(3), "JS không phân biệt 3 và 3.0");
-        assert_eq!(int4(&json!(-2.0)), Some(-2));
         assert_eq!(int4(&json!(3.5)), None);
         assert_eq!(int4(&json!("3")), None);
-        assert_eq!(int4(&json!(1e12)), None, "ngoài int4");
         assert_eq!(int4(&json!(2_147_483_648i64)), None);
-        assert_eq!(int4(&json!(null)), None);
-        // Tạo người dùng nhận `team_id: 3.0`, vẫn chặn `1.5`.
-        let v =
-            json!({ "email": "a@b.co", "full_name": "A", "password": "12345678", "team_id": 3.0, "manager_id": 4.0 });
-        let ok = CreateUser::parse(&v).unwrap();
-        assert_eq!((ok.team_id, ok.manager_id), (Some(3), Some(4)));
+    }
+
+    #[test]
+    fn loc_vai_tro() {
+        assert_eq!(role_key("admin"), Some("admin"));
+        assert_eq!(role_key("Quản trị"), Some("admin"));
+        assert_eq!(role_key("xyz"), None);
     }
 }

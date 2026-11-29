@@ -33,8 +33,6 @@ model User {
   full_name           String
   phone               String?
   avatar_url          String?
-  team_id             Int?
-  manager_id          Int? // Soft hierarchy: sales.manager_id -> team_lead, team_lead.manager_id -> sales_manager
   status              String    @default("active") // active, locked
   deleted_at          DateTime? @db.Timestamptz(3) // Soft delete: user bị super_admin "xoá vĩnh viễn" → ẩn khỏi UI quản trị
   created_at          DateTime  @default(now()) @db.Timestamptz(3)
@@ -47,10 +45,6 @@ model User {
   // role được thấy — FE luôn lọc lại qua isItemVisible/isChildVisible.
   pinned_menu_keys    String[]  @default([])
 
-  team                           Team?                 @relation(fields: [team_id], references: [id])
-  manager                        User?                 @relation("UserManager", fields: [manager_id], references: [id], onDelete: SetNull)
-  managed_users                  User[]                @relation("UserManager")
-  user_roles                     UserRole[]
   identities                     UserIdentity[]
   contacts                       Contact[]             @relation("AssignedContacts")
   created_contacts               Contact[]             @relation("CreatedContacts")
@@ -63,57 +57,12 @@ model User {
   created_deals                  Deal[]                @relation("DealCreator")
   assigned_deals                 Deal[]                @relation("DealAssignee")
 
-  @@index([team_id, status])
-  @@index([manager_id])
   @@index([deleted_at])
   @@map("users")
 }
 
-// 🔴 RBAC "quyền + phạm vi" — vai trò do admin đặt tên, gộp quyền
-// `nhóm.hành_động` (packages/rbac) + phạm vi own|team|subtree|all. `permissions`
-// (Json) cũ đã bỏ.
-// `is_system=true` CHỈ vai trò
-// "Quản trị" (mọi quyền, scope `all`, không sửa/xoá được).
-model Role {
-  id          Int      @id @default(autoincrement())
-  name        String   @unique // tên hiển thị do admin đặt; "Quản trị" là vai trò hệ thống
-  description String?
-  is_system   Boolean  @default(false)
-  created_at  DateTime @default(now()) @db.Timestamptz(3)
-  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(3)
-
-  user_roles UserRole[]
-  grants     RolePermission[]
-
-  @@map("roles")
-}
-
-model UserRole {
-  id      Int @id @default(autoincrement())
-  user_id Int
-  role_id Int
-
-  user User @relation(fields: [user_id], references: [id])
-  role Role @relation(fields: [role_id], references: [id], onDelete: Cascade)
-
-  @@unique([user_id, role_id])
-  @@map("user_roles")
-}
-
-/// Quyền cụ thể của 1 vai trò. `permission` là khoá trong danh mục
-/// `@trinity/rbac` (khoá lạ bị bỏ qua khi đọc — xem `normalizeGrant`).
-/// `scope` = own|team|subtree|all, NULL với quyền không `scoped`.
-model RolePermission {
-  role_id    Int
-  permission String
-  scope      String?
-  role       Role    @relation(fields: [role_id], references: [id], onDelete: Cascade)
-
-  @@id([role_id, permission])
-  @@map("role_permissions")
-}
-
-/// Dấu vết mọi thay đổi vai trò/quyền/gán người ("Có dấu vết").
+// Vai trò là `org_members.role` (owner | admin | member, migration 0036, docs/thanh-vien.md): không còn bảng vai trò/quyền.
+/// Nhật ký thay đổi thành viên tổ chức (đổi vai trò, xoá khỏi tổ chức, chuyển quyền chủ, sửa/xoá tổ chức).
 model RbacAuditLog {
   id          BigInt   @id @default(autoincrement())
   actor_id    Int
@@ -138,7 +87,6 @@ model Team {
   color        String?  @db.VarChar(20) // Màu nhận diện team (hex "#3b82f6") — cấu hình tại Cài đặt → Team, dùng cho biểu đồ/badge. Null = FE fallback palette.
   created_at   DateTime @default(now()) @db.Timestamptz(3)
 
-  users    User[]
   contacts Contact[]
 
   @@map("teams")
@@ -372,11 +320,10 @@ model RevokedSession {
 // ==================== SYSTEM ====================
 
 /// Lời mời nhân viên bằng link (chế độ nhiều công ty). `token_hash` = SHA-256 của token (token gốc dạng `cN.xxxx` chỉ hiện lúc tạo).
-/// Trạng thái suy ra: accepted_at / revoked_at / expires_at. `role_id` soft ref tới roles (vai trò gán khi nhận lời mời).
+/// Trạng thái suy ra: accepted_at / revoked_at / expires_at. `role` = vai trò trong tổ chức khi nhận (admin | member).
 model UserInvitation {
   id               Int       @id @default(autoincrement())
   email            String    @db.VarChar(255)
-  role_id          Int?
   // Vai trò trong tổ chức khi nhận lời mời: admin | member (`org_members.role`).
   role             String    @default("member") @db.VarChar(16)
   token_hash       String    @unique @db.VarChar(64)
@@ -719,10 +666,6 @@ model KanbanBoard {
   icon                String?   @db.VarChar(64)
   color               String?   @db.VarChar(32)
   is_active           Boolean   @default(true)
-  /// Vai trò (id động, admin tự tạo) nào THẤY board này — rỗng `{}` = MỌI vai
-  /// trò thấy. Người có quyền `kanban.boards` luôn thấy bất kể mảng này (xem
-  /// `kanban-rbac.helper.ts`). Thay cột `visibility_roles` cũ (mã vai trò cố định, đã bỏ).
-  visibility_role_ids Int[]     @default([])
   /// Tiền tố mã card hiển thị (vd "CV-") — thuần trang trí, KHÔNG unique DB.
   card_prefix         String?   @db.VarChar(16)
   /// Cấu hình mở rộng tự do cho board (vd màu cột mặc định, tuỳ chọn UI) — KHÔNG
@@ -1338,7 +1281,6 @@ model CustomObject {
   nav_order           Int       @default(0)
   /// Vai trò (id động) nào THẤY thực thể — rỗng `{}` = mọi người có `custom_records.view`. Người giữ
   /// `custom_objects.manage` luôn thấy. CHỈ thu hẹp, không bao giờ cấp thêm quyền.
-  visible_role_ids    Int[]     @default([])
   is_active           Boolean   @default(true)
   /// Tiền tố mã bản ghi (HS → HS001). DB tự sinh lúc tạo bảng (trigger, migration `0000_init`),
   /// duy nhất toàn hệ thống kể cả `code_prefix_aliases` và tiền tố bảng lõi KH/DL/CV.
@@ -1424,7 +1366,6 @@ model CustomView {
   icon             String?      @db.VarChar(48)
   show_in_nav      Boolean      @default(false)
   nav_order        Int          @default(0)
-  visible_role_ids Int[]        @default([])
   created_by       Int?
   created_at       DateTime     @default(now()) @db.Timestamptz(3)
   updated_at       DateTime     @default(now()) @updatedAt @db.Timestamptz(3)

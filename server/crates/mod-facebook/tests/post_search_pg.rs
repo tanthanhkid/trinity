@@ -85,6 +85,7 @@ async fn tim_bai_cua_fanpage() {
         ("m60off", String::new(), false),
         ("m60perm", encrypt_secret("PTOKEN", &key), true),
         ("m60bad", encrypt_secret("PTOKEN", &key), true),
+        ("m60loop", encrypt_secret("PTOKEN", &key), true),
     ] {
         let id: i32 = sqlx::query_scalar(
             "INSERT INTO facebook_pages (page_id, name, token_enc, subscribed, token_status, is_active, default_assignee_id, contact_source_id, connected_by, updated_at) \
@@ -95,7 +96,7 @@ async fn tim_bai_cua_fanpage() {
         ids.push(id);
     }
     drop(c); // pool chỉ 1 kết nối: trả lại trước khi gọi mô-đun
-    let (a, off, perm, bad) = (ids[0], ids[1], ids[2], ids[3]);
+    let (a, off, perm, bad, looping) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
 
     // Trang 1 (50 bài, còn trang sau) + trang 2 (còn 10 bài, hết): quét 60 bài, lọc ở máy chủ.
     let page1: Vec<Value> = (0..50)
@@ -173,6 +174,19 @@ async fn tim_bai_cua_fanpage() {
     let (s, m) = err_of(search(PageKey::Id(bad), q("a", "5")).await.unwrap_err());
     assert_eq!(s, 502, "{m}");
     assert!(m.contains("Facebook báo"), "{m}");
+
+    // Facebook trả trang rỗng mà vẫn có `paging.next`: dừng sau vài lượt gọi (không lặp vô hạn), không báo còn bài.
+    Mock::given(method("GET"))
+        .and(path("/v25.0/m60loop/published_posts"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "data": [], "paging": { "cursors": { "after": "Z" }, "next": "https://x/n" } })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let r = search(PageKey::Id(looping), q("", "5")).await.unwrap();
+    assert_eq!((r.scanned, r.has_more, r.data.len()), (0, false, 0));
 
     // Page ngắt ⇒ 400; Page lạ ⇒ 404.
     assert_eq!(err_of(search(PageKey::Id(off), q("a", "5")).await.unwrap_err()).0, 400);

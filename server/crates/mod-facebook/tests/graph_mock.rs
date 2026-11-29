@@ -592,9 +592,14 @@ async fn bai_dang_cua_page_phan_trang_theo_con_tro() {
         .await;
     let (posts, next) = c.list_page_posts("P1", "PT", None, 2).await.unwrap();
     assert_eq!(posts.len(), 2);
-    assert_eq!(posts[0].message.as_deref(), Some("Khuyến mãi"));
-    assert_eq!(posts[0].full_picture.as_deref(), Some("https://img/1.jpg"));
-    assert_eq!(posts[1].message, None);
+    assert_eq!(posts[0].message, "Khuyến mãi");
+    assert_eq!(posts[0].picture_url.as_deref(), Some("https://img/1.jpg"));
+    assert_eq!(
+        posts[0].created_time.as_deref(),
+        Some("2026-11-01T00:00:00Z"),
+        "giờ Graph được chuẩn hoá RFC 3339"
+    );
+    assert_eq!(posts[1].message, "");
     assert_eq!(next.as_deref(), Some("CUR2"));
     // Trang cuối: không `paging.next` ⇒ hết (dù có con trỏ).
     Mock::given(method("GET"))

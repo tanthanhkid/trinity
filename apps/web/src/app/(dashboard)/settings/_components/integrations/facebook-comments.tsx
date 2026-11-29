@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useMemo, useState } from "react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { AlertTriangle, ExternalLink, FlaskConical, Loader2, MessageCircle, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import { toast } from "sonner"
@@ -33,6 +33,7 @@ import {
 } from "./use-facebook"
 import { apiErrorMessage } from "./webhook-types"
 import { formatDateTimeShort } from "@/lib/format"
+import { foldVi } from "@/lib/fold-vi"
 
 const ALL = "all"
 const splitWords = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean)
@@ -94,21 +95,14 @@ export function explicitPageRef(link: string): { kind: "pair" | "id" | "path"; i
   return null
 }
 
-/** Graph trả giờ dạng `2026-11-01T00:00:00+0000` (thiếu dấu hai chấm ở múi giờ): chuẩn hoá để mọi trình duyệt đọc được. */
-const fbTime = (iso: string | null) => (iso ? fmtTime(iso.replace(/([+-]\d{2})(\d{2})$/, "$1:$2")) : "")
-
-/** Tìm bài ngay trên Fanpage đã chọn (kể cả bài đăng thẳng trên Facebook): gõ vài chữ trong bài, chọn bài ⇒ gắn vào luật. */
-function PagePostFinder({ page, selectedId, onPick }: { page: FacebookPageView | null; selectedId: string; onPick: (postId: string) => void }) {
+/** Tìm bài ngay trên Fanpage đã chọn (kể cả bài đăng thẳng trên Facebook): tải 100 bài gần nhất một lần, gõ vài chữ để lọc (không phân biệt hoa thường, dấu), chọn bài ⇒ gắn vào luật. */
+function PagePostFinder({ page, hint, selectedId, onPick }: { page: FacebookPageView | null; hint: string; selectedId: string; onPick: (postId: string) => void }) {
   const [term, setTerm] = useState("")
-  const [debounced, setDebounced] = useState("")
   const [active, setActive] = useState(false)
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(term.trim()), 350)
-    return () => clearTimeout(t)
-  }, [term])
-  // Đang gõ dở (chưa hết debounce) thì chưa gọi: tránh một lượt tìm thừa với từ khoá cũ.
-  const search = useFacebookPagePosts(page?.id ?? null, debounced, active && !!page && term.trim() === debounced)
-  const posts = search.data?.data ?? []
+  const search = useFacebookPagePosts(page?.id ?? null, active && !!page)
+  const needle = foldVi(term.trim())
+  const all = search.data?.data
+  const posts = useMemo(() => (all ?? []).filter((p) => !needle || foldVi(p.message).includes(needle)), [all, needle])
   return (
     <div className="flex flex-col gap-1.5" data-testid="page-post-finder">
       <Label htmlFor="cr-find" className="text-xs font-normal text-muted-foreground">Hoặc tìm bài trên Fanpage (cả bài đăng thẳng trên Facebook)</Label>
@@ -117,13 +111,15 @@ function PagePostFinder({ page, selectedId, onPick }: { page: FacebookPageView |
         <Input id="cr-find" type="search" value={term} disabled={!page} onFocus={() => setActive(true)} onChange={(e) => { setTerm(e.target.value); setActive(true) }} maxLength={100}
           placeholder={page ? `Gõ vài chữ trong bài của ${page.name} (bỏ trống = bài mới nhất)` : "Chọn Fanpage ở ô \"Áp cho Fanpage\" để tìm bài"} className="h-9 pl-8 max-sm:h-11" />
       </div>
-      {!page && <p className="text-xs text-muted-foreground">Chọn một Fanpage ở ô «Áp cho Fanpage» rồi tìm bài của Fanpage đó.</p>}
+      {!page && <p className="text-xs text-muted-foreground">{hint}</p>}
       {page && active && (
         <div className="rounded-md border" data-testid="page-post-results">
-          {term.trim() !== debounced || search.isLoading || (search.isFetching && !search.data) ? (
-            <p className="flex items-center gap-2 p-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden />Đang tìm bài…</p>
+          {search.isLoading ? (
+            <p className="flex items-center gap-2 p-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden />Đang tải bài của Fanpage…</p>
           ) : search.isError ? (
             <p role="alert" className="p-3 text-sm text-destructive">{apiErrorMessage(search.error, "Không tìm được bài trên Fanpage. Thử lại sau.")}</p>
+          ) : (all ?? []).length === 0 ? (
+            <p className="p-3 text-sm text-muted-foreground">Fanpage chưa có bài nào để chọn. Có link bài thì dán vào ô «Chỉ bài này».</p>
           ) : posts.length === 0 ? (
             <p className="p-3 text-sm text-muted-foreground">Không thấy bài nào khớp trong {search.data?.scanned ?? 0} bài gần nhất của Fanpage. Thử từ khoá khác, hoặc dán link bài ở trên.</p>
           ) : (
@@ -138,7 +134,7 @@ function PagePostFinder({ page, selectedId, onPick }: { page: FacebookPageView |
                     )}
                     <span className="min-w-0 flex-1">
                       <span className="line-clamp-2 text-sm">{p.message.replace(/\s+/g, " ").trim() || "(Bài không có chữ)"}</span>
-                      <span className="text-xs text-muted-foreground">{fbTime(p.created_time)}</span>
+                      <span className="text-xs text-muted-foreground">{p.created_time ? fmtTime(p.created_time) : ""}</span>
                     </span>
                   </button>
                 </li>
@@ -179,12 +175,15 @@ function RuleDialog({ open, onOpenChange, rule, pages }: { open: boolean; onOpen
     if (page && pages.some((p) => p.page_id === page)) setPageId(page)
   }
 
-  // Fanpage để tìm bài: Page đã chọn, hoặc Page duy nhất; «Mọi Fanpage» với nhiều Page thì phải chọn Page trước.
-  const searchPage = pageId !== ALL ? (pages.find((p) => p.page_id === pageId) ?? null) : pages.length === 1 ? pages[0] : null
+  // Fanpage để tìm bài: chỉ Page đang bật. Page đã chọn mà đang tắt ⇒ không tìm; «Mọi Fanpage» thì dùng Page đang bật duy nhất (nhiều Page ⇒ phải chọn).
+  const activePages = pages.filter((p) => p.is_active)
+  const chosen = pageId !== ALL ? pages.find((p) => p.page_id === pageId) : undefined
+  const searchPage = chosen ? (chosen.is_active ? chosen : null) : pageId === ALL && activePages.length === 1 ? activePages[0] : null
+  const searchHint = chosen && !chosen.is_active ? "Fanpage này đang tắt hoặc đã ngắt kết nối nên chưa tìm bài được. Bật lại Fanpage hoặc dán link bài." : "Chọn một Fanpage ở ô «Áp cho Fanpage» rồi tìm bài của Fanpage đó."
+  // Chọn bài chỉ điền ô bài (xoá lỗi cũ); không đổi «Áp cho Fanpage». Lúc lưu, link <page>_<post> tự gán Page theo đúng luồng dán link.
   const pickFound = (postId: string) => {
+    setError(null)
     setPost(`https://www.facebook.com/${postId}`)
-    const owner = postId.match(/^(\d+)_\d+/)?.[1]
-    if (owner && pageId === ALL && pages.some((p) => p.page_id === owner)) setPageId(owner)
   }
 
   function failEarly(msg: string) { setError(msg); toast.error(msg) }
@@ -248,7 +247,7 @@ function RuleDialog({ open, onOpenChange, rule, pages }: { open: boolean; onOpen
           {recent.length > 0 && (
             <OptionSelect label="Hoặc chọn bài Trinity đã đăng" value={recent.some((x) => x.url === post) ? post : ""} onChange={pickPost} options={recent.map((x) => ({ value: x.url, label: x.label }))} placeholder="Chọn bài" className="h-9 w-full max-sm:h-11" />
           )}
-          <PagePostFinder page={searchPage} selectedId={post.replace("https://www.facebook.com/", "")} onPick={pickFound} />
+          <PagePostFinder page={searchPage} hint={searchHint} selectedId={post.replace("https://www.facebook.com/", "")} onPick={pickFound} />
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="cr-kw">Từ khoá (cách nhau dấu phẩy)</Label>
             <Input id="cr-kw" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="giá, inbox, tư vấn" className="max-sm:h-11" />

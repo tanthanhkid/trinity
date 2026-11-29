@@ -431,7 +431,7 @@ async fn tim_bai_cua_page_quyen_va_kiem_tham_so() {
     // Đăng nhập; mọi thành viên của tổ chức (không cần Quản trị) đều tìm được.
     assert_eq!(call(&a, Method::GET, &path, None, None).await.status, 401);
     // Tham số sai ⇒ 400 trước khi đụng Facebook.
-    for q in ["?limit=0", "?limit=51", "?limit=abc"] {
+    for q in ["?limit=0", "?limit=101", "?limit=abc"] {
         let r = call(&a, Method::GET, &format!("{path}{q}"), Some(ADMIN), None).await;
         assert_eq!(r.status.as_u16(), 400, "{q}: {}", r.body);
     }

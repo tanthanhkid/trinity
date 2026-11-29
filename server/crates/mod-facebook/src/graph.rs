@@ -67,19 +67,24 @@ impl GraphApiError {
     }
 }
 
-/// Một bài đăng của Page (`published_posts`). `id` dạng `<page>_<post>`.
+/// Một bài đăng của Page (`published_posts`). `id` dạng `<page>_<post>`; `created_time` đã chuẩn hoá RFC 3339 (UTC, giây) khi đọc
+/// từ Graph (Graph trả `+0000` không có dấu hai chấm); `message` rỗng khi bài không có chữ. Serialize ra JSON cho REST và tool.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct GraphPost {
     #[serde(default)]
     pub id: String,
-    #[serde(default)]
-    pub message: Option<String>,
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub message: String,
     #[serde(default)]
     pub created_time: Option<String>,
     #[serde(default)]
     pub permalink_url: Option<String>,
-    #[serde(default)]
-    pub full_picture: Option<String>,
+    #[serde(default, alias = "full_picture", rename = "picture_url")]
+    pub picture_url: Option<String>,
+}
+
+fn text_or_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// Một phần tử của `me/accounts`. Mọi trường là `Option`: Page thiếu `access_token`/`name`/`id` (hoặc phần tử không phải
@@ -725,6 +730,13 @@ impl GraphClient {
                     .iter()
                     .filter_map(|el| serde_json::from_value::<GraphPost>(el.clone()).ok())
                     .filter(|p| !p.id.is_empty())
+                    .map(|mut p| {
+                        p.created_time = p.created_time.as_deref().and_then(|t| {
+                            trinity_kernel::instant::parse_instant_with(t, 0)
+                                .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+                        });
+                        p
+                    })
                     .collect(),
                 Some(_) => return Err(GraphApiError::plain("Facebook trả dữ liệu không đúng định dạng")),
             };

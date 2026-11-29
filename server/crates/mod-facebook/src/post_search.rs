@@ -22,7 +22,7 @@ pub const MAX_SCAN: usize = 100;
 const PER_CALL: u32 = 50;
 pub const MAX_Q_CHARS: usize = 100;
 pub const DEFAULT_LIMIT: usize = 20;
-pub const MAX_LIMIT: usize = 50;
+pub const MAX_LIMIT: usize = MAX_SCAN;
 
 /// Tham số đã kiểm: `q` rỗng = bài mới nhất.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,19 +50,10 @@ impl PostSearch {
     }
 }
 
-/// Một bài trong kết quả. `id` là `<page>_<post>`, đúng dạng `post_id` của luật bình luận.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct PostHit {
-    pub id: String,
-    pub message: String,
-    pub created_time: Option<String>,
-    pub permalink_url: Option<String>,
-    pub picture_url: Option<String>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PostSearchResult {
-    pub data: Vec<PostHit>,
+    /// Bài khớp, mới đến cũ (`id` là `<page>_<post>`, đúng dạng `post_id` của luật bình luận).
+    pub data: Vec<GraphPost>,
     /// Số bài đã quét (không phải số bài khớp).
     pub scanned: usize,
     /// Facebook còn bài cũ hơn phần đã quét.
@@ -70,19 +61,13 @@ pub struct PostSearchResult {
 }
 
 /// Lọc theo `q` (rỗng = giữ hết), giữ thứ tự mới đến cũ, cắt `limit`.
-pub fn filter_posts(posts: &[GraphPost], q: &str, limit: usize) -> Vec<PostHit> {
+pub fn filter_posts(posts: &[GraphPost], q: &str, limit: usize) -> Vec<GraphPost> {
     let needle = fold_vi(q);
     posts
         .iter()
-        .filter(|p| needle.is_empty() || fold_vi(p.message.as_deref().unwrap_or("")).contains(&needle))
+        .filter(|p| needle.is_empty() || fold_vi(&p.message).contains(&needle))
         .take(limit)
-        .map(|p| PostHit {
-            id: p.id.clone(),
-            message: p.message.clone().unwrap_or_default(),
-            created_time: p.created_time.clone(),
-            permalink_url: p.permalink_url.clone(),
-            picture_url: p.full_picture.clone(),
-        })
+        .cloned()
         .collect()
 }
 
@@ -131,7 +116,8 @@ pub async fn search(
     let mut all: Vec<GraphPost> = Vec::new();
     let mut after: Option<String> = None;
     let mut has_more = false;
-    loop {
+    // Trần số lần gọi: Facebook trả trang rỗng mà vẫn có `paging.next` không được làm vòng lặp chạy mãi.
+    for _ in 0..=MAX_SCAN / PER_CALL as usize {
         let (batch, next) = match graph
             .list_page_posts(&page.page_id, &token, after.as_deref(), PER_CALL)
             .await
@@ -139,14 +125,12 @@ pub async fn search(
             Ok(r) => r,
             Err(e) => return Err(graph_failure(db, company, &e, &page.page_id).await),
         };
+        let empty = batch.is_empty();
         all.extend(batch);
+        has_more = next.is_some() && !empty;
         match next {
-            None => break,
-            Some(c) if all.len() >= MAX_SCAN => {
-                has_more = !c.is_empty();
-                break;
-            }
-            Some(c) => after = Some(c),
+            Some(c) if !empty && all.len() < MAX_SCAN => after = Some(c),
+            _ => break,
         }
     }
     all.truncate(MAX_SCAN);
@@ -164,7 +148,7 @@ mod tests {
     fn post(id: &str, msg: Option<&str>) -> GraphPost {
         GraphPost {
             id: id.into(),
-            message: msg.map(str::to_owned),
+            message: msg.unwrap_or_default().to_owned(),
             ..GraphPost::default()
         }
     }
@@ -173,8 +157,8 @@ mod tests {
     fn tham_so_hop_le_va_khong_hop_le() {
         let ok = PostSearch::from_params(Some("  giá  "), None).unwrap();
         assert_eq!((ok.q.as_str(), ok.limit), ("giá", DEFAULT_LIMIT));
-        assert_eq!(PostSearch::from_params(None, Some("50")).unwrap().limit, 50);
-        for bad in ["0", "51", "-1", "abc", "1.5"] {
+        assert_eq!(PostSearch::from_params(None, Some("100")).unwrap().limit, 100);
+        for bad in ["0", "101", "-1", "abc", "1.5"] {
             let e = PostSearch::from_params(None, Some(bad)).unwrap_err();
             assert_eq!(e.response(true).0, 400, "limit={bad}");
         }

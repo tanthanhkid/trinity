@@ -65,11 +65,11 @@ commenter is known or left a phone number.
   (the `fbid` from the photo link), not the photo id alone. Links copied from another Page are rejected rather than guessed.
 - **Finding the post from the Page.** In the rule form, the "Only this post" field can also be filled by searching the Page itself,
   including posts made directly on Facebook (not through Trinity): pick the Page in "Apply to Page" (with several Pages and "All Pages"
-  the search stays off until one is chosen), type a few words from the post (empty = latest posts), pick a result. Pasting a link and
-  choosing a post Trinity published still work. `GET /api/v1/facebook/pages/:id/posts?q=&limit=` (any member; `limit` 1-50, default 20;
+  the search stays off until one is chosen), type a few words from the post (empty = latest posts), pick a result. The form loads the Page's latest 100 posts once (cached for a few minutes) and filters them as you type, ignoring case and accents, so typing makes no further Facebook calls. Pasting a link and
+  choosing a post Trinity published still work. `GET /api/v1/facebook/pages/:id/posts?q=&limit=` (any member; `limit` 1-100, default 20;
   `q` up to 100 characters; wrong values are 400) reads the Page's latest posts with the saved Page token (`published_posts`), at most
-  100 of them in two calls, and filters by `q` on the server ignoring case and Vietnamese accents (Facebook has no text search), so older
-  posts are found by pasting their link. Each hit has `id` (`<page_id>_<post_id>`, the rule's post id), the start of the text, date,
+  100 of them in a few calls (the number of calls is capped), and filters by `q` on the server ignoring case and Vietnamese accents (Facebook has no text search), so older
+  posts are found by pasting their link. Dates are normalised to RFC 3339. Each hit has `id` (`<page_id>_<post_id>`, the rule's post id), the start of the text, date,
   link and a thumbnail. It only reads, and needs no Meta permission beyond the ones requested when connecting (`pages_read_engagement`
   with the Page token). A Page that is disconnected or switched off is 400; missing permission or an expired token is 422 and asks to
   reconnect the Page; any other Facebook error is 502, always with a plain Vietnamese message. No database connection is held during

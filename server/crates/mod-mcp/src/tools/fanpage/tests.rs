@@ -638,6 +638,12 @@ impl PagePostsPort for FakePosts {
                     "Không tải bài viết của Fanpage được: token Fanpage hết hạn.".into(),
                 ));
             }
+            if page_id == "trong" {
+                return Ok(json!({ "data": [], "scanned": 0, "has_more": false }));
+            }
+            if page_id == "khongkhop" {
+                return Ok(json!({ "data": [], "scanned": 40, "has_more": false }));
+            }
             Ok(json!({ "data": [
                 { "id": "111_9", "message": "x".repeat(300), "created_time": "2026-11-01T00:00:00+0000",
                   "permalink_url": "https://www.facebook.com/111/posts/9", "picture_url": "https://img/1.jpg" },
@@ -681,6 +687,15 @@ async fn tim_bai_cua_fanpage_tra_post_id_de_gan_vao_luat() {
         .err()
         .unwrap();
     assert!(user_msg(e).contains("hết hạn"));
+    // Page chưa có bài ⇒ không khuyên thử lại; có bài nhưng không khớp ⇒ khuyên đổi từ khoá hoặc dán link.
+    let d = data(search_facebook_page_posts(&p, &json!({ "page_id": "trong" }), &env()).await);
+    assert!(d["next_step"].as_str().unwrap().contains("chưa có bài nào"), "{d}");
+    let d = data(search_facebook_page_posts(&p, &json!({ "page_id": "khongkhop", "query": "x" }), &env()).await);
+    assert!(
+        d["next_step"].as_str().unwrap().contains("không có bài nào khớp")
+            || d["next_step"].as_str().unwrap().contains("Không có bài nào khớp"),
+        "{d}"
+    );
     // Port vắng ⇒ báo chưa có tính năng.
     let e = search_facebook_page_posts(&FanpagePorts::default(), &json!({}), &env())
         .await

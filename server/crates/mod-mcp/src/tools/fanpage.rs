@@ -1175,14 +1175,17 @@ fn search_facebook_page_posts<'a>(
             })
             .collect();
         let found = posts.len();
+        let scanned = r.get("scanned").and_then(Value::as_u64).unwrap_or(0);
         out(&json!({
             "page_id": page_id,
             "query": query,
             "posts": posts,
             "scanned": json_field(&r, "scanned"),
             "has_more": bool_of(&r, "has_more"),
-            "next_step": if found == 0 {
-                "Không thấy bài nào khớp trong các bài gần nhất của Fanpage; thử từ khoá khác hoặc để query trống để xem bài mới nhất."
+            "next_step": if scanned == 0 {
+                "Fanpage chưa có bài nào để chọn (hoặc Facebook không trả bài nào). Nếu người dùng biết bài, bảo họ dán link bài."
+            } else if found == 0 {
+                "Không có bài nào khớp trong các bài gần nhất của Fanpage; thử từ khoá khác, hoặc bảo người dùng dán link bài."
             } else {
                 "Dùng post_id (hoặc link) của bài người dùng chọn làm post_link khi tạo/sửa luật bình luận (create_comment_rule / update_comment_rule)."
             },

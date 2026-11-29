@@ -10,6 +10,8 @@ pub enum CodePurpose<'a> {
     Login,
     /// Tên công ty mời.
     Invite(&'a str),
+    /// Đăng nhập trang quản trị nền tảng (chủ hệ thống).
+    PlatformAdmin,
 }
 
 /// Thoát HTML cho chuỗi do người dùng đặt (tên công ty, link).
@@ -41,6 +43,11 @@ pub fn login_code_mail(
             format!("Mã đăng nhập Trinity: {code}"),
             "Đăng nhập Trinity".to_owned(),
             "Dùng mã dưới đây để đăng nhập vào Trinity.".to_owned(),
+        ),
+        CodePurpose::PlatformAdmin => (
+            format!("Mã đăng nhập quản trị Trinity: {code}"),
+            "Đăng nhập quản trị nền tảng".to_owned(),
+            "Dùng mã dưới đây để đăng nhập trang quản trị nền tảng Trinity.".to_owned(),
         ),
         CodePurpose::Invite(company) => (
             format!("Mã xác nhận Trinity: {code}"),

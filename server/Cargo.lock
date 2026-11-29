@@ -2600,6 +2600,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "mod-platform-admin"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "mod-auth",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tower",
+ "tracing",
+ "trinity-auth",
+ "trinity-db",
+ "trinity-http",
+ "trinity-kernel",
+ "trinity-mail",
+]
+
+[[package]]
 name = "mod-pos"
 version = "0.3.0"
 dependencies = [
@@ -5007,6 +5026,7 @@ dependencies = [
  "mod-newsfeed",
  "mod-notify",
  "mod-oauth",
+ "mod-platform-admin",
  "mod-pos",
  "mod-public-api",
  "mod-reports",

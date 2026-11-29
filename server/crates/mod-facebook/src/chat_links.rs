@@ -538,6 +538,9 @@ async fn create_contact(
         );
         return Ok(None);
     };
+    if !trinity_db::plans::has_contact_capacity(&mut *conn, "link chat Facebook").await? {
+        return Ok(None);
+    }
     let name = customer_name.map_or_else(|| placeholder_name(psid), str::to_owned);
     let (id, _) = create_contact_in_tx(
         &mut *conn,

@@ -35,6 +35,7 @@ pub async fn create_in_tx(
     owner: Owner,
     origin: &str,
 ) -> Result<i32, AppError> {
+    trinity_db::plans::assert_contact_capacity(conn).await?;
     let id: i32 = sqlx::query_scalar(
         "INSERT INTO contacts (phone, full_name, source_id, email, project_id, assigned_to, team_id, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, now()) RETURNING id",

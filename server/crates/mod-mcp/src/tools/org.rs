@@ -260,7 +260,10 @@ pub(crate) fn create_org<'a>(
         let platform = trinity_db::platform::Platform::new(db);
         let org = trinity_db::provision::create_org(db, &platform, p.user_id, name)
             .await
-            .map_err(|e| ToolError::Internal(e.to_string()))?;
+            .map_err(|e| match e {
+                trinity_db::provision::ProvisionError::PlanLimit(limit) => user(&limit.message()),
+                other => ToolError::Internal(other.to_string()),
+            })?;
         wrapped(&json!({
             "applied": true,
             "org": { "id": org.id(), "name": name },

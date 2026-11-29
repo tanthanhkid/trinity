@@ -1,0 +1,400 @@
+//! Gói dịch vụ theo người dùng (email) và hạn mức (docs/goi-dich-vu.md).
+//!
+//! | Gói | Công ty mỗi chủ | Khách hàng mỗi công ty |
+//! |---|---|---|
+//! | `free` | 1 | 50 |
+//! | `pro` | 3 | 5000 |
+//! | `enterprise` | không giới hạn | không giới hạn |
+//!
+//! Gói nằm ở bảng `user_plans` (khoá = email viết thường). Không có dòng = `free`; `enabled = false` = rơi về `free`. Gói của một
+//! tổ chức là gói của CHỦ SỞ HỮU của nó (`org_members.role = 'owner'`). Mọi module cần kiểm hạn mức gọi các hàm ở đây
+//! ([`check_can_create_org`], [`contact_limit_hit`]) để thông điệp và cách đếm chỉ có một chỗ.
+//!
+//! Hạn mức kiểm bằng `COUNT` trước khi ghi, không khoá bảng: hai request cùng lúc sát trần có thể vượt vài bản ghi (với công ty
+//! mới thì [`check_can_create_org`] chạy trong giao dịch giữ khoá advisory theo chủ nên không vượt).
+
+use sqlx::PgConnection;
+use trinity_kernel::error::{AppError, HttpError};
+
+/// Gói dịch vụ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Plan {
+    Free,
+    Pro,
+    Enterprise,
+}
+
+/// Hạn mức của một gói; `None` = không giới hạn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub companies: Option<i64>,
+    pub contacts_per_company: Option<i64>,
+}
+
+impl Plan {
+    pub const ALL: [Self; 3] = [Self::Free, Self::Pro, Self::Enterprise];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::Pro => "pro",
+            Self::Enterprise => "enterprise",
+        }
+    }
+
+    /// Tên hiển thị (tiếng Việt).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Free => "Free",
+            Self::Pro => "Pro",
+            Self::Enterprise => "Enterprise",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "free" => Some(Self::Free),
+            "pro" => Some(Self::Pro),
+            "enterprise" => Some(Self::Enterprise),
+            _ => None,
+        }
+    }
+
+    pub fn limits(self) -> Limits {
+        match self {
+            Self::Free => Limits {
+                companies: Some(1),
+                contacts_per_company: Some(50),
+            },
+            Self::Pro => Limits {
+                companies: Some(3),
+                contacts_per_company: Some(5000),
+            },
+            Self::Enterprise => Limits {
+                companies: None,
+                contacts_per_company: None,
+            },
+        }
+    }
+}
+
+/// Gói ghi trong `user_plans` kèm cờ bật/tắt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanState {
+    pub plan: Plan,
+    pub enabled: bool,
+}
+
+impl PlanState {
+    /// Người chưa có dòng: gói Free, đang bật.
+    pub const FREE: Self = Self {
+        plan: Plan::Free,
+        enabled: true,
+    };
+
+    /// Gói thực sự áp dụng: tắt ⇒ rơi về Free.
+    pub fn effective(self) -> Plan {
+        if self.enabled { self.plan } else { Plan::Free }
+    }
+}
+
+/// Hạn mức đã chạm (để dựng câu trả cho người dùng).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanLimit {
+    pub kind: LimitKind,
+    pub plan: Plan,
+    pub limit: i64,
+    /// Gói đã bị tắt nên tính như Free.
+    pub disabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitKind {
+    Companies,
+    Contacts,
+}
+
+impl LimitKind {
+    /// Nhãn `error` của body 403, để web nhận ra mà báo thân thiện.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Companies => "plan_limit_companies",
+            Self::Contacts => "plan_limit_contacts",
+        }
+    }
+}
+
+impl PlanLimit {
+    pub fn message(&self) -> String {
+        let name = self.plan.label();
+        let off = if self.disabled {
+            " (gói của chủ sở hữu đang tắt nên tính như Free)"
+        } else {
+            ""
+        };
+        match self.kind {
+            LimitKind::Companies => {
+                format!("Gói {name}{off} chỉ được {} công ty, nâng gói để tạo thêm.", self.limit)
+            }
+            LimitKind::Contacts => format!(
+                "Gói {name}{off} chỉ được tối đa {} khách hàng mỗi công ty. Hãy nâng gói để thêm khách hàng.",
+                self.limit
+            ),
+        }
+    }
+
+    /// 403 kèm nhãn `error` = [`LimitKind::code`].
+    pub fn http(&self) -> HttpError {
+        HttpError::with_label(403, self.message(), self.kind.code())
+    }
+}
+
+impl From<PlanLimit> for HttpError {
+    fn from(l: PlanLimit) -> Self {
+        l.http()
+    }
+}
+
+/// Chuẩn hoá email làm khoá `user_plans`.
+pub fn norm_email(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+/// Gói của một email (không có dòng ⇒ [`PlanState::FREE`]). Một câu SQL, chạy được trên kết nối tổ chức (chỉ thấy người cùng
+/// tổ chức) lẫn kết nối platform (thấy tất cả).
+pub async fn plan_of_email(conn: &mut PgConnection, email: &str) -> Result<PlanState, sqlx::Error> {
+    let row: Option<(String, bool)> = sqlx::query_as("SELECT plan, enabled FROM user_plans WHERE email = $1")
+        .bind(norm_email(email))
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(row
+        .and_then(|(p, enabled)| Plan::parse(&p).map(|plan| PlanState { plan, enabled }))
+        .unwrap_or(PlanState::FREE))
+}
+
+/// Gói của chủ sở hữu tổ chức của phiên (`app.org_id`). Tổ chức không có chủ ⇒ Free.
+pub async fn org_plan(conn: &mut PgConnection) -> Result<PlanState, sqlx::Error> {
+    let row: Option<(String, bool)> = sqlx::query_as(
+        "SELECT p.plan, p.enabled FROM org_members m
+           JOIN users u ON u.id = m.user_id
+           JOIN user_plans p ON p.email = lower(u.email)
+          WHERE m.org_id = trinity_org_id() AND m.role = 'owner'",
+    )
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row
+        .and_then(|(p, enabled)| Plan::parse(&p).map(|plan| PlanState { plan, enabled }))
+        .unwrap_or(PlanState::FREE))
+}
+
+/// Số khách hàng còn hiệu lực của tổ chức của phiên (khách đã xoá mềm không tính).
+pub async fn count_contacts(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM contacts WHERE deleted_at IS NULL")
+        .fetch_one(&mut *conn)
+        .await
+}
+
+/// Công ty của phiên đã đủ trần khách hàng của gói chủ sở hữu chưa? `Some` = đã chạm trần, KHÔNG được tạo thêm.
+///
+/// Gọi TRƯỚC câu `INSERT INTO contacts` (trên cùng kết nối/giao dịch). Gói không giới hạn thì không đếm (một truy vấn nhẹ).
+pub async fn contact_limit_hit(conn: &mut PgConnection) -> Result<Option<PlanLimit>, sqlx::Error> {
+    let state = org_plan(conn).await?;
+    let plan = state.effective();
+    let Some(limit) = plan.limits().contacts_per_company else {
+        return Ok(None);
+    };
+    // Đếm tối đa `limit` dòng: nhanh kể cả công ty có hàng nghìn khách.
+    let n: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM contacts WHERE deleted_at IS NULL LIMIT $1) t")
+            .bind(limit)
+            .fetch_one(&mut *conn)
+            .await?;
+    Ok((n >= limit).then_some(PlanLimit {
+        kind: LimitKind::Contacts,
+        plan,
+        limit,
+        disabled: !state.enabled && state.plan != Plan::Free,
+    }))
+}
+
+/// Đường tạo khách do NGƯỜI DÙNG/API gọi: đã chạm trần ⇒ 403 [`PlanLimit::http`], không thì `Ok`.
+#[allow(clippy::result_large_err)] // `AppError` là kiểu lỗi chung của các mô-đun gọi (khớp `#![allow]` của họ)
+pub async fn assert_contact_capacity(conn: &mut PgConnection) -> Result<(), AppError> {
+    match contact_limit_hit(conn).await {
+        Ok(None) => Ok(()),
+        Ok(Some(limit)) => Err(limit.http().into()),
+        Err(e) => Err(crate::pg_error::app_error(&e)),
+    }
+}
+
+/// Đường tạo khách TỰ ĐỘNG (tin nhắn Facebook/Zalo, bình luận, Lead Ads…): `true` = còn chỗ. Chạm trần ⇒ `false` và ghi cảnh
+/// báo, để người gọi bỏ qua việc tạo khách mà vẫn lưu tin/ghi nhận sự kiện như thường.
+#[allow(clippy::result_large_err)] // `AppError` là kiểu lỗi chung của các mô-đun gọi (khớp `#![allow]` của họ)
+pub async fn has_contact_capacity(conn: &mut PgConnection, source: &str) -> Result<bool, AppError> {
+    match contact_limit_hit(conn).await {
+        Ok(None) => Ok(true),
+        Ok(Some(limit)) => {
+            tracing::warn!(
+                "Không tạo khách từ {source}: {} (đã đủ {} khách hàng của gói {})",
+                limit.message(),
+                limit.limit,
+                limit.plan.label()
+            );
+            Ok(false)
+        }
+        Err(e) => Err(crate::pg_error::app_error(&e)),
+    }
+}
+
+/// Số công ty mà người dùng đang làm chủ sở hữu (kết nối platform: thấy mọi tổ chức).
+pub async fn count_owned_orgs(conn: &mut PgConnection, user_id: i32) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT count(*) FROM org_members WHERE user_id = $1 AND role = 'owner'")
+        .bind(user_id)
+        .fetch_one(&mut *conn)
+        .await
+}
+
+/// Người dùng này có tạo thêm được một công ty (làm chủ sở hữu) không? `Some` = đã đủ số công ty của gói. Chạy trên kết nối
+/// platform. Người dùng chưa có tài khoản (đăng ký mới) chưa làm chủ công ty nào: gọi với `user_id = None` ⇒ luôn được.
+pub async fn org_limit_hit(conn: &mut PgConnection, user_id: Option<i32>) -> Result<Option<PlanLimit>, sqlx::Error> {
+    let Some(user_id) = user_id else {
+        return Ok(None);
+    };
+    let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let state = match email {
+        Some(e) => plan_of_email(conn, &e).await?,
+        None => PlanState::FREE,
+    };
+    let plan = state.effective();
+    let Some(limit) = plan.limits().companies else {
+        return Ok(None);
+    };
+    let owned = count_owned_orgs(conn, user_id).await?;
+    Ok((owned >= limit).then_some(PlanLimit {
+        kind: LimitKind::Companies,
+        plan,
+        limit,
+        disabled: !state.enabled && state.plan != Plan::Free,
+    }))
+}
+
+/// Ghi gói của một email (tạo hoặc đổi). Kết nối platform. Trả gói TRƯỚC khi đổi (`None` = chưa có dòng).
+pub async fn set_plan(
+    conn: &mut PgConnection,
+    email: &str,
+    plan: Plan,
+    enabled: bool,
+    updated_by: &str,
+) -> Result<Option<PlanState>, sqlx::Error> {
+    let email = norm_email(email);
+    let before: Option<(String, bool)> =
+        sqlx::query_as("SELECT plan, enabled FROM user_plans WHERE email = $1 FOR UPDATE")
+            .bind(&email)
+            .fetch_optional(&mut *conn)
+            .await?;
+    sqlx::query(
+        "INSERT INTO user_plans (email, plan, enabled, updated_by) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (email) DO UPDATE SET plan = EXCLUDED.plan, enabled = EXCLUDED.enabled,
+                                           updated_at = now(), updated_by = EXCLUDED.updated_by",
+    )
+    .bind(&email)
+    .bind(plan.as_str())
+    .bind(enabled)
+    .bind(updated_by)
+    .execute(&mut *conn)
+    .await?;
+    Ok(before.and_then(|(p, e)| Plan::parse(&p).map(|plan| PlanState { plan, enabled: e })))
+}
+
+/// Ghi dòng `free` cho một email mới đăng ký (không đè nếu đã có).
+pub async fn ensure_free(conn: &mut PgConnection, email: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO user_plans (email, plan, enabled, updated_by) VALUES ($1, 'free', true, 'signup') ON CONFLICT (email) DO NOTHING")
+        .bind(norm_email(email))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn han_muc_tung_goi() {
+        assert_eq!(
+            Plan::Free.limits(),
+            Limits {
+                companies: Some(1),
+                contacts_per_company: Some(50)
+            }
+        );
+        assert_eq!(
+            Plan::Pro.limits(),
+            Limits {
+                companies: Some(3),
+                contacts_per_company: Some(5000)
+            }
+        );
+        assert_eq!(
+            Plan::Enterprise.limits(),
+            Limits {
+                companies: None,
+                contacts_per_company: None
+            }
+        );
+    }
+
+    #[test]
+    fn tat_goi_roi_ve_free() {
+        let s = PlanState {
+            plan: Plan::Enterprise,
+            enabled: false,
+        };
+        assert_eq!(s.effective(), Plan::Free);
+        assert_eq!(
+            PlanState {
+                plan: Plan::Pro,
+                enabled: true
+            }
+            .effective(),
+            Plan::Pro
+        );
+    }
+
+    #[test]
+    fn parse_va_as_str_khop() {
+        for p in Plan::ALL {
+            assert_eq!(Plan::parse(p.as_str()), Some(p));
+        }
+        assert_eq!(Plan::parse("Free"), None);
+        assert_eq!(Plan::parse(""), None);
+    }
+
+    #[test]
+    fn thong_diep_tieng_viet_ro() {
+        let l = PlanLimit {
+            kind: LimitKind::Companies,
+            plan: Plan::Free,
+            limit: 1,
+            disabled: false,
+        };
+        assert_eq!(l.message(), "Gói Free chỉ được 1 công ty, nâng gói để tạo thêm.");
+        let l = PlanLimit {
+            kind: LimitKind::Contacts,
+            plan: Plan::Free,
+            limit: 50,
+            disabled: true,
+        };
+        assert!(l.message().contains("50 khách hàng"));
+        assert!(l.message().contains("đang tắt"));
+        assert_eq!(l.http().status(), 403);
+    }
+
+    #[test]
+    fn email_chuan_hoa() {
+        assert_eq!(norm_email("  A@B.Com "), "a@b.com");
+    }
+}

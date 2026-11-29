@@ -5,6 +5,7 @@ import { setAccessToken, setRefreshToken } from "./token-storage"
 import { wipeLocalCaches } from "./local-cache"
 import { queryClient } from "./query-client"
 import { useAuthStore } from "@/store/auth"
+import type { ServicePlan } from "./service-plan"
 
 /** Một tổ chức của tôi (`GET /orgs`). */
 export interface MyOrg {
@@ -20,6 +21,8 @@ export interface OrgDetail {
   name: string
   logo_url: string | null
   plan: string | null
+  /** Gói dịch vụ (của chủ sở hữu) kèm hạn mức và mức dùng. */
+  service_plan?: ServicePlan
   member_count: number
   owner_user_id: number | null
   role: OrgRole

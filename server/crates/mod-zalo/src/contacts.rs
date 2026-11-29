@@ -105,6 +105,10 @@ pub async fn find_or_create_flagged(
     if let Some(id) = dup {
         return Ok(Some((id, false)));
     }
+    // Hạn mức khách hàng của gói: đủ trần thì không tạo khách mới, hội thoại vẫn lưu (gắn tay sau khi nâng gói).
+    if !trinity_db::plans::has_contact_capacity(&mut tx, "Zalo OA").await? {
+        return Ok(None);
+    }
     let (id, _) = create_contact_in_tx(
         &mut tx,
         &NewContact {

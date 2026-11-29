@@ -199,6 +199,9 @@ async fn link_contact(
             );
             return Ok(None);
         };
+        if !trinity_db::plans::has_contact_capacity(&mut *conn, "Messenger").await? {
+            return Ok(None);
+        }
         let name = customer_name.map_or_else(|| placeholder_name(psid), str::to_owned);
         let source_id = pages::channel_source_id(&mut *conn, "facebook_messenger", "Facebook Messenger").await?;
         let (id, _) = create_contact_in_tx(

@@ -538,6 +538,9 @@ async fn create_contact(
         );
         return Ok(None);
     };
+    if !trinity_db::plans::has_contact_capacity(&mut *conn, "bình luận Facebook").await? {
+        return Ok(None);
+    }
     let name = from_name
         .map(trim_js)
         .filter(|n| !n.is_empty())

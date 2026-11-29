@@ -236,6 +236,11 @@ fn check_config() -> ExitCode {
         let _ = writeln!(err, "{e}");
         return ExitCode::FAILURE;
     }
+    // Email admin nền tảng (docs/goi-dich-vu.md): giá trị sai thì `serve` không khởi động, nên báo ngay ở đây.
+    if let Err(e) = mod_platform_admin::Config::from_lookup(|k| env.get(k).cloned()) {
+        let _ = writeln!(err, "{e}");
+        return ExitCode::FAILURE;
+    }
     for w in client_ip::startup_warnings(&env) {
         let _ = writeln!(err, "cảnh báo: {w}");
     }

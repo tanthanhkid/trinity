@@ -92,6 +92,7 @@ pub async fn create_contact_in_tx(
     owner: &Owner,
     origin: &str,
 ) -> R<(i32, DateTime<Utc>)> {
+    trinity_db::plans::assert_contact_capacity(conn).await?;
     let (id, created): (i32, Timestamp) = sqlx::query_as(
         "INSERT INTO contacts (phone, full_name, source_id, email, job_title, reminder_notes, zalo_account, assigned_to, team_id, project_id, source_channel, source_page_id, updated_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $9, $7, $8, $10, $11, $12, now()) RETURNING id, created_at",

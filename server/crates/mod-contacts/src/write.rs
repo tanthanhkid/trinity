@@ -284,6 +284,8 @@ pub async fn create(db_: &TenantDb, actor: &Actor, dto: &CreateContact) -> Resul
         )));
     }
 
+    // Hạn mức khách hàng theo gói của chủ sở hữu (docs/goi-dich-vu.md); chặn SAU kiểm trùng để khách trùng vẫn báo 409.
+    trinity_db::plans::assert_contact_capacity(conn).await?;
     let birthday = dto.birthday.as_deref().map(|d| date("Ngày sinh", d)).transpose()?;
     let reminder_at = dto.reminder_at.as_deref().map(|d| date("Ngày hẹn", d)).transpose()?;
     let id: i32 = sqlx::query_scalar(

@@ -32,6 +32,8 @@ pub enum LeadResult {
     OwnerInactive,
     Skipped,
     AlreadyProcessed,
+    /// Công ty đã đủ trần khách hàng của gói: không tạo khách mới.
+    PlanLimit,
 }
 
 impl LeadResult {
@@ -44,6 +46,7 @@ impl LeadResult {
             Self::OwnerInactive => "owner_inactive",
             Self::Skipped => "skipped",
             Self::AlreadyProcessed => "already_processed",
+            Self::PlanLimit => "plan_limit",
         }
     }
 }
@@ -310,6 +313,17 @@ impl FacebookIngest {
         let (contact_id, duplicate) = match (dup, p.phone.as_deref()) {
             (Some(id), _) => (id, true),
             (None, Some(phone)) => {
+                // Hạn mức khách hàng của gói: đủ trần ⇒ ghi biên nhận `plan_limit`, không tạo khách (không báo lỗi để Meta khỏi gửi lại).
+                if !trinity_db::plans::has_contact_capacity(&mut tx, "Lead Ads").await? {
+                    sqlx::query("UPDATE facebook_lead_receipts SET result = $2 WHERE leadgen_id = $1")
+                        .bind(leadgen_id)
+                        .bind(LeadResult::PlanLimit.as_str())
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(db)?;
+                    tx.commit().await.map_err(platform_db)?;
+                    return Ok(LeadResult::PlanLimit);
+                }
                 let source_id = pages::channel_source_id(&mut tx, "facebook_lead_ads", "Facebook Lead Ads").await?;
                 let (id, _) = create_contact_in_tx(
                     &mut tx,

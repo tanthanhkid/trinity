@@ -15,6 +15,7 @@
 pub mod migrate;
 pub mod outbox;
 pub mod pg_error;
+pub mod plans;
 pub mod platform;
 #[rustfmt::skip]
 pub mod models;

@@ -6,10 +6,10 @@
 use serde_json::{Value, json};
 use trinity_auth::OrgRole;
 use trinity_db::CompanyRef;
-use trinity_db::provision::create_org;
+use trinity_db::provision::{ProvisionError, create_org};
 use trinity_kernel::error::HttpError;
 
-use crate::{AuthService, Res, internal};
+use crate::{AuthFail, AuthService, Res, internal};
 
 /// Độ dài tối đa tên tổ chức.
 pub const ORG_NAME_MAX: usize = 200;
@@ -27,6 +27,27 @@ fn clean_name(raw: &str) -> Result<String, HttpError> {
         )));
     }
     Ok(name.to_owned())
+}
+
+/// Gói dịch vụ của tổ chức (gói của chủ sở hữu) kèm hạn mức và mức dùng khách hàng (docs/goi-dich-vu.md). `null` ở hạn mức =
+/// không giới hạn. Khác với `plan` (gói tính năng của tổ chức).
+async fn service_plan_json(c: &mut sqlx::PgConnection) -> Res<Value> {
+    let state = trinity_db::plans::org_plan(c)
+        .await
+        .map_err(|e| internal("gói dịch vụ", e))?;
+    let contacts = trinity_db::plans::count_contacts(c)
+        .await
+        .map_err(|e| internal("đếm khách hàng", e))?;
+    let effective = state.effective();
+    let limits = effective.limits();
+    Ok(json!({
+        "plan": state.plan.as_str(),
+        "enabled": state.enabled,
+        "effective_plan": effective.as_str(),
+        "label": effective.label(),
+        "limits": { "companies": limits.companies, "contacts_per_company": limits.contacts_per_company },
+        "usage": { "contacts": contacts },
+    }))
 }
 
 /// Thay đổi của `PATCH /org`.
@@ -53,11 +74,13 @@ impl AuthService {
         let owner = trinity_rbac::membership::owner_id(&mut c)
             .await
             .map_err(|e| internal("chủ sở hữu", e))?;
+        let service_plan = service_plan_json(&mut c).await?;
         Ok(json!({
             "id": company.id(),
             "name": name,
             "logo_url": logo_url,
             "plan": plan,
+            "service_plan": service_plan,
             "member_count": members,
             "owner_user_id": owner,
             "role": role.as_str(),
@@ -89,7 +112,10 @@ impl AuthService {
         }
         let org = create_org(&self.db, &self.platform, user_id, &name)
             .await
-            .map_err(|e| internal("tạo tổ chức", e))?;
+            .map_err(|e| match e {
+                ProvisionError::PlanLimit(limit) => AuthFail::from(limit.http()),
+                other => internal("tạo tổ chức", other),
+            })?;
         let user = self
             .find_by_id(org, user_id)
             .await?

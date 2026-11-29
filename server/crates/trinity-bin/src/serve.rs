@@ -419,6 +419,24 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     // Đăng nhập không mật khẩu (#675): SMTP (mã + link qua email) và Google OIDC; thiếu cấu hình thì ẩn luồng đó.
     .with_login_options(mod_auth::LoginOptions::from_lookup(lookup)?),
     );
+    // Admin nền tảng (docs/goi-dich-vu.md): OTP qua email, danh sách người dùng, đổi gói. Email admin ở `PLATFORM_ADMIN_EMAILS`.
+    let pa_cfg = mod_platform_admin::Config::from_lookup(lookup)?;
+    if pa_cfg.emails.is_empty() {
+        tracing::info!("PLATFORM_ADMIN_EMAILS trống: trang admin nền tảng chưa có ai đăng nhập được");
+    }
+    app = mount(
+        app,
+        mod_platform_admin::api_router(deps.clone()),
+        Arc::new(mod_platform_admin::Ctx {
+            svc: Arc::new(mod_platform_admin::Service::new(
+                db.clone(),
+                pa_cfg,
+                auth_svc.login_options().mailer.clone(),
+                &config.jwt_secret,
+            )),
+            ip: ip.clone(),
+        }),
+    );
     let mcp_limits = Arc::new(mod_mcp::limits::McpLimits::with_untrusted_peer(
         oauth.limits.untrusted_peer.clone(),
     ));

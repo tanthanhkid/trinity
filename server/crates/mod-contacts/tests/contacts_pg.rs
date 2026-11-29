@@ -55,6 +55,7 @@ async fn clean(c: &mut PgConnection) {
         "DELETE FROM integration_events WHERE actor_user_id IN (SELECT id FROM users WHERE email LIKE 'm07%@test.local')",
         "DELETE FROM audit_logs WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'm07%@test.local')",
         "DELETE FROM users WHERE email LIKE 'm07%@test.local'",
+        "DELETE FROM facebook_pages WHERE page_id LIKE 'm07-%'",
         "DELETE FROM setting_options WHERE value LIKE 'm07_%'",
     ] {
         sqlx::query(sql).execute(&mut *c).await.unwrap();
@@ -796,4 +797,78 @@ async fn invalidate_phat_notify_cache_dem_khach() {
     let env = sync::parse_payload(n.payload()).expect("payload hợp lệ");
     assert_eq!((env.kind.as_str(), env.company), ("cache", 1));
     assert_eq!(env.fields.get("p").and_then(Value::as_str), Some("crm:contacts:count:"));
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
+async fn nguon_khach_ghi_ten_page_va_loc_theo_page() {
+    let _s = SERIAL.lock().await;
+    let db = tenant().await;
+    let mut c = db.acquire().await.unwrap();
+    clean(&mut c).await;
+    let staff = user(&mut c, 2, "Nhân viên").await;
+    let src = option(&mut c, "contact_source", "m07_fb", "Facebook Messenger M07").await;
+    let page_a: i32 = sqlx::query_scalar(
+        "INSERT INTO facebook_pages (page_id, name, token_enc, default_assignee_id, contact_source_id, connected_by, updated_at)
+         VALUES ('m07-a', 'Tiệm Hoa Sen', 'x', $1, $2, $1, now()) RETURNING id",
+    )
+    .bind(staff)
+    .bind(src)
+    .fetch_one(&mut *c)
+    .await
+    .unwrap();
+    let page_b: i32 = sqlx::query_scalar(
+        "INSERT INTO facebook_pages (page_id, name, token_enc, default_assignee_id, contact_source_id, connected_by, updated_at)
+         VALUES ('m07-b', 'Quán Mây', 'x', $1, $2, $1, now()) RETURNING id",
+    )
+    .bind(staff)
+    .bind(src)
+    .fetch_one(&mut *c)
+    .await
+    .unwrap();
+    let k1 = contact(&mut c, "0907000401", "Khách Sen", staff).await;
+    let k2 = contact(&mut c, "0907000402", "Khách Mây", staff).await;
+    let _k3 = contact(&mut c, "0907000403", "Khách Thường", staff).await;
+    for (k, p) in [(k1, page_a), (k2, page_b)] {
+        sqlx::query(
+            "UPDATE contacts SET source_id = $1, source_channel = 'facebook', source_page_id = $2 WHERE id = $3",
+        )
+        .bind(src)
+        .bind(p)
+        .bind(k)
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    }
+    let cache = CountCache::disabled();
+    let a = actor(staff, false);
+
+    let all = find_all(&mut c, &a, &q(json!({ "limit": 50 })), &cache).await.unwrap();
+    let row = |name: &str| js(all.data.iter().find(|r| r.full_name.as_deref() == Some(name)).unwrap());
+    assert_eq!(row("Khách Sen")["source_page"]["name"], "Tiệm Hoa Sen");
+    assert_eq!(row("Khách Sen")["source_page"]["channel"], "facebook");
+    assert!(
+        row("Khách Thường").get("source_page").is_none(),
+        "khách không có Page thì không có khoá"
+    );
+
+    // Lọc đúng Page; đổi tên Page ở Meta thì danh sách đổi theo (join lúc đọc).
+    let by_page = find_all(&mut c, &a, &q(json!({ "source_page_id": page_b })), &cache)
+        .await
+        .unwrap();
+    assert_eq!(names(&by_page), ["Khách Mây"]);
+    sqlx::query("UPDATE facebook_pages SET name = 'Quán Mây Mới' WHERE id = $1")
+        .bind(page_b)
+        .execute(&mut *c)
+        .await
+        .unwrap();
+    let again = find_all(&mut c, &a, &q(json!({ "source_page_id": page_b })), &cache)
+        .await
+        .unwrap();
+    assert_eq!(js(&again.data[0])["source_page"]["name"], "Quán Mây Mới");
+
+    // Chi tiết khách cũng mang Page.
+    let d = js(&find_by_id(&mut c, true, k1).await.unwrap());
+    assert_eq!(d["source_page"]["name"], "Tiệm Hoa Sen");
+    clean(&mut c).await;
 }

@@ -34,6 +34,12 @@
 // AppError/HttpError của kernel là kiểu lỗi chung của handler; giữ nguyên, không bọc Box.
 #![allow(clippy::result_large_err, clippy::type_complexity)]
 
+/// Biểu thức SQL nhãn nguồn hiển thị (`c` = contacts, `so` = setting_options của `source_id`): khách đến từ Page Facebook thành
+/// `Facebook · <Tên Page>`, từ Zalo OA thành `Zalo OA`, còn lại là nhãn nguồn. Tên Page lấy bằng join nên đổi tên là đổi theo.
+pub const SOURCE_LABEL_SQL: &str = "COALESCE(CASE c.source_channel
+    WHEN 'facebook' THEN (SELECT 'Facebook · ' || fp.name FROM facebook_pages fp WHERE fp.id = c.source_page_id)
+    WHEN 'zalo_oa' THEN 'Zalo OA' END, so.label)";
+
 pub mod export;
 pub mod filter;
 pub mod list;

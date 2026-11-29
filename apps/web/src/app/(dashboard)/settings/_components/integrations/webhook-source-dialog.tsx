@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FieldError } from "@/components/ui/field"
 import { OptionSelect } from "./option-select"
+import { SourcePicker } from "@/components/source-picker"
 import type { InboundSource, SimpleOption } from "./webhook-types"
 
 const schema = z.object({
@@ -79,7 +80,10 @@ export function WebhookSourceDialog({
 
           <div className="space-y-1.5">
             <Controller control={control} name="contact_source_id" render={({ field }) => (
-              <OptionSelect label="Nguồn khách" value={field.value} options={toOptions(sources)} onChange={field.onChange} placeholder="Chọn nguồn khách" className="h-9 w-full max-sm:h-11" />
+              <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+                <span id="wh-source-label">Nguồn khách</span>
+                <SourcePicker value={field.value} onChange={field.onChange} options={sources} placeholder="Chọn hoặc gõ tên nguồn" className="h-9 max-sm:h-11" />
+              </div>
             )} />
             {errors.contact_source_id && <FieldError>{errors.contact_source_id.message}</FieldError>}
           </div>

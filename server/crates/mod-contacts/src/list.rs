@@ -151,6 +151,7 @@ struct Row {
     team_name: Option<String>,
     creator: Option<JsonValue>,
     source: Option<JsonValue>,
+    source_page: Option<JsonValue>,
     stage: Option<JsonValue>,
     contact_status: Option<JsonValue>,
     latest_deal: Option<JsonValue>,
@@ -161,6 +162,9 @@ const SELECT: &str = "SELECT c.id, c.phone, c.full_name, c.assigned_to, c.team_i
   CASE WHEN cr.id IS NULL THEN NULL ELSE json_build_object('id', cr.id, 'full_name', cr.full_name,
     'role', (SELECT m.role FROM org_members m WHERE m.user_id = cr.id AND m.org_id = trinity_org_id())) END AS creator,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.source_id) AS source,
+  (SELECT json_build_object('channel', c.source_channel, 'page_id', c.source_page_id,
+     'name', CASE c.source_channel WHEN 'facebook' THEN (SELECT fp.name FROM facebook_pages fp WHERE fp.id = c.source_page_id) END)
+     WHERE c.source_channel IS NOT NULL) AS source_page,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.stage_id) AS stage,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.contact_status_id) AS contact_status,
   (SELECT json_build_object('id', d.id, 'title', d.title, 'status', d.status, 'creator_name', dc.full_name, 'creator_email', dc.email)
@@ -177,6 +181,9 @@ pub struct ContactListItem {
     pub phone: Option<String>,
     pub full_name: Option<String>,
     pub source: Option<JsonValue>,
+    /// Kênh + Page/OA khách đến (`{channel, page_id, name}`); không có khoá khi khách không có.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_page: Option<JsonValue>,
     pub stage_option: Option<JsonValue>,
     pub contact_status: Option<JsonValue>,
     pub stage: String,
@@ -396,6 +403,7 @@ pub async fn find_all(
                 phone: phone_view(actor.mask_phones, Some(&c.phone)),
                 full_name: c.full_name,
                 source: c.source,
+                source_page: c.source_page,
                 stage_option: c.stage,
                 contact_status: c.contact_status,
                 stage,

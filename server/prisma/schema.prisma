@@ -107,6 +107,9 @@ model Contact {
   // true = nguồn do hệ thống gán → không cho sửa source_id.
   // false = tạo thủ công → cho sale/admin chọn/đổi nguồn.
   source_locked      Boolean   @default(false)
+  /// 'facebook' | 'zalo_oa' — kênh khách đến; `source_page_id` = facebook_pages.id (soft-ref). Tên Page lấy bằng join lúc đọc.
+  source_channel     String?   @db.VarChar(16)
+  source_page_id     Int?
   stage_id  Int? // group_key='contact_stage' (chọn tay, mặc định = "new")
   contact_status_id  Int? // group_key='contact_detail_status' (chọn tay)
   reminder_at        DateTime? @db.Timestamptz(3)
@@ -165,6 +168,7 @@ model Contact {
   @@index([birthday])
   @@index([phone])
   @@index([source_id])
+  @@index([source_page_id], map: "contacts_source_page_idx")
   @@index([stage_id])
   @@index([contact_status_id])
   @@index([project_id])

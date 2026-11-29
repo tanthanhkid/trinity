@@ -116,6 +116,8 @@ pub async fn find_or_create_flagged(
             reminder_notes: None,
             zalo_account: Some(p.zalo_user_id),
             project_id: None,
+            source_channel: Some("zalo_oa"),
+            source_page_id: None,
         },
         &Owner { id: owner_id, team_id },
         "zalo_oa",

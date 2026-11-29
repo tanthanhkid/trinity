@@ -7,6 +7,7 @@
 - [Rust backend: plan and decisions](rust/PLAN.md) (Vietnamese, historical)
 - [Organizations and multi-tenant hosting](multi-tenant.md): shared tables with `org_id` and Row Level Security, upgrade checklist
 - [Organizations, members and the three roles](thanh-vien.md) (Vietnamese)
+- [Customer source and Page](customer-sources.md): which Facebook Page a customer came from, adding a new source
 - [Passwordless sign-in: email code/link and Google](dang-nhap-khong-mat-khau.md) (Vietnamese): SMTP, Google OAuth client, SPF/DKIM/DMARC
 - [Custom objects](custom-objects.md) (Vietnamese)
 - Integrations: [MCP / AI connections](integrations/mcp.md), [Webhooks](integrations/webhooks.md), [Zalo OA](integrations/zalo-oa.md) (Vietnamese), [Facebook comments, Messenger and the Interactions screen](integrations/facebook-comments.md), [Social posting](integrations/social.md)

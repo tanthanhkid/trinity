@@ -25,6 +25,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import apiClient from "@/lib/api-client"
 import { useSettingsOptions } from "@/hooks/use-settings-options"
+import { SourcePicker } from "@/components/source-picker"
 import { useAuth } from "@/hooks/use-auth"
 import { Forbidden, usePermissions } from "@/lib/rbac"
 import { MobileActionBar } from "@/components/app-shell/mobile-action-bar"
@@ -244,33 +245,14 @@ function NewContactForm() {
               ) : (
                 <>
                   <p className="text-xs text-muted-foreground">
-                    Vào Cài đặt → Nguồn khách để chỉnh sửa giá trị (Facebook, Zalo,…).
+                    Chọn nguồn có sẵn hoặc gõ tên nguồn mới (Quản trị thêm được nguồn mới).
                   </p>
-                  <Select
+                  <SourcePicker
+                    id="source_id"
                     value={sourceId ? String(sourceId) : ""}
-                    onValueChange={(v) =>
-                      setValue("source_id", v ? Number(v) : 0, {
-                        shouldValidate: true,
-                      })
-                    }
-                    items={sources.map((o) => ({ value: String(o.id), label: o.label }))}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Chọn nguồn">
-                        {(v) => {
-                          if (typeof v !== "string" || !v) return null
-                          return sources.find((o) => String(o.id) === v)?.label ?? null
-                        }}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {sources.map((o) => (
-                        <SelectItem key={o.id} value={String(o.id)}>
-                          {o.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    onChange={(v) => setValue("source_id", v ? Number(v) : 0, { shouldValidate: true })}
+                    options={sources}
+                  />
                 </>
               )}
               {errors.source_id && (

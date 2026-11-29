@@ -550,6 +550,8 @@ async fn create_contact(
             reminder_notes: None,
             zalo_account: None,
             project_id: page.project_id,
+            source_channel: Some("facebook"),
+            source_page_id: Some(page.id),
         },
         &owner,
         "facebook_messenger",

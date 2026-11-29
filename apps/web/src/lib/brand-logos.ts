@@ -12,7 +12,6 @@ export const BRAND_LOGOS = {
   zalo: '/brand/logos/zalo.svg',
   instagram: '/brand/logos/instagram.svg',
   tiktok: '/brand/logos/tiktok.svg',
-  ipos: '/brand/logos/ipos.png',
   google_business: '/brand/logos/google-business.svg',
   n8n: '/brand/logos/n8n.svg',
   zapier: '/brand/logos/zapier.svg',

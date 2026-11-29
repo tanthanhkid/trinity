@@ -25,6 +25,8 @@ export interface ContactFilters {
   createdTo?: string
 }
 
+import { SOURCE_PAGE_PREFIX, type SourcePage } from "@/lib/contact-source"
+
 export interface SettingOptionLite {
   id: number
   value: string
@@ -52,6 +54,8 @@ export interface Contact {
   /** URL avatar khách từ Zalo CDN — có khi khách đã nhắn tin qua Zalo OA. */
   avatar_url?: string | null
   source: SettingOptionLite | null
+  /** Page Facebook / Zalo OA khách đến từ (không có khoá khi khách không có). */
+  source_page?: SourcePage | null
   /** true khi nguồn bị khoá (khách tạo từ kênh tự động) — UI disable field Nguồn. */
   source_locked?: boolean
   stage_option: SettingOptionLite | null
@@ -107,7 +111,8 @@ export function buildContactFilterParams(
     params.contact_status_id = filters.contactStatusId
   }
   if (filters.sourceId && filters.sourceId !== "all") {
-    params.source_id = filters.sourceId
+    if (filters.sourceId.startsWith(SOURCE_PAGE_PREFIX)) params.source_page_id = filters.sourceId.slice(SOURCE_PAGE_PREFIX.length)
+    else params.source_id = filters.sourceId
   }
   if (filters.teamId && filters.teamId !== "all") params.team_id = filters.teamId
   if (filters.assignedTo) params.assigned_to = filters.assignedTo

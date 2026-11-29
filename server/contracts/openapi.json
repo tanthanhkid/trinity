@@ -4811,6 +4811,15 @@
             }
           },
           {
+            "description": "Filter theo Page Facebook khách đến từ (facebook_pages.id).",
+            "in": "query",
+            "name": "source_page_id",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
             "description": "Filter theo team ID",
             "in": "query",
             "name": "team_id",
@@ -5115,6 +5124,15 @@
             "description": "Filter theo nguồn (SettingOption group_key=contact_source)",
             "in": "query",
             "name": "source_id",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "description": "Filter theo Page Facebook khách đến từ (facebook_pages.id).",
+            "in": "query",
+            "name": "source_page_id",
             "required": false,
             "schema": {
               "type": "number"

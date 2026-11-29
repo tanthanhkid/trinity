@@ -25,7 +25,6 @@ How well each channel and connector has been tested is tracked in [docs/integrat
 
 ## In progress
 - [ ] Moving the contract tests, e2e suite and the web permission helpers to the three-role model (they still carry pieces of the old permission matrix)
-- [ ] iPOS connector (waiting for iPOS to publish its partner API)
 
 ## Next
 - [ ] Instagram direct messages (after Meta grants the messaging permission)

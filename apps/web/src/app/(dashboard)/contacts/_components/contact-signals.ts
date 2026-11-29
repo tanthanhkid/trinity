@@ -7,6 +7,7 @@
 import type { AiAction } from "@/lib/ai-actions"
 import type { Contact } from "@/hooks/use-contacts"
 import { formatTimeVn, vnDateKey } from "@/lib/format"
+import { sourceText } from "@/lib/contact-source"
 
 export type ContactSignalTone = "ai" | "deal-open" | "deal-won" | "deal-lost" | "plain"
 
@@ -59,7 +60,7 @@ const DEAL_TONE: Record<"open" | "won" | "lost", ContactSignalTone> = { open: "d
 const DEAL_PREFIX: Record<"open" | "won" | "lost", string> = { open: "Thương vụ", won: "Đã chốt", lost: "Mất" }
 
 export function contactSignals(
-  c: Pick<Contact, "id" | "source" | "latest_deal">,
+  c: Pick<Contact, "id" | "source" | "source_page" | "latest_deal">,
   ai: AiAction | undefined,
   today: string,
 ): ContactSignal[] {
@@ -79,6 +80,7 @@ export function contactSignals(
     const d = c.latest_deal
     out.push({ key: `deal-${d.id}`, tone: DEAL_TONE[d.status], text: `${DEAL_PREFIX[d.status]}: ${d.title}`, title: d.title })
   }
-  if (c.source?.label) out.push({ key: "source", tone: "plain", text: `Từ ${c.source.label}` })
+  const src = sourceText(c.source, c.source_page)
+  if (src) out.push({ key: "source", tone: "plain", text: `Từ ${src}` })
   return out
 }

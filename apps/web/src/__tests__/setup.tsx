@@ -70,3 +70,13 @@ if (typeof window !== 'undefined' && !window.matchMedia) {
       dispatchEvent: () => false,
     }) as unknown as MediaQueryList
 }
+
+// cmdk (combobox có ô tìm) cần `ResizeObserver` và `scrollIntoView`; jsdom không có.
+if (typeof window !== 'undefined') {
+  if (!('ResizeObserver' in window)) {
+    class RO { observe() {} unobserve() {} disconnect() {} }
+    ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = RO
+    ;(globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = RO
+  }
+  if (!Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = () => {}
+}

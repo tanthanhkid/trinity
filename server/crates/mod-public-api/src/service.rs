@@ -79,6 +79,9 @@ pub struct NewContact<'a> {
     pub zalo_account: Option<&'a str>,
     /// Dự án của khách (Lead Ads / Messenger lấy từ Page); `None` = không gắn.
     pub project_id: Option<i32>,
+    /// Kênh khách đến (`facebook` | `zalo_oa`) và `facebook_pages.id` của Page; `None` = không ghi.
+    pub source_channel: Option<&'a str>,
+    pub source_page_id: Option<i32>,
 }
 
 /// LÕI tạo khách của bên thứ ba (`createContactInTx`): gán `assigned_to = owner`, kế thừa `team_id` của owner, ghi outbox
@@ -90,8 +93,8 @@ pub async fn create_contact_in_tx(
     origin: &str,
 ) -> R<(i32, DateTime<Utc>)> {
     let (id, created): (i32, Timestamp) = sqlx::query_as(
-        "INSERT INTO contacts (phone, full_name, source_id, email, job_title, reminder_notes, zalo_account, assigned_to, team_id, project_id, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $9, $7, $8, $10, now()) RETURNING id, created_at",
+        "INSERT INTO contacts (phone, full_name, source_id, email, job_title, reminder_notes, zalo_account, assigned_to, team_id, project_id, source_channel, source_page_id, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $9, $7, $8, $10, $11, $12, now()) RETURNING id, created_at",
     )
     .bind(c.phone)
     .bind(c.full_name)
@@ -103,6 +106,8 @@ pub async fn create_contact_in_tx(
     .bind(owner.team_id)
     .bind(c.zalo_account)
     .bind(c.project_id)
+    .bind(c.source_channel)
+    .bind(c.source_page_id)
     .fetch_one(&mut *conn)
     .await
     .map_err(db)?;
@@ -162,6 +167,8 @@ pub async fn create_contact(ctx: &PublicCtx, key: &KeyInfo, dto: &Map<String, Va
             reminder_notes: notes.as_deref(),
             zalo_account: None,
             project_id: None,
+            source_channel: None,
+            source_page_id: None,
         },
         &owner,
         "public_api",
@@ -313,6 +320,8 @@ pub async fn resolve_contact(ctx: &PublicCtx, a: &Actor, dto: &Map<String, Value
             reminder_notes: None,
             zalo_account: None,
             project_id: None,
+            source_channel: None,
+            source_page_id: None,
         },
         &Owner {
             id: a.user_id,

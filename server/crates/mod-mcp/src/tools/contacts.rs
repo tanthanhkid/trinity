@@ -51,7 +51,9 @@ pub fn list_contacts<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a,
         let wh = resolve(&filters, false);
         let mut qb = QueryBuilder::<Postgres>::new(
             "SELECT c.id, c.code, c.full_name, c.phone, c.created_at, c.assigned_to, c.reminder_at, c.source_id, c.stage_id,
-                    c.contact_status_id, so.label AS source_label, st.label AS stage_label, cs.label AS status_label, u.full_name AS owner_name
+                    c.contact_status_id, (COALESCE(CASE c.source_channel
+                        WHEN 'facebook' THEN (SELECT 'Facebook · ' || fp.name FROM facebook_pages fp WHERE fp.id = c.source_page_id)
+                        WHEN 'zalo_oa' THEN 'Zalo OA' END, so.label)) AS source_label, st.label AS stage_label, cs.label AS status_label, u.full_name AS owner_name
              FROM contacts c
              LEFT JOIN setting_options so ON so.id = c.source_id
              LEFT JOIN setting_options st ON st.id = c.stage_id
@@ -118,6 +120,18 @@ fn chrono_since(ms: i64) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::Utc::now().checked_sub_signed(chrono::Duration::try_milliseconds(ms)?)
 }
 
+/// Nhãn nguồn của khách: `Facebook · <Tên Page>` / `Zalo OA` khi có Page/OA, còn lại nhãn nguồn.
+pub(super) fn source_text(c: &Value) -> Option<String> {
+    if let Some(p) = c.get("source_page").filter(|p| !p.is_null()) {
+        match (s(p, "channel"), s(p, "name")) {
+            (Some("facebook"), Some(n)) => return Some(format!("Facebook · {n}")),
+            (Some("zalo_oa"), _) => return Some("Zalo OA".to_owned()),
+            _ => {}
+        }
+    }
+    c.get("source").and_then(|o| s(o, "label")).map(str::to_owned)
+}
+
 pub fn get_contact<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
     Box::pin(async move {
         let (p, deps) = (ctx.principal, ctx.deps);
@@ -148,7 +162,7 @@ pub fn get_contact<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<'a, R
             "id": c["id"], "code": c["code"], "full_name": c["full_name"], "phone": c["phone"], "phone_2": c["phone_2"],
             "job_title": c["job_title"], "company_name": c["company_name"], "email": c["email"],
             "source_id": c["source_id"], "stage_id": c["stage_id"], "contact_status_id": c["contact_status_id"],
-            "stage": label("stage_option"), "status": label("contact_status"), "source": label("source"),
+            "stage": label("stage_option"), "status": label("contact_status"), "source": source_text(&c),
             "assigned_to": au.map(|u| pick(u, &["id", "full_name"])),
             "team": c.get("team").and_then(|t| s(t, "name")),
             "created_at": c["created_at"], "updated_at": c["updated_at"],

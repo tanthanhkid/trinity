@@ -15,6 +15,9 @@ use crate::MIN_MASKED_PHONE_SEARCH_DIGITS;
 pub struct ContactFilters {
     #[serde(default)]
     pub source_id: Option<i32>,
+    /// `facebook_pages.id`: chỉ khách đến từ Page đó.
+    #[serde(default)]
+    pub source_page_id: Option<i32>,
     #[serde(default)]
     pub stage_id: Option<i32>,
     #[serde(default)]
@@ -75,6 +78,7 @@ impl ContactWhere {
         let f = &self.filters;
         for (col, v) in [
             ("source_id", f.source_id),
+            ("source_page_id", f.source_page_id),
             ("stage_id", f.stage_id),
             ("contact_status_id", f.contact_status_id),
             ("team_id", f.team_id),

@@ -149,9 +149,13 @@ async fn tai_nguyen_tinh_cache_dung_loai() {
         Some("public, max-age=86400, stale-while-revalidate=604800")
     );
     // Payload RSC (.txt): phải hỏi lại, không giữ bản build cũ.
-    let r = svc
-        .serve(get("/contacts/42.txt", "app.test", Some("access_token=t")))
-        .await;
+    let r = svc.serve(get("/terms.txt", "app.test", Some("access_token=t"))).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(
+        header(&r, CACHE_CONTROL.as_str()),
+        Some("private, no-store, must-revalidate")
+    );
+    let r = svc.serve(get("/brand/a.txt", "app.test", None)).await;
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(header(&r, CACHE_CONTROL.as_str()), Some("no-cache"));
     assert_eq!(header(&r, "content-type"), Some("text/plain; charset=utf-8"));

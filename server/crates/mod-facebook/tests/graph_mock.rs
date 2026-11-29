@@ -567,3 +567,51 @@ async fn me_accounts_phan_tu_hong_va_than_2xx_hong_khong_dem_la_thanh_cong() {
         assert!(!is_block_outcome(&o), "thân hỏng không phải lỗi chặn");
     }
 }
+
+#[tokio::test]
+async fn bai_dang_cua_page_phan_trang_theo_con_tro() {
+    let server = MockServer::start().await;
+    let (c, _seen) = client(&server.uri());
+    // Trang đầu: có `paging.next` + con trỏ `after` ⇒ còn trang sau; phần tử hỏng (không object / thiếu id) bị bỏ.
+    Mock::given(method("GET"))
+        .and(path("/v25.0/P1/published_posts"))
+        .and(header("authorization", "Bearer PT"))
+        .and(query_param("fields", "id,message,created_time,permalink_url,full_picture"))
+        .and(query_param("limit", "2"))
+        .and(wiremock::matchers::query_param_is_missing("after"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [
+                { "id": "P1_1", "message": "Khuyến mãi", "created_time": "2026-11-01T00:00:00+0000", "permalink_url": "https://www.facebook.com/P1/posts/1", "full_picture": "https://img/1.jpg" },
+                "hỏng",
+                { "message": "thiếu id" },
+                { "id": "P1_2" }
+            ],
+            "paging": { "cursors": { "before": "B", "after": "CUR2" }, "next": "https://graph.facebook.com/next" }
+        })))
+        .mount(&server)
+        .await;
+    let (posts, next) = c.list_page_posts("P1", "PT", None, 2).await.unwrap();
+    assert_eq!(posts.len(), 2);
+    assert_eq!(posts[0].message.as_deref(), Some("Khuyến mãi"));
+    assert_eq!(posts[0].full_picture.as_deref(), Some("https://img/1.jpg"));
+    assert_eq!(posts[1].message, None);
+    assert_eq!(next.as_deref(), Some("CUR2"));
+    // Trang cuối: không `paging.next` ⇒ hết (dù có con trỏ).
+    Mock::given(method("GET"))
+        .and(path("/v25.0/P1/published_posts"))
+        .and(query_param("after", "CUR2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{ "id": "P1_3", "message": "Cuối" }],
+            "paging": { "cursors": { "before": "B2", "after": "CUR3" } }
+        })))
+        .mount(&server)
+        .await;
+    let (posts, next) = c.list_page_posts("P1", "PT", Some("CUR2"), 2).await.unwrap();
+    assert_eq!((posts.len(), next), (1, None));
+    // Thiếu quyền ⇒ lỗi phân loại là quyền; thân `data` sai kiểu ⇒ lỗi định dạng.
+    mount(&server, "GET", "/v25.0/P2/published_posts", 403, graph_error(10, None)).await;
+    let e = c.list_page_posts("P2", "PT", None, 2).await.unwrap_err();
+    assert!(e.is_permission_error());
+    mount(&server, "GET", "/v25.0/P3/published_posts", 200, json!({ "data": "x" })).await;
+    assert!(c.list_page_posts("P3", "PT", None, 2).await.is_err());
+}

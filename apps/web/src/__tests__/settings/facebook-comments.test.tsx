@@ -127,4 +127,86 @@ describe("FacebookComments", () => {
     fireEvent.click(screen.getByTestId("comments-unanswered"))
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/facebook/comments", { params: { limit: 30, unanswered: 1 } }))
   })
+
+  describe("tìm bài ngay trên Fanpage", () => {
+    const POSTS = {
+      data: [
+        { id: "111_7", message: "Khuyến mãi Tết\n  đồng giá 99k", created_time: "2026-11-01T03:00:00+0000", permalink_url: "https://www.facebook.com/111/posts/7", picture_url: "https://img.example/7.jpg" },
+        { id: "111_8", message: "", created_time: null, permalink_url: null, picture_url: null },
+      ],
+      scanned: 100, has_more: true,
+    }
+    const openDialog = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /Thêm luật/ }))
+      return screen.findByLabelText(/Tên luật/)
+    }
+
+    it("gõ chữ ⇒ (debounce) gọi máy chủ đúng Page + từ khoá; chọn bài ⇒ điền post_id <page>_<post> và lưu đúng", async () => {
+      setup()
+      mockGet.mockImplementation(async (url: string) => {
+        if (url === "/facebook/comment-rules") return { data: { data: [RULE] } }
+        if (url === "/facebook/comments") return { data: { data: [COMMENT] } }
+        if (url === "/facebook/pages/1/posts") return { data: POSTS }
+        throw new Error(url)
+      })
+      await openDialog()
+      fireEvent.change(screen.getByLabelText(/Tên luật/), { target: { value: "Tết" } })
+      const finder = screen.getByLabelText(/tìm bài trên Fanpage/i)
+      fireEvent.change(finder, { target: { value: "khuyến mãi" } })
+      // Chưa hết hạn debounce thì chưa gọi (lần gọi sớm nhất là bản trống khi vừa focus/gõ phải chờ 350ms).
+      expect(mockGet).not.toHaveBeenCalledWith("/facebook/pages/1/posts", expect.anything())
+      await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/facebook/pages/1/posts", { params: { q: "khuyến mãi", limit: 20 } }))
+      expect(await screen.findByText("Khuyến mãi Tết đồng giá 99k")).toBeTruthy()
+      expect(screen.getByText("(Bài không có chữ)")).toBeTruthy()
+      expect(screen.getByText(/Chỉ tìm trong 100 bài gần nhất/)).toBeTruthy()
+      fireEvent.click(screen.getByText("Khuyến mãi Tết đồng giá 99k"))
+      expect((screen.getByLabelText(/Chỉ bài này/) as HTMLInputElement).value).toBe("https://www.facebook.com/111_7")
+      fireEvent.change(screen.getByLabelText(/Nhắn riêng qua Messenger/), { target: { value: "Chào {ten}" } })
+      mockPost.mockResolvedValueOnce({ data: { id: 5 } })
+      fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
+      await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/comment-rules", expect.objectContaining({ page_id: "111", post_id: "https://www.facebook.com/111_7" })))
+    })
+
+    it("chọn Fanpage trước: «Mọi Fanpage» với nhiều Page ⇒ ô tìm khoá, không gọi máy chủ", async () => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      mockGet.mockImplementation(async (url: string) => {
+        if (url === "/facebook/comment-rules") return { data: { data: [] } }
+        if (url === "/facebook/comments") return { data: { data: [] } }
+        throw new Error(url)
+      })
+      const two = [PAGE, { id: 2, page_id: "222", name: "Quán B" } as never]
+      render(<QueryClientProvider client={qc}><FacebookComments pages={two} enabled /></QueryClientProvider>)
+      fireEvent.click(await screen.findByRole("button", { name: /Thêm luật/ }))
+      const finder = (await screen.findByLabelText(/tìm bài trên Fanpage/i)) as HTMLInputElement
+      expect(finder.disabled).toBe(true)
+      expect(screen.getByText(/Chọn một Fanpage ở ô/)).toBeTruthy()
+      expect(mockGet).not.toHaveBeenCalledWith(expect.stringMatching(/^\/facebook\/pages\/\d+\/posts/), expect.anything())
+    })
+
+    it("lỗi từ Facebook hiện câu của máy chủ; không có kết quả hiện gợi ý dán link", async () => {
+      setup()
+      mockGet.mockImplementation(async (url: string, cfg?: { params?: { q?: string } }) => {
+        if (url === "/facebook/comment-rules") return { data: { data: [] } }
+        if (url === "/facebook/comments") return { data: { data: [] } }
+        if (url === "/facebook/pages/1/posts") {
+          if (cfg?.params?.q === "loi") throw Object.assign(new Error("422"), { response: { status: 422, data: { message: "Không tải bài viết của Fanpage được: token Fanpage hết hạn, hãy kết nối lại Fanpage." } } })
+          return { data: { data: [], scanned: 12, has_more: false } }
+        }
+        throw new Error(url)
+      })
+      await openDialog()
+      const finder = screen.getByLabelText(/tìm bài trên Fanpage/i)
+      fireEvent.change(finder, { target: { value: "xyz" } })
+      expect(await screen.findByText(/Không thấy bài nào khớp trong 12 bài gần nhất/)).toBeTruthy()
+      fireEvent.change(finder, { target: { value: "loi" } })
+      expect((await screen.findByRole("alert")).textContent).toMatch(/token Fanpage hết hạn/)
+    })
+
+    it("giữ dán link và chọn bài Trinity như cũ", async () => {
+      setup()
+      await openDialog()
+      expect(screen.getByLabelText(/Chỉ bài này/)).toBeTruthy()
+      expect(screen.getByPlaceholderText("Dán link bài")).toBeTruthy()
+    })
+  })
 })

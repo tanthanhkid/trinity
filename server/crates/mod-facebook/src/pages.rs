@@ -855,6 +855,20 @@ pub async fn active_page_with_token(
     Ok(Some((page, token)))
 }
 
+/// Page (theo id trong DB) và token giải mã, cho việc ĐỌC từ Facebook (vd tìm bài). Page ngắt/tắt ⇒ 400.
+pub async fn active_token_by_id(
+    conn: &mut PgConnection,
+    env: &Env,
+    id: i32,
+) -> Result<(FacebookPage, String), AppError> {
+    let page = find(conn, id).await?;
+    if !page.is_active || page.token_enc.is_empty() {
+        return Err(HttpError::bad_request("Fanpage chưa kết nối hoặc đã tắt").into());
+    }
+    let token = decrypt_secret(&page.token_enc, &secret_key(env)?).map_err(|e| HttpError::service_unavailable(e.0))?;
+    Ok((page, token))
+}
+
 /// Graph trả lỗi token (190) ⇒ đánh dấu Page để giao diện báo "cần kết nối lại".
 pub async fn mark_token_invalid(conn: &mut PgConnection, page_id: &str) -> Result<(), AppError> {
     sqlx::query("UPDATE facebook_pages SET token_status = 'invalid', token_checked_at = now() WHERE page_id = $1")

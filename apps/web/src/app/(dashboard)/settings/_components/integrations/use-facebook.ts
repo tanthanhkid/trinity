@@ -95,6 +95,7 @@ export const FB_KEYS = {
   messages: (id: number) => ["facebook", "messages", id] as const,
   comments: ["facebook", "comments"] as const,
   commentRules: ["facebook", "comment-rules"] as const,
+  pagePosts: ["facebook", "page-posts"] as const,
   chatLinks: ["facebook", "chat-links"] as const,
   flows: ["facebook", "flows"] as const,
   flowRuns: (id: number) => ["facebook", "flows", id, "runs"] as const,
@@ -286,6 +287,33 @@ export function useCommentRules(enabled: boolean) {
     queryKey: FB_KEYS.commentRules,
     enabled,
     queryFn: async () => (await apiClient.get<{ data: CommentRule[] }>("/facebook/comment-rules")).data.data,
+  })
+}
+
+/** Một bài của Fanpage trong kết quả tìm (`GET /facebook/pages/:id/posts`). `id` dạng `<page>_<post>`. */
+export interface FacebookPagePost {
+  id: string
+  message: string
+  created_time: string | null
+  permalink_url: string | null
+  picture_url: string | null
+}
+
+export interface FacebookPagePostSearch {
+  data: FacebookPagePost[]
+  /** Số bài gần nhất đã quét (không phải số bài khớp). */
+  scanned: number
+  has_more: boolean
+}
+
+/** Tìm bài ngay trên Fanpage (kể cả bài đăng thẳng trên Facebook, không qua Trinity) để gắn vào luật bình luận. `pageId` = id Page trong Trinity. */
+export function useFacebookPagePosts(pageId: number | null, q: string, enabled: boolean) {
+  return useQuery<FacebookPagePostSearch>({
+    queryKey: [...FB_KEYS.pagePosts, pageId, q],
+    enabled: enabled && pageId !== null,
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async () => (await apiClient.get<FacebookPagePostSearch>(`/facebook/pages/${pageId}/posts`, { params: { q, limit: 20 } })).data,
   })
 }
 

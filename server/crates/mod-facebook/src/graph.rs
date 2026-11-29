@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use mod_channel_guard::GraphOutcome;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::{Env, graph_url, load_facebook_config};
@@ -65,6 +65,21 @@ impl GraphApiError {
     pub fn is_outside_window(&self) -> bool {
         matches!(self.subcode, Some(2_018_278 | 1_545_041)) || self.code == Some(1_545_041)
     }
+}
+
+/// Một bài đăng của Page (`published_posts`). `id` dạng `<page>_<post>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct GraphPost {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub created_time: Option<String>,
+    #[serde(default)]
+    pub permalink_url: Option<String>,
+    #[serde(default)]
+    pub full_picture: Option<String>,
 }
 
 /// Một phần tử của `me/accounts`. Mọi trường là `Option`: Page thiếu `access_token`/`name`/`id` (hoặc phần tử không phải
@@ -676,6 +691,53 @@ impl GraphClient {
             )
             .await?;
         self.finish(r, |v| Ok(v.clone()))
+    }
+
+    /// Một trang bài đăng của Page (`GET /{page-id}/published_posts`), mới đến cũ: gồm cả bài đăng thẳng trên Facebook, không
+    /// qua Trinity. Trả các bài và con trỏ trang kế (`None` = hết). Không phải lời gọi gửi ra.
+    pub async fn list_page_posts(
+        &self,
+        page_id: &str,
+        page_token: &str,
+        after: Option<&str>,
+        limit: u32,
+    ) -> Result<(Vec<GraphPost>, Option<String>), GraphApiError> {
+        let limit = limit.to_string();
+        let mut pairs = vec![
+            ("fields", "id,message,created_time,permalink_url,full_picture"),
+            ("limit", limit.as_str()),
+        ];
+        if let Some(a) = after {
+            pairs.push(("after", a));
+        }
+        let r = self
+            .get(
+                &format!("{page_id}/published_posts"),
+                "{page}/published_posts",
+                Some(page_token),
+                q(&pairs),
+            )
+            .await?;
+        self.finish(r, |v| {
+            let posts = match v.get("data") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|el| serde_json::from_value::<GraphPost>(el.clone()).ok())
+                    .filter(|p| !p.id.is_empty())
+                    .collect(),
+                Some(_) => return Err(GraphApiError::plain("Facebook trả dữ liệu không đúng định dạng")),
+            };
+            // Chỉ đi tiếp khi Facebook báo còn trang sau (`paging.next`) và đưa con trỏ.
+            let next = v
+                .pointer("/paging/next")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .and_then(|_| v.pointer("/paging/cursors/after").and_then(Value::as_str))
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            Ok((posts, next))
+        })
     }
 
     /// Đọc một đối tượng với `fields` (`GET {object}?fields=…`), vd số liệu bài. Không phải lời gọi gửi ra.

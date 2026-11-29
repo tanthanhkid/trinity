@@ -252,6 +252,12 @@ pub const ROWS: &[Row] = &[
         "POST",
         "/api/v1/facebook/pages/:id/admin-guide",
     ),
+    mirror(
+        "search_facebook_page_posts",
+        Member,
+        "GET",
+        "/api/v1/facebook/pages/:id/posts",
+    ),
     mirror("list_message_flows", Member, "GET", "/api/v1/facebook/flows"),
     mirror("create_message_flow", Member, "POST", "/api/v1/facebook/flows"),
     mirror("update_message_flow", Member, "PATCH", "/api/v1/facebook/flows/:id"),

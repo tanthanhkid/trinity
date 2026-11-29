@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use super::*;
 use crate::frozen::TOOLS_JSON;
 
-const TOOLS: [&str; 16] = [
+const TOOLS: [&str; 17] = [
     "list_facebook_comments",
     "list_facebook_comment_rules",
     "create_comment_rule",
@@ -17,6 +17,7 @@ const TOOLS: [&str; 16] = [
     "list_chat_links",
     "create_chat_link",
     "get_page_admin_guide",
+    "search_facebook_page_posts",
     "list_message_flows",
     "create_message_flow",
     "update_message_flow",
@@ -259,10 +260,10 @@ fn doi_tuong_nhan_va_danh_sach_sach() {
 }
 
 #[test]
-fn dang_ky_dung_16_tool_khong_co_xoa() {
+fn dang_ky_dung_17_tool_khong_co_xoa() {
     let mut r = ToolRegistry::new();
     register_fanpage(&mut r, Arc::new(FanpagePorts::default()));
-    assert_eq!(r.len(), 16);
+    assert_eq!(r.len(), 17);
     let frozen: Value = serde_json::from_str(TOOLS_JSON).unwrap();
     let names: Vec<&str> = frozen["tools"]
         .as_array()
@@ -273,7 +274,10 @@ fn dang_ky_dung_16_tool_khong_co_xoa() {
     for n in TOOLS {
         let spec = r.get(n).unwrap_or_else(|| panic!("thiếu {n}"));
         assert!(names.contains(&n), "{n} không có trong hợp đồng");
-        let read_only = n.starts_with("list_") || n == "test_comment_rule" || n == "get_page_admin_guide";
+        let read_only = n.starts_with("list_")
+            || n == "test_comment_rule"
+            || n == "get_page_admin_guide"
+            || n == "search_facebook_page_posts";
         assert_eq!(spec.scope.is_none(), read_only, "{n}: scope");
         assert!(!n.contains("delete") && !n.contains("remove"), "{n}");
     }
@@ -619,4 +623,68 @@ async fn thu_luat_khong_khop() {
     let (_, p) = comments_ports();
     let d = data(test_comment_rule(&p, &json!({ "message": "giá bao nhiêu" }), &env()).await);
     assert!(d["note"].as_str().unwrap().starts_with("Không luật nào khớp"));
+}
+
+// ------------------------------------------------------------------ tìm bài của Fanpage
+
+struct FakePosts(Mutex<Vec<(String, Option<String>, i64)>>);
+
+impl PagePostsPort for FakePosts {
+    fn search<'a>(&'a self, _c: CompanyRef, page_id: &'a str, query: Option<String>, limit: i64) -> PortFut<'a, Value> {
+        self.0.lock().unwrap().push((page_id.to_owned(), query, limit));
+        Box::pin(async move {
+            if page_id == "loi" {
+                return Err(ToolError::User(
+                    "Không tải bài viết của Fanpage được: token Fanpage hết hạn.".into(),
+                ));
+            }
+            Ok(json!({ "data": [
+                { "id": "111_9", "message": "x".repeat(300), "created_time": "2026-11-01T00:00:00+0000",
+                  "permalink_url": "https://www.facebook.com/111/posts/9", "picture_url": "https://img/1.jpg" },
+                { "id": "111_8", "message": "", "created_time": null, "permalink_url": null, "picture_url": null }
+            ], "scanned": 57, "has_more": true }))
+        })
+    }
+}
+
+#[tokio::test]
+async fn tim_bai_cua_fanpage_tra_post_id_de_gan_vao_luat() {
+    let g = Arc::new(FakePosts(Mutex::default()));
+    let p = FanpagePorts {
+        pages: Some(Arc::new(FakePages)),
+        page_posts: Some(g.clone()),
+        ..FanpagePorts::default()
+    };
+    // Một Page đang bật ⇒ không cần page_id; query bị cắt khoảng trắng; limit kẹp 1..=50.
+    let d = data(search_facebook_page_posts(&p, &json!({ "query": "  khuyến mãi ", "limit": 500 }), &env()).await);
+    assert_eq!(
+        g.0.lock().unwrap().as_slice(),
+        &[("111".to_owned(), Some("khuyến mãi".to_owned()), 50)]
+    );
+    assert_eq!(d["posts"][0]["post_id"], json!("111_9"));
+    assert_eq!(
+        d["posts"][0]["text"].as_str().unwrap().chars().count(),
+        200,
+        "cắt đoạn đầu"
+    );
+    assert_eq!(
+        (d["posts"][0]["has_image"].clone(), d["posts"][1]["has_image"].clone()),
+        (json!(true), json!(false))
+    );
+    assert_eq!((d["scanned"].clone(), d["has_more"].clone()), (json!(57), json!(true)));
+    assert!(d["next_step"].as_str().unwrap().contains("post_link"));
+    // Query trống ⇒ None; có page_id thì dùng đúng Page đó; lỗi của dịch vụ đi thẳng cho người dùng.
+    data(search_facebook_page_posts(&p, &json!({ "page_id": "999", "query": "  " }), &env()).await);
+    assert_eq!(g.0.lock().unwrap()[1], ("999".to_owned(), None, 20));
+    let e = search_facebook_page_posts(&p, &json!({ "page_id": "loi" }), &env())
+        .await
+        .err()
+        .unwrap();
+    assert!(user_msg(e).contains("hết hạn"));
+    // Port vắng ⇒ báo chưa có tính năng.
+    let e = search_facebook_page_posts(&FanpagePorts::default(), &json!({}), &env())
+        .await
+        .err()
+        .unwrap();
+    assert!(user_msg(e).contains("tìm bài của Fanpage"));
 }

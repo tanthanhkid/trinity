@@ -48,6 +48,7 @@ pub mod ingest;
 pub mod leads;
 pub mod messenger;
 pub mod pages;
+pub mod post_search;
 pub mod routes;
 pub mod state;
 pub mod tick;

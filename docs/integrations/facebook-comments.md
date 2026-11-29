@@ -63,6 +63,17 @@ commenter is known or left a phone number.
 - Screen: the comments view of the Facebook inbox (rule list and rule form).
 - Targeting a specific post needs its post id. For a Page **cover photo** or any photo, the post id is `<page_id>_<photo fbid>`
   (the `fbid` from the photo link), not the photo id alone. Links copied from another Page are rejected rather than guessed.
+- **Finding the post from the Page.** In the rule form, the "Only this post" field can also be filled by searching the Page itself,
+  including posts made directly on Facebook (not through Trinity): pick the Page in "Apply to Page" (with several Pages and "All Pages"
+  the search stays off until one is chosen), type a few words from the post (empty = latest posts), pick a result. Pasting a link and
+  choosing a post Trinity published still work. `GET /api/v1/facebook/pages/:id/posts?q=&limit=` (any member; `limit` 1-50, default 20;
+  `q` up to 100 characters; wrong values are 400) reads the Page's latest posts with the saved Page token (`published_posts`), at most
+  100 of them in two calls, and filters by `q` on the server ignoring case and Vietnamese accents (Facebook has no text search), so older
+  posts are found by pasting their link. Each hit has `id` (`<page_id>_<post_id>`, the rule's post id), the start of the text, date,
+  link and a thumbnail. It only reads, and needs no Meta permission beyond the ones requested when connecting (`pages_read_engagement`
+  with the Page token). A Page that is disconnected or switched off is 400; missing permission or an expired token is 422 and asks to
+  reconnect the Page; any other Facebook error is 502, always with a plain Vietnamese message. No database connection is held during
+  the Facebook calls. AI tool: `search_facebook_page_posts`.
 - AI tools: `list_facebook_comment_rules`, `create_comment_rule`, `update_comment_rule` (preview, then `confirmed_by_user`),
   `test_comment_rule` (dry run on a sample comment, sends nothing). There is no delete tool; rules are switched off or removed in the UI.
 

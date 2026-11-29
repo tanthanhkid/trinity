@@ -262,6 +262,26 @@ async fn huong_dan_quan_tri_page_soan_theo_page_id_facebook() {
 
 #[tokio::test]
 #[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
+async fn tim_bai_fanpage_loi_nghiep_vu_la_cau_cho_nguoi_dung() {
+    let _g = serial().lock().await;
+    // reqwest dùng `rustls-no-provider`: cài `ring` trước khi dựng client Graph.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let f = setup().await;
+    let ports = fanpage_deps(f.ingest.clone(), None, None);
+    let s = ports.page_posts.as_ref().unwrap();
+    // Page lạ hoặc đã tắt ⇒ câu nghiệp vụ (400), chưa gọi Facebook.
+    let e = s.search(f.company, "fp44-khong-co", None, 20).await.unwrap_err();
+    assert!(matches!(e, ToolError::User(_)), "{e:?}");
+    // `query` dài quá 100 ký tự ⇒ cũng là câu cho người dùng (cùng kiểm như REST).
+    let e = s
+        .search(f.company, "fp44p", Some("a".repeat(101)), 20)
+        .await
+        .unwrap_err();
+    assert!(matches!(e, ToolError::User(_)), "{e:?}");
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
 async fn gui_hang_loat_kiem_tao_gui_huy() {
     let _g = serial().lock().await;
     let f = setup().await;

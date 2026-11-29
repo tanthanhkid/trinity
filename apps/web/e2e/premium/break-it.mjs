@@ -79,7 +79,7 @@ export const CASES = [
     async run() {
       const cases = [
         ["/kanban", { "GET /kanban/boards": json(500, {}) }, /Chưa có board nào/],
-        ["/social?tab=posts", { "GET /social/posts": json(500, {}) }, /Chưa có bài nào/],
+        ["/marketing/noi-dung/bai-dang", { "GET /social/posts": json(500, {}) }, /Chưa có bài nào/],
         ["/dashboard", { "GET /reports/dashboard-overview": json(500, {}) }, /0 ₫/],
       ]
       const parts = []
@@ -241,7 +241,7 @@ export const CASES = [
         const notice = a.page.getByTestId("reconnect-notice")
         fb = (await visible(notice)) && /cần kết nối lại/.test(await notice.first().innerText()) && (await visible(notice.getByRole("button", { name: /Kết nối lại/ })))
       } finally { await a.close() }
-      const b = await open("/social?tab=channels")
+      const b = await open("/marketing/noi-dung/kenh")
       let social
       try {
         const notice = b.page.getByTestId("reconnect-notice")
@@ -254,7 +254,7 @@ export const CASES = [
     name: "dang-bai-loi",
     expect: "Bài đăng lỗi ⇒ 'Không đăng được lên <kênh>: <lý do>' + nút Đăng lại; bấm ⇒ gọi lệnh đăng lại",
     async run() {
-      const h = await open("/social?tab=posts", { "/^POST \\/social\\/targets\\/\\d+\\/retry$/": json(200, {}) })
+      const h = await open("/marketing/noi-dung/bai-dang", { "/^POST \\/social\\/targets\\/\\d+\\/retry$/": json(200, {}) })
       try {
         const t = await text(h.page)
         const said = /Không đăng được lên Trinity Coffee Q3: Facebook từ chối/.test(t)
@@ -305,7 +305,7 @@ export const CASES = [
     name: "hoan-tac-xoa-nhap",
     expect: "Xoá bài nháp ⇒ biến mất ngay + toast Hoàn tác; bấm Hoàn tác ⇒ hiện lại, KHÔNG gửi DELETE; xoá lại và chờ 5 giây ⇒ gửi DELETE",
     async run() {
-      const h = await open("/social?tab=drafts", { "/^DELETE \\/social\\/drafts\\/\\d+$/": json(200, {}) })
+      const h = await open("/marketing/noi-dung/nhap", { "/^DELETE \\/social\\/drafts\\/\\d+$/": json(200, {}) })
       try {
         const before = await h.page.getByRole("button", { name: /^Xoá/ }).count()
         await h.page.getByRole("button", { name: /^Xoá/ }).first().click()

@@ -511,7 +511,7 @@ async fn danh_sach_gui_hang_loat_doi_gio_viet_nam() {
     assert_eq!(b["scheduled_at"], json!("09:00 Thứ Bảy 28/11/2026 (giờ Việt Nam)"));
     assert_eq!(
         b["url"],
-        json!("https://crm.example.test/connections?muc=facebook&xem=gui-hang-loat&luot=5")
+        json!("https://crm.example.test/marketing/chien-dich/messenger?luot=5")
     );
 }
 

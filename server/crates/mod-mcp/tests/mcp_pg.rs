@@ -283,7 +283,7 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
     );
     assert!(row.4["args"].is_object());
 
-    // tools/list nhận cả 113 tool; ping.
+    // tools/list nhận cả 114 tool; ping.
     let (s, _, v) = e
         .call(
             Method::POST,
@@ -291,7 +291,7 @@ async fn xac_thuc_oauth_that_nhat_ky_va_gui_quyen() {
             &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
         )
         .await;
-    assert_eq!((s, v["result"]["tools"].as_array().map(Vec::len)), (200, Some(113)));
+    assert_eq!((s, v["result"]["tools"].as_array().map(Vec::len)), (200, Some(114)));
 
     // Thiếu token, token rác, công ty lạ ⇒ 401 kèm `WWW-Authenticate`.
     for (tok, header_has_error) in [(None, false), (Some("rac"), true), (Some("c999.khong-co"), true)] {
@@ -1075,7 +1075,7 @@ async fn tool_dang_bai_kenh_va_thu_vien_media() {
         v["data"]["manage_url"]
             .as_str()
             .unwrap()
-            .ends_with("/social?tab=channels")
+            .ends_with("/marketing/noi-dung/kenh")
     );
 
     // Ghi cần scope crm.write; bật lại kênh cần social.manage.

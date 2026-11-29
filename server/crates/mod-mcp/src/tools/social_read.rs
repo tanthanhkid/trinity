@@ -224,7 +224,7 @@ pub(super) fn post_for_ai(p: &PostView, base: &str) -> Value {
         "scheduled_at": p.scheduled_at.as_ref().map(vn_iso),
         "source": p.source,
         "targets": targets,
-        "url": format!("{base}/social?post={}", p.id),
+        "url": format!("{base}/marketing/noi-dung/bai-dang?post={}", p.id),
     })
 }
 
@@ -395,7 +395,7 @@ fn get_social_post_stats<'a>(
                             m.insert("published_at".to_owned(), json!(vn_iso_value(t.get("published_at"))));
                             m.insert(
                                 "trinity_url".to_owned(),
-                                json!(format!("{}/social?post={pid}", ctx.base_url)),
+                                json!(format!("{}/marketing/noi-dung/bai-dang?post={pid}", ctx.base_url)),
                             );
                         }
                         o
@@ -514,7 +514,7 @@ fn draft_for_ai(d: &SocialDraft, names: &HashMap<i32, (String, String)>, base: &
         "use_queue": d.use_queue,
         "source": d.source,
         "updated_at": vn_iso(&d.updated_at),
-        "edit_url": format!("{base}/social?tab=drafts&draft={}", d.id),
+        "edit_url": format!("{base}/marketing/noi-dung/nhap?draft={}", d.id),
     });
     let utm = targets
         .iter()

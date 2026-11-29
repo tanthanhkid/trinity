@@ -337,7 +337,7 @@ export function FacebookBroadcasts({ pages, sources, highlight }: { pages: Faceb
         Gửi một tin cho nhiều khách cùng lúc qua Messenger (báo lịch, khuyến mãi, nhắc hẹn). Theo luật của Facebook, Fanpage chỉ được nhắn khách trong 24 giờ kể từ tin cuối của khách — khách cũ hơn sẽ không nhận được, Trinity tự bỏ qua họ.
       </p>
       <Button onClick={() => setOpen(true)} disabled={!active.length} className="max-sm:h-11"><Plus className="size-4" /> Soạn tin gửi hàng loạt</Button>
-      {!active.length && <p className="text-xs text-muted-foreground">Cần kết nối một Fanpage trước (mục Fanpage).</p>}
+      {!active.length && <p className="text-xs text-muted-foreground">Cần một Fanpage đã nối và đang bật.</p>}
       {list.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
       {list.isError && <p className="text-sm text-destructive">Không tải được danh sách lượt gửi.</p>}
       {list.isSuccess && list.data.length === 0 && <EmptyState icon={Megaphone} message="Chưa có lượt gửi hàng loạt nào." />}

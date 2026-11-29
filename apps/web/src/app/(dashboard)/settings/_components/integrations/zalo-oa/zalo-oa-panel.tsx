@@ -1,21 +1,22 @@
 "use client"
 
-import { useState } from "react"
-import { AlertTriangle, CheckCircle2, Inbox, Loader2, PlugZap } from "lucide-react"
+import { useEffect, useState } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { legacyZaloHref } from "@/app/(dashboard)/marketing/_components/marketing-nav"
+import { AlertTriangle, CheckCircle2, Inbox, Loader2, Megaphone, PlugZap } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { Input } from "@/components/ui/input"
 import { ErrorState } from "@/components/ui/error-state"
 import { ReconnectNotice, StatusTag } from "@/components/ui/status-tag"
 import { formatDateTime } from "@/lib/format"
 import { LoadingBlock } from "@/components/ui/loading-block"
 import { useOrgRole } from "@/lib/rbac"
 import { apiErrorMessage } from "../webhook-types"
-import { useConnectZaloOa, useDisconnectZaloOa, useSendZns, useZaloOaStatus } from "./use-zalo-oa"
+import { useConnectZaloOa, useDisconnectZaloOa, useZaloOaStatus } from "./use-zalo-oa"
 
 const fmt = (iso: string | null) => formatDateTime(iso)
 
@@ -29,39 +30,14 @@ function Missing({ items }: { items: string[] }) {
   )
 }
 
-function ZnsTest() {
-  const send = useSendZns()
-  const [phone, setPhone] = useState("")
-  const [tpl, setTpl] = useState("")
-  const [json, setJson] = useState('{"customer_name":"Khách"}')
-  const submit = () => {
-    let data: Record<string, string>
-    try { data = JSON.parse(json) } catch { toast.error("Dữ liệu mẫu phải là JSON hợp lệ"); return }
-    send.mutate({ phone, template_id: tpl, template_data: data }, {
-      onSuccess: () => toast.success("Đã gửi ZNS"),
-      onError: (e) => toast.error(apiErrorMessage(e, "Gửi ZNS thất bại")),
-    })
-  }
-  return (
-    <Card>
-      <CardContent className="space-y-2 py-4">
-        <h3 className="font-medium">Gửi thử ZNS</h3>
-        <p className="text-sm text-muted-foreground">Dùng mẫu ZNS đã được Zalo duyệt. Điền dữ liệu các tham số của mẫu dạng JSON.</p>
-        <div className="grid gap-2 sm:grid-cols-2">
-          <Input placeholder="Số điện thoại (0912…)" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <Input placeholder="Mã mẫu ZNS (template_id)" value={tpl} onChange={(e) => setTpl(e.target.value)} />
-        </div>
-        <Input className="font-mono" value={json} onChange={(e) => setJson(e.target.value)} />
-        <Button disabled={!phone || !tpl || send.isPending} onClick={submit}>
-          {send.isPending && <Loader2 className="size-4 animate-spin" />} Gửi ZNS
-        </Button>
-      </CardContent>
-    </Card>
-  )
-}
-
-/** Cài đặt > Kết nối & AI > Zalo OA: kết nối/ngắt OA chính thức, trạng thái token, gửi thử ZNS. */
+/** Kết nối › Zalo OA: kết nối/ngắt OA chính thức, trạng thái token, nút mở Hộp thư. Gửi ZNS nằm ở Marketing › Chiến dịch. */
 export function ZaloOaPanel() {
+  const router = useRouter()
+  const params = useSearchParams()
+  const legacy = legacyZaloHref(new URLSearchParams(params.toString()))
+  useEffect(() => {
+    if (legacy) router.replace(legacy)
+  }, [legacy, router])
   const { isAdmin } = useOrgRole()
   const status = useZaloOaStatus()
   const connect = useConnectZaloOa()
@@ -135,7 +111,9 @@ export function ZaloOaPanel() {
           )}
         </CardContent>
       </Card>
-      {canManage && s.connected && <ZnsTest />}
+      <Link href="/marketing/chien-dich/zns" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-ax-primary-ink hover:underline" data-testid="zalo-marketing-link">
+        <Megaphone className="size-4" aria-hidden />Công cụ marketing (gửi ZNS) → Marketing
+      </Link>
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}

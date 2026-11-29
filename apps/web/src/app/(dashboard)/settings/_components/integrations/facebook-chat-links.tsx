@@ -176,7 +176,7 @@ export function FacebookChatLinks({ pages, sources, highlight }: { pages: Facebo
         In mã QR lên tờ rơi, quầy, bàn hoặc gắn link lên web, bài đăng: khách bấm là mở Messenger của Fanpage, nhắn tin là thành khách hàng với nguồn của link — biết khách đến từ đâu.
       </p>
       <Button onClick={() => setOpen(true)} disabled={!active.length} className="max-sm:h-11"><Plus className="size-4" /> Tạo link mở chat</Button>
-      {!active.length && <p className="text-xs text-muted-foreground">Cần kết nối một Fanpage trước (mục Fanpage).</p>}
+      {!active.length && <p className="text-xs text-muted-foreground">Cần một Fanpage đã nối và đang bật.</p>}
       {links.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
       {links.isError && <p className="text-sm text-destructive">Không tải được danh sách link.</p>}
       {links.isSuccess && links.data.length === 0 && <EmptyState icon={QrCode} message="Chưa có link mở chat nào." action={<Button variant="outline" onClick={() => setOpen(true)} disabled={!active.length}><QrCode className="size-4" /> Tạo mã QR</Button>} />}

@@ -11,9 +11,10 @@ const KEYS = {
 }
 
 // Mọi query THROW khi lỗi để UI phân biệt "lỗi tải" với "trống".
-export function useZaloOaStatus() {
+export function useZaloOaStatus(enabled = true) {
   return useQuery<ZaloOaStatus>({
     queryKey: KEYS.status,
+    enabled,
     queryFn: async () => (await apiClient.get<ZaloOaStatus>("/zalo-oa/status")).data,
     staleTime: 30_000,
   })

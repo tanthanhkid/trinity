@@ -76,7 +76,14 @@ describe("nav — tính năng AND quyền", () => {
     expect(item("settings").feature).toBeUndefined()
     expect(item("dashboard").feature).toBe("dashboard")
     expect(item("contacts").feature).toBe("contacts")
-    expect(menuItems.filter((m) => m.feature).length).toBeGreaterThanOrEqual(8)
+    expect(menuItems.filter((m) => m.feature || m.anyFeature).length).toBeGreaterThanOrEqual(8)
+    // Marketing gom nhiều tính năng: tắt hết thì ẩn, bật một là hiện.
+    const mk = item("marketing_hub")
+    expect(mk.anyFeature).toEqual(["social_posting", "facebook_page", "zalo_oa"])
+    const off = { ...features, social_posting: false, facebook_page: false, zalo_oa: false }
+    const post = { "social.post": "all" } as never
+    expect(isItemVisible(mk, post, off)).toBe(false)
+    expect(isItemVisible(mk, post, { ...off, zalo_oa: true })).toBe(true)
   })
 })
 

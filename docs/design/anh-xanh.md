@@ -177,10 +177,19 @@ Thiết kế: `cohoi-desktop`, `cohoi-mobile`, `cohoi-mobile2`. Hai bố cục t
   tách theo `useIsWide()` = 1024px, không phải CSS co giãn), `facebook-page-state.ts` (trạng thái/ba dòng tình trạng/nhật ký suy từ trường thật của Page).
   Desktop: khối nhấn trạng thái + «Cách nhận khách» sửa nháp rồi **Lưu cấu hình** (một PATCH) kèm Hoàn tác; điện thoại: công tắc/người nhận lưu ngay + Hoàn tác,
   hướng dẫn nối lại 3 bước (mobile2); «Thêm Fanpage» (thiết kế điện thoại không vẽ) giữ ở cuối danh sách công cụ.
-  Trang chỉ là **cấu hình**: các mục (Fanpage · Bình luận tự động · Link / QR mở chat · Kịch bản nhắn tin · Gửi hàng loạt) đổi tại chỗ, mục đang mở
-  nằm ở `?tab=` (`fanpage` mặc định, `binh-luan`, `link-chat`, `kich-ban`, `gui-hang-loat`; `?xem=` cũ vẫn đọc) để Back/F5 giữ đúng mục. Không còn tab
+  Trang chỉ là **cấu hình** Fanpage: bốn công cụ marketing (bình luận tự động, link/QR, kịch bản, gửi hàng loạt) đã sang Marketing, đầu trang
+  có link «Công cụ marketing → Marketing» (điện thoại: dòng trong danh sách công cụ); link cũ `?tab=`/`?xem=` của các mục đó chuyển thẳng sang Marketing. Không còn tab
   «Hộp thư» (trước đây bấm vào là nhảy sang trang khác): thay bằng nút «Mở Hộp thư» (`/inbox?kenh=facebook`) ở đầu trang; Zalo OA có nút tương tự
-  (`/inbox?kenh=zalo`) khi đã kết nối. Bốn công cụ marketing giữ nguyên chỗ, sẽ chuyển sang menu Marketing ở PR sau. «Gửi hướng dẫn cho quản trị viên Page» (mobile2) soạn sẵn bằng `POST /facebook/pages/:id/admin-guide` (`useAdminGuide`) khi mở màn, bấm thì chuyển văn bản qua `navigator.share` hoặc chép vào bộ nhớ tạm; không gửi gì từ máy chủ (docs/integrations/facebook-comments.md).
+  (`/inbox?kenh=zalo`) khi đã kết nối. Gửi ZNS cũng đã sang Marketing › Chiến dịch (Zalo OA có link tương tự). «Gửi hướng dẫn cho quản trị viên Page» (mobile2) soạn sẵn bằng `POST /facebook/pages/:id/admin-guide` (`useAdminGuide`) khi mở màn, bấm thì chuyển văn bản qua `navigator.share` hoặc chép vào bộ nhớ tạm; không gửi gì từ máy chủ (docs/integrations/facebook-comments.md).
+
+## Màn Marketing (`/marketing/**`, thiết kế «Phương án B — Trung tâm Marketing»)
+
+- Một mục menu «Marketing» (nhóm Chăm sóc, nhãn «Mới»). Khung chung `marketing-shell.tsx` (layout của `/marketing`): tiêu đề + «Gửi tin hàng loạt»
+  (`ax-secondary`) + «Bài mới» (`ax-primary`); desktop ≥1024px cột trái 208px với «Tổng quan» và 4 nhóm (`ax-text-group`), mục đang mở `bg-ax-primary-soft`;
+  điện thoại 4 chip nhóm (44px) + hàng viên các mục của nhóm, «Bài mới» là nút nổi ở trang chủ và các mục Nội dung.
+- Trang chủ (`marketing-hub.tsx`): đúng một `HeroCard` «Tuần này» (kênh đã nối + 3 ô `HeroCardTile`), ba thẻ «Việc cần làm» · «Chiến dịch đang chạy» ·
+  «Tự động đang bật», rồi lịch đăng tháng (`SocialCalendar compact`; điện thoại thay bằng danh sách «Sắp đăng»). Số liệu thật từ
+  `GET /reports/marketing-summary` và các danh sách sẵn có; trống thì ghi rõ. Chi tiết: [docs/marketing.md](../marketing.md).
 
 ## Màn Sản phẩm (`/products`, `/products/[id]`)
 

@@ -1,0 +1,120 @@
+"use client"
+
+import { useState, type ReactNode } from "react"
+import { usePathname } from "next/navigation"
+import { Megaphone, Plus } from "lucide-react"
+import { HoverLink as Link } from "@/components/app-shell/hover-link"
+import { buttonVariants } from "@/components/ui/button-variants"
+import { useOrgFeatures } from "@/hooks/use-org-features"
+import { cn } from "@/lib/utils"
+import { MARKETING_GROUPS, MARKETING_HOME, MK, activeItem, visibleItems, type MarketingGroup } from "./marketing-nav"
+
+/** Cột trái desktop: «Tổng quan» + 4 nhóm (Nội dung · Tự động · Chiến dịch · Hiệu quả), mỗi mục một link (Back chạy đúng). */
+function SubNav({ items, current, home }: { items: ReturnType<typeof visibleItems>; current?: string; home: boolean }) {
+  const link = (href: string, label: string, on: boolean) => (
+    <Link key={href} href={href} aria-current={on ? "page" : undefined}
+      className={cn("block rounded-[10px] px-2.5 py-2 text-sm outline-none focus-visible:shadow-[var(--ax-focus-ring)]",
+        on ? "bg-ax-primary-soft font-semibold text-ax-primary-ink" : "text-ax-ink-2 hover:bg-ax-hover hover:text-ax-ink")}>
+      {label}
+    </Link>
+  )
+  return (
+    <nav aria-label="Nhóm tính năng marketing" className="sticky top-4 space-y-3 self-start max-lg:hidden">
+      {link(MARKETING_HOME, "Tổng quan", home)}
+      {MARKETING_GROUPS.map((g) => {
+        const list = items.filter((i) => i.group === g.key)
+        if (!list.length) return null
+        return (
+          <div key={g.key} className="space-y-0.5">
+            <p className="ax-text-group px-2.5 pb-1">{g.label}</p>
+            {list.map((i) => link(i.href, i.label, i.href === current))}
+          </div>
+        )
+      })}
+    </nav>
+  )
+}
+
+/**
+ * Điện thoại: 4 chip nhóm như thiết kế; chọn chip thì hiện các mục của nhóm đó thành hàng viên cuộn ngang. Ở trang chủ chip
+ * mặc định là «Nội dung»; ở trang con chip theo nhóm của trang.
+ */
+function MobileChips({ items, current, group }: { items: ReturnType<typeof visibleItems>; current?: string; group?: MarketingGroup }) {
+  const groups = MARKETING_GROUPS.filter((g) => items.some((i) => i.group === g.key))
+  const [picked, setPicked] = useState<MarketingGroup | undefined>(undefined)
+  const on = picked ?? group ?? groups[0]?.key
+  if (!groups.length) return null
+  return (
+    <div className="space-y-2 lg:hidden">
+      <div role="tablist" aria-label="Nhóm tính năng marketing" className="-mx-4 flex gap-2 overflow-x-auto px-4">
+        {groups.map((g) => (
+          <button key={g.key} type="button" role="tab" aria-selected={g.key === on} onClick={() => setPicked(g.key)}
+            className={cn("min-h-11 shrink-0 cursor-pointer rounded-full border px-4 text-sm font-semibold outline-none focus-visible:shadow-[var(--ax-focus-ring)]",
+              g.key === on ? "border-ax-primary bg-ax-primary-soft text-ax-primary-ink" : "border-ax-line bg-ax-surface text-ax-ink")}>
+            {g.label}
+          </button>
+        ))}
+      </div>
+      <nav aria-label="Mục trong nhóm" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
+        {items.filter((i) => i.group === on).map((i) => (
+          <Link key={i.href} href={i.href} aria-current={i.href === current ? "page" : undefined}
+            className={cn("inline-flex min-h-11 shrink-0 items-center rounded-[10px] px-3 text-sm font-medium",
+              i.href === current ? "bg-ax-surface font-semibold text-ax-ink shadow-ax-card" : "text-ax-ink-2")}>
+            {i.label}
+          </Link>
+        ))}
+      </nav>
+    </div>
+  )
+}
+
+/**
+ * Khung chung của trung tâm Marketing (`/marketing/**`): thanh tiêu đề (+ «Gửi tin hàng loạt», «Bài mới»), cột nhóm bên trái
+ * (desktop ≥1024px) hoặc chip nhóm (điện thoại). Mỗi mục là một URL riêng nên nút Back của trình duyệt quay đúng mục trước.
+ */
+export function MarketingShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname()
+  const { features } = useOrgFeatures()
+  const items = visibleItems(features)
+  const cur = activeItem(pathname)
+  const path = (pathname ?? "").replace(/\/+$/, "")
+  const home = path === MARKETING_HOME
+  const group = MARKETING_GROUPS.find((g) => g.key === cur?.group)
+  const canPost = features.social_posting !== false
+  const canBroadcast = features.facebook_page !== false
+
+  return (
+    <div className="mx-auto w-full max-w-[1440px] space-y-4">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          {!home && cur && (
+            <div className="flex items-center gap-2 text-[13px] text-ax-ink-2">
+              <Link href={MARKETING_HOME} className="hover:underline">Marketing</Link><span aria-hidden>/</span><span>{group?.label}</span>
+            </div>
+          )}
+          <h1 className="ax-text-title text-ax-ink">{home || !cur ? "Marketing" : cur.label}</h1>
+          {home && <p className="mt-1 text-sm text-ax-ink-2">Đăng bài, tự động trả lời, chiến dịch gửi tin và khách mới theo kênh, một chỗ.</p>}
+        </div>
+        <div className="flex flex-wrap gap-2 max-lg:hidden">
+          {canBroadcast && (
+            <Link href={MK.messenger} className={buttonVariants({ variant: "ax-secondary", size: "ax" })}><Megaphone className="size-4" aria-hidden />Gửi tin hàng loạt</Link>
+          )}
+          {canPost && (
+            <Link href={MK.compose} className={buttonVariants({ variant: "ax-primary", size: "ax" })}><Plus className="size-4" aria-hidden />Bài mới</Link>
+          )}
+        </div>
+      </header>
+      <MobileChips key={cur?.group ?? "home"} items={items} current={cur?.href} group={cur?.group} />
+      <div className="grid gap-5 lg:grid-cols-[208px_minmax(0,1fr)]">
+        <SubNav items={items} current={cur?.href} home={home} />
+        <div className="min-w-0 space-y-4">{children}</div>
+      </div>
+      {/* Điện thoại: «Bài mới» là nút nổi như thiết kế — ở trang chủ và các mục Nội dung (trừ màn soạn có thanh đáy riêng). */}
+      {canPost && (home || (cur?.group === "noi-dung" && path !== MK.compose)) && (
+        <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 h-14 rounded-2xl px-5 text-base shadow-lg lg:hidden")}>
+          <Plus className="size-4" aria-hidden />Bài mới
+        </Link>
+      )}
+    </div>
+  )
+}

@@ -6659,6 +6659,56 @@
           }
         },
         {
+          "name": "get_marketing_summary",
+          "title": "Tóm tắt Marketing / Marketing summary",
+          "description": "Số liệu của trung tâm Marketing trong tuần này (period=week, thứ Hai tới Chủ nhật giờ Việt Nam, mặc định) hoặc tháng này (period=month): posts_scheduled = số bài đã lên lịch trong kỳ, posts_failed = bài đăng lỗi trong kỳ, drafts = bản nháp chưa đăng, broadcasts_running = lượt gửi Messenger hàng loạt đang gửi hoặc đã hẹn, new_contacts = khách mới trong kỳ, new_contacts_from_pages = khách mới đến từ Fanpage, by_source = khách mới theo kênh và Page (channel facebook kèm page_id và tên Page, zalo_oa, other = nhập tay hoặc nguồn khác), automations = số luật trả lời bình luận đang chạy thật (comment_rules) và đang chạy thử (comment_rules_test), kịch bản nhắn tin đang bật (flows), link/QR mở chat đang bật và tổng lượt mở (chat_links, chat_link_clicks), pages_without_rules = Fanpage chưa có luật bình luận nào. Dùng khi người dùng hỏi tuần này marketing thế nào, khách mới từ Page nào. Chi tiết từng bài dùng list_social_posts. Chỉ đọc. / Marketing hub numbers for this week or month: scheduled posts, failed posts, drafts, running broadcasts, new customers by channel and Facebook Page, active automations. Read-only.",
+          "inputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {
+              "period": {
+                "description": "week = tuần này (mặc định), month = tháng này / This week or this month",
+                "type": "string",
+                "enum": [
+                  "week",
+                  "month"
+                ]
+              }
+            }
+          },
+          "annotations": {
+            "title": "Tóm tắt Marketing / Marketing summary",
+            "readOnlyHint": true,
+            "destructiveHint": false,
+            "idempotentHint": true,
+            "openWorldHint": false
+          },
+          "execution": {
+            "taskSupport": "forbidden"
+          },
+          "outputSchema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": {
+              "notice": {
+                "type": "string"
+              },
+              "data": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "notice",
+              "data"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
           "name": "get_channel_limits",
           "title": "Hạn mức kênh gửi / Channel sending limits",
           "description": "Xem hạn mức gửi ra ngoài của công ty theo gói dịch vụ: tin gửi hàng loạt Messenger/Zalo mỗi ngày, số người nhận tối đa mỗi chiến dịch, số bài đăng/hẹn giờ mỗi ngày, số lần trả lời bình luận tự động mỗi giờ — kèm mức đã dùng hôm nay, trạng thái kênh bị khoá (do Trinity) hoặc tạm dừng tự động (Facebook báo lỗi chặn/spam), các cảnh báo và sự kiện gần đây. Gọi trước khi gửi hàng loạt hay đăng nhiều bài để biết còn bao nhiêu. enforced=false nghĩa là bản cài một công ty, không có hạn mức. Người không phải quản trị chỉ nhận cảnh báo (khoá, tạm dừng, sắp hết hạn mức). Chỉ đọc. / Shows the company's outbound sending limits, usage today, lock and auto-pause state. Read-only.",

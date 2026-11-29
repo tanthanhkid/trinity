@@ -3,11 +3,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useAuthStore } from "@/store/auth"
 
-/** Cài đặt > Kết nối & AI > Zalo OA (kết nối, ZNS) + Hộp thư Zalo OA (trả lời trong cửa sổ 48h). */
+/** Kết nối › Zalo OA (kết nối; gửi ZNS đã về Marketing) + Hộp thư Zalo OA (trả lời trong cửa sổ 48h). */
 const mockGet = vi.fn()
 const mockPost = vi.fn()
 vi.mock("@/lib/api-client", () => ({ default: { get: (...a: unknown[]) => mockGet(...a), post: (...a: unknown[]) => mockPost(...a), delete: vi.fn() } }))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+const nav = vi.hoisted(() => ({ search: new URLSearchParams(""), replace: vi.fn() }))
+vi.mock("next/navigation", () => ({ useSearchParams: () => nav.search, useRouter: () => ({ push: vi.fn(), replace: nav.replace }), usePathname: () => "/connections" }))
 
 import { ZaloOaPanel } from "@/app/(dashboard)/settings/_components/integrations/zalo-oa/zalo-oa-panel"
 import { ZaloOaInbox } from "@/app/(dashboard)/settings/_components/integrations/zalo-oa/zalo-oa-inbox"
@@ -53,15 +55,21 @@ describe("<ZaloOaPanel>", () => {
     expect(screen.queryByText("Gửi thử ZNS")).toBeNull()
   })
 
-  it("đã kết nối + đủ quyền: hiện form ZNS và gửi đúng payload", async () => {
+  it("đã kết nối: không còn form ZNS ở Kết nối, có link sang Marketing › Gửi ZNS", async () => {
     grant("integrations.webhooks")
     mockGet.mockResolvedValue({ data: status({ connected: true, status: "active", oa_id: "OA1" }) })
-    mockPost.mockResolvedValue({ data: { message_id: "z1" } })
     wrap(<ZaloOaPanel />)
-    fireEvent.change(await screen.findByPlaceholderText(/Số điện thoại/), { target: { value: "0912345678" } })
-    fireEvent.change(screen.getByPlaceholderText(/template_id/), { target: { value: "123456" } })
-    fireEvent.click(screen.getByRole("button", { name: "Gửi ZNS" }))
-    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/zalo-oa/zns", { phone: "0912345678", template_id: "123456", template_data: { customer_name: "Khách" } }))
+    expect((await screen.findByTestId("zalo-marketing-link")).getAttribute("href")).toBe("/marketing/chien-dich/zns")
+    expect(screen.queryByRole("button", { name: "Gửi ZNS" })).toBeNull()
+  })
+
+  it("link cũ ?tab=zns chuyển sang Marketing › Gửi ZNS", () => {
+    nav.replace.mockReset()
+    nav.search = new URLSearchParams("muc=zalo-oa&tab=zns")
+    mockGet.mockResolvedValue({ data: status() })
+    wrap(<ZaloOaPanel />)
+    expect(nav.replace).toHaveBeenCalledWith("/marketing/chien-dich/zns")
+    nav.search = new URLSearchParams("")
   })
 })
 

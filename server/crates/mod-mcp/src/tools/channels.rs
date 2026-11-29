@@ -1,4 +1,4 @@
-//! Ba tool đọc về kênh (feature-tools.ts): `get_connected_channels`, `get_channel_limits`, `get_client_ip_status`. Gọi lại đúng hàm
+//! Bốn tool đọc về kênh (feature-tools.ts): `get_connected_channels`, `get_marketing_summary`, `get_channel_limits`, `get_client_ip_status`. Gọi lại đúng hàm
 //! của route tương ứng: khối "Kênh đã kết nối" (`mod_reports::channels::get`), `ChannelGuard::status`/`alerts` (route
 //! `settings/channel-guard`) và `ClientIpResolver::warning` (route `settings/client-ip/alerts`). Chỉ đọc, không có tool xoá.
 
@@ -35,6 +35,23 @@ pub fn get_connected_channels<'a>(
     Box::pin(async move {
         let actor = ctx.deps.report_actor(ctx.principal);
         let data = mod_reports::channels::get(&ctx.deps.reports, &actor)
+            .await
+            .map_err(app_err)?;
+        wrapped(&data)
+    })
+}
+
+/// Tóm tắt trung tâm Marketing (`GET /reports/marketing-summary`): `period` = `week` (mặc định) | `month`.
+pub fn get_marketing_summary<'a>(
+    _state: &'a ChannelsDeps,
+    args: &'a Value,
+    ctx: &'a ToolCtx<'a>,
+) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+    Box::pin(async move {
+        let actor = ctx.deps.report_actor(ctx.principal);
+        let period = mod_reports::marketing::MarketingPeriod::parse(args.get("period").and_then(Value::as_str))
+            .map_err(app_err)?;
+        let data = mod_reports::marketing::get(&ctx.deps.reports, &actor, period)
             .await
             .map_err(app_err)?;
         wrapped(&data)

@@ -27,8 +27,8 @@ vi.mock("@/app/(dashboard)/settings/_components/integrations/use-facebook", () =
   useFacebookPageMutations: () => ({ connect: { mutate: fbConnect, isPending: false } }),
   goToFacebookDialog: (u: string) => goToFacebookDialog(u),
 }))
-vi.mock("@/app/(dashboard)/social/_components/social-channels", () => ({ SocialChannels: () => null }))
-vi.mock("@/app/(dashboard)/social/_components/social-composer", () => ({ SocialComposer: () => null }))
+vi.mock("@/app/(dashboard)/marketing/_components/social/social-channels", () => ({ SocialChannels: () => null }))
+vi.mock("@/app/(dashboard)/marketing/_components/social/social-composer", () => ({ SocialComposer: () => null }))
 
 import { OnboardingWizard } from "@/components/onboarding-wizard/onboarding-wizard"
 

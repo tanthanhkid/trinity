@@ -182,6 +182,12 @@ pub const ROWS: &[Row] = &[
         "/api/v1/reports/dashboard-channels",
     ),
     mirror(
+        "get_marketing_summary",
+        Member,
+        "GET",
+        "/api/v1/reports/marketing-summary",
+    ),
+    mirror(
         "get_channel_limits",
         Member,
         "GET",

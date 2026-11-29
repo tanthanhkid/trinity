@@ -78,7 +78,7 @@ function Entry({ p, onOpen }: { p: SocialPost; onOpen: (id: number) => void }) {
  * Lịch bài đăng: xem tháng/tuần (T2 đầu tuần, giờ Việt Nam). Bấm bài để mở trong "Bài đã đăng"; bấm "+" ở một ngày chưa qua để
  * soạn bài hẹn giờ vào ngày đó (mặc định 09:00); kéo bài còn hẹn giờ sang ngày khác để dời (giữ nguyên giờ).
  */
-export function SocialCalendar({ onOpen, onSchedule }: { onOpen: (postId: number) => void; onSchedule: (localDateTime: string) => void }) {
+export function SocialCalendar({ onOpen, onSchedule, compact = false }: { onOpen: (postId: number) => void; onSchedule: (localDateTime: string) => void; /** Trang chủ Marketing: chỉ lưới tháng, không nút hàng đợi/nhập CSV/chú thích. */ compact?: boolean }) {
   const today = todayVn()
   const [mode, setMode] = useState<CalendarMode>("month")
   const [anchor, setAnchor] = useState(today)
@@ -115,7 +115,7 @@ export function SocialCalendar({ onOpen, onSchedule }: { onOpen: (postId: number
         <Button variant="outline" size="icon" aria-label={mode === "week" ? "Tuần sau" : "Tháng sau"} onClick={() => step(1)}><ChevronRight className="size-4" /></Button>
         <h2 className="text-lg font-semibold" data-testid="social-calendar-title">{title}</h2>
         {q.isFetching && <Loader2 className="size-4 animate-spin" aria-label="Đang tải" />}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        {!compact && <div className="ml-auto flex flex-wrap items-center gap-2">
           <SocialQueueButton />
           <SocialImportButton />
           <div className="flex gap-1" role="group" aria-label="Kiểu xem lịch">
@@ -123,13 +123,13 @@ export function SocialCalendar({ onOpen, onSchedule }: { onOpen: (postId: number
               <Button key={m} size="sm" variant={mode === m ? "soft" : "outline"} aria-pressed={mode === m} onClick={() => setMode(m)}>{m === "month" ? "Tháng" : "Tuần"}</Button>
             ))}
           </div>
-        </div>
+        </div>}
       </div>
-      <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+      {!compact && <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
         {(["scheduled", "published", "partial", "failed", "cancelled"] as const).map((s) => (
           <span key={s} className="inline-flex items-center gap-1"><span className={cn("size-2 rounded-full", DOT[s])} />{STATUS_LABEL[s]}</span>
         ))}
-      </div>
+      </div>}
       {q.isError && <ErrorState compact title="Không tải được lịch bài" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />}
       {q.data?.next_cursor && <p className="text-sm text-amber-700">Khoảng này có hơn {CALENDAR_MAX_POSTS} bài — lịch chỉ hiện {CALENDAR_MAX_POSTS} bài mới nhất. Xem theo tuần để thấy đủ.</p>}
       <div className="overflow-x-auto">

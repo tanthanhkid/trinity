@@ -18,14 +18,14 @@ vi.mock("@/lib/api-client", () => ({
 }))
 const mockToastCustom = vi.fn()
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(), custom: (...a: unknown[]) => mockToastCustom(...a), dismiss: vi.fn() } }))
-const nav = vi.hoisted(() => ({ search: new URLSearchParams(""), push: vi.fn() }))
+const nav = vi.hoisted(() => ({ search: new URLSearchParams(""), push: vi.fn(), replace: vi.fn() }))
 vi.mock("next/navigation", () => ({
   useSearchParams: () => nav.search,
-  useRouter: () => ({ push: nav.push, replace: vi.fn() }),
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
   usePathname: () => "/connections",
 }))
 
-import { FacebookPanel, fbViewFromParams } from "@/app/(dashboard)/settings/_components/integrations/facebook-panel"
+import { FacebookPanel } from "@/app/(dashboard)/settings/_components/integrations/facebook-panel"
 import { facebookResultMessage } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 import { FacebookInbox } from "@/app/(dashboard)/settings/_components/integrations/facebook-inbox"
 
@@ -163,15 +163,21 @@ describe("<FacebookPanel>", () => {
     expect(screen.getAllByRole("link", { name: /Mở Hộp thư/ })[0].getAttribute("href")).toBe("/inbox?kenh=facebook")
   })
 
-  it("đổi mục ở lại trang, ghi ?tab= (Back/F5 giữ mục); ?tab= / ?xem= cũ mở đúng mục", () => {
+  it("chỉ còn cấu hình Fanpage: không có tab công cụ marketing, có link sang Marketing", async () => {
     setup()
-    nav.push.mockReset()
     renderPanel()
-    fireEvent.click(screen.getByRole("button", { name: "Kịch bản nhắn tin" }))
-    expect(nav.push).toHaveBeenCalledWith("/connections?muc=facebook&tab=kich-ban", { scroll: false })
-    expect(fbViewFromParams(new URLSearchParams("tab=binh-luan"))).toBe("comments")
-    expect(fbViewFromParams(new URLSearchParams("xem=gui-hang-loat"))).toBe("broadcasts")
-    expect(fbViewFromParams(new URLSearchParams("tab=la"))).toBe("pages")
+    await screen.findByText("Trinity Software")
+    for (const name of ["Bình luận tự động", "Link / QR mở chat", "Kịch bản nhắn tin", "Gửi hàng loạt"]) expect(screen.queryByRole("button", { name })).toBeNull()
+    expect(screen.getByTestId("fb-marketing-link").getAttribute("href")).toBe("/marketing")
+  })
+
+  it("link cũ ?tab= / ?xem= của công cụ marketing chuyển sang Marketing, giữ tham số tô sáng", () => {
+    setup()
+    nav.replace.mockReset()
+    nav.search = new URLSearchParams("muc=facebook&tab=gui-hang-loat&luot=5")
+    renderPanel()
+    expect(nav.replace).toHaveBeenCalledWith("/marketing/chien-dich/messenger?luot=5")
+    nav.search = new URLSearchParams("")
   })
 
   it("Fanpage đã tắt ⇒ hiện 'Đã tắt', không hiện như đang kết nối", async () => {

@@ -65,7 +65,7 @@ const STEPS: readonly Step[] = [
     done: (p) => p.channel_linked,
     shared: true,
     actions: [
-      { kind: "link", href: "/social?tab=channels", label: "Kết nối kênh đăng bài", permission: "social.manage", feature: "social_posting" },
+      { kind: "link", href: "/marketing/noi-dung/kenh", label: "Kết nối kênh đăng bài", permission: "social.manage", feature: "social_posting" },
       { kind: "link", href: "/connections?muc=facebook", label: "Nhận tin nhắn Fanpage", permission: "integrations.webhooks", feature: "facebook_page" },
     ],
   },
@@ -77,7 +77,7 @@ const STEPS: readonly Step[] = [
     shared: true,
     permission: "social.post",
     feature: "social_posting",
-    actions: [{ kind: "link", href: "/social?tab=compose", label: "Soạn bài" }],
+    actions: [{ kind: "link", href: "/marketing/noi-dung/soan", label: "Soạn bài" }],
   },
 ]
 

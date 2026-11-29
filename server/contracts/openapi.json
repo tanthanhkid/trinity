@@ -13885,6 +13885,43 @@
         ]
       }
     },
+    "/api/v1/reports/marketing-summary": {
+      "get": {
+        "description": "Kỳ `period=week` (mặc định, thứ Hai 00:00 tới thứ Hai kế, giờ VN) hoặc `month`. Trả posts_scheduled, posts_failed, drafts, broadcasts_running, new_contacts, new_contacts_from_pages, by_source [{channel, page_id, name, count}] (channel `facebook` kèm Page, `zalo_oa`, `other`), automations {comment_rules, comment_rules_test, flows, chat_links, chat_link_clicks}, pages_without_rules. Mọi thành viên; số của cả tổ chức.",
+        "operationId": "ReportsMarketingController_getMarketingSummary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "week",
+                "month"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MarketingSummary"
+          },
+          "400": {
+            "description": "period không hợp lệ"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tóm tắt trung tâm Marketing: bài đã lên lịch, khách mới theo kênh và Page, gửi hàng loạt đang chạy, tự động đang bật",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/reports/dashboard-filter-roster": {
       "get": {
         "description": "Lấy từ cây `users.manager_id`, chỉ gồm người TRONG phạm vi `reports.overview` của người gọi; scope `own` nhận 403 (kiểm ở service).",

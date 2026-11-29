@@ -572,3 +572,40 @@ async fn gioi_han_toc_do_nhan_loi_moi() {
         .unwrap_err();
     assert_eq!(err_msg(&r), (429, "Quá nhiều lần thử, vui lòng thử lại sau".to_owned()));
 }
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn xoa_to_chuc_lam_moi_roi_vao_to_chuc_khac_khong_phai_dang_nhap_lai() {
+    let e = setup_env(true).await;
+    // Chủ B vào A làm Thành viên; phiên đang ở A.
+    let token = e.invite(&e.owner(e.a), &e.email_b, OrgRole::Member).await;
+    let in_a = e.accept(&token, InviteProof::User(e.owner_b), "").await.unwrap();
+    assert_eq!(org_of(&in_a), i64::from(e.a.id()));
+    let refresh_a = in_a["refresh_token"].as_str().unwrap().to_owned();
+    // Chủ A đăng nhập sẵn một phiên ở A rồi xoá A.
+    let owner_a = e.svc.switch_org(e.owner_a, i64::from(e.a.id()), None).await.unwrap();
+    let owner_a_refresh = owner_a["refresh_token"].as_str().unwrap().to_owned();
+    e.svc.delete_org(e.a, e.owner_a, "Công ty A").await.unwrap();
+    // Thành viên còn tổ chức B: làm mới ⇒ vào B, cờ org_switched.
+    let r = e.svc.refresh(&refresh_a).await.unwrap();
+    assert_eq!(org_of(&r), i64::from(e.b.id()));
+    assert_eq!(r["org_switched"], true);
+    assert_eq!(r["org"]["role"], "owner");
+    // Người không còn tổ chức nào ⇒ 401 như cũ.
+    assert_eq!(e.svc.refresh(&owner_a_refresh).await.unwrap_err().error().status(), 401);
+    // Tổ chức còn sống mà người đó bị xoá khỏi ⇒ vẫn 401, không rơi sang tổ chức khác.
+    let t2 = e.invite(&e.owner(e.b), &e.email_a, OrgRole::Member).await;
+    let in_b = e.accept(&t2, InviteProof::User(e.owner_a), "").await.unwrap();
+    let refresh_b = in_b["refresh_token"].as_str().unwrap().to_owned();
+    e.svc.refresh(&refresh_b).await.unwrap();
+    {
+        let mut c = e.db.platform().acquire().await.unwrap();
+        sqlx::query("UPDATE org_members SET removed_at = now() WHERE user_id = $1 AND org_id = $2")
+            .bind(e.owner_a)
+            .bind(i64::from(e.b.id()))
+            .execute(&mut *c)
+            .await
+            .unwrap();
+    }
+    assert_eq!(e.svc.refresh(&refresh_b).await.unwrap_err().error().status(), 401);
+}

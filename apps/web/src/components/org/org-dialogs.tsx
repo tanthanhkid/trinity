@@ -11,7 +11,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { errorMessage } from "@/lib/error-messages"
 import { logout } from "@/lib/auth-api"
 import { useAuthStore } from "@/store/auth"
-import { createOrg, enterOrgSession, leaveOrg } from "@/lib/org-api"
+import { createOrg, enterOrgSession, exitOrgKeepingSession, leaveOrg } from "@/lib/org-api"
+import type { LoginResult } from "@/lib/auth-api"
 
 /** «Tạo tổ chức mới»: nhập tên → tạo (tôi là Chủ sở hữu) → vào luôn tổ chức đó. */
 export function CreateOrgDialog({ onClose }: { onClose: () => void }) {
@@ -50,14 +51,15 @@ export function CreateOrgDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** «Rời tổ chức»: phiên của tổ chức này bị thu hồi ngay ở máy chủ, nên đăng xuất rồi đăng nhập lại (vào tổ chức còn lại). */
+/** «Rời tổ chức»: phiên của tổ chức này bị thu hồi ngay ở máy chủ, nên xin sẵn phiên của tổ chức kế rồi vào đó (hết tổ chức thì về đăng nhập). */
 export function LeaveOrgDialog({ orgName, onClose }: { orgName: string; onClose: () => void }) {
   const clearAuth = useAuthStore((s) => s.clearAuth)
+  const orgId = useAuthStore((s) => s.org?.id)
   const leave = useMutation({
-    mutationFn: () => leaveOrg(),
-    onSuccess: async () => {
+    mutationFn: () => exitOrgKeepingSession(orgId, leaveOrg),
+    onSuccess: async (next) => {
       toast.success("Đã rời tổ chức")
-      await endSessionAfterOrgExit(clearAuth)
+      await finishOrgExit(next, clearAuth)
     },
     onError: (e) => toast.error(errorMessage(e, "Chưa rời được tổ chức")),
   })
@@ -72,6 +74,15 @@ export function LeaveOrgDialog({ orgName, onClose }: { orgName: string; onClose:
       onConfirm={() => leave.mutate()}
     />
   )
+}
+
+/** Có phiên của tổ chức kế ⇒ vào thẳng đó; không còn tổ chức nào ⇒ về trang đăng nhập. */
+export async function finishOrgExit(next: LoginResult | null, clearAuth: () => void): Promise<void> {
+  if (next) {
+    enterOrgSession(next)
+    return
+  }
+  await endSessionAfterOrgExit(clearAuth)
 }
 
 /** Sau khi rời/xoá tổ chức, token cũ đã bị thu hồi: dọn phiên ở máy (bỏ qua lỗi 401 của logout) rồi về trang đăng nhập. */

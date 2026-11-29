@@ -40,7 +40,7 @@ function renderPanel() {
   return render(<QueryClientProvider client={qc}><SettingsIntegrations /></QueryClientProvider>)
 }
 const grant = (...perms: string[]) =>
-  useAuthStore.setState({ permissions: Object.fromEntries(perms.map((p) => [p, true])) as never })
+  useAuthStore.setState({ permissions: Object.fromEntries(perms.map((p) => [p, true])) as never, isAdmin: perms.includes("integrations.webhooks") })
 const openAudit = () => fireEvent.click(screen.getByRole("button", { name: "Nhật ký tích hợp" }))
 const auditCalls = () => mockGet.mock.calls.filter((c) => c[0] === "/integrations/audit-logs")
 

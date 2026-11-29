@@ -11,7 +11,7 @@ import { ErrorState } from "@/components/ui/error-state"
 import { ReconnectNotice, StatusTag } from "@/components/ui/status-tag"
 import { formatDateTime } from "@/lib/format"
 import { LoadingBlock } from "@/components/ui/loading-block"
-import { usePermissions } from "@/lib/rbac"
+import { useOrgRole } from "@/lib/rbac"
 import { apiErrorMessage } from "../webhook-types"
 import { useConnectZaloOa, useDisconnectZaloOa, useSendZns, useZaloOaStatus } from "./use-zalo-oa"
 
@@ -60,12 +60,12 @@ function ZnsTest() {
 
 /** Cài đặt > Kết nối & AI > Zalo OA: kết nối/ngắt OA chính thức, trạng thái token, gửi thử ZNS. */
 export function ZaloOaPanel() {
-  const { can } = usePermissions()
+  const { isAdmin } = useOrgRole()
   const status = useZaloOaStatus()
   const connect = useConnectZaloOa()
   const disconnect = useDisconnectZaloOa()
   const [confirm, setConfirm] = useState(false)
-  const canManage = can("integrations.webhooks")
+  const canManage = isAdmin
   const flash = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("zalo_oa")
 
   if (status.isLoading) return <Card><CardContent className="py-4"><LoadingBlock count={3} label="Đang tải trạng thái Zalo OA…" /></CardContent></Card>

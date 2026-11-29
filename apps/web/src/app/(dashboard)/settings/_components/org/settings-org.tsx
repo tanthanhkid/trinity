@@ -13,11 +13,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { errorMessage } from "@/lib/error-messages"
 import { useOrgRole } from "@/lib/rbac"
 import { useAuthStore } from "@/store/auth"
-import { endSessionAfterOrgExit } from "@/components/org/org-dialogs"
+import { finishOrgExit } from "@/components/org/org-dialogs"
 import {
   deleteOrg,
-  enterOrgSession,
+  exitOrgKeepingSession,
   getOrg,
+  invalidateOrgQueries,
   listOrgMembers,
   orgKeys,
   transferOwner,
@@ -122,7 +123,7 @@ function DangerZone({ org }: { org: OrgDetail }) {
 function TransferDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
   const me = useAuthStore((s) => s.user?.id)
-  const members = useQuery({ queryKey: orgKeys.members, queryFn: listOrgMembers })
+  const members = useQuery({ queryKey: orgKeys.members, queryFn: listOrgMembers, staleTime: 0 })
   const options = (members.data?.members ?? []).filter((m) => m.status === "active" && m.id !== me)
   const [to, setTo] = useState<number | null>(null)
   const [confirming, setConfirming] = useState(false)
@@ -131,9 +132,7 @@ function TransferDialog({ onClose }: { onClose: () => void }) {
     mutationFn: () => transferOwner(to as number),
     onSuccess: () => {
       toast.success(`${target?.full_name ?? "Người nhận"} là Chủ sở hữu mới`)
-      void qc.invalidateQueries({ queryKey: orgKeys.org })
-      void qc.invalidateQueries({ queryKey: ["auth", "me"] })
-      void qc.invalidateQueries({ queryKey: orgKeys.members })
+      invalidateOrgQueries(qc)
       onClose()
       window.location.reload()
     },
@@ -181,10 +180,10 @@ function DeleteOrgDialog({ org, onClose }: { org: OrgDetail; onClose: () => void
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const [typed, setTyped] = useState("")
   const del = useMutation({
-    mutationFn: () => deleteOrg(typed.trim()),
-    onSuccess: async () => {
+    mutationFn: () => exitOrgKeepingSession(org.id, () => deleteOrg(typed.trim())),
+    onSuccess: async (next) => {
       toast.success("Đã xoá tổ chức")
-      await endSessionAfterOrgExit(clearAuth)
+      await finishOrgExit(next, clearAuth)
     },
     onError: (e) => toast.error(errorMessage(e, "Chưa xoá được tổ chức")),
   })

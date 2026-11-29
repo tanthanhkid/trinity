@@ -20,7 +20,7 @@ const status = (over: Record<string, unknown> = {}) => ({
   webhook_path: "/api/v1/zalo-oa/webhook", ...over,
 })
 const wrap = (ui: React.ReactElement) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>)
-const grant = (...p: string[]) => useAuthStore.setState({ permissions: Object.fromEntries(p.map((x) => [x, true])) as never })
+const grant = (...p: string[]) => useAuthStore.setState({ permissions: Object.fromEntries(p.map((x) => [x, true])) as never, isAdmin: p.includes("integrations.webhooks") })
 
 beforeEach(() => { mockGet.mockReset(); mockPost.mockReset() })
 afterEach(() => { useAuthStore.setState(INITIAL, true) })

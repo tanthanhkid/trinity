@@ -863,10 +863,10 @@ async fn wizard_buoc_bo_qua_cau_hinh_va_nguoi_vao_sau() {
         .await,
         1
     );
-    // Người đã có từ trước nhưng chưa bấm xong vẫn phải đi tiếp.
+    // Cài đặt theo tổ chức: Quản trị đã xong thì người đã có từ trước cũng không bị đẩy lại wizard.
     assert_eq!(
         ok(&a, Method::GET, &format!("{S}/wizard"), MEMBER, None).await["completed"],
-        false
+        true
     );
 
     // Cấu hình: mặc định, đổi từng phần (khoá vắng giữ nguyên), tắt hẳn wizard, miễn tài khoản cũ.

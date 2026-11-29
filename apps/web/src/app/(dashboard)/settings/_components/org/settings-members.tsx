@@ -18,6 +18,7 @@ import { useOrgRole } from "@/lib/rbac"
 import { useAuthStore } from "@/store/auth"
 import {
   inviteMembers,
+  invalidateOrgQueries,
   listInvitations,
   listOrgMembers,
   orgKeys,
@@ -62,7 +63,7 @@ export function SettingsMembers() {
   const meId = useAuthStore((s) => s.user?.id)
   const orgName = useAuthStore((s) => s.org?.name ?? "tổ chức này")
   const [dialog, setDialog] = useState<{ kind: "invite" } | { kind: "leave" } | { kind: RowAction; member: OrgMember } | null>(null)
-  const members = useQuery({ queryKey: orgKeys.members, queryFn: listOrgMembers })
+  const members = useQuery({ queryKey: orgKeys.members, queryFn: listOrgMembers, staleTime: 0 })
   const invites = useQuery({ queryKey: orgKeys.invitations, queryFn: listInvitations, enabled: isAdmin })
 
   if (members.isLoading) return <div className="rounded-[var(--radius)] border bg-card p-8 text-center text-sm text-muted-foreground">Đang tải...</div>
@@ -329,7 +330,7 @@ function ChangeRoleDialog({ member, onClose }: { member: OrgMember; onClose: () 
     mutationFn: () => updateOrgMember(member.id, { role }),
     onSuccess: () => {
       toast.success(`Đã đổi vai trò của ${member.full_name}`)
-      void qc.invalidateQueries({ queryKey: orgKeys.members })
+      invalidateOrgQueries(qc)
       onClose()
     },
     onError: (e) => toast.error(errorMessage(e, "Chưa đổi được vai trò")),
@@ -361,7 +362,7 @@ function RemoveMemberDialog({ member, candidates, meId, onClose }: { member: Org
     mutationFn: () => removeOrgMember(member.id, to as number),
     onSuccess: () => {
       toast.success(`Đã xoá ${member.full_name} khỏi tổ chức`)
-      void qc.invalidateQueries({ queryKey: orgKeys.members })
+      invalidateOrgQueries(qc)
       void qc.invalidateQueries({ queryKey: orgKeys.invitations })
       onClose()
     },

@@ -1,7 +1,8 @@
 import type { OrgRole } from "@trinity/rbac"
-import apiClient from "./api-client"
+import apiClient, { freezeApiForNavigation } from "./api-client"
 import { toLoginResult, type LoginResponseRaw, type LoginResult } from "./auth-api"
-import { clearTokens, setAccessToken, setRefreshToken } from "./token-storage"
+import { setAccessToken, setRefreshToken } from "./token-storage"
+import { wipeLocalCaches } from "./local-cache"
 import { queryClient } from "./query-client"
 import { useAuthStore } from "@/store/auth"
 
@@ -78,6 +79,13 @@ export const orgKeys = {
   invitations: ["org", "invitations"] as const,
 }
 
+/** Sau đổi vai trò, chuyển quyền chủ, xoá thành viên: vai trò/thành viên/tổ chức/phiên đều phải lấy lại. */
+export function invalidateOrgQueries(qc: { invalidateQueries: (f: { queryKey: readonly unknown[] }) => unknown }) {
+  void qc.invalidateQueries({ queryKey: orgKeys.org })
+  void qc.invalidateQueries({ queryKey: orgKeys.orgs })
+  void qc.invalidateQueries({ queryKey: ["auth", "me"] })
+}
+
 export async function getOrg(): Promise<OrgDetail> {
   return (await apiClient.get<OrgDetail>("/org")).data
 }
@@ -148,12 +156,35 @@ export function maskEmail(email: string): string {
   return `${[...local][0]}***@${domain}`
 }
 
-/** Lưu phiên của tổ chức mới rồi nạp lại thẳng Tổng quan (dữ liệu cache của tổ chức cũ không được sót). */
+/**
+ * Lưu phiên của tổ chức mới rồi nạp lại thẳng Tổng quan (dữ liệu cache của tổ chức cũ không được sót).
+ * Thứ tự quan trọng (lỗi 401 thoáng qua sau khi nhận lời mời/đổi tổ chức): chặn request của trang cũ TRƯỚC, rồi ghi token mới
+ * một lần (không `clearTokens()` giữa chừng làm tab khác và request đang bay thấy "không có token"), rồi mới điều hướng.
+ */
 export function enterOrgSession(res: LoginResult, to = "/dashboard") {
+  freezeApiForNavigation()
+  void queryClient.cancelQueries()
   queryClient.clear()
-  clearTokens()
   setAccessToken(res.tokens.accessToken)
   setRefreshToken(res.tokens.refreshToken)
+  wipeLocalCaches({ notify: false })
   useAuthStore.getState().setAuth(res, res.tokens)
   if (typeof window !== "undefined") window.location.assign(to)
+}
+
+/**
+ * Rời hoặc xoá tổ chức hiện tại rồi vào thẳng tổ chức khác của tôi (không phải đăng nhập lại). Token của tổ chức cũ chết ngay
+ * khi `action` xong, nên phiên của tổ chức kế phải xin TRƯỚC (`/orgs/:id/switch` cần token còn sống), cất trong biến, và chỉ
+ * dùng sau khi `action` thành công. Không còn tổ chức nào ⇒ trả `null` (caller đưa về trang đăng nhập).
+ */
+export async function exitOrgKeepingSession(currentOrgId: number | undefined, action: () => Promise<unknown>): Promise<LoginResult | null> {
+  let next: LoginResult | null = null
+  try {
+    const others = (await listMyOrgs()).filter((o) => o.id !== currentOrgId)
+    if (others[0]) next = await switchOrg(others[0].id)
+  } catch {
+    next = null
+  }
+  await action()
+  return next
 }

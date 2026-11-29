@@ -51,6 +51,8 @@ interface RefreshResponse {
   org?: OrgSummary
   orgs?: OrgSummary[]
   company?: Company
+  /** Tổ chức của phiên đã bị xoá: máy chủ cho vào tổ chức khác của người dùng. */
+  org_switched?: boolean
 }
 
 type FailedQueueItem = {
@@ -61,6 +63,28 @@ type FailedQueueItem = {
 let isRefreshing = false
 let isLoggingOut = false
 let failedQueue: FailedQueueItem[] = []
+
+/**
+ * `/auth/refresh` báo `org_switched`: tổ chức của phiên đã bị xoá, máy chủ cho vào tổ chức khác của người dùng. Bỏ cache của
+ * tổ chức cũ và nạp lại Tổng quan thay vì để người dùng nhìn dữ liệu cũ hay phải đăng nhập lại.
+ */
+function landInOtherOrgIfSwitched(data: unknown): void {
+  if (!data || (data as { org_switched?: unknown }).org_switched !== true) return
+  isLoggingOut = true
+  void import('./query-client').then(({ queryClient }) => {
+    void queryClient.cancelQueries()
+    queryClient.clear()
+    if (typeof window !== 'undefined') window.location.assign('/dashboard')
+  })
+}
+
+/**
+ * Đổi tổ chức / vào tổ chức mới rồi nạp lại trang: từ lúc gọi, mọi request của trang CŨ bị chặn (không gửi token lẫn
+ * tổ chức cũ-mới, không sinh 401 thoáng qua trên /bootstrap, /integrations/ai-connections…). Trang nạp lại bắt đầu sạch.
+ */
+export function freezeApiForNavigation(): void {
+  isLoggingOut = true
+}
 
 function forceLogout(): void {
   if (isLoggingOut) return
@@ -201,6 +225,7 @@ async function performTokenRefresh(): Promise<string> {
       useAuthStore.setState(tokens)
     }
     processQueue(null, newAccessToken)
+    landInOtherOrgIfSwitched(data)
     return newAccessToken
   } catch (err) {
     processQueue(err, null)
@@ -301,6 +326,7 @@ apiClient.interceptors.response.use(
         useAuthStore.setState({ accessToken: newAccessToken, refreshToken: newRefreshToken ?? currentRefreshToken })
       }
       processQueue(null, newAccessToken)
+      landInOtherOrgIfSwitched(data)
       originalRequest.headers.set('Authorization', `Bearer ${newAccessToken}`)
       return apiClient(originalRequest)
     } catch (refreshError) {

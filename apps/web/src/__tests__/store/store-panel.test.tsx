@@ -11,7 +11,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 import { StorePanel } from "@/app/(dashboard)/settings/_components/integrations/store/store-panel"
 
 const INITIAL = useAuthStore.getState()
-const grant = (...perms: string[]) => useAuthStore.setState({ permissions: Object.fromEntries(perms.map((p) => [p, true])) as never })
+const grant = (...perms: string[]) => useAuthStore.setState({ permissions: Object.fromEntries(perms.map((p) => [p, true])) as never, isAdmin: perms.includes("pos.manage") })
 const SETTINGS = { slug: "", name: "", tagline: null, theme: "toi-gian", accent: "#2563eb", phone: null, address: null, cover_url: null, logo_url: null, cod: true, bank_transfer: false, published: false, product_ids: [] }
 
 beforeEach(() => { mockGet.mockReset(); mockPut.mockReset() })

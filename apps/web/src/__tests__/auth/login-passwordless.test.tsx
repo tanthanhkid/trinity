@@ -65,6 +65,19 @@ describe('màn /login không mật khẩu', () => {
     expect(screen.getByRole('button', { name: 'Đăng nhập bằng mã gửi qua email' })).toBeTruthy()
   })
 
+  it('email đã gõ được giữ khi chuyển giữa mã email và mật khẩu', async () => {
+    mockMethods.mockResolvedValue(ALL_ON)
+    await renderLogin()
+    const email = (await screen.findByLabelText('Email')) as HTMLInputElement
+    fireEvent.change(email, { target: { value: 'an@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập bằng mật khẩu' }))
+    await screen.findByLabelText('Mật khẩu')
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('an@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập bằng mã gửi qua email' }))
+    await screen.findByRole('button', { name: /Tiếp tục với email/ })
+    expect((screen.getByLabelText('Email') as HTMLInputElement).value).toBe('an@example.com')
+  })
+
   it('không SMTP, không Google: chỉ form mật khẩu, không nút Google', async () => {
     mockMethods.mockResolvedValue({ ...ALL_ON, email_login_enabled: false, google_enabled: false })
     await renderLogin()

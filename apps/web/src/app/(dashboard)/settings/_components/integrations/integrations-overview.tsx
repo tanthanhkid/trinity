@@ -3,6 +3,7 @@
 import type { ReactNode } from "react"
 import { AlertTriangle, Bot, History, Webhook } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { useOrgRole } from "@/lib/rbac"
 import type { BrandKey } from "@/lib/brand-logos"
 import { ConnectionGroup, ConnectionLogo, ConnectionRow, StatusPill, type ConnectionTone } from "@/components/ui/connection-row"
 import { STATUS_LABEL } from "@/components/ui/status-tag"
@@ -26,7 +27,7 @@ const TESTED: Partial<Record<IntegrationSection, string>> = {
   "zalo-oa": "Nhận tin đã thử thật (15/10/2026); trả lời + đọc hồ sơ cần OA gói Tier (chưa thử)",
 }
 
-function Row({ section, open, logo, title, description, state, connectLabel = "Kết nối" }: {
+function Row({ section, open, logo, title, description, state, connectLabel = "Kết nối", orgLevel = true }: {
   section: IntegrationSection
   open: Open
   logo: ReactNode
@@ -34,7 +35,11 @@ function Row({ section, open, logo, title, description, state, connectLabel = "K
   description: string
   state: RowState | null
   connectLabel?: string
+  /** Kết nối cấp tổ chức (Fanpage, Zalo OA, webhook): chỉ Quản trị/Chủ sở hữu kết nối, Thành viên chỉ mở xem (máy chủ cũng 403). */
+  orgLevel?: boolean
 }) {
+  const { isAdmin } = useOrgRole()
+  const viewOnly = orgLevel && !isAdmin
   const connected = state?.tone === "connected" || state?.tone === "warning"
   // Máy chủ chưa cấu hình / tính năng tắt ⇒ mở mục để xem hướng dẫn, không mời "Kết nối" khi chưa kết nối được.
   const blocked = state?.tone === "off" && state.label !== "Chưa kết nối" && state.label !== "Chưa có"
@@ -48,7 +53,7 @@ function Row({ section, open, logo, title, description, state, connectLabel = "K
       note={TESTED[section]}
       action={
         <Button variant="outline" onClick={() => open(section)}>
-          {connected ? "Quản lý" : blocked ? "Xem cách bật" : connectLabel}
+          {viewOnly ? "Mở" : connected ? "Quản lý" : blocked ? "Xem cách bật" : connectLabel}
         </Button>
       }
     />
@@ -100,7 +105,7 @@ function AiRow({ open, enabled }: { open: Open; enabled: boolean | undefined }) 
   else if (enabled === undefined) state = null
   else if (s.isError) state = { tone: "warning", label: "Không đọc được trạng thái" }
   else if (s.data) state = s.data.length ? { tone: "connected", label: `${s.data.length} trợ lý đã kết nối` } : { tone: "off", label: "Chưa kết nối" }
-  return <Row section="ai" open={open} logo={<ConnectionLogo color="#17181c" icon={<Bot />} />} title="Trợ lý AI" description="ChatGPT, Claude, Gemini… làm việc thay bạn trong Trinity" state={state} />
+  return <Row section="ai" open={open} logo={<ConnectionLogo color="#17181c" icon={<Bot />} />} title="Trợ lý AI" description="ChatGPT, Claude, Gemini… làm việc thay bạn trong Trinity" state={state} orgLevel={false} />
 }
 
 function WebhookOutRow({ open, enabled }: { open: Open; enabled: boolean | undefined }) {

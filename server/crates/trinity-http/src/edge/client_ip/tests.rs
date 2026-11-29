@@ -539,7 +539,7 @@ fn dau_untrusted_khong_chu_ky() {
         panic!()
     };
     assert_eq!(c.ip, None);
-    // gửi thẳng từ ngoài: bỏ qua header, IP từ peer (không tắt được kiểm Wi-Fi/chấm công)
+    // gửi thẳng từ ngoài: bỏ qua header, IP từ peer (không giả được IP khách)
     let r = resolver(&env(&[]));
     assert_eq!(
         ip_of(&r, PUBLIC_PEER, &[(CLIENT_IP_HEADER, UNTRUSTED_CLIENT_IP)]).as_deref(),

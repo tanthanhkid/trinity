@@ -51,7 +51,7 @@ export function SettingsFeatures() {
       <SettingsChannelLimits />
       <p className="text-sm text-muted-foreground">
         Bật tính năng nào thì tính năng đó mới hiện ở menu. Tắt thì ẩn với <strong>mọi người</strong> trong công ty,
-        dữ liệu vẫn giữ nguyên, bật lại là thấy. Quyền của từng người vẫn do mục “Vai trò” quyết định.
+        dữ liệu vẫn giữ nguyên, bật lại là thấy. Chủ sở hữu và Quản trị viên là người đổi được các công tắc này.
       </p>
       {ORG_FEATURE_GROUPS.map((group) => {
         const keys = ORG_FEATURE_KEYS.filter((k) => ORG_FEATURES[k].group === group.key)

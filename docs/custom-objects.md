@@ -4,15 +4,15 @@ Users add their own "features" (Student, Parent, Invoice, Contract…) under **S
 
 ## Quick start
 
-1. **Settings › Features** (needs `settings.features` to open the tab + `custom_objects.manage` to configure) → **Add feature**: name, plural, icon, show in menu, roles that can see it.
+1. **Settings › Features** (admins and the owner only) → **Add feature**: name, plural, icon, show in menu.
 2. The configuration screen opens → **Add field**: name, type, required / unique / use as title / show in list. Reorder with the ↑↓ buttons.
 3. Or **Use template: Education center** → creates 6 features already wired with relations + formulas (optionally with FAKE sample data).
 4. The feature appears in the **Custom** menu group (page `/x/<code>`): list (table/cards), search by title, filter by field, sort, "Load more", CSV export, add/edit/delete records, view related records (e.g. Parent → their Students).
-5. Assign permissions under **Roles › Custom features**: `custom_records.view` (view), `.manage` (add/edit), `.delete`, `.export`, `.phone_full` (see full phone numbers — a separate permission), `custom_objects.manage` (configure). Scope `own|team|subtree|all` is computed by **owner ∪ creator**.
+5. Access follows the three roles ([thanh-vien.md](thanh-vien.md)): every member sees, adds, edits and deletes records of every feature; only admins and the owner configure features and fields and export CSV. There is no per-feature permission or data scope.
 
 ## Field types
 
-`text`, `long_text`, `number`, `currency` (VND, integer ≥ 0), `percent` (enter 5 = 5%), `date`, `datetime` (Vietnam time), `boolean`, `select`, `multi_select`, `email`, `phone` (VN, masked per `custom_records.phone_full`), `url` (http/https), `link` (chips to records, see below), `relation` (to another feature or the Contacts book; single/multiple), `user` (staff within scope), `formula` (computed, not entered by hand).
+`text`, `long_text`, `number`, `currency` (VND, integer ≥ 0), `percent` (enter 5 = 5%), `date`, `datetime` (Vietnam time), `boolean`, `select`, `multi_select`, `email`, `phone` (VN; full for people, masked when the data goes to an AI assistant), `url` (http/https), `link` (chips to records, see below), `relation` (to another feature or the Contacts book; single/multiple), `user` (a member of the organisation), `formula` (computed, not entered by hand).
 
 Limits: 50 features · 60 fields/feature · 32 KB/record · 100 options/field. Feature/field codes: `a-z0-9_`, starting with a letter, **immutable after creation**.
 
@@ -26,11 +26,11 @@ Examples: `{gia_goc}*(1-{uu_dai})` · `round({gia_goc}*(1-{uu_dai})/{so_buoi}, 0
 
 - Deleting a feature/field is a **soft delete**; a feature still referenced by another feature cannot be deleted; a field that is the title or is used by a formula cannot be deleted.
 - A field that **already has data** cannot change type (except short text ↔ long text), cannot drop options in use, and cannot change a relation's target.
-- "Roles that can see it" only **narrows** access (it grants no permission); holders of `custom_objects.manage` always see every feature.
-- Relations to records outside your scope show "Not viewable" ("Không xem được"; the title is not leaked); the relation picker returns only records within scope.
-- CSV export: newest → oldest, at most 20,000 rows, and it **says so clearly when truncated**; phone numbers are masked per permission; cells starting with `= + - @` are protected against CSV injection.
+- There is no "roles that can see it" setting any more (removed with custom roles; old API input `visible_role_ids` is accepted and ignored). A feature is visible to every member of the organisation.
+- A relation to a record that was deleted or archived shows "Not viewable" ("Không xem được"; the title is not leaked).
+- CSV export: newest → oldest, at most 20,000 rows, and it **says so clearly when truncated**; admin only; cells starting with `= + - @` are protected against CSV injection.
 - Sample records (from "Use template") are FAKE data and do NOT emit events on creation; if you later edit/delete them, webhooks will receive `updated`/`deleted`. Numbers `0900000xxx` fall in the real 090 range — never send real messages/notifications to sample data.
-- Every record create/update/delete writes an outbox event `custom_record.created|updated|deleted` (same transaction) — selectable in outgoing Webhooks; webhooks mask phone numbers and filter by scope/role of the endpoint's creator.
+- Every record create/update/delete writes an outbox event `custom_record.created|updated|deleted` (same transaction) — selectable in outgoing Webhooks; webhooks mask phone numbers.
 
 ## Record codes
 
@@ -54,8 +54,7 @@ Examples: `{gia_goc}*(1-{uu_dai})` · `round({gia_goc}*(1-{uu_dai})/{so_buoi}, 0
   `type:id`; the backend converts to `type:id` (`record:12`, `contact:5`, `deal:3`, `task:9`) — changing a prefix does not break links. At most 50 chips.
 - **Table `record_links`** (migration `0000_init`, no FKs): each time a record is saved, edges (source, field) → target are rewritten
   for `long_text` fields (@ chips) and `link` fields. An @ chip becomes an edge only if the WRITER can see the target record.
-- **API** `/api/v1/refs` (permission: one of `custom_records.view|contacts.view|deals.view|kanban.view`; every result is filtered by view
-  permission — a table the caller lacks permission for does not appear): `GET suggest?q=` · `GET resolve?codes=HS001,KH002` · `GET :type/:id/backlinks`
+- **API** `/api/v1/refs` (any member; results are limited to the caller's organisation): `GET suggest?q=` · `GET resolve?codes=HS001,KH002` · `GET :type/:id/backlinks`
   ("Mentioned in", 404 if the target record is not visible) · `GET :type/:id/preview` (quick preview). Sources: customers (KH), deals (DL),
   tasks (CV) and every custom table. Suggestions use the code index (`LIKE 'HS%'`) + `lower(title)`; mid-name matches scan with a LIMIT.
 - Custom record detail pages and the customer page have a **"Mentioned in"** section ("Được nhắc tới ở").
@@ -69,25 +68,26 @@ Examples: `{gia_goc}*(1-{uu_dai})` · `round({gia_goc}*(1-{uu_dai})/{so_buoi}, 0
 - **Calendar**: `config.date_field` = a `date`/`datetime` field (e.g. Appointment date), `config.mode` = `month` (default) | `week`, `card_fields` shown in the
   week view. The Mon → Sun grid uses VIETNAM time; loads at most 100 records in the visible range (backend filters by `date_field` + view scope) and warns if exceeded.
 - **Table**: `config.columns` (if unset = fields shown in the list). Click a cell to edit in place (input like the form; single-select saves immediately; other types
-  save on Enter / Tab / click-away; Esc cancels; yes/no is a toggle). The backend validates like the form; without `custom_records.manage` it is view-only.
+  save on Enter / Tab / click-away; Esc cancels; yes/no is a toggle). The backend validates like the form; the backend validates like the form.
 
 ## API (`/api/v1/custom-objects`)
 
-| Task | Route | Permission |
+| Task | Route | Role |
 |---|---|---|
-| List / add / edit / delete features | `GET,POST /` · `PATCH,DELETE /:key` | `custom_objects.manage` |
-| Definition of one feature | `GET /:key` | `custom_records.view` or `custom_objects.manage` |
-| Menu | `GET /nav` | `custom_records.view` |
-| Fields | `POST /:key/fields` · `PATCH,DELETE /:key/fields/:fieldKey` · `PUT /:key/fields/order` | `custom_objects.manage` |
-| Formula preview | `POST /formula/preview` | `custom_objects.manage` |
-| Templates | `GET /templates` · `POST /templates/:template/apply` `{with_sample_data}` | `custom_objects.manage` (+ `custom_records.manage` if sample data is included) |
-| Records | `GET,POST /:key/records` · `GET,PATCH,DELETE /:key/records/:id` | view / view+manage / view+delete |
-| Backlinks | `GET /:key/records/:id/related` | `custom_records.view` |
-| Lookup for relation picker | `GET /:key/lookup` · `/lookup/users` · `/lookup/contacts` | view |
-| CSV export | `GET /:key/records/export` | `custom_records.view` + `custom_records.export` |
+| List / add / delete features, edit one | `GET,POST /` · `PATCH,DELETE /:key` | Admin |
+| Definition of one feature | `GET /:key` | Member |
+| Menu | `GET /nav` | Member |
+| Fields | `POST /:key/fields` · `PATCH,DELETE /:key/fields/:fieldKey` · `PUT /:key/fields/order` | Admin |
+| Formula preview | `POST /formula/preview` | Admin |
+| Templates | `GET /templates` · `POST /templates/:template/apply` `{with_sample_data}` | Admin |
+| Records | `GET,POST /:key/records` · `GET,PATCH,DELETE /:key/records/:id` | Member |
+| Backlinks | `GET /:key/records/:id/related` | Member |
+| Lookup for relation picker | `GET /:key/lookup` · `/lookup/users` · `/lookup/contacts` | Member |
+| Views | `GET /:key/views` · `GET /:key/views/:view` | Member |
+| CSV export | `GET /:key/records/export` | Admin |
 
 List: `?q=` (title) · `?sort=id|updated_at|title|field:<key>` · `?dir=` · `?filter={"key":value|[…]|{min,max}|{from,to}}` · `?cursor=` (taken from `next_cursor`).
 
 ## Deployment
 
-Run `trinity migrate` (applied automatically by the stock Docker Compose file) and ship the new binary with the new web export. No new cron/flags: the table is empty and nobody has the new permissions until roles are assigned — the feature has no effect until then.
+Run `trinity migrate` (applied automatically by the stock Docker Compose file) and ship the new binary with the new web export. No new cron or flags: the tables start empty and the feature has no effect until an admin adds a custom feature.

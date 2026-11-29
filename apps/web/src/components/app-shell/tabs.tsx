@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils"
  *
  * Chỉ là wrapper className quanh `components/ui/tabs` (Base UI) — KHÔNG viết lại logic Tabs.
  *
- * Dùng cho các màn có menu tab ngang: Chấm công, Lương, Quản lý, POS, Báo cáo, Bảng tin.
+ * Dùng cho các màn có menu tab ngang: POS, Báo cáo, Bảng tin.
  */
 
 /** Hàng tab nhanh của giao diện mới: canh trái, không viền dưới, các nút nằm sát nhau. */

@@ -31,7 +31,7 @@ export function CustomObjectsSection() {
           <h2 id="custom-objects-heading" className="text-lg font-semibold">Tính năng tuỳ biến</h2>
           <p className="max-w-2xl text-sm text-muted-foreground">
             Tự thêm tính năng riêng cho công ty (ví dụ Dự án, Khách hàng, Hợp đồng…): đặt tên, thêm các trường dữ liệu, rồi dùng ngay trên menu.
-            Ai được xem/sửa do mục “Vai trò” quyết định.
+            Mọi thành viên xem và nhập dữ liệu; chỉ Quản trị viên và Chủ sở hữu đổi được cấu trúc.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

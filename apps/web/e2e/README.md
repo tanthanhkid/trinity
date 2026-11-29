@@ -3,6 +3,8 @@
 Chạy lại sau **mỗi lần chỉnh sửa / deploy** để biết giao diện còn đáp ứng nhu cầu không:
 mọi trang mở được không lỗi, đúng phân quyền, các luồng nghiệp vụ chính còn chạy.
 
+> **Đang chuyển sang ba vai trò (#688/#689).** Suite được viết cho ma trận quyền và phạm vi own/team/subtree/all cũ (năm tài khoản ADMIN, SALE, LEAD, DEPT_HEAD, HR). Từ #688 chỉ còn Chủ sở hữu, Quản trị, Thành viên và mọi người thấy cả dữ liệu tổ chức, nên `rbac-api`, `rbac-ui` và các ca phạm vi dữ liệu chưa được viết lại: role thiếu biến môi trường tự `skip`. `server/scripts/e2e-rust.sh` đã tạo sẵn thêm một Quản trị và một Thành viên (`E2E_ORG_ADMIN_*`, `E2E_ORG_MEMBER_*`) để nối vào phần viết lại. Hiện hành: [docs/thanh-vien.md](../../../docs/thanh-vien.md).
+
 ## Cấu trúc
 
 | Đường dẫn | Việc |
@@ -15,7 +17,7 @@ mọi trang mở được không lỗi, đúng phân quyền, các luồng nghi�
 | `static-web.spec.ts` (project `static-web`, W04) | **Read-only.** Web tĩnh do Rust phục vụ: `/` → `/login`, `/assistant`, `Cache-Control`, tệp `_next/static` immutable, URL sâu của các route động (`contacts/:id`, `projects/:id`, `x/…`, `invite/…`, `s/…`: 200, URL không đổi, không `pageerror`, không 4xx ở tệp tĩnh/payload), điều hướng trong app + quay lại. Chạy lại mỗi lần nâng `next`. |
 | `rbac-api.spec.ts` | **Ma trận quyền qua API** × 5 tài khoản: GET theo quyền (200/403), GHI không quyền → 403, không token → 401, phạm vi own/team/subtree/all trên khách/deal/thẻ Kanban của bộ seed, SĐT che theo `contacts.phone_full`, ngoài phạm vi theo id → 404. Phần dữ liệu cần seed; phần ma trận chạy được không cần seed. |
 | `design/*.spec.ts` (3 project `design-mobile` 390×844 · `design-tablet` 768×1024 · `design-desktop` 1440×900) | Chuẩn thiết kế: ≤1 nút nền đặc chủ đạo/màn; điện thoại: không tràn ngang + nút chính trong vùng ngón cái; khung cảm ứng (390 + 768): vùng chạm ≥40px; popup nằm trọn trong khung. Read-only, role ADMIN. |
-| `flows/*.spec.ts` | **GHI**, chỉ khi `E2E_ALLOW_WRITE=1`, chạy SAU các project đọc (có flow bật/tắt công tắc tính năng nên không được song song với smoke). Khách hàng, Kanban (kéo thả thật), sản phẩm, POS, bảng tin (+bình luận/thích), vai trò, dashboard, component dùng chung; **cài đặt** (`settings`: vai trò hẹp → đăng nhập kiểm, tuỳ chọn, khoá API, công tắc tính năng), **kết nối & AI** (`integrations`: webhook vào/ra, OAuth PKCE → MCP, duyệt đề xuất AI). |
+| `flows/*.spec.ts` | **GHI**, chỉ khi `E2E_ALLOW_WRITE=1`, chạy SAU các project đọc (có flow bật/tắt công tắc tính năng nên không được song song với smoke). Khách hàng, Kanban (kéo thả thật), sản phẩm, POS, bảng tin (+bình luận/thích), dashboard, component dùng chung; **cài đặt** (`settings`: tuỳ chọn, khoá API, công tắc tính năng), **kết nối & AI** (`integrations`: webhook vào/ra, OAuth PKCE → MCP, duyệt đề xuất AI). |
 | `helpers/` | `roles.ts`, `api.ts`, `monitor.ts`, `routes.ts` (**danh sách trang — khai ở 1 chỗ**; đối chiếu `components/nav-config.ts` + `lib/org-feature-routes.ts`), `known-issues.ts` (lỗi đã biết + **lỗi sản phẩm do E2E phát hiện**), `app-config.ts`, `data.ts`, `manifest.ts` (manifest seed/dọn), `scope.ts`, `frames.ts` (3 khung), `oauth-mcp.ts` (PKCE + JSON-RPC MCP). |
 | `run-full.mjs` | Một lệnh `pnpm e2e:full`. |
 
@@ -29,9 +31,7 @@ Mọi bản ghi mang tiền tố `E2E-<timestamp>-…`; tạo qua API bằng đ�
 | Deal | 4 (mở ×2, thắng, thua; giao SALE/LEAD/DEPT_HEAD) | Phạm vi `deals.view` |
 | Kanban | 1 bảng + 3 cột + 4 thẻ (giao SALE/LEAD/DEPT_HEAD/ADMIN) | Phạm vi `kanban.view` theo người được giao |
 | Sản phẩm / Dự án | 1 / 1 | Trang Sản phẩm, Dự án |
-| Nhân sự | 1 chức danh, 1 nhân viên (+tài khoản), 1 hợp đồng, 1 ứng viên | Flow `hr` (HR thấy trên UI, sửa, khoá, chấm dứt hợp đồng) |
 | Bảng tin | 1 bài + 1 bình luận (SALE) + 1 lượt thích (LEAD) | Flow `newsfeed` |
-| Cài đặt | 1 vai trò hẹp (`contacts.view: own`) + 1 user giữ vai trò đó | Flow `settings`: đăng nhập user hẹp, quyền đổi NGAY khi sửa vai trò |
 | (do flow tạo & tự dọn) | webhook vào ×2, webhook ra ×1, khách qua webhook/MCP ×≈7, client OAuth ×3, đề xuất AI ×3, khoá API ×1, tuỳ chọn danh mục ×1 | `integrations`, `settings` |
 
 POS không được seed: ca/đơn đã thu không xoá được nên `flows/pos` chỉ chạy khi quán chưa có ca đang mở.
@@ -60,9 +60,9 @@ Biến môi trường:
 
 - `E2E_BASE_URL` — mặc định `http://localhost:3000` (instance tự dựng). Chạy local: `http://localhost:3000`.
 - `E2E_SERVER=rust` — W04: `webServer` của Playwright khởi động `E2E_RUST_BIN` (mặc định `../../server/target/release/trinity`) `serve` với `WEB_DIR=E2E_WEB_DIR` (mặc định `./out`) ở cổng `E2E_RUST_PORT` (mặc định 3300); baseURL mặc định `http://127.0.0.1:<cổng>`. Không đặt: dùng instance có sẵn ở `E2E_BASE_URL`.
-- **Một lệnh trên binary Rust (W04):** `server/scripts/e2e-rust.sh [project ...]` (mặc định `smoke rbac-ui rbac-api static-web`): dựng `out/` nếu thiếu (`E2E_REBUILD_WEB=1` để dựng lại), dựng `trinity` qua `cargo-q`, chép binary ra thư mục tạm, tạo DB `trinity_e2e_<pid>` + `migrate` + `seed --sample`, thêm 2 tài khoản Nhân sự/Trưởng phòng (`server/scripts/e2e-provision.mjs`), bật `INTEGRATIONS_MCP_ENABLED`/`INTEGRATIONS_WEBHOOKS_ENABLED` (tắt thì `/integrations/*` trả 404), chạy Playwright với `E2E_SERVER=rust`, rồi xoá DB. Mặc định 2 worker. Cấu hình Node cũ: không đặt `E2E_SERVER`, trỏ `E2E_BASE_URL` vào instance có sẵn. Cần `playwright install chromium` một lần; `launchOptions` đã có `--use-mock-keychain` cho macOS.
+- **Một lệnh trên binary Rust (W04):** `server/scripts/e2e-rust.sh [project ...]` (mặc định `smoke rbac-ui rbac-api static-web`): dựng `out/` nếu thiếu (`E2E_REBUILD_WEB=1` để dựng lại), dựng `trinity` qua `cargo-q`, chép binary ra thư mục tạm, tạo DB `trinity_e2e_<pid>` + `migrate` + `seed --sample`, thêm 2 tài khoản Quản trị/Thành viên (`server/scripts/e2e-provision.mjs`), bật `INTEGRATIONS_MCP_ENABLED`/`INTEGRATIONS_WEBHOOKS_ENABLED` (tắt thì `/integrations/*` trả 404), chạy Playwright với `E2E_SERVER=rust`, rồi xoá DB. Mặc định 2 worker. Cấu hình Node cũ: không đặt `E2E_SERVER`, trỏ `E2E_BASE_URL` vào instance có sẵn. Cần `playwright install chromium` một lần; `launchOptions` đã có `--use-mock-keychain` cho macOS.
 - `E2E_BROWSER_CHANNEL=chrome` — dùng Google Chrome hệ thống (Chromium bundled trên máy dev hay hỏng). Mặc định `chromium`.
-- `E2E_<ROLE>_EMAIL` / `E2E_<ROLE>_PASSWORD` với ROLE ∈ `ADMIN, SALE, LEAD, DEPT_HEAD, HR`. **Không bao giờ ghi mật khẩu vào file được commit.** Role nào thiếu env thì test của role đó `skip` có lý do.
+- `E2E_<ROLE>_EMAIL` / `E2E_<ROLE>_PASSWORD` với ROLE ∈ `ADMIN, SALE, LEAD, DEPT_HEAD, HR` (theo `helpers/roles.ts`; các role cũ thiếu env thì bỏ qua). **Không bao giờ ghi mật khẩu vào file được commit.** Role nào thiếu env thì test của role đó `skip` có lý do.
 - `E2E_ALLOW_WRITE=1` — bật seed/flows/cleanup (`pnpm e2e:full` tự đặt). `E2E_WORKERS` — số worker (mặc định 5; **trên máy yếu hoặc môi trường nhỏ nên đặt ≤ 3** — thấy 502/ChunkLoadError giả thì giảm xuống 2). Project `flows` luôn chạy 1 worker.
 - `E2E_PHASE=read|flows|cleanup` — do `run-full.mjs` đặt (chọn tập project + thư mục `test-results/<pha>`, `playwright-report/<pha>`); `E2E_ISOLATED=1` — cho phép ca đổi công tắc tính năng khi chạy lẻ `--project=flows`.
 
@@ -92,7 +92,7 @@ Lỗi test ≠ lỗi app: xem ảnh chụp + dòng lỗi trong báo cáo. Lỗi 
 ## Thêm ca mới khi thêm tính năng
 
 1. **Trang mới** → 1 dòng trong `ROUTES` (`helpers/routes.ts`); nếu thuộc công tắc tính năng, thêm vào `lib/org-feature-routes.ts` (smoke tự kiểm màn "đang tắt").
-2. **Endpoint mới có quyền** → thêm 1 dòng vào `READS`/`WRITES` trong `rbac-api.spec.ts` (`perm` đúng khoá catalog — gõ sai là lỗi biên dịch).
+2. **Endpoint mới có quyền** → thêm 1 dòng vào `READS`/`WRITES` trong `rbac-api.spec.ts` (`perm` đúng khoá catalog trong `@trinity/rbac`).
 3. **Dữ liệu mới cần cho nhiều test** → tạo trong `seed/seed.setup.ts` (dùng `mkContact/mkUser/mkRole` ở `seed/lib.ts` hoặc `record({...})` với `del` + `soft` nếu API chỉ xoá mềm) — **mỗi bản ghi tạo ra PHẢI vào manifest ngay khi tạo**; `seed/snapshot.ts` thêm loại bản ghi mới để kiểm "số bản ghi thật trước = sau".
 4. **Luồng nghiệp vụ mới** → file `flows/<tên>.spec.ts` bắt đầu bằng `requireWrite()`; dữ liệu `prefix('…')`; không dùng `Date.now()` làm mã đối chiếu nếu API che chuỗi số dài (tóm tắt đề xuất AI che mọi chuỗi số như SĐT — dùng mã CHỮ).
 5. **Ca phụ thuộc cấu hình chưa có** (khoá dịch vụ ngoài) → `test.skip(cond, 'lý do rõ')`, không giả xanh.

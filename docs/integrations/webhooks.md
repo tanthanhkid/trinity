@@ -61,8 +61,8 @@ def verify(secret: str, raw_body: bytes, header: str, tolerance=300) -> bool:
 ## Data you receive
 
 - `contact.*`, `deal.*` and `pos.order.completed` events carry core fields only (no address or custom fields). `custom_record.*` events carry the row's own field values.
-- The payload is computed by the **permissions of the endpoint's creator (or last editor)**: only records that person can see are sent (`contacts.view` / `deals.view` / `pos.sell` by scope); phone numbers are full only if that person has `contacts.phone_full` covering that customer, otherwise masked like `***123`. A person who **changes the URL** of the endpoint (other than the creator) becomes the new "creator" — permissions follow whoever chooses where the data goes; changing events / regenerating the secret / renaming does not transfer ownership.
-- If the creator is locked or loses the "Manage webhooks" permission ⇒ the endpoint is disabled automatically.
+- Webhooks are an organisation setting: only admins and the owner create or edit endpoints. The payload carries the organisation's data in full, including full phone numbers (the data goes to your own systems; only data sent to AI assistants is masked). The endpoint belongs to its **creator (or the last person who changed its URL)**: a person who changes the URL becomes the new creator, because responsibility follows whoever chooses where the data goes; changing events / regenerating the secret / renaming does not transfer ownership.
+- If the creator is locked, removed from the organisation or no longer an admin ⇒ the endpoint is disabled automatically (`creator_unauthorized`).
 
 ## Events
 

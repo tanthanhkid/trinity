@@ -23,7 +23,7 @@ export function slugifyObjectKey(label: string): string {
 
 /**
  * Thêm / sửa thông tin 1 tính năng tuỳ biến. Mã (`key`) tự sinh từ tên và KHÔNG đổi được sau khi tạo (là địa chỉ
- * `/x/<mã>`). “Vai trò được thấy” chỉ THU HẸP người xem — không cấp thêm quyền; để trống = mọi người có quyền xem.
+ * `/x/<mã>`). Không còn chọn vai trò được thấy (đã bỏ cùng vai trò tuỳ biến): mọi thành viên của tổ chức đều thấy.
  */
 export function ObjectFormDialog({ open, onOpenChange, object, onCreated }: {
   open: boolean

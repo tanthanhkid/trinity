@@ -43,19 +43,19 @@ Skipping verification works, but then anyone who learns the URL can send fake ev
 
 ## Your tools → Trinity: public API with an API key
 
-Create a key under **Settings › API keys** (Cài đặt › Khoá API). Pick the **owner**: every record is created *as that person*, with that person's permissions and data scope, exactly as if they had used the app. Tick only the scopes the automation needs:
+Create a key under **Settings › API keys** (Cài đặt › Khoá API). Pick the **owner**: every record is created *as that person* (the owner becomes the assignee), exactly as if they had used the app; the owner must be an active member of the organisation. Tick only the scopes the automation needs:
 
-| Scope | Endpoint | Creates | Owner needs permission |
-|---|---|---|---|
-| `contacts:create` | `POST /api/v1/public/contacts` | Customer | (owner becomes the assignee) |
-| `contacts:create` | `GET /api/v1/public/contacts/sources` | (lists customer sources for `source_id`) | |
-| `deals:create` | `POST /api/v1/public/deals` | Deal / order | `deals.manage` |
-| `tasks:create` | `POST /api/v1/public/tasks` | Task (a card on a Kanban board) | `kanban.manage` |
-| `tasks:create` | `GET /api/v1/public/tasks/columns` | (lists boards and columns for `column_id`) | `kanban.view` |
+| Scope | Endpoint | Creates |
+|---|---|---|
+| `contacts:create` | `POST /api/v1/public/contacts` | Customer (owner becomes the assignee) |
+| `contacts:create` | `GET /api/v1/public/contacts/sources` | (lists customer sources for `source_id`) |
+| `deals:create` | `POST /api/v1/public/deals` | Deal / order |
+| `tasks:create` | `POST /api/v1/public/tasks` | Task (a card on a Kanban board) |
+| `tasks:create` | `GET /api/v1/public/tasks/columns` | (lists boards and columns for `column_id`) |
 
-Administrators cannot own a key, and a key stops working (`403`) if its owner is later made an administrator: create a new key for a staff account with just the permissions needed.
+A key stops working (`401`) when its owner is no longer an active member of the organisation: create a new key owned by a current member. Only admins and the owner create keys.
 
-Send the key in the header `X-API-Key: trinity_live_…` (on a multi-company host keys start with the company, e.g. `c5.trinity_live_…` — send the whole key as shown). Limit: 100 requests per minute per key. Errors: `401` wrong/revoked key or missing scope, `403` the owner lacks the permission, `400` invalid data.
+Send the key in the header `X-API-Key: trinity_live_…` (keys issued by older versions of a multi-company host may start with `c<id>.`; send the whole key as shown). Limit: 100 requests per minute per key. Errors: `401` wrong/revoked key or missing scope, `400` invalid data.
 
 ### Create a deal (order)
 
@@ -71,8 +71,8 @@ curl -X POST https://<your-trinity>/api/v1/public/deals \
 | `value` | no | VND, integer |
 | `status` | no | `open` (default), `won`, `lost` |
 | `description`, `note` | no | ≤ 5000 characters |
-| `contact_phone` | no | Links the deal to the customer with this phone, searched within the owner's data scope |
-| `contact_name` | no | If no customer has that phone, a new customer is created with this name (owner needs `contacts.create`). Without it, an unknown phone returns `400` |
+| `contact_phone` | no | Links the deal to the customer with this phone, searched in the organisation's customers |
+| `contact_name` | no | If no customer has that phone, a new customer is created with this name . Without it, an unknown phone returns `400` |
 | `contact_source_id` | no | Source for a newly created customer (`GET /public/contacts/sources`) |
 
 Response `201`: `{ "deal": { "id", "code", … }, "contact_id", "contact_created" }`. The deal is assigned to the owner and emits `deal.created`.

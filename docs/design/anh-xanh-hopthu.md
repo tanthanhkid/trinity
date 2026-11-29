@@ -12,7 +12,7 @@ Thiết kế: `hopthu-desktop` · `hopthu-mobile` · `hopthu-mobile2` (khay hồ
 ## Hồ sơ khách sửa tại chỗ (`components/inbox/customer-profile.tsx`)
 
 - Dùng cho **cả Zalo OA và Messenger** (hội thoại Messenger có `contact_id`: tin đầu của khách tự tìm/tạo hồ sơ, link chat / bình luận cũng ghép) — cột phải desktop và khay «Hồ sơ khách» điện thoại đều sửa được, cùng quyền.
-- Dữ liệu và ghi dùng API sẵn có của màn chi tiết khách: `GET/PATCH /contacts/:id`, khoá cache `["contact", id]` dùng chung, quyền `contacts.view` (xem) / `contacts.update` (sửa).
+- Dữ liệu và ghi dùng API sẵn có của màn chi tiết khách: `GET/PATCH /contacts/:id`, khoá cache `["contact", id]` dùng chung, mọi thành viên đều xem và sửa được.
 - Sửa = lưu ngay + `showUndoToast("Đã lưu …")`; Hoàn tác PATCH lại giá trị cũ. Giá trị cũ rỗng mà BE không cho xoá (giai đoạn, trạng thái chi tiết) ⇒ toast không có Hoàn tác.
 - Giai đoạn: `StageChip` theo mã bền nhóm `contact_stage` (`new`→new, `follow_up_2`→consult, `follow_up_3`→quote, `won`→won, mã khác→neutral).
 - Họ tên: chỉ Quản trị (`isAdmin`) sửa — đúng luật BE `ContactsService.update`.

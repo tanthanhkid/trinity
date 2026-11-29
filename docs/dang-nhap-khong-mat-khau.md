@@ -10,7 +10,7 @@ Từ #675, Trinity đăng nhập giống claude.ai:
   khoản đó (và gắn Google vào tài khoản). Email chưa có tài khoản ⇒ không tự tạo: theo luật cũ (đăng ký công ty mới nếu bản
   cài đặt mở đăng ký, hoặc nhận lời mời).
 - Nhận lời mời (`/invite/<token>`): nhập họ tên ⇒ nhận mã ở email được mời ⇒ vào công ty, không bắt đặt mật khẩu.
-- **Cài đặt › Tài khoản**: liên kết / gỡ Google, đặt / đổi / bỏ mật khẩu (không cho bỏ đường đăng nhập cuối cùng).
+- **Cài đặt › Hồ sơ cá nhân**: liên kết / gỡ Google, đặt / đổi / bỏ mật khẩu (không cho bỏ đường đăng nhập cuối cùng).
 
 Thiếu cấu hình nào thì màn đăng nhập ẩn luồng đó (`GET /api/v1/auth/methods` báo `email_login_enabled`,
 `google_enabled`, `password_login_enabled`). Không cấu hình gì ⇒ vẫn đăng nhập bằng mật khẩu như cũ.

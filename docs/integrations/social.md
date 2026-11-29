@@ -10,11 +10,11 @@ Organisation feature `social_posting` (`@RequireOrgFeature`). Screen: `/social` 
 
 Since #102 Facebook Page is the only posting network (`SOCIAL_NETWORKS = ['facebook']`). YouTube, TikTok, Instagram and Google Business Profile were removed; see *Removed networks* below.
 
-## Permissions
-- `social.post` — compose, publish, view posts, cancel unfinished channels, retry.
-- `social.manage` (sensitive) — link/unlink channels, remove a published post from the network.
+## Who can do what
+- Members: compose, publish, schedule, view posts, cancel unfinished channels, retry.
+- Admins and the owner: link/unlink channels, re-enable a removed channel, remove a published post from the network.
 
-Linked channels belong to the company: everyone with `social.post` can post to every active channel.
+Linked channels belong to the organisation: every member can post to every active channel.
 
 ## Prerequisites (Facebook Page)
 1. A Meta app with the "Manage everything on your Page" use case and the permissions `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`.

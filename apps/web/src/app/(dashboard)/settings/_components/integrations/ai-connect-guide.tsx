@@ -69,7 +69,7 @@ export function AiConnectGuide({ mcpUrl, baseUrlConfigured }: { mcpUrl: string |
         ]}
       />
       <p className="text-xs text-muted-foreground">
-        Bạn cần quyền &ldquo;Nối tài khoản của mình vào ChatGPT/Claude&rdquo; (integrations.ai_connect). Nếu bấm Cho phép bị từ chối, hãy nhờ quản trị viên cấp quyền này cho vai trò của bạn.
+        Thành viên nào của tổ chức cũng nối được tài khoản của mình. Trợ lý chỉ làm được việc nằm trong vai trò của bạn (Chủ sở hữu, Quản trị viên hoặc Thành viên).
       </p>
     </div>
   )

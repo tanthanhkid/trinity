@@ -17,8 +17,7 @@ Full description: [docs/ci.md](../ci.md). Required to merge: `ci-ok`, `CLA`, `Se
 | Secret scan (gitleaks) | every PR | ~10 s |
 | CLA | every PR | ~10 s |
 | Rust build and Rust pg tests | `main` and manual runs (pg tests also on PRs that change `server/`); not required | several min |
-| Tests with Postgres (migrate + db specs) | PR steps run only when migrations, the schema contract or Postgres test code changed; always on `main`. Not required | ~2 min |
-| Web build and UI checks | PR steps run only when `apps/web/`, `packages/`, the lockfile or the CI workflow changed; always on `main`. Runs `next build` (static export to `apps/web/out`), checks the export, starts the test static server, then the checks in `apps/web/e2e/premium/` (see its README). Not required | ~5 min |
+| Web build and UI checks | `main` and manual runs only (not on PRs for now, see ci.md). Runs `next build` (static export to `apps/web/out`), checks the export, starts the test static server, then the checks in `apps/web/e2e/premium/` (see its README). Not required | ~5 min |
 
 A nightly workflow runs the full test suite, the Playwright e2e and dependency audits.
 
@@ -36,7 +35,7 @@ The deploy script builds and ships the self-hosted server:
     `pnpm install` only when a `package.json` or the lockfile changed; the Rust binary (which embeds the web export) is rebuilt when `server/` or the web export changed.
     Build caches (`cargo`, Next.js) stay in the build checkout, so repeat builds are fast.
   - **Build errors stop the deploy** before anything is shipped; the server keeps running the previous release.
-  - **Backups:** `.env` is copied (mode 600) every time. The database is dumped **only when the diff contains a migration or a schema change**.
+  - **Backups:** `.env` is copied (mode 600) every time. The database is dumped **only when the diff contains a migration or a schema change**. Stop the server around a migration that rewrites many tables, and when the table owner is not a superuser follow the checklist in [multi-tenant.md](../multi-tenant.md#upgrading-an-existing-install) (`GRANT SET ON PARAMETER` before `trinity migrate`).
   - **Previous release kept as a directory** (moved aside, not archived; the last three are kept), so rollback is a move back plus a restart.
   - **Health gate:** `/api/v1/health` and the web login page must answer 200 within 40 s, otherwise the script rolls back automatically.
     A rollback after a migration does not undo the database; restore the dump taken just before.

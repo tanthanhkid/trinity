@@ -16,8 +16,8 @@ interface Props {
   valueFormat?: (v: number) => string
   /**
    * Hiện chú thích (legend) bên dưới biểu đồ. Mặc định `true` để giữ nguyên
-   * hành vi cho các báo cáo (báo cáo, chấm công). Truyền `false`
-   * khi nơi gọi đã có bảng chú thích riêng bên cạnh (vd Dashboard nhân sự) để
+   * hành vi cho các báo cáo. Truyền `false`
+   * khi nơi gọi đã có bảng chú thích riêng bên cạnh để
    * tránh trùng lặp chú thích.
  */
   showLegend?: boolean

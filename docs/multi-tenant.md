@@ -134,8 +134,31 @@ and `trinity migrate` grants the table privileges to it. The startup check still
 
 ## Upgrading an existing install
 
-Back up the database first (`pg_dump` as superuser, see Backups above). Then deploy as usual (`trinity migrate` then `trinity serve`; the Docker compose file
-already does this). Migration `0035_org_bang_chung_rls` runs in one transaction:
+Checklist, in this order (the default Docker setup, where the database user is a superuser, needs only steps 1, 2, 5 and 6):
+
+1. **Dump the database** as a superuser or a `BYPASSRLS` role: `pg_dump "$DATABASE_URL" -Fc --no-owner > before.dump`. A rollback
+   does not undo migrations, so this dump is the way back. It also holds the only copy of payroll, HR and attendance data: migration
+   `0034_bo_luong_nhan_su_cham_cong` (same upgrade, #686) drops those tables.
+2. **Stop the server** (`trinity serve`, every process on that database). Migration `0035` rewrites keys and policies of every
+   business table and must not race with live requests.
+3. **Only when the table owner (the user of `DATABASE_URL`) is not a superuser** (managed databases, a dedicated `trinity` role),
+   run once as a superuser, before migrating. PostgreSQL 15 and later (the 16 supported) need the owner to be allowed to set the
+   two custom parameters, because migration `0035` creates functions that carry `SET app.platform`; without the grant
+   `trinity migrate` fails with `permission denied to set parameter "app.platform"`:
+
+   ```sql
+   GRANT SET ON PARAMETER app.platform, app.org_id TO <owner>;
+   CREATE ROLE trinity_app NOLOGIN NOINHERIT NOBYPASSRLS;           -- skip if it exists, or if the owner has CREATEROLE
+   GRANT trinity_app TO <owner> WITH SET TRUE;                      -- lets the owner `SET ROLE trinity_app`
+   ALTER ROLE <owner> BYPASSRLS;                                    -- pg_dump and `check-invariants` need it (forced RLS)
+   ```
+4. Deploy the new binary or image and run `trinity migrate` (the Docker compose file does this as the one-shot step). If you
+   cannot give the owner `CREATEROLE`, the role from step 3 must already exist; migrate then grants it the table privileges.
+5. Start `trinity serve`, sign in as an admin, check the screens and the health endpoint. Run `trinity check-invariants` and
+   compare row counts per table with the dump if the install used old per-company schemas (below).
+6. Keep `before.dump` until the new version has run for a few days.
+
+Migration `0035_org_bang_chung_rls` runs in one transaction:
 
 1. creates org 1 from the current company (`company_name`, `logo_url`, `org_plan`, `org_features` settings; companies of an
    old `platform.companies` keep their id);

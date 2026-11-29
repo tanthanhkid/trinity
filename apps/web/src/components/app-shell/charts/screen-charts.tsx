@@ -8,9 +8,7 @@ import { formatChartNumber, withSequentialColors } from "./chart-data"
 import { categoryColor, CHART_NEUTRAL, withRankColors } from "./chart-colors"
 
 /* =============================================================================
- * Khối BIỂU ĐỒ dùng cho 8 màn NGOÀI Trung tâm báo cáo:
- * Lương · Chấm công · Thống kê
- * bảo hiểm · Doanh số nhân viên.
+ * Khối BIỂU ĐỒ dùng cho các màn NGOÀI Trung tâm báo cáo.
  *
  * 🔴 Đặt ở `components/app-shell/charts/` chứ không trong một màn cụ thể: 8 màn này
  * nằm rải ở 8 nhánh route khác nhau, không màn nào là "chủ". Để trong một màn

@@ -1,5 +1,7 @@
 # Phản biện lần 7 (kiểm chốt): PLAN.md và ISSUES.md (viết lại backend bằng Rust)
 
+> **Tài liệu lịch sử (29/11/2026).** Viết trong đợt viết lại backend bằng Rust (11/2026) và giữ để tham khảo, không cập nhật theo mã. Nó có thể mô tả như đang dùng những thứ đã gỡ hoặc thay: bản Node, lương/nhân sự/chấm công/KPI (#686), schema riêng mỗi công ty và `MULTI_TENANT` (#687), ma trận quyền và phạm vi own/team/subtree (#688). Hiện hành: [architecture.md](../architecture.md), [multi-tenant.md](../multi-tenant.md), [thanh-vien.md](../thanh-vien.md).
+
 Ngày 26/11/2026 · Worktree `rust-plan` (HEAD `fef6dab`, `docs/rust` chưa commit) · Người phản biện độc lập. Không sửa plan hay mã, không build
 hay test. Không phản biện các quyết định trong `DECISIONS.md`, chỉ nêu hệ quả kỹ thuật chưa được ghi. Đối chiếu Next.js 16.3.8
 (bản `apps/web/package.json` dùng) ở `trinity-review/node_modules/.pnpm/next@16.3.8…`, và mã thật trong `services/`,

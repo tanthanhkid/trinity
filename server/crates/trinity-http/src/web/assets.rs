@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 /// Tên đoạn giữ chỗ.
 const PLACEHOLDER: &str = "_";
 
-/// Đuôi tệp payload RSC do Next xuất (`<route>.txt`).
-const RSC_EXTS: [&str; 2] = ["txt", "rsc"];
+/// Đuôi tệp payload RSC do Next xuất (`<route>.txt`; Next export chỉ sinh `.txt`).
+const RSC_EXTS: [&str; 1] = ["txt"];
 
 /// Kho tệp tĩnh trên đĩa.
 #[derive(Debug, Clone)]

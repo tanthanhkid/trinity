@@ -52,6 +52,21 @@ fn find_in(dir: &Path, segs: &[String]) -> Option<PathBuf> {
         let index = dir.join("index.html");
         return index.is_file().then_some(index);
     };
+    // Đoạn cuối `<stem>.txt` (payload RSC): tệp đúng tên; không có thì `_.txt`, nhưng CHỈ khi không có route tên thật cùng
+    // thư mục (`<stem>.html` hoặc `<stem>/`) — tránh trả dữ liệu route `[id]` cho route tĩnh. Không rơi về `_.html`.
+    if rest.is_empty()
+        && let Some(stem) = rsc_txt_stem(first)
+    {
+        let exact = dir.join(first);
+        if exact.is_file() {
+            return Some(exact);
+        }
+        if stem != PLACEHOLDER && (dir.join(format!("{stem}.html")).is_file() || dir.join(stem).is_dir()) {
+            return None;
+        }
+        let ph = dir.join(format!("{PLACEHOLDER}.txt"));
+        return ph.is_file().then_some(ph);
+    }
     let names: [&str; 2] = [first.as_str(), PLACEHOLDER];
     let tried = if first == PLACEHOLDER { 1 } else { 2 };
     for name in &names[..tried] {
@@ -78,6 +93,11 @@ fn find_in(dir: &Path, segs: &[String]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// `37.txt` → `Some("37")`: chỉ đuôi `.txt` thường (phân biệt hoa thường), thân không rỗng.
+fn rsc_txt_stem(seg: &str) -> Option<&str> {
+    seg.strip_suffix(".txt").filter(|s| !s.is_empty())
 }
 
 /// Giải mã `%XX`. `None` khi sai cú pháp hoặc không phải UTF-8.
@@ -150,6 +170,8 @@ mod tests {
             "login.html",
             "contacts.html",
             "contacts/_.html",
+            "contacts/_.txt",
+            "contacts/new.html",
             "contacts/_/__next._tree.txt",
             "contacts/_/__next.contacts.$d$id.__PAGE__.txt",
             "x/_.html",
@@ -157,6 +179,7 @@ mod tests {
             "x/_/_.html",
             "x/_/v/_.html",
             "s/_.html",
+            "docs/v1.2.html",
             "settings/index.html",
             "_next/static/chunks/a.js",
         ] {
@@ -186,6 +209,19 @@ mod tests {
                 "/contacts/123/__next.contacts.$d$id.__PAGE__.txt",
                 Some("contacts/_/__next.contacts.$d$id.__PAGE__.txt"),
             ),
+            ("/contacts/123.txt", Some("contacts/_.txt")),
+            ("/contacts/new.txt", None),
+            ("/contacts/new.TXT", Some("contacts/_.html")),
+            ("/contacts/37.txt", Some("contacts/_.txt")),
+            ("/s/shop.vn", Some("s/_.html")),
+            ("/s/john.doe", Some("s/_.html")),
+            ("/s/a%40b.com", Some("s/_.html")),
+            ("/docs/v1.2.html", Some("docs/v1.2.html")),
+            ("/docs/v1.2", Some("docs/v1.2.html")),
+            ("/contacts.txt", None),
+            ("/x/person.txt", None),
+            ("/x/person/99.txt", None),
+            ("/x/person/99.json", Some("x/_/_.html")),
             ("/x/person", Some("x/_.html")),
             ("/x/person/new", Some("x/_/new.html")),
             ("/x/person/99", Some("x/_/_.html")),

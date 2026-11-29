@@ -234,6 +234,32 @@ describe("FacebookComments", () => {
       expect(screen.getByText(/Không thấy bài nào khớp trong 100 bài gần nhất/)).toBeTruthy()
     })
 
+    it("sửa luật của Fanpage đã ngắt kết nối ⇒ báo không còn kết nối, không bảo chọn Page; nút Tải lại gọi lại máy chủ", async () => {
+      routes()
+      mockGet.mockImplementation(async (url: string) => {
+        if (url === "/facebook/comment-rules") return { data: { data: [RULE] } }
+        if (url === "/facebook/comments") return { data: { data: [] } }
+        if (url === "/facebook/pages/5/posts") return { data: POSTS }
+        throw new Error(url)
+      })
+      renderWith([{ id: 5, page_id: "555666", name: "Quán khác", is_active: true }])
+      fireEvent.click(await screen.findByRole("button", { name: /Sửa/ }))
+      await screen.findByLabelText(/Tên luật/)
+      expect((screen.getByLabelText(/tìm bài trên Fanpage/i) as HTMLInputElement).disabled).toBe(true)
+      expect(screen.getByText(/không còn kết nối/)).toBeTruthy()
+      expect(screen.queryByText(/Chọn một Fanpage ở ô/)).toBeNull()
+    })
+
+    it("nút Tải lại bài gọi lại máy chủ", async () => {
+      routes(); renderWith([{ ...PAGE_OBJ, is_active: true }])
+      await openDialog()
+      fireEvent.focus(screen.getByLabelText(/tìm bài trên Fanpage/i))
+      await screen.findByText("Tuyển dụng")
+      expect(postCalls()).toHaveLength(1)
+      fireEvent.click(screen.getByRole("button", { name: "Tải lại danh sách bài" }))
+      await waitFor(() => expect(postCalls()).toHaveLength(2))
+    })
+
     it("giữ dán link và chọn bài Trinity như cũ", async () => {
       routes(); renderWith([{ ...PAGE_OBJ, is_active: true }])
       await openDialog()

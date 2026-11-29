@@ -306,13 +306,13 @@ export interface FacebookPagePostSearch {
   has_more: boolean
 }
 
-/** Bài gần nhất của Fanpage (kể cả bài đăng thẳng trên Facebook, không qua Trinity) để gắn vào luật bình luận: tải MỘT lần mỗi Page (tối đa 100 bài, `q` rỗng), người dùng gõ chữ thì lọc ở client. `pageId` = id Page trong Trinity. */
+/** Bài gần nhất của Fanpage (kể cả bài đăng thẳng trên Facebook, không qua Trinity) để gắn vào luật bình luận: tải MỘT lần mỗi Page (tối đa 100 bài, `q` rỗng; cũ quá 30 giây thì tải lại khi mở ô tìm), người dùng gõ chữ thì lọc ở client. `pageId` = id Page trong Trinity. */
 export function useFacebookPagePosts(pageId: number | null, enabled: boolean) {
   return useQuery<FacebookPagePostSearch>({
     queryKey: [...FB_KEYS.pagePosts, pageId],
     enabled: enabled && pageId !== null,
     retry: false,
-    staleTime: 5 * 60_000,
+    staleTime: 30_000,
     queryFn: async () => (await apiClient.get<FacebookPagePostSearch>(`/facebook/pages/${pageId}/posts`, { params: { q: "", limit: 100 } })).data,
   })
 }

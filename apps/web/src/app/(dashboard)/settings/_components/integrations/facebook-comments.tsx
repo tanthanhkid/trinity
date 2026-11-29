@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
-import { AlertTriangle, ExternalLink, FlaskConical, Loader2, MessageCircle, Pencil, Plus, Search, Trash2 } from "lucide-react"
+import { AlertTriangle, ExternalLink, FlaskConical, Loader2, MessageCircle, Pencil, Plus, RefreshCw, Search, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -109,7 +109,13 @@ function PagePostFinder({ page, hint, selectedId, onPick }: { page: FacebookPage
       <div className="relative">
         <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
         <Input id="cr-find" type="search" value={term} disabled={!page} onFocus={() => setActive(true)} onChange={(e) => { setTerm(e.target.value); setActive(true) }} maxLength={100}
-          placeholder={page ? `Gõ vài chữ trong bài của ${page.name} (bỏ trống = bài mới nhất)` : "Chọn Fanpage ở ô \"Áp cho Fanpage\" để tìm bài"} className="h-9 pl-8 max-sm:h-11" />
+          placeholder={page ? `Gõ vài chữ trong bài của ${page.name} (bỏ trống = bài mới nhất)` : "Chọn Fanpage ở ô \"Áp cho Fanpage\" để tìm bài"} className="h-9 pl-8 pr-9 max-sm:h-11" />
+        {page && active && (
+          <button type="button" onClick={() => void search.refetch()} disabled={search.isFetching} aria-label="Tải lại danh sách bài"
+            className="absolute right-1.5 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+            <RefreshCw className={`size-3.5 ${search.isFetching ? "animate-spin" : ""}`} aria-hidden />
+          </button>
+        )}
       </div>
       {!page && <p className="text-xs text-muted-foreground">{hint}</p>}
       {page && active && (
@@ -179,7 +185,9 @@ function RuleDialog({ open, onOpenChange, rule, pages }: { open: boolean; onOpen
   const activePages = pages.filter((p) => p.is_active)
   const chosen = pageId !== ALL ? pages.find((p) => p.page_id === pageId) : undefined
   const searchPage = chosen ? (chosen.is_active ? chosen : null) : pageId === ALL && activePages.length === 1 ? activePages[0] : null
-  const searchHint = chosen && !chosen.is_active ? "Fanpage này đang tắt hoặc đã ngắt kết nối nên chưa tìm bài được. Bật lại Fanpage hoặc dán link bài." : "Chọn một Fanpage ở ô «Áp cho Fanpage» rồi tìm bài của Fanpage đó."
+  const searchHint = chosen && !chosen.is_active ? "Fanpage này đang tắt hoặc đã ngắt kết nối nên chưa tìm bài được. Bật lại Fanpage hoặc dán link bài."
+    : pageId !== ALL && !chosen ? "Fanpage này không còn kết nối với Trinity nên không tìm được bài. Kết nối lại Fanpage, hoặc dán link bài."
+    : "Chọn một Fanpage ở ô «Áp cho Fanpage» rồi tìm bài của Fanpage đó."
   // Chọn bài chỉ điền ô bài (xoá lỗi cũ); không đổi «Áp cho Fanpage». Lúc lưu, link <page>_<post> tự gán Page theo đúng luồng dán link.
   const pickFound = (postId: string) => {
     setError(null)

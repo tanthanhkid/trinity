@@ -600,7 +600,7 @@ async fn bai_dang_cua_page_phan_trang_theo_con_tro() {
         "giờ Graph được chuẩn hoá RFC 3339"
     );
     assert_eq!(posts[1].message, "");
-    assert_eq!(next.as_deref(), Some("CUR2"));
+    assert_eq!(next.as_deref(), Some("after=CUR2"));
     // Trang cuối: không `paging.next` ⇒ hết (dù có con trỏ).
     Mock::given(method("GET"))
         .and(path("/v25.0/P1/published_posts"))
@@ -611,8 +611,34 @@ async fn bai_dang_cua_page_phan_trang_theo_con_tro() {
         })))
         .mount(&server)
         .await;
-    let (posts, next) = c.list_page_posts("P1", "PT", Some("CUR2"), 2).await.unwrap();
+    let (posts, next) = c.list_page_posts("P1", "PT", Some("after=CUR2"), 2).await.unwrap();
     assert_eq!((posts.len(), next), (1, None));
+    // Phân trang theo thời gian: `paging.next` chỉ có until/__paging_token, không có `cursors` ⇒ vẫn đi tiếp bằng các tham số đó.
+    Mock::given(method("GET"))
+        .and(path("/v25.0/P4/published_posts"))
+        .and(wiremock::matchers::query_param_is_missing("until"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{ "id": "P4_1" }],
+            "paging": { "next": "https://evil.example/x/v25.0/P4/published_posts?limit=2&until=1700000000&__paging_token=enc_AbC&access_token=LEAK&fields=id" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v25.0/P4/published_posts"))
+        .and(query_param("until", "1700000000"))
+        .and(query_param("__paging_token", "enc_AbC"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [{ "id": "P4_2" }] })))
+        .mount(&server)
+        .await;
+    let (posts, next) = c.list_page_posts("P4", "PT", None, 2).await.unwrap();
+    assert_eq!(posts.len(), 1);
+    let next = next.expect("có trang kế theo thời gian");
+    assert!(
+        !next.contains("LEAK") && !next.contains("fields"),
+        "chỉ giữ tham số phân trang: {next}"
+    );
+    let (posts, next2) = c.list_page_posts("P4", "PT", Some(&next), 2).await.unwrap();
+    assert_eq!((posts[0].id.as_str(), next2), ("P4_2", None));
     // Thiếu quyền ⇒ lỗi phân loại là quyền; thân `data` sai kiểu ⇒ lỗi định dạng.
     mount(&server, "GET", "/v25.0/P2/published_posts", 403, graph_error(10, None)).await;
     let e = c.list_page_posts("P2", "PT", None, 2).await.unwrap_err();

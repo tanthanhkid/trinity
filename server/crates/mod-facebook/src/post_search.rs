@@ -133,6 +133,7 @@ pub async fn search(
             _ => break,
         }
     }
+    has_more |= all.len() > MAX_SCAN;
     all.truncate(MAX_SCAN);
     Ok(PostSearchResult {
         data: filter_posts(&all, &params.q, params.limit),

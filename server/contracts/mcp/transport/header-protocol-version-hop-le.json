@@ -10382,13 +10382,13 @@
         {
           "name": "search_facebook_page_posts",
           "title": "Tìm bài đăng của Fanpage để gắn vào luật bình luận / Search a Facebook Page's posts",
-          "description": "Tìm bài đăng trên một Fanpage (kể cả bài đăng thẳng trên Facebook, không qua Trinity) để người dùng chọn bài gắn vào luật bình luận. Facebook không có tìm theo chữ nên Trinity lấy tối đa 100 bài gần nhất rồi lọc theo query (không phân biệt hoa thường và dấu); query trống = các bài mới nhất. Mỗi bài có post_id dạng <page>_<post>, đoạn đầu nội dung, ngày đăng và link: đưa danh sách cho người dùng chọn rồi dùng post_id làm post_link của create_comment_rule / update_comment_rule. Bỏ trống page_id khi công ty chỉ có một Fanpage. Chỉ đọc, không đăng hay sửa gì trên Facebook. Lỗi thiếu quyền hoặc token hết hạn ⇒ báo người dùng kết nối lại Fanpage. / Searches a Facebook Page's recent posts (including posts made directly on Facebook) so the user can pick one for a comment rule. Facebook has no text search: Trinity reads up to the latest 100 posts and filters by query (case- and accent-insensitive). Read-only.",
+          "description": "Tìm bài đăng trên một Fanpage (kể cả bài đăng thẳng trên Facebook, không qua Trinity) để người dùng chọn bài gắn vào luật bình luận. Facebook không có tìm theo chữ nên Trinity lấy tối đa 100 bài gần nhất rồi lọc theo query (không phân biệt hoa thường và dấu); query trống = các bài mới nhất. Mỗi bài có post_id dạng <page>_<post>, đoạn đầu nội dung, ngày đăng và link: đưa danh sách cho người dùng chọn rồi dùng post_id làm post_link của create_comment_rule / update_comment_rule. Bỏ trống page_id khi công ty chỉ có một Fanpage đang bật. Chỉ đọc, không đăng hay sửa gì trên Facebook. Lỗi thiếu quyền hoặc token hết hạn ⇒ báo người dùng kết nối lại Fanpage. / Searches a Facebook Page's recent posts (including posts made directly on Facebook) so the user can pick one for a comment rule. Facebook has no text search: Trinity reads up to the latest 100 posts and filters by query (case- and accent-insensitive). Read-only.",
           "inputSchema": {
             "$schema": "http://json-schema.org/draft-07/schema#",
             "type": "object",
             "properties": {
               "page_id": {
-                "description": "page_id Fanpage; bỏ trống khi công ty chỉ có một Page / Facebook Page id",
+                "description": "page_id Fanpage; bỏ trống khi công ty chỉ có một Fanpage đang bật / Facebook Page id",
                 "type": "string",
                 "maxLength": 40
               },

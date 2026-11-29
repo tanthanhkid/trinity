@@ -39,7 +39,7 @@ export const webDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 /** Tạo máy chủ (chưa listen). `legal` mặc định đọc từ env. */
 export function createServer({ outDir = join(webDir, 'out'), storeDomain = 'store.test', legal = legalFromEnv(), apiProxy = process.env.API_PROXY_URL } = {}) {
   const rules = buildRules(outDir)
-  const storeHost = new RegExp(`^([a-z0-9-]+)\\.${storeDomain.replace(/\./g, '\\.')}$`)
+  const storeHost = new RegExp(`^([a-z0-9-]+)\\.${storeDomain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
   const LEGAL_PATHS = new Set(['/privacy', '/terms'])
   const send = (res, status, type, body) => {
     res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' })

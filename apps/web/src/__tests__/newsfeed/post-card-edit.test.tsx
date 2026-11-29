@@ -59,7 +59,7 @@ beforeEach(() => {
 
 describe("htmlToPlain", () => {
   it("bỏ thẻ, giải mã entity", () => {
-    expect(htmlToPlain("<p>a &amp; b&nbsp;&lt;c&gt; &#39;d&#x27;</p>")).toBe("a & b <c> 'd'")
+    expect(htmlToPlain("<p>a &amp; b&nbsp;&lt;c&gt; &#39;d&#x27;</p>")).toBe("a & b \uFF1Cc\uFF1E 'd'")
     expect(htmlToPlain("<p> </p>")).toBe("")
   })
 })

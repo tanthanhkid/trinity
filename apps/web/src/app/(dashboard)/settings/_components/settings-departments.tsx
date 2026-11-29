@@ -14,11 +14,11 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useDepartments, useUpdateDepartments } from "@/hooks/use-departments"
-import { usePermissions } from "@/lib/rbac"
+import { useOrgRole } from "@/lib/rbac"
 import { SettingsSectionActions } from "./settings-section-header"
 
 export function SettingsDepartments(): React.ReactElement {
-  const canEdit = usePermissions().can("org.manage")
+  const canEdit = useOrgRole().isAdmin
   const departments = useDepartments()
   const update = useUpdateDepartments()
 

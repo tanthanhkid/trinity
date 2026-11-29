@@ -14,7 +14,7 @@ import { join, relative } from "node:path"
  *  - `*_ROLES` (hằng tập vai trò), `realRole`, `deniedRoles`
  *
  * Ngoại lệ hợp lệ: ghi vào ALLOWLIST theo `file:dòng` kèm lý do (giá trị dữ liệu
- * nghiệp vụ không phải vai trò). Ngoại lệ hiện có: màn Thành viên, so vai trò tổ chức owner/admin/member.
+ * nghiệp vụ không phải vai trò). Vai trò tổ chức (owner/admin/member) đọc qua `useOrgRole()`; không còn ngoại lệ.
  */
 
 const SRC = join(__dirname, "../..")
@@ -31,12 +31,7 @@ const FORBIDDEN: Array<{ name: string; re: RegExp }> = [
 ]
 
 /** `file:dòng` (tương đối `apps/web/src`) → lý do. */
-const ALLOWLIST: Record<string, string> = {
-  // Vai trò của tổ chức (owner/admin/member) trả từ `/members`, không phải mã vai trò tuỳ biến cũ.
-  "app/(dashboard)/settings/_components/members/member-rows.ts:111": "vai trò tổ chức của người xem",
-  "app/(dashboard)/settings/_components/members/member-rows.ts:113": "vai trò tổ chức của người xem",
-  "app/(dashboard)/settings/_components/members/settings-members.tsx:74": "vai trò tổ chức của người xem",
-}
+const ALLOWLIST: Record<string, string> = {}
 
 function walk(dir: string, out: string[]): void {
   for (const name of readdirSync(dir)) {

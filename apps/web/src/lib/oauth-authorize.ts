@@ -43,13 +43,14 @@ export function safeExternalRedirect(raw: unknown): string | null {
 }
 
 /**
- * Đường dẫn `next` sau đăng nhập: CHỈ `/oauth/authorize` (+ query). Mọi thứ khác (URL tuyệt đối, `//host`, `\`, đường dẫn
+ * Đường dẫn `next` sau đăng nhập: CHỈ `/oauth/authorize` (+ query) và `/invite/<token>`. Mọi thứ khác (URL tuyệt đối, `//host`, `\`, đường dẫn
  * khác) ⇒ null ⇒ về `/dashboard` — không dùng `next` làm open redirect.
  */
 export function safeNextPath(next: string | null | undefined): string | null {
   if (typeof next !== "string" || next.length === 0 || next.length > 8192) return null
   if (next.includes("\\") || next.includes("\n") || next.includes("\r")) return null
-  if (!/^\/oauth\/authorize(\?|$)/.test(next)) return null
+  // Chỉ hai nơi quay lại sau đăng nhập: màn đồng ý cấp quyền AI và trang nhận lời mời vào tổ chức.
+  if (!/^\/(oauth\/authorize(\?|$)|invite\/[A-Za-z0-9._~-]{1,200}$)/.test(next)) return null
   return next
 }
 

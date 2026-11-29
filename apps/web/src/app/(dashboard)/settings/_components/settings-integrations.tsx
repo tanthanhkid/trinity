@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { AlertTriangle, ArrowLeft, LayoutGrid, Loader2, PlugZap } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
-import { usePermissions } from "@/lib/rbac"
+import { AdminRequired, usePermissions } from "@/lib/rbac"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIntegrationsStatus } from "./integrations/use-integrations"
@@ -62,6 +62,9 @@ export function SettingsIntegrations() {
   }
   const status = useIntegrationsStatus(visible.length > 0)
 
+  // Thành viên mở thẳng `?muc=` của mục chỉ Quản trị viên chỉnh được (webhook, Fanpage…) ⇒ báo rõ thay vì rơi về tổng quan.
+  const target = INTEGRATION_SECTIONS.find((s) => s.value === active)
+  if (target && !canAny(...target.anyOf)) return <AdminRequired />
   if (visible.length === 0) {
     return <EmptyState icon={PlugZap} message="Bạn chưa có quyền xem mục này." />
   }

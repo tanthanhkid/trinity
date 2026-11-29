@@ -20,7 +20,8 @@ import { logout } from "@/lib/auth-api"
 import { resolveBreadcrumb, resolveCustomBreadcrumb } from "@/lib/nav-breadcrumb"
 import { useSetupStatus } from "@/hooks/use-setup-status"
 import { useCustomNav } from "@/hooks/custom-objects/use-custom-objects"
-import { usePermissions, useRoleNames } from "@/lib/rbac"
+import { usePermissions, useOrgRole } from "@/lib/rbac"
+import { OrgMenuItems, useOrgMenu } from "@/components/org/org-menu"
 import { useAuthStore } from "@/store/auth"
 import { getUserDisplayName, getUserEmailTooltip } from "@/lib/user-identity"
 
@@ -44,7 +45,8 @@ export function ShellTopbar() {
   const queryClient = useQueryClient()
   const { clearAuth } = useAuthStore()
   const { user } = useAuth()
-  const roleNames = useRoleNames()
+  const { roleLabel: roleNames } = useOrgRole()
+  const { setDialog, dialogs } = useOrgMenu()
   const { toggleSidebar, state, isMobile, openMobile } = useSidebar()
   const navExpanded = isMobile ? openMobile : state === "expanded"
 
@@ -145,13 +147,15 @@ export function ShellTopbar() {
           </span>
           <ChevronDown className="hidden size-4 text-muted-foreground sm:block" aria-hidden />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className="w-60">
+          <OrgMenuItems setDialog={setDialog} />
           <DropdownMenuItem onClick={handleLogout}>
             <LogOut className="mr-2 size-4" />
             Đăng xuất
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {dialogs}
     </header>
   )
 }

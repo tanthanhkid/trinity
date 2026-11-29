@@ -6,7 +6,7 @@ import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Camera, Loader2 } from 'lucide-react'
 import { useUploadAvatar } from '@/hooks/use-profile'
-import { useRoleNames } from '@/lib/rbac'
+import { useOrgRole } from '@/lib/rbac'
 import {
   getUserAriaLabel,
   getUserDisplayName,
@@ -26,7 +26,7 @@ interface ProfileAvatarSectionProps {
 
 export function ProfileAvatarSection({ user, onMessage }: ProfileAvatarSectionProps) {
   const uploadAvatar = useUploadAvatar()
-  const roleNames = useRoleNames()
+  const { roleLabel: roleNames } = useOrgRole()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null)
   const userDisplayName = getUserDisplayName(user)

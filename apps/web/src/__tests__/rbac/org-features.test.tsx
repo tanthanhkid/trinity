@@ -131,8 +131,8 @@ describe("<FeatureRouteGate>", () => {
 })
 
 describe("Cài đặt > Tính năng", () => {
-  it("tab gate bằng quyền settings.features", () => {
-    expect(ALL_TABS.find((t) => t.value === "features")).toMatchObject({ permission: "settings.features" })
+  it("tab chỉ Quản trị viên thấy", () => {
+    expect(ALL_TABS.find((t) => t.value === "features")).toMatchObject({ access: "admin" })
   })
   it("bấm công tắc gửi đúng patch một khoá", () => {
     render(<SettingsFeatures />)

@@ -11,8 +11,7 @@ const ROLE = 'ADMIN' as const
 
 const DIALOGS: { path: string; button: string; kind?: 'button' | 'link' }[] = [
   { path: '/products', button: 'Thêm sản phẩm' },
-  { path: '/settings?tab=roles', button: 'Tạo vai trò' },
-  { path: '/settings?tab=users', button: 'Thêm người dùng' },
+  { path: '/settings?tab=members', button: 'Mời thành viên' },
 ]
 
 async function settle(page: Page) {

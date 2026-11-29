@@ -531,7 +531,7 @@ async fn create_draft(
     e.resource_id = Some(created.id.to_string());
     e.metadata = Some(json!({ "tool": def.name, "duplicate": created.duplicate, "summary": prepared.summary }));
     audit_log(cx, &e).await;
-    let review_url = format!("{}/ai-actions?id={}", ctx.base_url, created.id);
+    let review_url = format!("{}/dashboard?ai_action={}", ctx.base_url, created.id);
     let message = format!(
         "Đã tạo đề xuất #{}, chờ người dùng duyệt tại {review_url}. Thao tác chưa được thực hiện cho tới khi người dùng duyệt.",
         created.id
@@ -642,7 +642,7 @@ async fn notify(cx: &ActionCx<'_>, id: i32, summary: &str) {
             event_type: "ai_action.created".to_owned(),
             title: "AI đề xuất một thao tác — chờ bạn duyệt".to_owned(),
             body: shown(summary, 200),
-            action_url: Some(format!("/ai-actions?id={id}")),
+            action_url: Some(format!("/dashboard?ai_action={id}")),
         };
         create_notification(&mut tx, &[item])
             .await
@@ -897,7 +897,9 @@ pub fn get_action_status<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture
         let st = effective_status(&status, result.is_some(), decided_at, expires_at, Utc::now());
         // Lý do lỗi CHI TIẾT chỉ người duyệt thấy trên web: trả cho AI thì thành oracle dò dữ liệu.
         let error = if st == "failed" {
-            json!("Không thực hiện được — lý do đã hiển thị cho người dùng trong Trinity (mục Hoạt động AI).")
+            json!(
+                "Không thực hiện được — lý do đã hiển thị cho người dùng trong Trinity (trang Tổng quan, mục «AI đã làm gì»)."
+            )
         } else {
             Value::Null
         };

@@ -7,7 +7,7 @@ use trinity_http::router::{Access, RouteSpec};
 const ID: &[&str] = &["param.id:ParseIntPipe"];
 const PLAN_GUARD: &[&str] = &["PlanTokenGuard"];
 
-/// 13 route của `SettingsOptionsController` (4), `SettingsController` (5, kể cả `client-ip/alerts`),
+/// 11 route của `SettingsOptionsController` (4), `SettingsController` (3, kể cả `client-ip/alerts`),
 /// `OrgFeaturesController` (2) và `UsageController` (2).
 pub fn routes() -> Vec<RouteSpec> {
     let catalog = Access::Admin;
@@ -24,8 +24,6 @@ pub fn routes() -> Vec<RouteSpec> {
         RouteSpec::new(Method::GET, "/api/v1/settings/notification-sound", Access::Member).status_ok(200),
         RouteSpec::new(Method::PATCH, "/api/v1/settings/notification-sound", Access::Admin).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/settings/client-ip/alerts", Access::Member).status_ok(200),
-        RouteSpec::new(Method::GET, "/api/v1/settings/departments", Access::Member).status_ok(200),
-        RouteSpec::new(Method::PATCH, "/api/v1/settings/departments", Access::Admin).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/settings/org-features", Access::Member).status_ok(200),
         RouteSpec::new(Method::PUT, "/api/v1/settings/org-features", features).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/settings/usage", features).status_ok(200),
@@ -42,9 +40,9 @@ mod tests {
     #[test]
     fn khop_hop_dong_routes_json() {
         let table = routes();
-        assert_eq!(table.len(), 13);
+        assert_eq!(table.len(), 11);
         let rep = trinity_http::router::check::check_embedded(&table, false);
         assert!(rep.ok(), "{:#?}", rep.problems);
-        assert_eq!(rep.declared, 13);
+        assert_eq!(rep.declared, 11);
     }
 }

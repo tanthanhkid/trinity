@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, department, description, team_lead_id, color FROM teams ORDER BY department ASC, name ASC",
+  "query": "SELECT id, name, description, team_lead_id, color FROM teams ORDER BY name ASC",
   "describe": {
     "columns": [
       {
@@ -27,17 +27,6 @@
       },
       {
         "ordinal": 2,
-        "name": "department",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "teams",
-            "name": "department"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
         "name": "description",
         "type_info": "Text",
         "origin": {
@@ -48,7 +37,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "team_lead_id",
         "type_info": "Int4",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "color",
         "type_info": "Varchar",
         "origin": {
@@ -78,9 +67,8 @@
       false,
       true,
       true,
-      true,
       true
     ]
   },
-  "hash": "fc723f32a0fa80e9f50198f9e113d6fa3022e9b89ae2ee967b1c158a63d0465a"
+  "hash": "f8cf650165e731a7fd7235bad41d27f37cfafef230744e14132f7ee7cfc48fe0"
 }

@@ -1,4 +1,4 @@
-import { Inbox, Package, Sparkles, Store } from "lucide-react"
+import { Inbox, Package, Store } from "lucide-react"
 
 import type { MenuItem } from "@/components/nav-config"
 
@@ -64,22 +64,11 @@ const POS_ITEM: MenuItem = {
   feature: "pos",
 }
 
-/**
- * Hoạt động AI: lịch sử thao tác ChatGPT/Claude đã thực hiện theo quyền người dùng (và, khi bật "Yêu cầu duyệt thay đổi do AI", nơi duyệt đề xuất).
- * Hiện cho ai được nối AI (`integrations.ai_connect`). Badge số đề xuất chờ duyệt (nếu có) do `AiActionsNavBadge` hiển thị.
- */
-const AI_ACTIONS_ITEM: MenuItem = {
-  key: "ai_actions",
-  group: "he_thong",
-  title: "Hoạt động AI",
-  icon: Sparkles,
-  href: "/ai-actions",
-  iconColor: "text-indigo-600 dark:text-indigo-400",
-  permission: "integrations.ai_connect",
-}
+// "Hoạt động AI" không còn là mục menu riêng: việc AI làm hiện ở Tổng quan («AI đã làm gì hôm nay»), đề xuất chờ duyệt ở
+// «Cần bạn xem» + thông báo; chi tiết mở trong khay `?ai_action=` (components/ai-actions/ai-action-sheet.tsx).
 
-/** Các mục menu bổ sung, theo thứ tự "Hộp thư", "Sản phẩm", "POS", "Hoạt động AI". */
-export const EXTRA_MENU_ITEMS: readonly MenuItem[] = [INBOX_ITEM, PRODUCTS_ITEM, POS_ITEM, AI_ACTIONS_ITEM]
+/** Các mục menu bổ sung, theo thứ tự "Hộp thư", "Sản phẩm", "POS". */
+export const EXTRA_MENU_ITEMS: readonly MenuItem[] = [INBOX_ITEM, PRODUCTS_ITEM, POS_ITEM]
 
 /** Mục đứng ngay TRƯỚC nhóm mục bổ sung. */
 const ANCHOR_KEY = "dashboard"

@@ -1,7 +1,6 @@
 "use client"
 
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
-import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Inbox, Settings2 } from "lucide-react"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -15,6 +14,18 @@ import { FacebookInbox } from "@/app/(dashboard)/settings/_components/integratio
 import { AllInbox } from "./all-inbox"
 import { InteractionsView, type Interaction } from "./interactions-view"
 import { INBOX_TAB_LABEL, INBOX_TAB_PARAM, inboxChannels, inboxTabs, pickInboxTab, type InboxTab } from "./inbox-access"
+import { useInboxUrl, useUrlText } from "./use-inbox-url"
+import { filterFromParams, filterToQuery } from "@/lib/inbox-queries"
+import type { InboxListControl } from "@/components/inbox/inbox-ui"
+
+/** Tham số URL của từng tab (đổi tab thì bỏ hết, để tab mới mở sạch). */
+const LIST_KEYS = ["hoi_thoai", "q", "cho", "tt", "loai", "nguon", "luat", "chua_tra_loi", "tu", "den"] as const
+
+/** Hội thoại đang mở ở tab Zalo / Facebook: `?hoi_thoai=<id>` (link thông báo cũ vẫn dùng). */
+function numId(v: string | null): number | null {
+  const n = v && /^\d{1,10}$/.test(v) ? Number(v) : NaN
+  return Number.isInteger(n) && n >= 1 ? n : null
+}
 
 /** Khung 3 cột chiếm gần hết chiều cao màn hình (trừ topbar + tiêu đề). */
 const FRAME = "h-[calc(100dvh-11.25rem)] max-h-none min-h-[480px] lg:h-[calc(100dvh-10.75rem)]" // +1.25rem: pt-5 của <main> (#29)
@@ -53,21 +64,47 @@ function ChannelTabs({ tabs, active, onPick }: { tabs: readonly InboxTab[]; acti
  */
 export function InboxScreen() {
   const { isLoading } = useAuth()
-  const { grants, canAny } = usePermissions()
+  const { grants, can, canAny } = usePermissions()
   const { features } = useOrgFeatures()
-  const params = useSearchParams()
-  const router = useRouter()
-  const pathname = usePathname()
+  const url = useInboxUrl()
   const tabs = inboxTabs(inboxChannels(grants, features))
-  const active = pickInboxTab(params.get("kenh"), tabs)
+  const active = pickInboxTab(url.get("kenh"), tabs)
   const canSettings = canAny("integrations.webhooks", "contacts.update")
 
-  const pick = (t: InboxTab) => router.replace(`${pathname}?kenh=${INBOX_TAB_PARAM[t]}`, { scroll: false })
-  const openId = Number(params.get("hoi_thoai")) || null
+  // Đổi tab = một mục lịch sử (Back về tab trước cùng bộ lọc của nó); tab mới mở sạch.
+  const pick = (t: InboxTab) => {
+    if (t === active) return
+    const clear = Object.fromEntries(LIST_KEYS.map((k) => [k, null]))
+    url.go({ ...clear, kenh: INBOX_TAB_PARAM[t] }, "push")
+  }
   const openConversation = (i: Interaction) => {
     const id = i.ref.conversation_id ?? i.ref.thread_id
-    router.push(`${pathname}?kenh=${i.channel === "zalo" ? "zalo" : "facebook"}${id ? `&hoi_thoai=${id}` : ""}`, { scroll: false })
+    const clear = Object.fromEntries(LIST_KEYS.map((k) => [k, null]))
+    url.go({ ...clear, kenh: i.channel === "zalo" ? "zalo" : "facebook", hoi_thoai: id ? String(id) : null }, "push")
   }
+
+  // Ô tìm + «Chưa trả lời» của các tab hội thoại (cùng khoá `q`, `cho=1`).
+  const [qText, setQText] = useUrlText(url.get("q") ?? "", (q) => url.go({ q }))
+  const listBase = {
+    q: qText,
+    onQ: setQText,
+    awaiting: url.get("cho") === "1",
+    onAwaiting: (on: boolean) => url.go({ cho: on ? "1" : null }),
+  }
+  const numControl: InboxListControl<number> = {
+    ...listBase,
+    open: numId(url.get("hoi_thoai")),
+    onOpen: (id) => (id === null ? url.close("hoi_thoai") : url.open("hoi_thoai", String(id))),
+  }
+  const keyControl: InboxListControl<string> = {
+    ...listBase,
+    open: /^(zalo|facebook)-\d{1,10}$/.test(url.get("hoi_thoai") ?? "") ? url.get("hoi_thoai") : null,
+    onOpen: (k) => (k === null ? url.close("hoi_thoai") : url.open("hoi_thoai", k)),
+  }
+  const filter = filterFromParams(url.params)
+  // Mở đúng mục cấu hình của tab đang xem (Fanpage chỉ Quản trị viên chỉnh được ⇒ thành viên về trang Kết nối chung).
+  const settingsHref =
+    active === "zalo" ? "/connections?muc=zalo-oa" : active === "facebook" && can("integrations.webhooks") ? "/connections?muc=facebook" : "/connections"
 
   if (isLoading) return <Skeleton className="h-96 rounded-[var(--radius)]" />
 
@@ -81,7 +118,7 @@ export function InboxScreen() {
           </div>
         </div>
         {canSettings && active !== null && (
-          <Link href="/connections" className={cn(buttonVariants({ variant: "ax-secondary", size: "ax" }), "ml-auto")}>
+          <Link href={settingsHref} className={cn(buttonVariants({ variant: "ax-secondary", size: "ax" }), "ml-auto")}>
             <Settings2 className="size-4" aria-hidden />
             Kết nối kênh
           </Link>
@@ -91,13 +128,21 @@ export function InboxScreen() {
       {active === null ? (
         <EmptyState variant="ax" icon={Inbox} message="Bạn chưa có quyền xem hộp thư Zalo OA hay Messenger." />
       ) : active === "interactions" ? (
-        <InteractionsView key="interactions" tabs={<ChannelTabs tabs={tabs} active={active} onPick={pick} />} onOpenConversation={openConversation} />
+        <InteractionsView
+          key="interactions"
+          tabs={<ChannelTabs tabs={tabs} active={active} onPick={pick} />}
+          onOpenConversation={openConversation}
+          filter={filter}
+          onFilter={(f) => url.go(filterToQuery(f))}
+          openKey={url.get("tt")}
+          onOpenKey={(k) => (k === null ? url.close("tt") : url.open("tt", k))}
+        />
       ) : active === "all" ? (
-        <AllInbox key="all" className={FRAME} listTop={<ChannelTabs tabs={tabs} active={active} onPick={pick} />} />
+        <AllInbox key="all" className={FRAME} control={keyControl} listTop={<ChannelTabs tabs={tabs} active={active} onPick={pick} />} />
       ) : active === "zalo" ? (
-        <ZaloOaInbox key={`zalo-${openId ?? ""}`} initialOpenId={openId} className={FRAME} listTop={<ChannelTabs tabs={tabs} active={active} onPick={pick} />} />
+        <ZaloOaInbox key="zalo" control={numControl} className={FRAME} listTop={<ChannelTabs tabs={tabs} active={active} onPick={pick} />} />
       ) : (
-        <FacebookInbox key={`facebook-${openId ?? ""}`} initialOpenId={openId} className={FRAME} listTop={<ChannelTabs tabs={tabs} active={active} onPick={pick} />} />
+        <FacebookInbox key="facebook" control={numControl} className={FRAME} listTop={<ChannelTabs tabs={tabs} active={active} onPick={pick} />} />
       )}
     </div>
   )

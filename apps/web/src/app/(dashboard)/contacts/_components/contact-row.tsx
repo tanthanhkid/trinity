@@ -80,7 +80,7 @@ const TONE_CLASS: Record<ContactSignalTone, string> = {
   plain: "border-[var(--border)] bg-[var(--card)] text-[var(--color-app-ink-2)]",
 }
 
-/** Chip tín hiệu — chip AI có ✦ và mở đúng mục ở màn Hoạt động AI. */
+/** Chip tín hiệu — chip AI có ✦ và mở chi tiết trong khay ngay tại danh sách (`?ai_action=`). */
 export function SignalChips({ signals, className }: { signals: readonly ContactSignal[]; className?: string }) {
   if (signals.length === 0) return <span className="text-sm text-muted-foreground">—</span>
   return (

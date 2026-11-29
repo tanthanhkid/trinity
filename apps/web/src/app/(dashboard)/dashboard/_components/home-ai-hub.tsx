@@ -22,6 +22,7 @@ import { BOX, HomeBox, HomeEmpty, SMALL_BTN } from './home-box'
 import type { ConnectionsState } from './home-side'
 import { agoLabel } from './home-utils'
 import type { ChannelState, HomeChannel, HomeChannels } from './use-home-data'
+import { aiActionHref } from "@/components/ai-actions/ai-action-sheet"
 
 const nf = (n: number) => n.toLocaleString('vi-VN')
 const lastUsed = (c: AiConnection) => Date.parse(c.last_used_at ?? c.connected_at ?? '') || 0
@@ -92,7 +93,7 @@ export function AiAssistantsHub({
             })}
           </ul>
           <div className="flex flex-wrap gap-2 border-t border-[var(--border)] px-4 py-3">
-            <Link href="/ai-actions" className={SMALL_BTN}>Xem AI đã làm gì</Link>
+            <Link href={aiActionHref("tat-ca")} className={SMALL_BTN}>Xem AI đã làm gì</Link>
             <Link href={CONNECT_AI_HREF} className={SMALL_BTN}><Plus className="mr-1 size-4" aria-hidden />Kết nối thêm</Link>
           </div>
         </>

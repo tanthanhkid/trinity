@@ -8,6 +8,7 @@ import type { AiAction } from "@/lib/ai-actions"
 import type { Contact } from "@/hooks/use-contacts"
 import { formatTimeVn, vnDateKey } from "@/lib/format"
 import { sourceText } from "@/lib/contact-source"
+import { aiActionHref } from "@/components/ai-actions/ai-action-sheet"
 
 export type ContactSignalTone = "ai" | "deal-open" | "deal-won" | "deal-lost" | "plain"
 
@@ -73,7 +74,7 @@ export function contactSignals(
       tone: "ai",
       text: when ? `${short} ${when}` : short,
       title: `${ai.client_name ?? "Ứng dụng AI"}: ${ai.summary}`,
-      href: `/ai-actions?id=${ai.id}`,
+      href: aiActionHref(ai.id, "/contacts"),
     })
   }
   if (c.latest_deal) {

@@ -23,7 +23,7 @@ use trinity_obs::{ProductEvent, ProductEvents};
 use crate::features::{self, PLAN_TOKEN_HEADER};
 use crate::{
     Ctx, general, options, validate_create_option, validate_org_features, validate_plan_body, validate_query_options,
-    validate_update_departments, validate_update_notification_sound, validate_update_option,
+    validate_update_notification_sound, validate_update_option,
 };
 
 /// Trạng thái dùng chung của router: pool DB (công ty lấy từ token của từng request).
@@ -223,24 +223,6 @@ async fn client_ip_alerts(State(s): State<Arc<SettingsState>>, Extension(u): Ext
     Json(serde_json::json!({ "warning": warning })).into_response()
 }
 
-async fn departments_get(State(s): State<Arc<SettingsState>>, Extension(u): Extension<CurrentUser>) -> Response {
-    let (mut c, _) = open!(s, u);
-    Json(general::get_departments(&mut c).await).into_response()
-}
-
-async fn departments_update(
-    State(s): State<Arc<SettingsState>>,
-    Extension(u): Extension<CurrentUser>,
-    JsonBody(body): JsonBody,
-) -> Response {
-    let list = match validate_update_departments(&body) {
-        Ok(v) => v,
-        Err(e) => return fail(e),
-    };
-    let (mut c, _) = open!(s, u);
-    ok(general::update_departments(&mut c, &list, u.user.user_id).await)
-}
-
 async fn features_get(State(s): State<Arc<SettingsState>>, Extension(u): Extension<CurrentUser>) -> Response {
     let (mut c, ctx) = open!(s, u);
     ok(features::get(&mut c, ctx).await)
@@ -302,7 +284,7 @@ async fn plan_set(State(s): State<Arc<SettingsState>>, Extension(u): Extension<C
     ok(features::usage_summary(&mut c, ctx).await)
 }
 
-/// Router của module (13 route). Người gọi gắn state `Arc<SettingsState>`; `deps.guards` phải có `PlanTokenGuard`
+/// Router của module (11 route). Người gọi gắn state `Arc<SettingsState>`; `deps.guards` phải có `PlanTokenGuard`
 /// ([`named_guards`]).
 pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<SettingsState>> {
     let s = crate::routes::routes();
@@ -326,8 +308,6 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<SettingsState>> {
             spec(&Method::GET, "/api/v1/settings/client-ip/alerts"),
             client_ip_alerts,
         )
-        .route(spec(&Method::GET, "/api/v1/settings/departments"), departments_get)
-        .route(spec(&Method::PATCH, "/api/v1/settings/departments"), departments_update)
         .route(spec(&Method::GET, "/api/v1/settings/org-features"), features_get)
         .route(spec(&Method::PUT, "/api/v1/settings/org-features"), features_update)
         .route(spec(&Method::GET, "/api/v1/settings/usage"), usage_get)

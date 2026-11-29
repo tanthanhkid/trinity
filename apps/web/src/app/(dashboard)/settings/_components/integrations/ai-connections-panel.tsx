@@ -17,6 +17,7 @@ import { AiConnectGuide } from "./ai-connect-guide"
 import { useAiConnections, useRevokeAiConnection } from "./use-ai-connections"
 import type { AiConnection } from "./integrations-meta"
 import { apiErrorMessage } from "./webhook-types"
+import { aiActionHref } from "@/components/ai-actions/ai-action-sheet"
 
 const SCOPE_LABELS: Record<string, string> = { "crm.read": "Đọc", "crm.write": "Thay đổi dữ liệu (theo quyền của bạn)" }
 /** Chỉ có `crm.read` ⇒ "Chỉ đọc"; có thêm `crm.write` ⇒ "Đọc" + "Thay đổi dữ liệu (theo quyền của bạn)". */
@@ -84,7 +85,7 @@ export function AiConnectionsPanel({ mcpUrl, baseUrlConfigured }: { mcpUrl: stri
       )}
       {ready && (
         <p className="text-sm">
-          <Link href="/ai-actions" className="inline-flex min-h-11 items-center font-medium text-primary underline">
+          <Link href={aiActionHref(pendingActions > 0 ? "cho-duyet" : "tat-ca", "/connections?muc=ai")} className="inline-flex min-h-11 items-center font-medium text-primary underline">
             {pendingActions > 0 ? `Có ${pendingActions} thay đổi của AI đang chờ bạn duyệt` : "Xem hoạt động của AI"}
           </Link>
         </p>

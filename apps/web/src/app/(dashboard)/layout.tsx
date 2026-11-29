@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, type CSSProperties } from "react"
 import { FacebookReturnHandler } from "@/components/facebook-return-handler"
+import { AiActionSheet } from "@/components/ai-actions/ai-action-sheet"
 import dynamic from "next/dynamic"
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
 import { NotificationSocket } from "@/components/notification-socket"
@@ -97,6 +98,8 @@ export default function DashboardLayout({
       </SidebarInset>
       <NotificationSocket />
       <Suspense fallback={null}><FacebookReturnHandler /></Suspense>
+      {/* Chi tiết việc AI làm / đề xuất chờ duyệt mở chồng lên mọi trang bằng `?ai_action=` (không còn trang riêng). */}
+      <Suspense fallback={null}><AiActionSheet /></Suspense>
     </SidebarProvider>
   )
 }

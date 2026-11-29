@@ -12,7 +12,7 @@ import { useApproveAiAction, useRejectAiAction } from "@/hooks/ai-actions/use-ai
 import { aiActionErrorMessage, aiActionResultLink, confirmMatches, type AiAction } from "@/lib/ai-actions"
 import { formatDateTimeVn } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { AiStatusPill } from "./ai-action-card"
+import { AiStatusPill } from "./ai-status-pill"
 
 /** Nút duyệt khi đổi cấu trúc nguy hiểm: gradient đỏ 3 điểm như thiết kế (mobile2), nền xám khi chưa xác nhận. */
 const DANGER_GRAD = "linear-gradient(180deg,#CC524C 0%,#C2413B 52%,#B23A34 100%)"
@@ -179,7 +179,7 @@ export function AiActionDetailPanel({ action }: { action: AiAction }) {
 }
 
 /**
- * Chi tiết đề xuất — ĐIỆN THOẠI (toàn màn, mobile2): thanh «‹ Hoạt động AI», tiêu đề, khối nhấn «Hệ thống sẽ làm»
+ * Chi tiết đề xuất — ĐIỆN THOẠI (toàn màn, mobile2): thanh «‹ Quay lại», tiêu đề, khối nhấn «Hệ thống sẽ làm»
  * (nhãn 13 / giá trị 17/600), cảnh báo ảnh hưởng, thanh đáy dính: Duyệt và thực hiện (nút chính DUY NHẤT) rồi Từ chối.
  */
 export function AiActionDetailScreen({ action, onBack }: { action: AiAction; onBack: () => void }) {
@@ -197,8 +197,8 @@ export function AiActionDetailScreen({ action, onBack }: { action: AiAction; onB
   return (
     <div role="dialog" aria-modal="true" aria-label={action.tool_label} data-testid="ai-detail" className="fixed inset-0 z-50 flex flex-col bg-[var(--ax-bg-mobile)] ax-page">
       <div className="flex items-center border-b border-ax-line ax-grad-bar px-2 pb-1 pt-2">
-        <button ref={backRef} type="button" onClick={onBack} disabled={d.busy} aria-label="Quay lại Hoạt động AI" className="flex h-11 items-center pl-1 pr-2.5 text-base text-ax-primary-ink focus-visible:outline-none focus-visible:shadow-[var(--ax-focus-ring)]">
-          <ChevronLeft className="size-5" strokeWidth={1.75} aria-hidden /> Hoạt động AI
+        <button ref={backRef} type="button" onClick={onBack} disabled={d.busy} aria-label="Quay lại" className="flex h-11 items-center pl-1 pr-2.5 text-base text-ax-primary-ink focus-visible:outline-none focus-visible:shadow-[var(--ax-focus-ring)]">
+          <ChevronLeft className="size-5" strokeWidth={1.75} aria-hidden /> Quay lại
         </button>
       </div>
       <div className="flex flex-1 flex-col gap-3.5 overflow-y-auto px-4 pb-3 pt-4">

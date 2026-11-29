@@ -18,6 +18,7 @@ import { AgentConnect } from "@/components/onboarding-wizard/agent-connect"
 import { OnboardingChecklist } from "./onboarding-checklist"
 import { OnboardingIntro } from "./onboarding-intro"
 import { SETUP_PROMPTS } from "./setup-prompts"
+import { aiActionHref } from "@/components/ai-actions/ai-action-sheet"
 
 const STATUS_TEXT = {
   chua_dung: { badge: "Hệ thống còn trống", body: "Hệ thống đang trống. Quản trị viên chọn loại doanh nghiệp và các phân hệ ở màn bắt đầu để dựng hệ thống. Nối trợ lý AI ở bên dưới là tuỳ chọn." },
@@ -127,7 +128,7 @@ export function BatDauScreen() {
             Vào trang Tổng quan <ArrowRight aria-hidden />
           </Link>
         )}
-        <Link href="/ai-actions" className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline">
+        <Link href={aiActionHref(pending > 0 ? "cho-duyet" : "tat-ca", "/bat-dau")} className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline">
           {pending > 0 ? `Có ${pending} thay đổi của AI đang chờ bạn duyệt` : "Xem hoạt động của AI"}
         </Link>
         {status === "dang_dung" && canBuild && (

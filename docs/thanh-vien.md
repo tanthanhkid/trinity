@@ -58,7 +58,7 @@ bất kỳ ai) thì người được mời vào sau, kể cả người đã c�
 Nhận xong, web chuyển thẳng vào tổ chức vừa tham gia (chặn request của trang cũ rồi ghi token mới một lần, không `clearTokens()` giữa chừng nên không còn 401 thoáng qua trên `/bootstrap`). Bản xuất tĩnh dùng trang giữ chỗ `/invite/_`, token đọc từ đường dẫn sau
 khi trang nạp (`useRouteParams`).
 
-**Mục Quản trị viên mới thấy.** Với Thành viên, các mục sau ẩn khỏi Cài đặt/Kết nối: Phòng ban, Danh mục khách hàng, Trợ lý bán
+**Mục Quản trị viên mới thấy.** Với Thành viên, các mục sau ẩn khỏi Cài đặt/Kết nối: Danh mục khách hàng, Trợ lý bán
 hàng, Khoá API, Tính năng (gồm cấu trúc đối tượng tuỳ biến), Bản tin, webhook, nút kết nối Fanpage Facebook/Zalo OA (ở trang tổng quan Kết nối nút của Fanpage/Zalo OA chỉ là «Mở» với Thành viên), cấu hình trang bán hàng và nút xuất
 dữ liệu. Mở thẳng đường dẫn của mục đó thì thấy «Chỉ Quản trị viên chỉnh được mục này». Máy chủ vẫn là cổng thật (403).
 
@@ -102,7 +102,7 @@ Danh sách sinh từ `routes.json` (route không ghi ở đây là mức Thành 
   `PATCH|DELETE /custom-objects/:key/fields/:fieldKey`, `PUT /custom-objects/:key/fields/order`), mẫu (`GET /custom-objects/templates`,
   `POST /custom-objects/templates/:template/apply`), `POST /custom-objects/formula/preview`; báo cáo tuỳ biến
   (`PUT /reports/custom`, `GET /reports/custom/definitions|presets|sources`, `POST /reports/custom/presets/:key/install`)
-- Danh mục và nhóm: `POST /settings/options`, `PATCH|DELETE /settings/options/:id`, `PATCH /settings/departments`,
+- Danh mục và nhóm: `POST /settings/options`, `PATCH|DELETE /settings/options/:id`,
   `POST /management/teams`, `PATCH|DELETE /management/teams/:id`, `POST /management/teams/:id/members`,
   `DELETE /management/teams/:id/members/:userId`, `POST /auth/teams`
 - Chấm điểm khách và nhắc việc treo: `PUT /lead-scoring/rules`, `POST /lead-scoring/recompute-all`, `PUT /stale-work/config`,

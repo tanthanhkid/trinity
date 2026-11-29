@@ -1,11 +1,11 @@
 "use client"
 
-import { useMemo, useState, type ReactNode } from "react"
+import { useMemo, type ReactNode } from "react"
 import { Inbox, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { isChannelOff } from "@/lib/channel-off"
 import {
-  ConversationItem, InboxEmpty, InboxFrame, InboxListToolbar, SideSection, awaitingReply, inboxTimeLabel, type InboxChannel,
+  ConversationItem, InboxEmpty, InboxFrame, InboxListToolbar, SideSection, awaitingReply, inboxTimeLabel, useInboxListState, type InboxListControl,
 } from "@/components/inbox/inbox-ui"
 import { useMarkReadZaloOa, useZaloOaThreads } from "@/app/(dashboard)/settings/_components/integrations/zalo-oa/use-zalo-oa"
 import { inConsultWindow, threadTitle, type ZaloOaThread } from "@/app/(dashboard)/settings/_components/integrations/zalo-oa/zalo-oa-types"
@@ -47,10 +47,14 @@ export { awaitingReply }
  * Tab "Tất cả" của Hộp thư: một danh sách gộp hai kênh, mở hội thoại bằng ĐÚNG màn của kênh đó
  * (Zalo: cửa sổ 48 giờ + ZNS; Messenger: 24 giờ). Không có API mới — chỉ hai hook sẵn có.
  */
-export function AllInbox({ listTop, className }: { listTop?: ReactNode; className?: string }) {
-  const [q, setQ] = useState("")
-  const [onlyAwaiting, setOnlyAwaiting] = useState(false)
-  const [selected, setSelected] = useState<{ channel: InboxChannel; id: number } | null>(null)
+export function AllInbox({ listTop, className, control }: {
+  listTop?: ReactNode
+  className?: string
+  /** Màn `/inbox` giữ hội thoại đang mở (khoá `zalo-12` / `facebook-5`) + bộ lọc trên URL. */
+  control?: InboxListControl<string>
+}) {
+  const st = useInboxListState(control)
+  const { q, onQ: setQ, awaiting: onlyAwaiting, onAwaiting: setOnlyAwaiting, open: openKey, onOpen } = st
   const zalo = useZaloOaThreads(q, true)
   const fb = useFacebookConversations(true)
   const markRead = useMarkReadZaloOa()
@@ -58,14 +62,16 @@ export function AllInbox({ listTop, className }: { listTop?: ReactNode; classNam
   const all = useMemo(() => mergeConversations(zaloRows, fb.data ?? [], q), [zaloRows, fb.data, q])
   const awaitingCount = useMemo(() => all.filter((r) => awaitingReply(r.source)).length, [all])
   const rows = useMemo(() => (onlyAwaiting ? all.filter((r) => awaitingReply(r.source)) : all), [all, onlyAwaiting])
-  const current = selected ? rows.find((r) => r.channel === selected.channel && r.source.id === selected.id) ?? null : null
+  // Tìm trong cả danh sách (chưa lọc chữ / «Chưa trả lời»): lọc không đóng mất hội thoại đang mở.
+  const unfiltered = useMemo(() => mergeConversations(zaloRows, fb.data ?? []), [zaloRows, fb.data])
+  const current = openKey ? unfiltered.find((r) => r.key === openKey) ?? null : null
   const loading = zalo.isLoading || fb.isLoading
   // Kênh tắt (BE trả 403) ⇒ coi như kênh đó không có hội thoại, KHÔNG hiện chữ đỏ; chỉ lỗi thật mới báo.
   const zaloErr = zalo.isError && !isChannelOff(zalo.error)
   const fbErr = fb.isError && !isChannelOff(fb.error)
 
   const pick = (r: MergedConversation) => {
-    setSelected({ channel: r.channel, id: r.source.id })
+    onOpen(r.key)
     if (r.channel === "zalo" && r.source.unread_count > 0) markRead.mutate(r.source.id)
   }
 
@@ -114,7 +120,7 @@ export function AllInbox({ listTop, className }: { listTop?: ReactNode; classNam
     </>
   )
 
-  const back = () => setSelected(null)
+  const back = () => onOpen(null)
   return (
     <InboxFrame
       threadOpen={current !== null}

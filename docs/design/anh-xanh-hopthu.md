@@ -9,6 +9,21 @@ Thiết kế: `hopthu-desktop` · `hopthu-mobile` · `hopthu-mobile2` (khay hồ
 | ≥ 1024px | Ba thẻ rời (bo 16, cách 12): danh sách 300 · hội thoại · hồ sơ khách 320 (≥ 1536px: 372). Hồ sơ chỉ hiện ≥ 1280px; 1024–1279px có nút «Hồ sơ» ở đầu hội thoại mở khay đáy. |
 | < 1024px | Một cột tại một lúc (danh sách ⇄ hội thoại). Hội thoại mở ra **chiếm toàn màn** (`InboxFrame`: lớp `fixed inset-0 z-50` chỉ dưới `lg`, nền trang mobile, chừa vùng an toàn trên/dưới) — che thanh đầu app và tiêu đề «Tương tác»; khay «Hồ sơ khách» và toast vẫn nằm trên. Đầu hội thoại là `HeroCard` (khối nhấn duy nhất của màn): quay lại · tên · dòng «Kênh · Phụ trách …» · nút «Hồ sơ», dưới là chip SĐT (thiếu ⇒ «Thêm số điện thoại», nền vàng nhạt viền đứt) / giai đoạn / hẹn nhắc (`ProfileChips`, mỗi chip mở khay hồ sơ). Bong bóng khách nền trắng trên nền trang như thiết kế; ô soạn «Soạn trả lời». Áp cho cả Zalo OA và Messenger. |
 
+## Điều hướng — mọi trạng thái nằm trên URL (`inbox/_components/use-inbox-url.ts`)
+
+| Tham số | Ý nghĩa | Ghi lịch sử |
+|---|---|---|
+| `kenh` | tab: `tuong-tac` · `tat-ca` · `zalo` · `facebook` | đổi tab = **thêm** một mục (Back về tab trước kèm bộ lọc của nó); tab mới mở sạch |
+| `hoi_thoai` | hội thoại đang mở: id (tab Zalo/Facebook, link thông báo cũ vẫn dùng) hoặc `zalo-12` / `facebook-5` (tab Tất cả) | mở khi chưa mở gì = **thêm** một mục (điện thoại: Back của máy đóng khung chat toàn màn, về đúng danh sách); đang mở mà chọn hội thoại khác = thay tại chỗ |
+| `q`, `cho=1` | ô tìm (ghi sau 300ms) và lọc «Chưa trả lời» của các tab hội thoại | thay tại chỗ |
+| `loai`, `nguon`, `luat`, `chua_tra_loi=1`, `tu`, `den`, `q` | bộ lọc tab Tương tác (`lib/inbox-queries.ts` `filterFromParams`/`filterToQuery`) | thay tại chỗ |
+| `tt` | tương tác đang mở (khoá dòng) | như `hoi_thoai` |
+
+- Nút «Quay lại» trong khung chat: nếu chính Hộp thư vừa thêm mục lịch sử thì lùi (`router.back()`), mở thẳng từ link thì bỏ tham số tại chỗ (không lùi ra khỏi Hộp thư).
+- Lọc / tìm không đóng hội thoại đang mở (hội thoại tra trong cả danh sách, không chỉ dòng đang lọc).
+- Hồ sơ khách luôn mở **trong** Hộp thư: cột phải (≥ 1280px) hoặc khay «Hồ sơ khách»; ở tab Tương tác nút «Hồ sơ khách» mở khay thay cho link sang `/contacts/:id`. «Hồ sơ đầy đủ» trong hồ sơ là lối ra chủ động duy nhất sang màn khách hàng.
+- «Kết nối kênh» mở đúng mục cấu hình của tab đang xem (`/connections?muc=zalo-oa` / `muc=facebook`). Trang quản lý kết nối không chứa Hộp thư: ở đó chỉ có nút «Mở Hộp thư».
+
 ## Hồ sơ khách sửa tại chỗ (`components/inbox/customer-profile.tsx`)
 
 - Dùng cho **cả Zalo OA và Messenger** (hội thoại Messenger có `contact_id`: tin đầu của khách tự tìm/tạo hồ sơ, link chat / bình luận cũng ghép) — cột phải desktop và khay «Hồ sơ khách» điện thoại đều sửa được, cùng quyền.

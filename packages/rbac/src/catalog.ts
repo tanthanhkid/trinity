@@ -50,7 +50,7 @@ export const PERMISSIONS = {
   'users.export':        { group: 'Người dùng & tổ chức', label: 'Xuất Excel người dùng', scoped: true, sensitive: true },
   'users.phone_full':    { group: 'Người dùng & tổ chức', label: 'Xem SĐT đầy đủ của người dùng', scoped: true, sensitive: true },
   'roles.manage':        { group: 'Người dùng & tổ chức', label: 'Quản lý vai trò và quyền', scoped: false, sensitive: true },
-  'org.manage':          { group: 'Người dùng & tổ chức', label: 'Sơ đồ tổ chức, phòng ban, team, chức danh', scoped: false },
+  'org.manage':          { group: 'Người dùng & tổ chức', label: 'Sơ đồ tổ chức, team, chức danh', scoped: false },
   'settings.integrations':{ group: 'Hệ thống', label: 'Khoá API, cấu hình đăng nhập, Slack', scoped: false, sensitive: true },
   'settings.features':   { group: 'Hệ thống', label: 'Bật/tắt tính năng của tổ chức', scoped: false },
   'integrations.webhooks':   { group: 'Kết nối & AI', label: 'Quản lý webhook ra/vào', scoped: false, sensitive: true },

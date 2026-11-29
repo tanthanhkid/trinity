@@ -1,5 +1,5 @@
 /**
- * CRM "mở ra trống": chưa dựng quy trình thì chỉ Bắt đầu · Hoạt động AI · Cài đặt; mọi route khác về /bat-dau.
+ * CRM "mở ra trống": chưa dựng quy trình thì chỉ Bắt đầu · Kết nối · Cài đặt; mọi route khác về /bat-dau.
  * Chế độ `da_dung` giữ menu, thêm Bắt đầu ở cuối; người mới đi wizard bắt đầu (layout) trước khi tới cổng này.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -39,9 +39,9 @@ describe("SetupGate", () => {
     expect(screen.queryByText("NỘI DUNG")).toBeNull()
     expect(replace).toHaveBeenCalledWith("/bat-dau")
   })
-  it("chua_dung vẫn vào được Bắt đầu, Hoạt động AI, Cài đặt", () => {
+  it("chua_dung vẫn vào được Bắt đầu, Kết nối, Cài đặt; /ai-actions đã bỏ", () => {
     status = "chua_dung"
-    for (const p of ["/bat-dau", "/ai-actions", "/settings"]) {
+    for (const p of ["/bat-dau", "/connections", "/settings"]) {
       pathname = p
       const { unmount } = render(<SetupGate><p>OK {p}</p></SetupGate>)
       expect(screen.getByText(`OK ${p}`)).toBeTruthy()
@@ -68,9 +68,9 @@ describe("SetupGate", () => {
 
 describe("withSetupMenu", () => {
   const all = withExtraMenuItems(menuItems)
-  it("chua_dung ⇒ đúng 4 mục: Bắt đầu · Hoạt động AI · Kết nối · Cài đặt", () => {
+  it("chua_dung ⇒ đúng 3 mục: Bắt đầu · Kết nối · Cài đặt", () => {
     const m = withSetupMenu(all, "chua_dung")
-    expect(m.map((i) => i.title)).toEqual(["Bắt đầu", "Hoạt động AI", "Kết nối", "Cài đặt"])
+    expect(m.map((i) => i.title)).toEqual(["Bắt đầu", "Kết nối", "Cài đặt"])
   })
   it("da_dung ⇒ giữ menu hiện có, thêm Bắt đầu ở cuối để mở lại hướng dẫn", () => {
     const m = withSetupMenu(all, "da_dung")

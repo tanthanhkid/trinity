@@ -4,7 +4,6 @@ import apiClient from "@/lib/api-client"
 export interface Team {
   id: number
   name: string
-  department: string | null
   description: string | null
   team_lead_id: number | null
   team_lead_name: string | null
@@ -13,7 +12,6 @@ export interface Team {
 
 export interface CreateTeamDto {
   name: string
-  department?: string | null
   description?: string | null
   team_lead_id?: number | null
 }
@@ -24,7 +22,7 @@ const TEAMS_KEY = ["management", "teams"] as const
 const TEAMS_FOR_FILTER_KEY = ["management", "teams", "for-filter"] as const
 const TEAM_LEADS_FOR_FILTER_KEY = ["management", "teams", "lead-filter"] as const
 
-/** Danh sách Team (kèm phòng ban + trưởng nhóm + số thành viên). super_admin/quản lý nhân sự. */
+/** Danh sách Team (kèm trưởng nhóm + số thành viên). super_admin/quản lý nhân sự. */
 export function useTeams() {
   return useQuery<Team[]>({
     queryKey: TEAMS_KEY,
@@ -42,8 +40,6 @@ export interface TeamForFilter {
    * Có thể null khi team chưa gán Người phụ trách (vd "Nhân viên A").
    */
   team_lead_id: number | null
-  /** Phòng ban của team — dùng để cascade Phòng ban→Team ở FE. */
-  department: string | null
 }
 
 /**

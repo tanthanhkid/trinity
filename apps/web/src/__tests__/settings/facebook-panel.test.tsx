@@ -18,9 +18,14 @@ vi.mock("@/lib/api-client", () => ({
 }))
 const mockToastCustom = vi.fn()
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(), custom: (...a: unknown[]) => mockToastCustom(...a), dismiss: vi.fn() } }))
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("") }))
+const nav = vi.hoisted(() => ({ search: new URLSearchParams(""), push: vi.fn() }))
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => nav.search,
+  useRouter: () => ({ push: nav.push, replace: vi.fn() }),
+  usePathname: () => "/connections",
+}))
 
-import { FacebookPanel } from "@/app/(dashboard)/settings/_components/integrations/facebook-panel"
+import { FacebookPanel, fbViewFromParams } from "@/app/(dashboard)/settings/_components/integrations/facebook-panel"
 import { facebookResultMessage } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 import { FacebookInbox } from "@/app/(dashboard)/settings/_components/integrations/facebook-inbox"
 
@@ -151,10 +156,22 @@ describe("<FacebookPanel>", () => {
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/conversations/7/messages", { text: "Dạ vâng" }))
   })
 
-  it("Cài đặt Fanpage: Hộp thư là link sang menu Hộp thư", () => {
+  it("Quản lý Fanpage: không có tab Hộp thư; nút «Mở Hộp thư» sang tab Facebook của Hộp thư", () => {
     setup()
     renderPanel()
-    expect(screen.getByRole("link", { name: "Hộp thư" }).getAttribute("href")).toBe("/inbox")
+    expect(screen.queryByRole("link", { name: "Hộp thư" })).toBeNull()
+    expect(screen.getAllByRole("link", { name: /Mở Hộp thư/ })[0].getAttribute("href")).toBe("/inbox?kenh=facebook")
+  })
+
+  it("đổi mục ở lại trang, ghi ?tab= (Back/F5 giữ mục); ?tab= / ?xem= cũ mở đúng mục", () => {
+    setup()
+    nav.push.mockReset()
+    renderPanel()
+    fireEvent.click(screen.getByRole("button", { name: "Kịch bản nhắn tin" }))
+    expect(nav.push).toHaveBeenCalledWith("/connections?muc=facebook&tab=kich-ban", { scroll: false })
+    expect(fbViewFromParams(new URLSearchParams("tab=binh-luan"))).toBe("comments")
+    expect(fbViewFromParams(new URLSearchParams("xem=gui-hang-loat"))).toBe("broadcasts")
+    expect(fbViewFromParams(new URLSearchParams("tab=la"))).toBe("pages")
   })
 
   it("Fanpage đã tắt ⇒ hiện 'Đã tắt', không hiện như đang kết nối", async () => {

@@ -66,7 +66,7 @@ export function ShellSidebar() {
   // hiển thị (`permissions`), không có đường tắt.
   // Các mục tuỳ biến cấp 1 lấy từ BE (đã lọc theo vai trò); chỉ gọi khi có quyền xem dữ liệu tuỳ biến (tránh 403 thừa).
   const { data: customNav } = useCustomNav(can("custom_records.view"))
-  // chưa dựng quy trình ⇒ chỉ Bắt đầu · Hoạt động AI · Cài đặt; đang dựng ⇒ thêm "Bắt đầu" lên đầu.
+  // chưa dựng quy trình ⇒ chỉ Bắt đầu · Kết nối · Cài đặt; đang dựng ⇒ thêm "Bắt đầu" lên đầu.
   const { status: setupStatus } = useSetupStatus()
   const blank = setupStatus === "chua_dung"
   const baseItems = useMemo(

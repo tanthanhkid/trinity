@@ -10,7 +10,7 @@ vi.mock("@/hooks/ai-actions/use-ai-actions", () => ({
 }))
 vi.mock("next/link", () => ({ default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a> }))
 
-import { AiActionDetailPanel, AiActionDetailScreen } from "@/app/(dashboard)/ai-actions/_components/ai-action-detail"
+import { AiActionDetailPanel, AiActionDetailScreen } from "@/components/ai-actions/ai-action-detail"
 import { confirmMatches } from "@/lib/ai-actions"
 
 const ACTION: AiAction = {

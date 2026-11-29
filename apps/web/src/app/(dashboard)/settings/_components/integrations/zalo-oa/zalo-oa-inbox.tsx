@@ -12,7 +12,7 @@ import { showUndoToast } from "@/components/ui/undo-toast"
 import { usePermissions } from "@/lib/rbac"
 import {
   Composer, ConversationItem, InboxEmpty, InboxFrame, InboxListToolbar, awaitingReply, MessageThread, SideSection, StatusPill, ThreadHeader,
-  inboxTimeLabel, type InboxMessage,
+  inboxTimeLabel, useInboxListState, type InboxListControl, type InboxMessage,
 } from "@/components/inbox/inbox-ui"
 import { apiErrorMessage } from "../webhook-types"
 import { useMarkReadZaloOa, useReplyZaloOa, useSavePhoneZaloOa, useZaloOaMessages, useZaloOaThreads } from "./use-zalo-oa"
@@ -148,11 +148,15 @@ export function ZaloThreadView({ thread, onBack }: { thread: ZaloOaThread; onBac
  * Hộp thư Zalo OA theo bố cục 3 cột của giao diện mới: danh sách hội thoại · luồng tin · thông tin khách.
  * Điện thoại: danh sách rồi vào từng hội thoại. Dữ liệu/gửi tin y nguyên hook cũ (`use-zalo-oa`).
  */
-export function ZaloOaInbox({ listTop, className, initialOpenId }: { listTop?: React.ReactNode; className?: string; initialOpenId?: number | null } = {}) {
-  const [q, setQ] = useState("")
-  const [onlyAwaiting, setOnlyAwaiting] = useState(false)
-  // Mở sẵn hội thoại từ thông báo / Tương tác (?hoi_thoai=).
-  const [selectedId, setSelectedId] = useState<number | null>(initialOpenId ?? null)
+export function ZaloOaInbox({ listTop, className, initialOpenId, control }: {
+  listTop?: React.ReactNode
+  className?: string
+  initialOpenId?: number | null
+  /** Màn `/inbox` giữ hội thoại đang mở + bộ lọc trên URL. */
+  control?: InboxListControl<number>
+} = {}) {
+  const st = useInboxListState(control, initialOpenId ?? null)
+  const { q, onQ: setQ, awaiting: onlyAwaiting, onAwaiting: setOnlyAwaiting, open: selectedId, onOpen: setSelectedId } = st
   const threads = useZaloOaThreads(q, true)
   const markRead = useMarkReadZaloOa()
   // Kênh tắt (403) = trạng thái trống, không phải lỗi.
@@ -160,7 +164,8 @@ export function ZaloOaInbox({ listTop, className, initialOpenId }: { listTop?: R
   const all = threads.data?.pages.flatMap((p) => p.data) ?? []
   const awaitingCount = all.filter(awaitingReply).length
   const rows = onlyAwaiting ? all.filter(awaitingReply) : all
-  const selected = rows.find((t) => t.id === selectedId) ?? null
+  // Tìm trong cả danh sách (không chỉ dòng đang lọc): bật «Chưa trả lời» không đóng mất hội thoại đang mở.
+  const selected = all.find((t) => t.id === selectedId) ?? null
 
   const pick = (t: ZaloOaThread) => {
     setSelectedId(t.id)

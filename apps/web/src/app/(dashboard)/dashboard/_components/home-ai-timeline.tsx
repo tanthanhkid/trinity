@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 import { AiLogo } from './ai-logo'
 import { GHOST_BTN, HomeBox, HomeEmpty, SMALL_BTN } from './home-box'
 import { canUndoAiAction } from './home-utils'
+import { aiActionHref } from '@/components/ai-actions/ai-action-sheet'
 
 /** Màn Kết nối sẵn có: Cài đặt › Kết nối & AI › Kết nối AI. */
 export const CONNECT_AI_HREF = '/connections?muc=ai'
@@ -35,7 +36,7 @@ function TimelineRow({ a, userName }: { a: AiAction; userName: string }) {
         {canUndoAiAction(a) && (
           <button type="button" className={GHOST_BTN}>Hoàn tác</button>
         )}
-        <Link href={`/ai-actions?id=${a.id}`} className={GHOST_BTN} aria-label={`Xem chi tiết: ${a.summary}`}>
+        <Link href={aiActionHref(a.id)} className={GHOST_BTN} aria-label={`Xem chi tiết: ${a.summary}`}>
           Xem
         </Link>
       </div>
@@ -45,7 +46,7 @@ function TimelineRow({ a, userName }: { a: AiAction; userName: string }) {
 
 /**
  * "AI đã làm gì hôm nay" — dòng thời gian từ nhật ký Hoạt động AI THẬT (`GET /integrations/ai-actions`, của chính mình).
- * Không có nút Hoàn tác: BE chưa có thao tác hoàn tác (xem `canUndoAiAction`). "Xem" mở đúng mục ở màn Hoạt động AI.
+ * Không có nút Hoàn tác: BE chưa có thao tác hoàn tác (xem `canUndoAiAction`). "Xem" mở chi tiết trong khay ngay tại Tổng quan (`?ai_action=`).
  */
 export function AiTimelineView({
   state,
@@ -72,7 +73,7 @@ export function AiTimelineView({
       icon={<Sparkles className="size-4 text-[var(--ring)]" aria-hidden />}
       aside={
         state === 'ready' || state === 'loading' ? (
-          <Link href="/ai-actions" className="rounded px-1 hover:text-[var(--foreground)] hover:underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
+          <Link href={aiActionHref("tat-ca")} className="rounded px-1 hover:text-[var(--foreground)] hover:underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
             {rows.length > 0 ? `Tất cả · ${rows.length.toLocaleString('vi-VN')} hôm nay` : 'Tất cả'}
           </Link>
         ) : undefined

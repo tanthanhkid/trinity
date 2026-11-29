@@ -73,7 +73,7 @@ assignee, and the organisation's Admins and Owner. Every comment notifies; messa
 `/inbox?kenh=tuong-tac`, the first tab of the inbox whenever a chat channel is on. One timeline of Fanpage comments, Messenger
 conversations and Zalo OA threads with:
 - counters: messages today, comments today, handled by rules today, unanswered in the last 7 days;
-- filters: channel, type, Page, rule ran / no rule, unanswered, date range, search;
+- filters: channel, type, Page, rule ran / no rule, unanswered, date range, search — all kept in the URL (`loai`, `nguon`, `luat`, `chua_tra_loi`, `tu`, `den`, `q`; the open item is `tt`), so refresh/Back keep them;
 - per item: status (staff replied, rule replied, answered, unanswered), the rule result, a link to the post, and a reply box in place.
 
 API: `GET /interactions`, `GET /interactions/stats`, `GET /interactions/comments/:id/thread`. Every member sees them (as the inbox), subject to

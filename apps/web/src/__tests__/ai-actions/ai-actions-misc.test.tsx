@@ -6,37 +6,43 @@ import { resolveNotificationHref } from "@/lib/notification-href"
 import { DEFAULT_EVENT_CONFIG, EVENT_CONFIG } from "@/lib/notification-display"
 import { EXTRA_MENU_ITEMS, withExtraMenuItems } from "@/components/app-shell/menu-extra"
 import { menuItems } from "@/components/nav-config"
-import { isItemVisible } from "@/components/nav-visibility"
-import { resolveBreadcrumb } from "@/lib/nav-breadcrumb"
+import { aiActionHref, parseAiActionId } from "@/components/ai-actions/ai-action-sheet"
 
 const mockGet = vi.fn()
 vi.mock("@/lib/api-client", () => ({ default: { get: (...a: unknown[]) => mockGet(...a) } }))
 import { AiActionsNavBadge } from "@/components/app-shell/ai-actions-nav-badge"
 
 describe("thông báo ai_action.created (whitelist FE)", () => {
-  it("có icon/màu riêng (không rơi về mặc định) và dẫn tới /ai-actions", () => {
+  it("có icon/màu riêng (không rơi về mặc định) và mở khay đề xuất `?ai_action=`", () => {
     expect(EVENT_CONFIG["ai_action.created"]).toBeDefined()
     expect(EVENT_CONFIG["ai_action.created"]).not.toBe(DEFAULT_EVENT_CONFIG)
-    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "/ai-actions?id=5" })).toBe("/ai-actions?id=5")
-    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: null })).toBe("/ai-actions")
-    // action_url lạ (open redirect) bị bỏ, vẫn dẫn về trang đề xuất theo event_type
-    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "//evil.com" })).toBe("/ai-actions")
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "/dashboard?ai_action=5" })).toBe("/dashboard?ai_action=5")
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: null })).toBe("/dashboard?ai_action=cho-duyet")
+    // action_url lạ (open redirect) bị bỏ, vẫn dẫn về danh sách đề xuất theo event_type
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "//evil.com" })).toBe("/dashboard?ai_action=cho-duyet")
+  })
+  it("thông báo cũ trỏ trang /ai-actions đã bỏ ⇒ đổi sang khay ở Tổng quan", () => {
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "/ai-actions?id=5" })).toBe("/dashboard?ai_action=5")
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "/ai-actions" })).toBe("/dashboard?ai_action=tat-ca")
+    expect(resolveNotificationHref({ event_type: "ai_action.created", action_url: "/ai-actions?id=x" })).toBe("/dashboard?ai_action=tat-ca")
   })
 })
 
-describe("mục menu 'Hoạt động AI'", () => {
-  const item = EXTRA_MENU_ITEMS.find((i) => i.key === "ai_actions")!
-  it("khai quyền integrations.ai_connect; ẩn khi không có quyền (fail-closed), hiện khi có", () => {
-    expect(item.permission).toBe("integrations.ai_connect")
-    expect(item.href).toBe("/ai-actions")
-    expect(isItemVisible(item, {})).toBe(false)
-    expect(isItemVisible(item, { "contacts.view": "all" })).toBe(false)
-    expect(isItemVisible(item, { "integrations.ai_connect": true })).toBe(true)
-  })
-  it("chèn sau 'Tổng quan' (cùng nhóm bổ sung) và breadcrumb đúng tên, không rơi về 'Tổng quan'", () => {
+describe("không còn mục menu / trang 'Hoạt động AI'", () => {
+  it("menu không có mục ai_actions, không mục nào trỏ /ai-actions", () => {
     const merged = withExtraMenuItems(menuItems)
-    expect(merged.some((i) => i.key === "ai_actions")).toBe(true)
-    expect(resolveBreadcrumb("/ai-actions").title).toBe("Hoạt động AI")
+    expect(merged.some((i) => i.key === "ai_actions")).toBe(false)
+    expect(merged.some((i) => i.href === "/ai-actions")).toBe(false)
+    expect(EXTRA_MENU_ITEMS.some((i) => i.key === "ai_actions")).toBe(false)
+  })
+  it("link mở khay giữ trang đang đứng (và tham số sẵn có)", () => {
+    expect(aiActionHref(7)).toBe("/dashboard?ai_action=7")
+    expect(aiActionHref("cho-duyet", "/bat-dau")).toBe("/bat-dau?ai_action=cho-duyet")
+    expect(aiActionHref("tat-ca", "/connections?muc=ai")).toBe("/connections?muc=ai&ai_action=tat-ca")
+    expect(parseAiActionId("12")).toBe(12)
+    expect(parseAiActionId("0")).toBeNull()
+    expect(parseAiActionId("1e3")).toBeNull()
+    expect(parseAiActionId("tat-ca")).toBeNull()
   })
 })
 
@@ -71,10 +77,10 @@ describe("<AiActionsNavBadge>", () => {
 })
 
 describe("thông báo cũ của chương trình con đã gỡ", () => {
-  it("không dẫn tới trang đã gỡ (404) mà về Hoạt động AI; vẫn có kiểu hiển thị riêng", () => {
-    expect(resolveNotificationHref({ event_type: "extension.pending", action_url: "/extensions?id=3" })).toBe("/ai-actions")
-    expect(resolveNotificationHref({ event_type: "extension.auto_disabled", action_url: null })).toBe("/ai-actions")
-    expect(resolveNotificationHref({ event_type: "khac", action_url: "/extensions/3" })).toBe("/ai-actions")
+  it("không dẫn tới trang đã gỡ (404) mà về danh sách việc AI làm; vẫn có kiểu hiển thị riêng", () => {
+    expect(resolveNotificationHref({ event_type: "extension.pending", action_url: "/extensions?id=3" })).toBe("/dashboard?ai_action=tat-ca")
+    expect(resolveNotificationHref({ event_type: "extension.auto_disabled", action_url: null })).toBe("/dashboard?ai_action=tat-ca")
+    expect(resolveNotificationHref({ event_type: "khac", action_url: "/extensions/3" })).toBe("/dashboard?ai_action=tat-ca")
     expect(resolveNotificationHref({ event_type: "khac", action_url: "/extensions-moi" })).toBe("/extensions-moi")
     expect(EVENT_CONFIG["extension.pending"]).toBeDefined()
     expect(EVENT_CONFIG["extension.auto_disabled"]).toBeDefined()

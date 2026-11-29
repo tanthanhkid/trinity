@@ -221,6 +221,7 @@ fn norm_lead(m: &mut Map<String, Value>) -> Result<(), AppError> {
     Ok(())
 }
 
+/// `department` (phòng ban, đã bỏ ở migration 0038) vẫn được nhận cho client cũ nhưng bỏ qua: không lưu, không trả.
 const TEAM_KEYS: [&str; 5] = ["name", "department", "description", "team_lead_id", "color"];
 
 /// `CreateTeamDto`.
@@ -228,7 +229,6 @@ fn parse_create_team(body: &Value) -> Result<CreateTeam, AppError> {
     let mut m = obj(body);
     let mut e = unknown_props(&m, &TEAM_KEYS);
     check_str(&m, "name", 100, (true, false), &mut e);
-    check_str(&m, "department", 100, (false, false), &mut e);
     check_str(&m, "description", 500, (false, false), &mut e);
     check_opt_int(&m, "team_lead_id", &mut e);
     check_str(&m, "color", 20, (false, true), &mut e);
@@ -239,12 +239,11 @@ fn parse_create_team(body: &Value) -> Result<CreateTeam, AppError> {
     serde_json::from_value(Value::Object(m)).map_err(AppError::internal)
 }
 
-/// `UpdateTeamDto`: mọi trường tuỳ chọn; `null` ở `department`/`description`/`team_lead_id`/`color` là xoá.
+/// `UpdateTeamDto`: mọi trường tuỳ chọn; `null` ở `description`/`team_lead_id`/`color` là xoá.
 fn parse_update_team(body: &Value) -> Result<UpdateTeam, AppError> {
     let mut m = obj(body);
     let mut e = unknown_props(&m, &TEAM_KEYS);
     check_str(&m, "name", 100, (false, false), &mut e);
-    check_str(&m, "department", 100, (false, false), &mut e);
     check_str(&m, "description", 500, (false, false), &mut e);
     check_opt_int(&m, "team_lead_id", &mut e);
     check_str(&m, "color", 20, (false, true), &mut e);
@@ -504,9 +503,16 @@ mod tests {
     }
 
     #[test]
+    fn phong_ban_cu_duoc_nhan_nhung_bo_qua() {
+        let t = parse_create_team(&json!({"name": "Nhóm A", "department": "Kinh doanh"})).unwrap();
+        assert_eq!(t.name, "Nhóm A");
+        assert!(parse_update_team(&json!({"department": "x".repeat(500)})).is_ok());
+    }
+
+    #[test]
     fn sua_team_cho_phep_null_de_xoa() {
-        let t = parse_update_team(&json!({"department": null, "color": null, "team_lead_id": null})).unwrap();
-        assert_eq!(t.department, Some(None));
+        let t = parse_update_team(&json!({"description": null, "color": null, "team_lead_id": null})).unwrap();
+        assert_eq!(t.description, Some(None));
         assert_eq!(t.team_lead_id, Some(None));
         assert_eq!(t.color, Some(None));
         assert_eq!(t.name, None);

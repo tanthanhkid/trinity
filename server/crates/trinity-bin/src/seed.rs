@@ -392,10 +392,9 @@ async fn sample_data(tx: &mut TenantTx, admin_id: i32, password: &str) -> Result
     let mut log: Vec<String> = Vec::new();
 
     // Nhóm.
-    for (name, department) in [("Kinh doanh 1", "Kinh doanh"), ("Kinh doanh 2", "Kinh doanh")] {
-        sqlx::query("INSERT INTO teams (name, department) VALUES ($1, $2) ON CONFLICT (org_id, name) DO NOTHING")
+    for name in ["Kinh doanh 1", "Kinh doanh 2"] {
+        sqlx::query("INSERT INTO teams (name) VALUES ($1) ON CONFLICT (org_id, name) DO NOTHING")
             .bind(name)
-            .bind(department)
             .execute(&mut **tx)
             .await
             .map_err(sql)?;

@@ -7,6 +7,42 @@ import apiClient from './api-client'
 export interface InteractionFilter { type: "" | "comment" | "message"; channel: "" | "facebook" | "zalo"; unanswered: boolean; rule: "" | "1" | "0"; from: string; to: string; q: string }
 export const EMPTY_FILTER: InteractionFilter = { type: "", channel: "", unanswered: false, rule: "", from: "", to: "", q: "" }
 
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/**
+ * Bộ lọc «Tương tác» ⇄ tham số URL của `/inbox` (để F5 / Back / chép link giữ đúng bộ lọc). Tên tham số tiếng Việt không dấu,
+ * không trùng `kenh` (tab kênh của Hộp thư): `q`, `loai` (binh-luan|tin-nhan), `nguon` (facebook|zalo), `luat` (co|khong),
+ * `chua_tra_loi=1`, `tu`, `den` (YYYY-MM-DD). Giá trị lạ ⇒ bỏ qua.
+ */
+export function filterFromParams(p: Pick<URLSearchParams, "get">): InteractionFilter {
+  const loai = p.get("loai")
+  const nguon = p.get("nguon")
+  const luat = p.get("luat")
+  const tu = p.get("tu") ?? ""
+  const den = p.get("den") ?? ""
+  return {
+    q: p.get("q") ?? "",
+    type: loai === "binh-luan" ? "comment" : loai === "tin-nhan" ? "message" : "",
+    channel: nguon === "facebook" || nguon === "zalo" ? nguon : "",
+    rule: luat === "co" ? "1" : luat === "khong" ? "0" : "",
+    unanswered: p.get("chua_tra_loi") === "1",
+    from: DAY.test(tu) ? tu : "",
+    to: DAY.test(den) ? den : "",
+  }
+}
+
+export function filterToQuery(f: InteractionFilter): Record<string, string | null> {
+  return {
+    q: f.q || null,
+    loai: f.type === "comment" ? "binh-luan" : f.type === "message" ? "tin-nhan" : null,
+    nguon: f.channel || null,
+    luat: f.rule === "1" ? "co" : f.rule === "0" ? "khong" : null,
+    chua_tra_loi: f.unanswered ? "1" : null,
+    tu: f.from || null,
+    den: f.to || null,
+  }
+}
+
 export function filterParams(f: InteractionFilter): Record<string, string> {
   const p: Record<string, string> = {}
   if (f.type) p.type = f.type

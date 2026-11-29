@@ -74,7 +74,7 @@ async function exportInBackground(
  * chỉ gồm khách khớp bộ lọc (không xuất đầy đủ rồi dính trần 20.000 dòng oan).
  * Dùng CHUNG `buildContactFilterParams` với `useContacts` (list) để
  * export luôn khớp với đúng bộ lọc đang hiển thị trên bảng — KHÔNG forward
- * `sort_by`/`sort_order` (export luôn tự sắp xếp trình bày Phòng ban → Team →
+ * `sort_by`/`sort_order` (export luôn tự sắp xếp trình bày Team →
  * NV phụ trách → Khách hàng). BE tự scope RBAC qua `buildContactListWhere`.
  */
 export function useContactsExport() {

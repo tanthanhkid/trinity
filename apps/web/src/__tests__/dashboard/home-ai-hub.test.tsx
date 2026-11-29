@@ -47,7 +47,7 @@ describe("AiAssistantsHub", () => {
     expect(list.textContent).toContain("Đang hoạt động")
     expect(list.textContent).toContain("Chưa dùng")
     expect(screen.getByText("4 việc")).toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "Xem AI đã làm gì" })).toHaveAttribute("href", "/ai-actions")
+    expect(screen.getByRole("link", { name: "Xem AI đã làm gì" })).toHaveAttribute("href", "/dashboard?ai_action=tat-ca")
   })
 
   it("không có quyền ⇒ nói rõ, không lời mời", () => {

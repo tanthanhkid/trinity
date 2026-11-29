@@ -1,4 +1,4 @@
-//! Cài đặt hệ thống (M06): 12 endpoint của `services/crm/src/{settings,settings-options,usage}`.
+//! Cài đặt hệ thống (M06): 10 endpoint của `services/crm/src/{settings,settings-options,usage}`.
 //!
 //! | Endpoint | Quyền | Hàm |
 //! |---|---|---|
@@ -8,14 +8,12 @@
 //! | `DELETE /settings/options/:id` | `contacts.catalog` | [`options::remove`] |
 //! | `GET /settings/notification-sound` | đăng nhập | [`general::get_notification_sound`] |
 //! | `PATCH /settings/notification-sound` | `settings.integrations` | [`general::update_notification_sound`] |
-//! | `GET /settings/departments` | đăng nhập | [`general::get_departments`] |
-//! | `PATCH /settings/departments` | `org.manage` | [`general::update_departments`] |
 //! | `GET /settings/org-features` | đăng nhập | [`features::get`] |
 //! | `PUT /settings/org-features` | `settings.features` | [`features::update`] |
 //! | `GET /settings/usage` | `settings.features` | [`features::usage_summary`] |
 //! | `PUT /settings/plan` | `settings.features` + `PlanTokenGuard` | [`features::set_plan`] (+ [`verify_plan_token`]) |
 //!
-//! [`api_router`] nối 13 route vào axum (state [`SettingsState`], guard [`named_guards`]).
+//! [`api_router`] nối 11 route vào axum (state [`SettingsState`], guard [`named_guards`]).
 //!
 //! Hai đường `settings/channel-guard` thuộc M45; `settings/client-ip/alerts` do `api_router` mount (đọc
 //! `ClientIpResolver::warning`). Hàm nhận `&mut PgConnection` đã gắn công ty và trả `AppError` của K05; tầng serve chỉ nối extractor K15 → `validate_*` → hàm → JSON. Bảng gói, nhãn
@@ -44,7 +42,7 @@ pub use api::{PlanTokenGuard, SettingsState, api_router, named_guards};
 pub use features::verify_plan_token;
 pub use validate::{
     CreateOption, QueryOptions, UpdateOption, validate_create_option, validate_org_features, validate_plan_body,
-    validate_query_options, validate_update_departments, validate_update_notification_sound, validate_update_option,
+    validate_query_options, validate_update_notification_sound, validate_update_option,
 };
 
 /// Ngữ cảnh công ty của lời gọi: `Some(id)` ở chế độ nhiều công ty, `None` ở bản cài một công ty (quyết định gói mặc

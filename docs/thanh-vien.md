@@ -52,7 +52,7 @@ bất kỳ ai) thì người được mời vào sau, kể cả người đã c�
 
 **Trang nhận lời mời `/invite/<token>`** (công khai): hiện tên tổ chức, người mời và vai trò.
 - Đã đăng nhập đúng email được mời: bấm *Tham gia*.
-- Chưa đăng nhập: *Tiếp tục với Google* hoặc nhập họ tên (nếu email chưa có tài khoản) rồi nhận mã 6 số qua email.
+- Chưa đăng nhập: *Tiếp tục với Google* (email Google phải là email được mời; chưa có tài khoản thì tạo luôn và nhận lời mời) hoặc nhập họ tên (nếu email chưa có tài khoản) rồi nhận mã 6 số qua email.
 - Đăng nhập bằng email khác: báo rõ email được mời (đã che) và nút *Đăng xuất và dùng email được mời*.
 - Link hết hạn, đã dùng hoặc đã thu hồi: «Lời mời không dùng được».
 Nhận xong, web chuyển thẳng vào tổ chức vừa tham gia (chặn request của trang cũ rồi ghi token mới một lần, không `clearTokens()` giữa chừng nên không còn 401 thoáng qua trên `/bootstrap`). Bản xuất tĩnh dùng trang giữ chỗ `/invite/_`, token đọc từ đường dẫn sau
@@ -164,6 +164,11 @@ Tất cả dưới `/api/v1`. Mỗi route có tool AI tương ứng trừ route 
     thành thành viên của cả hai;
   - chưa đăng nhập: `POST /auth/invitations/send-code { token }` gửi mã 6 số tới email được mời, rồi
     `POST /invite/:token/accept { code, full_name }`; email chưa có tài khoản thì tài khoản được tạo sau bước xác nhận này.
+  - Google (#692): `GET /auth/google/start?next=/invite/<token>`; callback thấy email Google **đã xác minh** chưa có tài khoản thì
+    nhận đúng lời mời trong `next` (tạo tài khoản, thêm thành viên, gắn danh tính Google, bỏ `next` vì lời mời đã dùng). Đăng
+    nhập Google ở `/login` (không `next`, hoặc token đã chết) với email đang có lời mời còn hiệu lực cũng nhận lời mời —
+    nhiều tổ chức mời thì lấy lời mời mới nhất (các lời mời kia vẫn chờ). Email Google khác email được mời ⇒ lỗi; không có
+    lời mời ⇒ vẫn báo «chưa có tài khoản». Hạn mức gói và dùng một lần do cùng bước nhận như mã email.
   Email khác ⇒ 403. Nhận xong trả token của tổ chức vừa vào.
 
 ## Dữ liệu (migration `0036_ba_vai_tro_thanh_vien`)
@@ -190,5 +195,7 @@ Tất cả dưới `/api/v1`. Mỗi route có tool AI tương ứng trừ route 
 - `server/crates/mod-auth/tests/invitations.rs`: mời nhiều email + thư, xem trước, nhận bằng mã (tài khoản mới), người của tổ
   chức khác nhận thành thành viên hai nơi rồi chuyển tổ chức, email khác bị từ chối, gửi lại/huỷ/hết hạn, lời mời chéo tổ chức
   404, hạn mức gói, sửa/xoá tổ chức, đăng ký.
+- `server/crates/mod-auth/tests/google_invite.rs`: Google từ trang mời tạo tài khoản + nhận lời mời, từ `/login` nhận lời mời
+  mới nhất, khác email / không có lời mời / hết hạn vẫn bị từ chối.
 - `server/crates/trinity-http/tests/router_enforce.rs`: Member/Admin/Owner, bị khoá/bị xoá ⇒ 401 ngay.
 - `server/contracts/cases/rbac.json`: bảng vai trò × mức route dùng chung TS ↔ Rust.

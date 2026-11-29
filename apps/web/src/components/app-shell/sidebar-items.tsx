@@ -109,7 +109,7 @@ export function ShellLeafItem({
         {item.badgeLabel && (
           <span className="app-nav-dot" role="img" aria-label={item.badgeLabel} title={item.badgeLabel} />
         )}
-        {item.key === "ai_actions" && <AiActionsNavBadge />}
+        {item.key === "dashboard" && <AiActionsNavBadge />}
       </SidebarMenuButton>
       {onTogglePin && (
         <PinToggleButton title={item.title} isPinned={!!isPinned} onTogglePin={onTogglePin} />

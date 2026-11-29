@@ -108,7 +108,7 @@ describe("Cột Tín hiệu — chỉ từ dữ liệu thật", () => {
     const c = { id: "5", source: { id: 2, value: "zalo", label: "Zalo" }, latest_deal: { id: 3, title: "Hoa cưới", status: "open" as const, creator_name: null, creator_email: null } }
     const s = contactSignals(c, ai({}), "2026-10-12")
     expect(s.map((x) => x.text)).toEqual(["AI thêm 09:42", "Thương vụ: Hoa cưới", "Từ Zalo"])
-    expect(s[0]).toMatchObject({ tone: "ai", href: "/ai-actions?id=1" })
+    expect(s[0]).toMatchObject({ tone: "ai", href: "/contacts?ai_action=1" })
     expect(contactSignals({ id: "6", source: null, latest_deal: null }, undefined, "2026-10-12")).toEqual([])
     expect(contactSignals(c, ai({}), "2026-10-13")[0].text).toBe("AI thêm 12/10")
   })

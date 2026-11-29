@@ -37,7 +37,8 @@ use crate::auth::Principal;
 use crate::exec::{ToolCtx, ToolError, ToolOutput};
 use crate::protocol::BoxFuture;
 
-const INBOX_URL: &str = "/connections?muc=facebook";
+/// Hộp thư (màn làm việc hằng ngày), không phải trang quản lý kết nối.
+const INBOX_URL: &str = "/inbox";
 const ZALO_WINDOW_MS: i64 = 48 * 3_600_000;
 
 const CONV_COLS: &str = "id, page_id, psid, customer_name, contact_id, last_inbound_at, last_message_at, \

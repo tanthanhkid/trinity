@@ -35,7 +35,7 @@ describe("nhóm menu theo nghiệp vụ", () => {
       ban_hang: ["contacts", "products", "pos"],
       cham_soc: ["inbox", "social", "newsfeed"],
       van_hanh: ["kanban", "reports"],
-      he_thong: ["ai_actions", "connections"],
+      he_thong: ["connections"],
     })
   })
 

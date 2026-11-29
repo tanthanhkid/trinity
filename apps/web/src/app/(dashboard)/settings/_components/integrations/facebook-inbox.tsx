@@ -6,7 +6,7 @@ import { toast } from "sonner"
 import { formatDateTimeVn } from "@/lib/format"
 import {
   Composer, ConversationItem, InboxEmpty, InboxFrame, InboxListToolbar, awaitingReply, MessageThread, SideSection, StatusPill, ThreadHeader,
-  inboxTimeLabel, type InboxMessage,
+  inboxTimeLabel, useInboxListState, type InboxListControl, type InboxMessage,
 } from "@/components/inbox/inbox-ui"
 import { messengerReplyLabel, useFacebookConversations, useFacebookMessages, useFacebookReply, type FacebookConversation } from "./use-facebook"
 import { apiErrorMessage } from "./webhook-types"
@@ -122,14 +122,19 @@ function MessengerInfo({ c }: { c: FacebookConversation }) {
  * Hộp thư Messenger theo bố cục 3 cột của giao diện mới. Trả lời chỉ trong 24h (BE báo `can_reply`).
  * Quyền xem/trả lời = `integrations.webhooks` (cổng ở mục Fanpage Facebook). Dữ liệu y nguyên hook cũ (`use-facebook`).
  */
-export function FacebookInbox({ listTop, className, initialOpenId }: { listTop?: React.ReactNode; className?: string; initialOpenId?: number | null } = {}) {
+export function FacebookInbox({ listTop, className, initialOpenId, control }: {
+  listTop?: React.ReactNode
+  className?: string
+  initialOpenId?: number | null
+  /** Màn `/inbox` giữ hội thoại đang mở + bộ lọc trên URL. */
+  control?: InboxListControl<number>
+} = {}) {
   const list = useFacebookConversations(true)
   // Kênh tắt (403) = trạng thái trống, không phải lỗi.
   const fbOff = list.isError && isChannelOff(list.error)
   // Mở sẵn hội thoại từ thông báo / Tương tác (?hoi_thoai=).
-  const [openId, setOpenId] = useState<number | null>(initialOpenId ?? null)
-  const [q, setQ] = useState("")
-  const [onlyAwaiting, setOnlyAwaiting] = useState(false)
+  const st = useInboxListState(control, initialOpenId ?? null)
+  const { q, onQ: setQ, awaiting: onlyAwaiting, onAwaiting: setOnlyAwaiting, open: openId, onOpen: setOpenId } = st
   const needle = q.trim().toLocaleLowerCase("vi")
   const all = (list.data ?? []).filter((c) => !needle || `${facebookCustomerName(c)} ${c.last_message_preview ?? ""}`.toLocaleLowerCase("vi").includes(needle))
   const awaitingCount = all.filter(awaitingReply).length
@@ -137,7 +142,8 @@ export function FacebookInbox({ listTop, className, initialOpenId }: { listTop?:
   // Mở từ hồ sơ khách / thông báo: hội thoại cũ có thể không nằm trong 50 dòng mới nhất ⇒ lấy hồ sơ từ chính truy vấn
   // tin nhắn của khung chat (cùng khoá, không gọi thêm) để cột hồ sơ khách vẫn hiện.
   const opened = useFacebookMessages(openId)
-  const selected = rows.find((c) => c.id === openId) ?? (opened.data?.conversation.id === openId ? opened.data.conversation : null)
+  // Tìm trong cả danh sách (không chỉ dòng đang lọc): bật «Chưa trả lời» / gõ tìm không làm mất cột hồ sơ của hội thoại đang mở.
+  const selected = (list.data ?? []).find((c) => c.id === openId) ?? (opened.data?.conversation.id === openId ? opened.data.conversation : null)
 
   return (
     <InboxFrame

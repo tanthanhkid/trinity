@@ -131,9 +131,12 @@ showUndoToast("Đã lưu số điện thoại", { onUndo: () => save(prev) })
   (chip giai đoạn, tóm tắt, khay «Bổ sung thông tin», thanh Gọi/Zalo dính đáy). Chỉ dựng MỘT bố cục theo `useMediaQuery("(min-width: 1024px)")`.
   Lưu tại chỗ qua `PATCH /contacts/:id` + `showUndoToast` (`_components/use-contact-patch.ts`); form đầy đủ cũ mở bằng «Chỉnh sửa đầy đủ» / «Sửa».
 
-## Màn đã chuyển: Hoạt động AI (`/ai-actions`)
+## Khay việc AI làm / đề xuất chờ duyệt (`?ai_action=`)
 
-- Desktop (≥ 1024px): danh sách trái (`AiActionRow`) + chi tiết phải (`AiActionDetailPanel`, khối nhấn ở đầu chi tiết). Điện thoại: đầu trang là khối nhấn có bộ lọc, thẻ `AiActionCard`, bấm thẻ mở chi tiết toàn màn (`AiActionDetailScreen`, thanh đáy dính: Duyệt và thực hiện rồi Từ chối).
+- Không còn trang `/ai-actions`. `components/ai-actions/ai-action-sheet.tsx` gắn ở layout `(dashboard)`, mở chồng lên trang đang
+  xem khi URL có `?ai_action=<id>` (chi tiết) hoặc `?ai_action=cho-duyet` / `tat-ca` (danh sách). Desktop (≥ 1024px): khay phải
+  với `AiActionDetailPanel` (khối nhấn ở đầu). Điện thoại: chi tiết toàn màn `AiActionDetailScreen` (thanh đáy dính: Duyệt và
+  thực hiện rồi Từ chối), danh sách trong khay đáy. Đóng = bỏ tham số, trang bên dưới giữ nguyên.
 - Chọn bố cục bằng `matchMedia("(min-width: 1024px)")` (render đúng MỘT bố cục, không nhân đôi DOM).
 - Nút Duyệt khi đổi cấu trúc cần gõ tên bảng dùng gradient đỏ 3 điểm của thiết kế (mobile2) đặt bằng `style`, vì `ax-danger` là nút viền trắng chữ đỏ.
 
@@ -173,7 +176,11 @@ Thiết kế: `cohoi-desktop`, `cohoi-mobile`, `cohoi-mobile2`. Hai bố cục t
 - **Kết nối › Fanpage Facebook** (`/connections?muc=facebook`, `ketnoi-desktop/mobile/mobile2`): `facebook-page-view.tsx` (hai bố cục
   tách theo `useIsWide()` = 1024px, không phải CSS co giãn), `facebook-page-state.ts` (trạng thái/ba dòng tình trạng/nhật ký suy từ trường thật của Page).
   Desktop: khối nhấn trạng thái + «Cách nhận khách» sửa nháp rồi **Lưu cấu hình** (một PATCH) kèm Hoàn tác; điện thoại: công tắc/người nhận lưu ngay + Hoàn tác,
-  hướng dẫn nối lại 3 bước (mobile2); «Thêm Fanpage» (thiết kế điện thoại không vẽ) giữ ở cuối danh sách công cụ. «Gửi hướng dẫn cho quản trị viên Page» (mobile2) soạn sẵn bằng `POST /facebook/pages/:id/admin-guide` (`useAdminGuide`) khi mở màn, bấm thì chuyển văn bản qua `navigator.share` hoặc chép vào bộ nhớ tạm; không gửi gì từ máy chủ (docs/integrations/facebook-comments.md).
+  hướng dẫn nối lại 3 bước (mobile2); «Thêm Fanpage» (thiết kế điện thoại không vẽ) giữ ở cuối danh sách công cụ.
+  Trang chỉ là **cấu hình**: các mục (Fanpage · Bình luận tự động · Link / QR mở chat · Kịch bản nhắn tin · Gửi hàng loạt) đổi tại chỗ, mục đang mở
+  nằm ở `?tab=` (`fanpage` mặc định, `binh-luan`, `link-chat`, `kich-ban`, `gui-hang-loat`; `?xem=` cũ vẫn đọc) để Back/F5 giữ đúng mục. Không còn tab
+  «Hộp thư» (trước đây bấm vào là nhảy sang trang khác): thay bằng nút «Mở Hộp thư» (`/inbox?kenh=facebook`) ở đầu trang; Zalo OA có nút tương tự
+  (`/inbox?kenh=zalo`) khi đã kết nối. Bốn công cụ marketing giữ nguyên chỗ, sẽ chuyển sang menu Marketing ở PR sau. «Gửi hướng dẫn cho quản trị viên Page» (mobile2) soạn sẵn bằng `POST /facebook/pages/:id/admin-guide` (`useAdminGuide`) khi mở màn, bấm thì chuyển văn bản qua `navigator.share` hoặc chép vào bộ nhớ tạm; không gửi gì từ máy chủ (docs/integrations/facebook-comments.md).
 
 ## Màn Sản phẩm (`/products`, `/products/[id]`)
 

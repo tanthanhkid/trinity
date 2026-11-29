@@ -319,11 +319,10 @@ const POS_REPORT = {
   by_hour: [{ hour: 7, orders: 1, revenue: 86_000 }], by_product_truncated: false,
 }
 
-// ─── Team, phòng ban ────────────────────────────────────────────────
-const DEPARTMENTS = ["Kinh doanh", "Pha chế"]
+// ─── Team ────────────────────────────────────────────────
 const TEAMS = [
-  { id: 1, name: "Kinh doanh", department: "Kinh doanh", team_lead_id: 1 },
-  { id: 2, name: "Quầy pha chế", department: "Pha chế", team_lead_id: 3 },
+  { id: 1, name: "Kinh doanh", team_lead_id: 1 },
+  { id: 2, name: "Quầy pha chế", team_lead_id: 3 },
 ]
 const TEAM_MEMBER_COUNT = { 1: 2, 2: 2 }
 
@@ -440,8 +439,7 @@ export const ROUTES = [
   [/^GET \/pos\/orders\/\d+$/, (req) => POS_ORDERS.find((o) => o.id === Number(req.path.split("/")[3])) ?? POS_ORDERS[0]],
   ["GET /pos/reports/daily", () => POS_REPORT],
 
-  // Team, phòng ban
-  ["GET /settings/departments", () => ({ departments: DEPARTMENTS })],
+  // Team
   ["GET /management/teams/for-filter", () => TEAMS],
   ["GET /management/teams", () => TEAMS.map((t) => ({
     ...t, description: null, team_lead_name: t.team_lead_id === 1 ? "Chị Lan" : "Anh Phúc", member_count: TEAM_MEMBER_COUNT[t.id] ?? 0,

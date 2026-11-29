@@ -9,7 +9,7 @@
  * Mọi chuỗi từ khách/BE hiển thị bằng text node của React.
  * ========================================================================== */
 
-import { useEffect, useRef, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ArrowLeft, Loader2, Search, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { AX_INPUT_CLASS, Input } from "@/components/ui/input"
@@ -466,6 +466,26 @@ export function InboxEmpty({ icon, title, children }: { icon?: ReactNode; title?
 export function awaitingReply(s: { last_inbound_at: string | null; last_message_at: string | null }): boolean {
   if (!s.last_inbound_at) return false
   return !s.last_message_at || Date.parse(s.last_inbound_at) >= Date.parse(s.last_message_at)
+}
+
+/**
+ * Trạng thái một hộp thư (hội thoại đang mở, ô tìm, lọc «Chưa trả lời») do màn ngoài giữ — màn `/inbox` ghi hết lên URL để
+ * F5 / Back / chép link chạy đúng. Không truyền ⇒ hộp thư tự giữ trong state (vd test, nhúng chỗ khác).
+ */
+export interface InboxListControl<T> {
+  open: T | null
+  onOpen: (v: T | null) => void
+  q: string
+  onQ: (q: string) => void
+  awaiting: boolean
+  onAwaiting: (on: boolean) => void
+}
+
+export function useInboxListState<T>(ctl: InboxListControl<T> | undefined, initialOpen: T | null = null): InboxListControl<T> {
+  const [open, setOpen] = useState<T | null>(initialOpen)
+  const [q, setQ] = useState("")
+  const [awaiting, setAwaiting] = useState(false)
+  return ctl ?? { open, onOpen: setOpen, q, onQ: setQ, awaiting, onAwaiting: setAwaiting }
 }
 
 /** Đầu cột danh sách: ô tìm + (tuỳ chọn) lọc Tất cả / Chưa trả lời. Dùng chung cho mọi hộp thư. */

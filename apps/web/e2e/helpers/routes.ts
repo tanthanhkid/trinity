@@ -45,7 +45,6 @@ export const ROUTES: readonly RouteDef[] = [
   { path: '/settings', mobile: true, name: 'Cài đặt', title: /Cài đặt/ },
   { path: '/newsfeed', mobile: true, name: 'Bảng tin', title: /Bảng tin/ },
   // Hoạt động AI — @AuthOnly, mọi người đã đăng nhập vào được (chỉ thấy hoạt động của mình).
-  { path: '/ai-actions', name: 'Hoạt động AI', title: /Hoạt động AI/ },
 ]
 
 /** Route /oauth/authorize (màn đồng ý OAuth) nằm ngoài nhóm (dashboard). */

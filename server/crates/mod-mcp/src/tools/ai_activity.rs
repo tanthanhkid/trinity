@@ -20,7 +20,8 @@ use crate::protocol::BoxFuture;
 
 const STATUSES: [&str; 6] = ["executed", "failed", "pending", "approved", "rejected", "expired"];
 const MAX_RANGE_DAYS: i64 = 92;
-const FAILED_NOTE: &str = "Không thực hiện được — lý do hiển thị cho người dùng trong Trinity (mục Hoạt động AI).";
+const FAILED_NOTE: &str =
+    "Không thực hiện được — lý do hiển thị cho người dùng trong Trinity (trang Tổng quan, mục «AI đã làm gì»).";
 const NEED_ADMIN: &str = "Xem hoạt động AI của cả tổ chức chỉ dành cho quản trị viên. Bạn vẫn xem được hoạt động AI của chính mình (bỏ all_users). / Organisation-wide AI activity is for admins only.";
 
 fn internal(e: impl std::fmt::Display) -> ToolError {
@@ -177,7 +178,7 @@ pub fn list_ai_activity<'a>(args: &'a Value, ctx: &'a ToolCtx<'a>) -> BoxFuture<
                         "user": who.get(user_id).cloned().flatten(), "app": apps.get(client_id),
                         "tool": tool, "what": what, "summary": summary,
                         "error": if status == "failed" { json!(FAILED_NOTE) } else { Value::Null },
-                        "status": status, "result": result_json, "open_at": format!("/ai-actions?id={id}"),
+                        "status": status, "result": result_json, "open_at": format!("/dashboard?ai_action={id}"),
                     })
                 },
             )

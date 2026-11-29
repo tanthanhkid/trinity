@@ -27,7 +27,6 @@ pub(crate) const COLOR_MSG: &str = "Màu phải là mã hex hợp lệ (vd: #f59
 pub struct TeamRow {
     pub id: i32,
     pub name: String,
-    pub department: Option<String>,
     pub description: Option<String>,
     pub team_lead_id: Option<i32>,
     pub team_lead_name: Option<String>,
@@ -50,7 +49,6 @@ pub struct TeamFilterRow {
     pub id: i32,
     pub name: String,
     pub team_lead_id: Option<i32>,
-    pub department: Option<String>,
 }
 
 /// Một dòng `GET /teams/lead-filter`.
@@ -60,12 +58,10 @@ pub struct TeamLeadFilterRow {
     pub name: String,
 }
 
-/// Body `POST /teams`. Chuỗi rỗng sau `trim` của `department`/`description` thành `null`.
+/// Body `POST /teams`. Chuỗi rỗng sau `trim` của `description` thành `null`. Trường `department` (phòng ban, đã bỏ) bị bỏ qua.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct CreateTeam {
     pub name: String,
-    #[serde(default)]
-    pub department: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
@@ -79,8 +75,6 @@ pub struct CreateTeam {
 pub struct UpdateTeam {
     #[serde(default)]
     pub name: Option<String>,
-    #[serde(default, deserialize_with = "some_nullable")]
-    pub department: Option<Option<String>>,
     #[serde(default, deserialize_with = "some_nullable")]
     pub description: Option<Option<String>>,
     #[serde(default, deserialize_with = "some_nullable")]
@@ -148,9 +142,6 @@ impl CreateTeam {
     pub fn validate(&self) -> Result<(), HttpError> {
         let mut e = Vec::new();
         max_len("name", &self.name, 100, &mut e);
-        if let Some(d) = &self.department {
-            max_len("department", d, 100, &mut e);
-        }
         if let Some(d) = &self.description {
             max_len("description", d, 500, &mut e);
         }
@@ -167,9 +158,6 @@ impl UpdateTeam {
         let mut e = Vec::new();
         if let Some(n) = &self.name {
             max_len("name", n, 100, &mut e);
-        }
-        if let Some(Some(d)) = &self.department {
-            max_len("department", d, 100, &mut e);
         }
         if let Some(Some(d)) = &self.description {
             max_len("description", d, 500, &mut e);
@@ -198,18 +186,17 @@ impl TeamMembers {
 struct TeamBase {
     id: i32,
     name: String,
-    department: Option<String>,
     description: Option<String>,
     team_lead_id: Option<i32>,
     color: Option<String>,
 }
 
-/// `GET /teams`: theo phòng ban rồi tên. `member_count`: người gán trực tiếp (`org_members.team_id`) thắng; chưa gán thì
+/// `GET /teams`: theo tên. `member_count`: người gán trực tiếp (`org_members.team_id`) thắng; chưa gán thì
 /// trưởng nhóm tính vào nhóm mình phụ trách; mỗi người tính một lần.
 pub async fn find_all(conn: &mut PgConnection) -> Result<Vec<TeamRow>, AppError> {
     let teams = sqlx::query_as!(
         TeamBase,
-        "SELECT id, name, department, description, team_lead_id, color FROM teams ORDER BY department ASC, name ASC"
+        "SELECT id, name, description, team_lead_id, color FROM teams ORDER BY name ASC"
     )
     .fetch_all(&mut *conn)
     .await
@@ -267,7 +254,6 @@ pub async fn find_all(conn: &mut PgConnection) -> Result<Vec<TeamRow>, AppError>
             member_count: counts.get(&t.id).copied().unwrap_or(0),
             id: t.id,
             name: t.name,
-            department: t.department,
             description: t.description,
             team_lead_id: t.team_lead_id,
             color: t.color,
@@ -319,9 +305,8 @@ pub async fn create(conn: &mut PgConnection, input: &CreateTeam) -> Result<TeamR
     }
     assert_head_valid(conn, input.team_lead_id).await?;
     let id = sqlx::query_scalar!(
-        "INSERT INTO teams (name, department, description, team_lead_id, color) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+        "INSERT INTO teams (name, description, team_lead_id, color) VALUES ($1, $2, $3, $4) RETURNING id",
         name,
-        clean(input.department.as_deref()),
         clean(input.description.as_deref()),
         input.team_lead_id,
         normalize_color(input.color.as_deref())
@@ -356,20 +341,16 @@ pub async fn update(conn: &mut PgConnection, id: i32, input: &UpdateTeam) -> Res
         assert_head_valid(conn, lead).await?;
     }
     // (có đổi, giá trị mới)
-    let dep = input.department.as_ref().map(|v| clean(v.as_deref()));
     let desc = input.description.as_ref().map(|v| clean(v.as_deref()));
     let color = input.color.as_ref().map(|v| normalize_color(v.as_deref()));
     sqlx::query!(
         r#"UPDATE teams SET name = COALESCE($2, name),
-                  department = CASE WHEN $3 THEN $4 ELSE department END,
-                  description = CASE WHEN $5 THEN $6 ELSE description END,
-                  team_lead_id = CASE WHEN $7 THEN $8 ELSE team_lead_id END,
-                  color = CASE WHEN $9 THEN $10 ELSE color END
+                  description = CASE WHEN $3 THEN $4 ELSE description END,
+                  team_lead_id = CASE WHEN $5 THEN $6 ELSE team_lead_id END,
+                  color = CASE WHEN $7 THEN $8 ELSE color END
            WHERE id = $1"#,
         id,
         name,
-        dep.is_some(),
-        dep.flatten(),
         desc.is_some(),
         desc.flatten(),
         input.team_lead_id.is_some(),
@@ -412,11 +393,11 @@ pub async fn remove(conn: &mut PgConnection, id: i32) -> Result<OkBody, AppError
 /// trách nhưng có ít nhất một người gán trực tiếp.
 pub async fn list_for_filter(conn: &mut PgConnection, include_unled: bool) -> Result<Vec<TeamFilterRow>, AppError> {
     let rows: Vec<TeamFilterRow> = sqlx::query_as(
-        "SELECT t.id, t.name, t.team_lead_id, t.department
+        "SELECT t.id, t.name, t.team_lead_id
            FROM teams t
            WHERE t.team_lead_id IS NOT NULL
               OR ($1 AND EXISTS (SELECT 1 FROM org_users u WHERE u.team_id = t.id AND u.deleted_at IS NULL))
-           ORDER BY t.department ASC, t.name ASC",
+           ORDER BY t.name ASC",
     )
     .bind(include_unled)
     .fetch_all(conn)
@@ -555,9 +536,8 @@ mod tests {
 
     #[test]
     fn patch_phan_biet_vang_mat_va_null() {
-        let u: UpdateTeam = serde_json::from_str(r#"{"department":null,"name":"A"}"#).unwrap();
-        assert_eq!(u.department, Some(None));
-        assert_eq!(u.description, None);
+        let u: UpdateTeam = serde_json::from_str(r#"{"description":null,"name":"A"}"#).unwrap();
+        assert_eq!(u.description, Some(None));
         assert_eq!(u.team_lead_id, None);
         let u: UpdateTeam = serde_json::from_str(r#"{"team_lead_id":null}"#).unwrap();
         assert_eq!(u.team_lead_id, Some(None));

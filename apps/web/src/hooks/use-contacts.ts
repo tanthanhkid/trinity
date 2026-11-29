@@ -97,7 +97,7 @@ export const CONTACTS_PAGE_SIZE = 50
  * bên dưới) và `GET /contacts/export` (export ÁP filter UI
  * đang chọn). KHÔNG
  * gồm `page`/`limit`/`sort_by`/`sort_order` — export luôn tự sắp xếp trình
- * bày riêng (Phòng ban → Team → NV phụ trách → Khách hàng), không theo sort
+ * bày riêng (Team → NV phụ trách → Khách hàng), không theo sort
  * đang chọn trên bảng list.
  */
 export function buildContactFilterParams(

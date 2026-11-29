@@ -23,6 +23,7 @@ import { useCommandCenter } from './use-command-center'
 import { PERIODS, deltaOf, formatMoneyTr, formatPct, type PeriodKey } from './command-center-utils'
 import { homeSummary, isAiActionDone, todaysAiActions } from './home-utils'
 import { resolveNotificationHref } from '@/lib/notification-href'
+import { aiActionHref } from '@/components/ai-actions/ai-action-sheet'
 import { usePermissions } from '@/lib/rbac'
 import {
   useCanSeeOverview,
@@ -82,7 +83,7 @@ export function DashboardHome() {
   const reviewItems: ReviewItem[] = []
   for (const a of pending.data?.data ?? []) {
     reviewItems.push({
-      key: `ai-${a.id}`, dot: 'wait', title: a.summary, cta: 'Duyệt', href: `/ai-actions?id=${a.id}`,
+      key: `ai-${a.id}`, dot: 'wait', title: a.summary, cta: 'Duyệt', href: aiActionHref(a.id),
       sub: `${a.client_name ?? 'Ứng dụng AI'} đề xuất · hết hạn ${formatTimeVn(a.expires_at)} ${formatDate(a.expires_at)}`,
     })
   }

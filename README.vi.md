@@ -109,7 +109,7 @@ Cách thủ công: `cp .env.example .env`, thay mọi giá trị `change-me-*` (
 Lưu ý:
 
 - Admin đầu tiên chỉ được tạo khi chưa tồn tại; khởi động lại hay nâng cấp không bao giờ ghi đè mật khẩu.
-- Workspace mới cố ý bắt đầu trống: lần đăng nhập đầu tiên đi qua wizard bắt đầu (loại doanh nghiệp, phân hệ, *Dựng hệ thống*, khách đầu tiên) rồi mới vào app; người có tài khoản tạo sau khi hệ thống đã dựng vào thẳng app. Sau khi dựng, bộ cơ bản bật sẵn, phần còn lại là công tắc ở Cài đặt → *Tính năng*; ví dụ Zalo OA chưa bật thì trả 403. Cài đặt chia nhóm *Tính năng & Hệ thống*, *Khách hàng*, *Tổ chức* (tổ chức, thành viên, phòng ban), *Cá nhân*; mục nào thuộc tính năng đang tắt thì ẩn.
+- Workspace mới cố ý bắt đầu trống: lần đăng nhập đầu tiên đi qua wizard bắt đầu (loại doanh nghiệp, phân hệ, *Dựng hệ thống*, khách đầu tiên) rồi mới vào app; người có tài khoản tạo sau khi hệ thống đã dựng vào thẳng app. Sau khi dựng, bộ cơ bản bật sẵn, phần còn lại là công tắc ở Cài đặt → *Tính năng*; ví dụ Zalo OA chưa bật thì trả 403. Cài đặt chia nhóm *Tính năng & Hệ thống*, *Khách hàng*, *Tổ chức* (tổ chức, thành viên), *Cá nhân*; mục nào thuộc tính năng đang tắt thì ẩn.
 
 Mỗi bản phát hành gắn tag đẩy sẵn image lên GitHub Container Registry (`ghcr.io/tanthanhkid/trinity`) và đính binary `trinity` (linux amd64 và arm64, đã kèm web) vào GitHub Release. Chi tiết ở [docs/deployment.md](docs/deployment.md).
 

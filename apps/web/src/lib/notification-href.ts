@@ -18,6 +18,16 @@ function isArchivedExtensionLink(eventType: string | null, url: string | null | 
   return !!url && (url === '/extensions' || url.startsWith('/extensions/') || url.startsWith('/extensions?'))
 }
 
+/**
+ * Trang «Hoạt động AI» (`/ai-actions`) đã bỏ: chi tiết mở trong khay ở Tổng quan (`/dashboard?ai_action=N`).
+ * Thông báo cũ còn trong DB trỏ `/ai-actions?id=N` / `/ai-actions` ⇒ đổi sang chỗ mới.
+ */
+function legacyAiActionsLink(url: string | null | undefined): string | null {
+  if (!url || !(url === '/ai-actions' || url.startsWith('/ai-actions?') || url.startsWith('/ai-actions/'))) return null
+  const id = new URLSearchParams(url.split('?')[1] ?? '').get('id')
+  return id && /^\d{1,10}$/.test(id) ? `/dashboard?ai_action=${id}` : '/dashboard?ai_action=tat-ca'
+}
+
 export function resolveNotificationHref(notification: NotificationLink): string | null {
   // Guard: không có route /deals/<id> trong app → bỏ action_url dạng /deals/*
   // để rơi vào fallback theo event_type bên dưới.
@@ -26,8 +36,10 @@ export function resolveNotificationHref(notification: NotificationLink): string 
       ? null
       : notification.action_url
 
-  // Chương trình con đã gỡ (G02): thông báo cũ trỏ /extensions?id=N — đưa về Hoạt động AI thay vì trang 404.
-  if (isArchivedExtensionLink(notification.event_type, actionUrl)) return '/ai-actions'
+  // Chương trình con đã gỡ (G02): thông báo cũ trỏ /extensions?id=N — đưa về danh sách việc AI làm thay vì trang 404.
+  if (isArchivedExtensionLink(notification.event_type, actionUrl)) return '/dashboard?ai_action=tat-ca'
+  const legacy = legacyAiActionsLink(actionUrl)
+  if (legacy) return legacy
 
   if (isSafeInternalPath(actionUrl)) return actionUrl
   if (actionUrl) {
@@ -43,8 +55,8 @@ export function resolveNotificationHref(notification: NotificationLink): string 
   if (eventType === 'deal.assigned') {
     return '/contacts'
   }
-  // Hoạt động AI / đề xuất thao tác của AI chờ duyệt (chế độ duyệt) — fallback khi action_url (/ai-actions?id=N) không hợp lệ.
-  if (eventType === 'ai_action.created') return '/ai-actions'
+  // Đề xuất thao tác của AI chờ duyệt (chế độ duyệt) — fallback khi action_url (/dashboard?ai_action=N) không hợp lệ.
+  if (eventType === 'ai_action.created') return '/dashboard?ai_action=cho-duyet'
   // Bài đăng mới trên bảng tin — fallback khi action_url (/newsfeed?post=<id>)
   // không hợp lệ hoặc notification cũ chưa có action_url.
   if (eventType === 'newsfeed.post.created') return '/newsfeed'

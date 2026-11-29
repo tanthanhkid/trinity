@@ -1,7 +1,9 @@
 "use client"
 
 import { useState } from "react"
-import { AlertTriangle, CheckCircle2, Loader2, PlugZap } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Inbox, Loader2, PlugZap } from "lucide-react"
+import { HoverLink as Link } from "@/components/app-shell/hover-link"
+import { buttonVariants } from "@/components/ui/button-variants"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -91,7 +93,15 @@ export function ZaloOaPanel() {
         <CardContent className="space-y-3 py-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 font-medium"><PlugZap className="size-4" /> Zalo Official Account</h3>
-            {s.status === "active" ? <StatusTag kind="running">Đã kết nối</StatusTag> : s.status === "needs_reauth" ? <StatusTag kind="reauth" /> : <StatusTag kind="off">Chưa kết nối</StatusTag>}
+            <div className="flex flex-wrap items-center gap-2">
+              {s.status === "active" ? <StatusTag kind="running">Đã kết nối</StatusTag> : s.status === "needs_reauth" ? <StatusTag kind="reauth" /> : <StatusTag kind="off">Chưa kết nối</StatusTag>}
+              {/* Tin Zalo đọc/trả lời ở Hộp thư (màn làm việc hằng ngày); trang này chỉ là cấu hình kết nối. */}
+              {s.connected && (
+                <Link href="/inbox?kenh=zalo" className={buttonVariants({ variant: "ax-secondary", size: "ax" })}>
+                  <Inbox className="size-4" aria-hidden />Mở Hộp thư
+                </Link>
+              )}
+            </div>
           </div>
           <Missing items={missing} />
           {s.status === "needs_reauth" && (

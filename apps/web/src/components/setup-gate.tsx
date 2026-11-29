@@ -9,7 +9,7 @@ import { usePermissions } from "@/lib/rbac"
 import { isAllowedBeforeSetup, SETUP_HOME } from "@/lib/setup-routes"
 
 /**
- * Cổng "chưa dựng quy trình thì chưa dùng được CRM". `chua_dung` + route ngoài Bắt đầu/Hoạt động AI/Cài đặt ⇒
+ * Cổng "chưa dựng quy trình thì chưa dùng được CRM". `chua_dung` + route ngoài Bắt đầu/Kết nối/Cài đặt ⇒
  * chuyển về `/bat-dau` (children KHÔNG mount nên không phát request). `dang_dung`/`da_dung` ⇒ đi tiếp như cũ, trừ
  * `/dashboard` khi gói dựng đã TẮT Tổng quan ⇒ chuyển sang menu đầu tiên của gói (đăng nhập xong luôn rơi vào /dashboard).
  * (Người mới đi wizard bắt đầu ở layout trước khi tới đây.) Đang tải lần đầu ⇒ chờ (tránh nháy màn rỗng); lỗi ⇒ fail-open (`da_dung`).
@@ -28,7 +28,10 @@ export function SetupGate({ children }: { children: ReactNode }) {
   const target = blocked ? SETUP_HOME : dashboardOff ? firstHref : null
 
   useEffect(() => {
-    if (target) router.replace(target)
+    if (!target) return
+    // Link mở chi tiết việc AI làm (`?ai_action=`, vd từ thông báo / AI gửi) vẫn mở được sau khi chuyển trang.
+    const ai = new URLSearchParams(window.location.search).get("ai_action")
+    router.replace(ai ? `${target}${target.includes("?") ? "&" : "?"}ai_action=${encodeURIComponent(ai)}` : target)
   }, [target, router])
 
   if (isLoading || target) {

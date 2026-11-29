@@ -82,7 +82,6 @@ model Team {
   id           Int      @id @default(autoincrement())
   name         String   @unique // Nhóm A, Nhóm B
   description  String?
-  department   String? // Phòng ban (nhãn từ Cài đặt → Phòng ban). 1 phòng ban có nhiều team.
   team_lead_id Int? // soft FK to users.id — no @relation to avoid circular User↔Team dependency. 1 trưởng nhóm = 1 team (enforce app-level).
   color        String?  @db.VarChar(20) // Màu nhận diện team (hex "#3b82f6") — cấu hình tại Cài đặt → Team, dùng cho biểu đồ/badge. Null = FE fallback palette.
   created_at   DateTime @default(now()) @db.Timestamptz(3)

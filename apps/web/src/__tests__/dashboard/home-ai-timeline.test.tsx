@@ -48,7 +48,7 @@ describe("AiTimelineView — dòng thời gian", () => {
     expect(within(list).getByText("Tạo khách Nguyễn Văn A")).toBeInTheDocument()
     expect(list.textContent).toContain("ChatGPT của Thành")
     expect(list.querySelector('[data-ai-kind="chatgpt"] img')?.getAttribute("src")).toBe("/brand/ai/chatgpt.svg")
-    expect(within(list).getByRole("link", { name: /Xem chi tiết/ })).toHaveAttribute("href", "/ai-actions?id=7")
+    expect(within(list).getByRole("link", { name: /Xem chi tiết/ })).toHaveAttribute("href", "/dashboard?ai_action=7")
   })
 
   it("KHÔNG hiện 'Hoàn tác' — BE chưa có thao tác hoàn tác cho hành động AI", () => {

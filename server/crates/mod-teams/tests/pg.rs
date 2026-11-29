@@ -70,7 +70,6 @@ async fn vong_doi_team_va_thanh_vien() {
         &mut c,
         &CreateTeam {
             name: "  m09 Nhóm A ".into(),
-            department: Some("  Kinh doanh ".into()),
             description: Some("   ".into()),
             team_lead_id: Some(lead),
             color: Some("#ABCDEF".into()),
@@ -79,7 +78,6 @@ async fn vong_doi_team_va_thanh_vien() {
     .await
     .expect("tạo");
     assert_eq!(t.name, "m09 Nhóm A");
-    assert_eq!(t.department.as_deref(), Some("Kinh doanh"));
     assert_eq!(t.description, None);
     assert_eq!(t.color.as_deref(), Some("#abcdef"));
     assert_eq!(t.team_lead_name.as_deref(), Some("M09 lead"));
@@ -92,7 +90,6 @@ async fn vong_doi_team_va_thanh_vien() {
         [
             "id",
             "name",
-            "department",
             "description",
             "team_lead_id",
             "team_lead_name",
@@ -152,9 +149,13 @@ async fn vong_doi_team_va_thanh_vien() {
     assert_eq!(teams::find_one(&mut c, t.id).await.unwrap().member_count, 2);
 
     // Sửa: null xoá, vắng giữ nguyên, màu sai thành null.
-    let upd: UpdateTeam = serde_json::from_str(r#"{"department":null,"color":"xanh","name":" m09 Nhóm A2 "}"#).unwrap();
+    let upd: UpdateTeam =
+        serde_json::from_str(r#"{"description":null,"color":"xanh","name":" m09 Nhóm A2 "}"#).unwrap();
     let t2 = teams::update(&mut c, t.id, &upd).await.unwrap();
-    assert_eq!((t2.name.as_str(), t2.department, t2.color), ("m09 Nhóm A2", None, None));
+    assert_eq!(
+        (t2.name.as_str(), t2.description, t2.color),
+        ("m09 Nhóm A2", None, None)
+    );
     assert_eq!(t2.team_lead_id, Some(lead));
     let upd: UpdateTeam = serde_json::from_str(r#"{"team_lead_id":null}"#).unwrap();
     assert_eq!(teams::update(&mut c, t.id, &upd).await.unwrap().team_lead_id, None);

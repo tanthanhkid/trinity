@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
-import { useSearchParams } from "next/navigation"
-import { AlertTriangle, ChevronRight, Loader2, MessagesSquare, Plus } from "lucide-react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { AlertTriangle, ChevronRight, Inbox, Loader2, MessagesSquare, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -21,6 +21,24 @@ import { STATE_LABEL, STATE_TONE, pageState } from "./facebook-page-state"
 import { facebookResultMessage, goToFacebookDialog, useFacebookPageMutations, useFacebookPages, useFacebookStatus } from "./use-facebook"
 import { useAssignableUsers, useContactSourceOptions } from "./use-webhooks"
 import { apiErrorMessage, type SimpleOption } from "./webhook-types"
+
+type FbView = "pages" | "comments" | "links" | "flows" | "broadcasts"
+
+/** Giá trị `?tab=` của từng mục (giữ tên tiếng Việt như `?xem=` cũ; `?xem=` vẫn đọc được cho link cũ). */
+export const FB_VIEW_PARAM: Record<FbView, string> = {
+  pages: "fanpage",
+  comments: "binh-luan",
+  links: "link-chat",
+  flows: "kich-ban",
+  broadcasts: "gui-hang-loat",
+}
+
+/** `?tab=` (hoặc `?xem=` cũ) → mục đang mở; sai/thiếu ⇒ Fanpage. */
+export function fbViewFromParams(params: URLSearchParams): FbView {
+  const v = params.get("tab") ?? params.get("xem")
+  const hit = (Object.keys(FB_VIEW_PARAM) as FbView[]).find((k) => FB_VIEW_PARAM[k] === v)
+  return hit ?? "pages"
+}
 
 function Row({ k, v }: { k: string; v: string }) {
   return <div className="flex flex-wrap gap-x-2 text-xs"><span className="text-muted-foreground">{k}</span><code className="break-all rounded bg-muted px-1">{v}</code></div>
@@ -79,12 +97,22 @@ export function FacebookPanel() {
   const canTransfer = can("contacts.transfer")
   const roster = useAssignableUsers(canTransfer)
   const sources = useContactSourceOptions(true)
-  const xem = params.get("xem")
+  const router = useRouter()
+  const pathname = usePathname()
   const wide = useIsWide()
   const [selId, setSelId] = useState<number | null>(null)
-  const [view, setView] = useState<"pages" | "comments" | "links" | "flows" | "broadcasts">(
-    xem === "binh-luan" ? "comments" : xem === "link-chat" ? "links" : xem === "kich-ban" ? "flows" : xem === "gui-hang-loat" ? "broadcasts" : "pages",
-  )
+  // Mục đang mở nằm trên URL (`?muc=facebook&tab=…`): đổi mục không rời trang, Back/F5 giữ đúng mục.
+  const view = fbViewFromParams(new URLSearchParams(params.toString()))
+  const setView = (v: FbView) => {
+    if (v === view) return
+    const next = new URLSearchParams(params.toString())
+    next.set("muc", "facebook")
+    next.delete("xem")
+    for (const k of ["facebook", "reason", "pages", "posting", "failed", "link", "kich-ban", "luot"]) next.delete(k)
+    if (v === "pages") next.delete("tab")
+    else next.set("tab", FB_VIEW_PARAM[v])
+    router.push(`${pathname}?${next.toString()}`, { scroll: false })
+  }
   const livePages = (pages.data ?? []).filter((p) => !p.disconnected)
   const assignees: SimpleOption[] = canTransfer ? (roster.data ?? []) : me ? [{ id: me.id, label: me.full_name }] : []
 
@@ -110,20 +138,23 @@ export function FacebookPanel() {
 
   const allPages = pages.data ?? []
   const selected = allPages.find((p) => p.id === selId) ?? allPages[0]
-  const VIEWS: Array<{ key: typeof view; label: string }> = [
+  const VIEWS: Array<{ key: FbView; label: string }> = [
     { key: "pages", label: "Fanpage" },
     { key: "comments", label: "Bình luận tự động" },
     { key: "links", label: "Link / QR mở chat" },
     { key: "flows", label: "Kịch bản nhắn tin" },
     { key: "broadcasts", label: "Gửi hàng loạt" },
   ]
-  // Tin Messenger đọc và trả lời ở menu Hộp thư (một chỗ cho mọi kênh).
+  // Trang này chỉ là cấu hình. Tin Messenger đọc và trả lời ở Hộp thư (màn làm việc hằng ngày) — một nút mở riêng, không phải tab.
   const subNav = (
-    <nav aria-label="Công cụ Fanpage" className="flex gap-2 overflow-x-auto pb-1">
-      {VIEWS.slice(0, 1).map((v) => <Button key={v.key} variant="ax-ghost" size="ax" aria-pressed={view === v.key} onClick={() => setView(v.key)} className={cn("shrink-0", view === v.key && "bg-ax-primary-soft text-ax-primary-ink")}>{v.label}</Button>)}
-      <Link href="/inbox" className={cn(buttonVariants({ variant: "ax-ghost", size: "ax" }), "shrink-0")}>Hộp thư</Link>
-      {VIEWS.slice(1).map((v) => <Button key={v.key} variant="ax-ghost" size="ax" aria-pressed={view === v.key} onClick={() => setView(v.key)} className={cn("shrink-0", view === v.key && "bg-ax-primary-soft text-ax-primary-ink")}>{v.label}</Button>)}
+    <nav aria-label="Mục quản lý Fanpage" className="flex gap-2 overflow-x-auto pb-1">
+      {VIEWS.map((v) => <Button key={v.key} variant="ax-ghost" size="ax" aria-current={view === v.key ? "page" : undefined} onClick={() => setView(v.key)} className={cn("shrink-0", view === v.key && "bg-ax-primary-soft text-ax-primary-ink")}>{v.label}</Button>)}
     </nav>
+  )
+  const openInbox = (
+    <Link href="/inbox?kenh=facebook" className={buttonVariants({ variant: "ax-secondary", size: "ax" })}>
+      <Inbox className="size-4" aria-hidden />Mở Hộp thư
+    </Link>
   )
   const detailProps = selected && { page: selected, assignees, sources: sources.data ?? [], canPickAssignee: canTransfer || assignees.length > 1, onReconnect: connect, reconnecting: m.connect.isPending }
   const connectDisabled = !status.data?.configured || !status.data.secret_key_configured || m.connect.isPending
@@ -141,7 +172,10 @@ export function FacebookPanel() {
               <h1 className="ax-text-title">Fanpage Facebook</h1>
               <p className="mt-1 text-sm text-ax-ink-2">Tin nhắn Messenger và Lead Ads của từng Page về thành khách trong Trinity.</p>
             </div>
-            {view === "pages" && <Button variant="ax-secondary" size="ax" onClick={connect} disabled={connectDisabled}>{m.connect.isPending && <Loader2 className="size-4 animate-spin" />}Thêm Fanpage</Button>}
+            <div className="flex flex-wrap gap-2">
+              {openInbox}
+              {view === "pages" && <Button variant="ax-secondary" size="ax" onClick={connect} disabled={connectDisabled}>{m.connect.isPending && <Loader2 className="size-4 animate-spin" />}Thêm Fanpage</Button>}
+            </div>
           </div>
         </header>
       )}
@@ -190,11 +224,15 @@ export function FacebookPanel() {
                 {VIEWS.slice(1).map((v, i) => (
                   <button key={v.key} type="button" onClick={() => setView(v.key)} className={cn("flex min-h-14 w-full cursor-pointer items-center text-left text-[15px] font-semibold outline-none focus-visible:shadow-[var(--ax-focus-ring)]", i > 0 && "border-t border-ax-divider")}><span className="flex-1">{v.label}</span><ChevronRight className="size-4 text-ax-ink-3" aria-hidden /></button>
                 ))}
-                <Link href="/inbox" className="flex min-h-14 w-full items-center border-t border-ax-divider text-[15px] font-semibold"><span className="flex-1">Hộp thư</span><ChevronRight className="size-4 text-ax-ink-3" aria-hidden /></Link>
                 {/* Thiết kế điện thoại không vẽ «Thêm Fanpage» — giữ chức năng nối thêm Page ở cuối danh sách công cụ. */}
                 <button type="button" onClick={connect} disabled={connectDisabled} className="flex min-h-14 w-full cursor-pointer items-center gap-2 border-t border-ax-divider text-left text-[15px] font-semibold text-ax-primary-ink outline-none focus-visible:shadow-[var(--ax-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60">
                   {m.connect.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}<span className="flex-1">Thêm Fanpage</span>
                 </button>
+              </div>
+              <div className="mx-4">
+                <Link href="/inbox?kenh=facebook" className={cn(buttonVariants({ variant: "ax-secondary", size: "ax" }), "w-full")}>
+                  <Inbox className="size-4" aria-hidden />Mở Hộp thư
+                </Link>
               </div>
             </>
           )}

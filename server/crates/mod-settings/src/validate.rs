@@ -1,6 +1,6 @@
 //! Kiểm thân/query request đúng câu của class-validator cho các DTO của M06. `CreateOptionDto` và `QueryOptionsDto` có
 //! trong `contracts/dto/schema.json` nên đi qua bộ kiểm chung K15 ([`trinity_http::validate`]); bốn DTO còn lại
-//! (`UpdateOptionDto`, `UpdateNotificationSoundDto`, `UpdateDepartmentsDto`, `UpdateOrgFeaturesDto`) chưa có metadata
+//! (`UpdateOptionDto`, `UpdateNotificationSoundDto`, `UpdateOrgFeaturesDto`) chưa có metadata
 //! trong schema nên kiểm tay ở đây, đối chiếu với `ValidationPipe` thật bằng `tests/fixtures/dto.json`
 //! (sinh bởi `apps/monolith/src/__tests__/settings-dto-golden.spec.ts`). Mọi route của M06 chạy chế độ strict: khoá lạ ⇒
 //! `property <khoá> should not exist` (xếp TRƯỚC các lỗi luật, như class-validator).
@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use trinity_http::validate::{Mode, validate_value};
 use trinity_kernel::error::{AppError, HttpError};
 
-use crate::general::{MAX_DEPARTMENT_NAME_LENGTH, MAX_DEPARTMENTS, SOUND_IDS};
+use crate::general::SOUND_IDS;
 
 /// Độ dài của `@MaxLength` (validator.js `isLength`): đếm điểm mã, cặp thay thế tính một ký tự.
 fn len16(s: &str) -> usize {
@@ -171,46 +171,6 @@ pub fn validate_update_notification_sound(v: &Value) -> Result<String, HttpError
     }
     finish(e)?;
     Ok(b["sound_id"].as_str().unwrap_or_default().to_owned())
-}
-
-/// Thân `PATCH /settings/departments`: mảng giữ nguyên (việc làm sạch ở [`crate::general::update_departments`]).
-pub fn validate_update_departments(v: &Value) -> Result<Vec<Value>, HttpError> {
-    let b = body(v);
-    let mut e = Vec::new();
-    unknown(&b, &["departments"], &mut e);
-    // Luật theo thứ tự đăng ký (decorator dưới cùng trước): MaxLength each, IsString each, ArrayMaxSize, ArrayNotEmpty, IsArray.
-    let d = b.get("departments");
-    let arr = d.and_then(Value::as_array);
-    // `each: true` trên giá trị không phải mảng kiểm chính giá trị đó (vắng/null/số… đều không phải chuỗi).
-    let items: Vec<Option<&str>> = match (arr, d) {
-        (Some(a), _) => a.iter().map(Value::as_str).collect(),
-        (None, Some(Value::String(s))) => vec![Some(s.as_str())],
-        (None, _) => vec![None],
-    };
-    if items
-        .iter()
-        .any(|s| s.is_none_or(|s| len16(s) > MAX_DEPARTMENT_NAME_LENGTH))
-    {
-        e.push(format!(
-            "each value in departments must be shorter than or equal to {MAX_DEPARTMENT_NAME_LENGTH} characters"
-        ));
-    }
-    if items.iter().any(Option::is_none) {
-        e.push("each value in departments must be a string".to_owned());
-    }
-    if !arr.is_some_and(|a| a.len() <= MAX_DEPARTMENTS) {
-        e.push(format!(
-            "departments must contain no more than {MAX_DEPARTMENTS} elements"
-        ));
-    }
-    if !arr.is_some_and(|a| !a.is_empty()) {
-        e.push("departments should not be empty".to_owned());
-    }
-    if arr.is_none() {
-        e.push("departments must be an array".to_owned());
-    }
-    finish(e)?;
-    Ok(arr.cloned().unwrap_or_default())
 }
 
 // ---- Tính năng ---------------------------------------------------------------------------------------------------

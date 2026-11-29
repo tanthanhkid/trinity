@@ -1,9 +1,7 @@
-//! Kiểm dữ liệu vào của 4 DTO M06 đối chiếu `ValidationPipe` thật (golden sinh bởi
+//! Kiểm dữ liệu vào của 3 DTO M06 đối chiếu `ValidationPipe` thật (golden sinh bởi
 //! `apps/monolith/src/__tests__/settings-dto-golden.spec.ts`): cùng câu lỗi, cùng thứ tự; hợp lệ thì cùng giá trị nhận vào.
 
-use mod_settings::{
-    validate_org_features, validate_update_departments, validate_update_notification_sound, validate_update_option,
-};
+use mod_settings::{validate_org_features, validate_update_notification_sound, validate_update_option};
 use serde_json::Value;
 use trinity_kernel::error::{HttpError, Message};
 
@@ -17,7 +15,7 @@ fn messages(e: &HttpError) -> Vec<String> {
 #[test]
 fn bon_dto_khop_validation_pipe() {
     let cases: Vec<Value> = serde_json::from_str(include_str!("fixtures/dto.json")).unwrap();
-    assert!(cases.len() > 70);
+    assert!(cases.len() > 55);
     for c in &cases {
         let (dto, payload, result) = (c["dto"].as_str().unwrap(), &c["payload"], &c["result"]);
         let label = format!("{dto} {payload}");
@@ -40,9 +38,6 @@ fn bon_dto_khop_validation_pipe() {
             }),
             "UpdateNotificationSoundDto" => {
                 validate_update_notification_sound(payload).map(|s| serde_json::json!({ "sound_id": s }))
-            }
-            "UpdateDepartmentsDto" => {
-                validate_update_departments(payload).map(|d| serde_json::json!({ "departments": d }))
             }
             "UpdateOrgFeaturesDto" => validate_org_features(payload).map(|f| {
                 let mut m = serde_json::Map::new();

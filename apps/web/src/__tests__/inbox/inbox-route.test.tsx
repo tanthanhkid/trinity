@@ -14,10 +14,10 @@ const mockPost = vi.fn()
 vi.mock("@/lib/api-client", () => ({ default: { get: (...a: unknown[]) => mockGet(...a), post: (...a: unknown[]) => mockPost(...a) } }))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ isLoading: false }) }))
-const nav = vi.hoisted(() => ({ search: new URLSearchParams(), replace: vi.fn() }))
+const nav = vi.hoisted(() => ({ search: new URLSearchParams(), replace: vi.fn(), push: vi.fn(), back: vi.fn() }))
 vi.mock("next/navigation", () => ({
   useSearchParams: () => nav.search,
-  useRouter: () => ({ push: vi.fn(), replace: nav.replace }),
+  useRouter: () => ({ push: nav.push, replace: nav.replace, back: nav.back }),
   usePathname: () => "/inbox",
 }))
 
@@ -111,7 +111,7 @@ describe("<InboxScreen>", () => {
   const wrap = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><InboxScreen /></QueryClientProvider>)
   const grant = (g: Grants) => useAuthStore.setState({ permissions: g as never })
   beforeEach(() => {
-    mockGet.mockReset(); mockPost.mockReset(); nav.replace.mockReset(); nav.search = new URLSearchParams()
+    mockGet.mockReset(); mockPost.mockReset(); nav.replace.mockReset(); nav.push.mockReset(); nav.back.mockReset(); nav.search = new URLSearchParams()
     mockGet.mockImplementation(async (url: string) => {
       if (url === "/settings/org-features") return { data: {} }
       if (url === "/zalo-oa/threads") return { data: { data: [zt(1, new Date().toISOString(), { unread_count: 2 })], meta: { next_cursor: null } } }
@@ -138,7 +138,36 @@ describe("<InboxScreen>", () => {
     expect(await screen.findByText("Zalo 1")).toBeTruthy()
     expect(await screen.findByText("Messenger 9")).toBeTruthy()
     fireEvent.click(within(tabs).getByRole("tab", { name: "Facebook" }))
+    // Đổi tab = một mục lịch sử (Back về tab trước), tab mới mở sạch.
+    expect(nav.push).toHaveBeenCalledWith("/inbox?kenh=facebook", { scroll: false })
+  })
+
+  it("chọn hội thoại ghi ?hoi_thoai= (thêm lịch sử: Back của máy đóng khung chat); lọc «Chưa trả lời» thay URL tại chỗ", async () => {
+    grant({ "contacts.update": "own", "integrations.webhooks": true })
+    nav.search = new URLSearchParams("kenh=tat-ca")
+    wrap()
+    fireEvent.click(await screen.findByText("Zalo 1"))
+    expect(nav.push).toHaveBeenCalledWith("/inbox?kenh=tat-ca&hoi_thoai=zalo-1", { scroll: false })
+    fireEvent.click(screen.getByTestId("inbox-awaiting"))
+    expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=tat-ca&cho=1", { scroll: false })
+  })
+
+  it("mở thẳng từ link (?hoi_thoai=): hội thoại hiện; «Quay lại» bỏ tham số tại chỗ (không lùi ra khỏi Hộp thư)", async () => {
+    grant({ "contacts.update": "own" })
+    nav.search = new URLSearchParams("kenh=facebook&hoi_thoai=9")
+    wrap()
+    fireEvent.click(await screen.findByRole("button", { name: "Quay lại danh sách" }))
+    expect(nav.back).not.toHaveBeenCalled()
     expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=facebook", { scroll: false })
+  })
+
+  it("Tương tác: bộ lọc đọc từ URL và gửi đúng tham số API", async () => {
+    grant({ "contacts.update": "own" })
+    nav.search = new URLSearchParams("kenh=tuong-tac&loai=binh-luan&nguon=facebook&chua_tra_loi=1")
+    wrap()
+    await waitFor(() => expect(mockGet.mock.calls.some(([u, o]) => u === "/interactions" && o?.params?.type === "comment" && o.params.channel === "facebook" && o.params.status === "unanswered")).toBe(true))
+    fireEvent.click(screen.getByRole("button", { name: "Tin nhắn" }))
+    expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=tuong-tac&loai=tin-nhan&nguon=facebook&chua_tra_loi=1", { scroll: false })
   })
 
   it("không quyền kênh nào: báo chưa có quyền, không gọi API hộp thư", () => {

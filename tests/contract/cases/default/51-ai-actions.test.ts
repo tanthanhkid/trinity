@@ -68,7 +68,7 @@ describe('luồng chính: tạo nháp → duyệt', () => {
     expect(r.isError).toBeUndefined()
     const d = r.structuredContent.data
     expect(d).toMatchObject({ status: 'pending', duplicate: false })
-    expect(d.review_url).toBe(`${BASE}/ai-actions?id=${d.action_id}`)
+    expect(d.review_url).toBe(`${BASE}/dashboard?ai_action=${d.action_id}`)
     expect(d.message).toContain(`Đã tạo đề xuất #${d.action_id}, chờ người dùng duyệt`)
     expect(JSON.stringify(r)).not.toContain(FULL_PHONE)
     expect(d.summary).toContain('***321')
@@ -76,7 +76,7 @@ describe('luồng chính: tạo nháp → duyệt', () => {
     expect(await count(`integration_events WHERE event_type = 'contact.created'`)).toBe(0)
     const noti = await q<{ action_url: string; body: string }>(`SELECT action_url, body FROM notification_logs WHERE recipient_id = $1 AND event_type = 'ai_action.created'`, [u.id])
     expect(noti).toHaveLength(1)
-    expect(noti[0].action_url).toBe(`/ai-actions?id=${d.action_id}`)
+    expect(noti[0].action_url).toBe(`/dashboard?ai_action=${d.action_id}`)
     expect(noti[0].body).not.toContain(FULL_PHONE)
     expect(await count(`integration_audit_logs WHERE action = 'ai_action.draft'`)).toBe(1)
 

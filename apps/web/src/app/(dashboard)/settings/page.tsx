@@ -52,10 +52,6 @@ const SettingsNotifications = dynamic(
   () => import("./_components/settings-notifications").then((m) => ({ default: m.SettingsNotifications })),
   { loading: TabSkeleton },
 )
-const SettingsDepartments = dynamic(
-  () => import("./_components/settings-departments").then((m) => ({ default: m.SettingsDepartments })),
-  { loading: TabSkeleton },
-)
 const SettingsCustomerLists = dynamic(
   () => import("./_components/settings-customer-lists").then((m) => ({ default: m.SettingsCustomerLists })),
   { loading: TabSkeleton },
@@ -92,7 +88,6 @@ export const ALL_TABS = [
   { value: "profile", label: "Hồ sơ cá nhân", icon: User, description: "Thông tin tài khoản, mật khẩu" },
   { value: "org", label: "Tổ chức", icon: Building2, description: "Tên, logo; chuyển chủ sở hữu hoặc xoá tổ chức (Chủ sở hữu)" },
   { value: "members", label: "Thành viên", icon: Users, description: "Danh sách thành viên, lời mời, vai trò (Chủ sở hữu, Quản trị viên, Thành viên)" },
-  { value: "departments", label: "Phòng ban", icon: Building2, description: "Danh sách phòng ban dùng để nhóm các team", access: "admin" as const },
   { value: "customer-lists", label: "Danh mục khách hàng", icon: Tag, description: "Nguồn khách, giai đoạn và trạng thái chăm sóc: tự đặt theo cách công ty bạn làm việc", access: "admin" as const, feature: "contacts" as OrgFeatureKey },
   { value: "sales-assistant", label: "Trợ lý bán hàng", icon: Sparkles, description: "Quy tắc chấm điểm khách tiềm năng và ngưỡng nhắc việc treo", access: "admin" as const, feature: "contacts" as OrgFeatureKey },
   { value: "api-keys", label: "Khoá API bên thứ 3", icon: KeyRound, description: "Cấp khoá cho landing page / đối tác tạo khách hàng", access: "admin" as const },
@@ -116,7 +111,7 @@ export const TAB_GROUPS = [
   },
   {
     label: "Tổ chức",
-    tabs: ["org", "members", "departments"],
+    tabs: ["org", "members"],
   },
   {
     label: "Cá nhân",
@@ -128,7 +123,6 @@ const tabComponents: Record<TabValue, React.ComponentType> = {
   profile: SettingsProfile,
   org: SettingsOrg,
   members: SettingsMembers,
-  departments: SettingsDepartments,
   "customer-lists": SettingsCustomerLists,
   "sales-assistant": SettingsSalesAssistant,
   "api-keys": SettingsApiKeys,

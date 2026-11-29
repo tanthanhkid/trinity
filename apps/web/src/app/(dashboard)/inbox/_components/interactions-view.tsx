@@ -1,9 +1,8 @@
 "use client"
 
 import { useState } from "react"
-import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { ExternalLink, EyeOff, MessageSquare, Search } from "lucide-react"
+import { ExternalLink, EyeOff, MessageSquare, Search, UserRound } from "lucide-react"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { BrandLogo } from "@/components/ui/connection-row"
@@ -13,6 +12,8 @@ import { formatDateTimeVn } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { formatNumber } from "@/lib/format"
 import { ErrorState } from "@/components/ui/error-state"
+import { CustomerProfile, ProfileSheet } from "@/components/inbox/customer-profile"
+import { useUrlText } from "./use-inbox-url"
 import { EMPTY_FILTER, fetchInteractionStats, fetchInteractions, interactionListKey, INTERACTION_STATS_KEY, type InteractionFilter, type InteractionStats } from "@/lib/inbox-queries"
 
 export { EMPTY_FILTER, filterParams, type InteractionFilter } from "@/lib/inbox-queries"
@@ -51,10 +52,24 @@ const nf = formatNumber
 const brandOf = (i: Pick<Interaction, "channel" | "type">) => (i.channel === "zalo" ? "zalo" : i.type === "comment" ? "facebook" : "messenger") as "zalo" | "facebook" | "messenger"
 
 /** "Tương tác": dòng thời gian gộp bình luận Fanpage + tin Messenger + Zalo OA, có số hôm nay, lọc, và khung chi tiết để trả lời tại chỗ. */
-export function InteractionsView({ tabs, onOpenConversation }: { tabs?: React.ReactNode; onOpenConversation: (i: Interaction) => void }) {
+export function InteractionsView({ tabs, onOpenConversation, filter, onFilter, openKey, onOpenKey }: {
+  tabs?: React.ReactNode
+  onOpenConversation: (i: Interaction) => void
+  /** Màn `/inbox` giữ bộ lọc + tương tác đang mở trên URL; không truyền ⇒ tự giữ trong state. */
+  filter?: InteractionFilter
+  onFilter?: (f: InteractionFilter) => void
+  openKey?: string | null
+  onOpenKey?: (key: string | null) => void
+}) {
   const qc = useQueryClient()
-  const [f, setF] = useState<InteractionFilter>(EMPTY_FILTER)
-  const [open, setOpen] = useState<Interaction | null>(null)
+  const [fLocal, setFLocal] = useState<InteractionFilter>(EMPTY_FILTER)
+  const f = filter ?? fLocal
+  const setF = onFilter ?? setFLocal
+  const [keyLocal, setKeyLocal] = useState<string | null>(null)
+  const key = openKey !== undefined ? openKey : keyLocal
+  const setKey = onOpenKey ?? setKeyLocal
+  // Dòng vừa bấm (giữ để khung chi tiết không biến mất khi danh sách tải lại / bộ lọc đổi mà dòng không còn khớp).
+  const [picked, setPicked] = useState<Interaction | null>(null)
   const stats = useQuery<InteractionStats>({ queryKey: INTERACTION_STATS_KEY, queryFn: fetchInteractionStats, staleTime: 30_000, refetchInterval: 60_000 })
   const list = useQuery<{ data: Interaction[]; next_before: string | null }>({
     queryKey: interactionListKey(f),
@@ -62,8 +77,12 @@ export function InteractionsView({ tabs, onOpenConversation }: { tabs?: React.Re
     staleTime: 15_000,
     refetchInterval: 30_000,
   })
-  const set = (patch: Partial<InteractionFilter>) => setF((x) => ({ ...x, ...patch }))
+  const set = (patch: Partial<InteractionFilter>) => setF({ ...f, ...patch })
+  // Ô tìm gõ mượt, bộ lọc (và URL) đổi sau 300ms.
+  const [qText, setQText] = useUrlText(f.q, (q) => set({ q }))
   const rows = list.data?.data ?? []
+  const open = key === null ? null : (rows.find((r) => r.key === key) ?? (picked?.key === key ? picked : null))
+  const pick = (i: Interaction) => { setPicked(i); setKey(i.key) }
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["interactions"] }) }
 
   return (
@@ -86,7 +105,7 @@ export function InteractionsView({ tabs, onOpenConversation }: { tabs?: React.Re
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Lọc tương tác">
         <div className="relative min-w-[180px] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="Tìm tên khách hoặc nội dung" className="pl-8 max-sm:h-11" aria-label="Tìm" />
+          <Input value={qText} onChange={(e) => setQText(e.target.value)} placeholder="Tìm tên khách hoặc nội dung" className="pl-8 max-sm:h-11" aria-label="Tìm" />
         </div>
         <Seg value={f.type} onChange={(v) => set({ type: v as InteractionFilter["type"] })} options={[["", "Tất cả"], ["comment", "Bình luận"], ["message", "Tin nhắn"]]} label="Loại" />
         <Seg value={f.channel} onChange={(v) => set({ channel: v as InteractionFilter["channel"] })} options={[["", "Mọi kênh"], ["facebook", "Facebook"], ["zalo", "Zalo"]]} label="Kênh" />
@@ -106,7 +125,7 @@ export function InteractionsView({ tabs, onOpenConversation }: { tabs?: React.Re
           {!list.isLoading && !list.isError && rows.length === 0 && <li className="p-6 text-center text-sm text-muted-foreground">Chưa có tương tác nào khớp bộ lọc.</li>}
           {rows.map((i) => (
             <li key={i.key}>
-              <button type="button" onClick={() => setOpen(i)} className={cn("flex w-full gap-3 px-4 py-3 text-left hover:bg-muted/60", open?.key === i.key && "bg-accent")} data-testid="interaction-row">
+              <button type="button" onClick={() => pick(i)} className={cn("flex w-full gap-3 px-4 py-3 text-left hover:bg-muted/60", open?.key === i.key && "bg-accent")} data-testid="interaction-row">
                 <BrandLogo brand={brandOf(i)} size={32} className="mt-0.5 rounded-lg" />
                 <span className="min-w-0 flex-1 space-y-1">
                   <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
@@ -125,7 +144,7 @@ export function InteractionsView({ tabs, onOpenConversation }: { tabs?: React.Re
           ))}
         </ul>
         {open ? (
-          <InteractionDetail key={open.key} i={open} onClose={() => setOpen(null)} onOpenConversation={onOpenConversation} onReplied={refresh} />
+          <InteractionDetail key={open.key} i={open} onClose={() => setKey(null)} onOpenConversation={onOpenConversation} onReplied={refresh} />
         ) : (
           <div className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground max-lg:hidden">Bấm một tương tác để xem chi tiết và trả lời tại chỗ.</div>
         )}
@@ -145,6 +164,7 @@ function Seg({ value, onChange, options, label }: { value: string; onChange: (v:
 }
 
 function InteractionDetail({ i, onClose, onOpenConversation, onReplied }: { i: Interaction; onClose: () => void; onOpenConversation: (i: Interaction) => void; onReplied: () => void }) {
+  const [profile, setProfile] = useState(false)
   const thread = useQuery<Thread>({
     queryKey: ["interactions", "thread", i.ref.comment_id],
     queryFn: async () => (await apiClient.get<Thread>(`/interactions/comments/${i.ref.comment_id}/thread`)).data,
@@ -160,9 +180,19 @@ function InteractionDetail({ i, onClose, onOpenConversation, onReplied }: { i: I
         <button type="button" onClick={onClose} className="text-sm text-muted-foreground hover:text-foreground max-sm:min-h-11">Đóng</button>
       </div>
       <div className="flex flex-wrap gap-2 text-sm">
-        {i.contact_id && <Link href={`/contacts/${i.contact_id}`} className="text-primary underline">Mở khách hàng</Link>}
+        {/* Hồ sơ khách mở trong khay ngay tại Hộp thư (không rời trang, không mất tương tác đang xem). */}
+        {i.contact_id && (
+          <button type="button" onClick={() => setProfile(true)} className="inline-flex items-center gap-1 text-primary underline max-sm:min-h-11">
+            <UserRound className="size-3.5" aria-hidden />Hồ sơ khách
+          </button>
+        )}
         {i.post_url && <a href={i.post_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary underline">Xem bài<ExternalLink className="size-3" aria-hidden /></a>}
       </div>
+      {i.contact_id ? (
+        <ProfileSheet open={profile} onOpenChange={setProfile}>
+          <CustomerProfile contactId={i.contact_id} fallbackName={i.customer_name || "Khách"} channelLabel={i.channel_name} variant="sheet" />
+        </ProfileSheet>
+      ) : null}
       {i.type === "comment" ? (
         thread.isLoading ? <Skeleton className="h-24 rounded-lg" /> : thread.isError && !thread.data ? (
           <ErrorState compact title="Không tải được bình luận" error={thread.error} onRetry={() => void thread.refetch()} retrying={thread.isFetching} />

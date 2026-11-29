@@ -61,7 +61,7 @@ curl -fsS -H "Authorization: Bearer $TOKEN" $BASE/api/v1/settings/org-features
 curl -fsS -H "Authorization: Bearer $TOKEN" $BASE/api/v1/settings/usage
 ```
 
-- `PATCH /api/v1/settings/departments` và `PUT /api/v1/settings/org-features` ở công ty thử: đổi rồi đọc lại bằng chính API và bằng SQL (`settings`, `setting_options`); công ty khác không đổi.
+- `PUT /api/v1/settings/org-features` ở công ty thử (`/settings/departments` đã bỏ, migration 0038): đổi rồi đọc lại bằng chính API và bằng SQL (`settings`, `setting_options`); công ty khác không đổi.
 - `/api/v1/settings/channel-guard` vẫn do Node trả (đợt e mới đổi): gọi thử, mã và hình dạng giống trước khi bật.
 - Log của Rust không có dòng lỗi nạp tệp sở hữu; Node bỏ qua các route trên (không còn log request của chúng).
 - 5xx của `/api/v1/*` không tăng so với 24 giờ trước đợt.

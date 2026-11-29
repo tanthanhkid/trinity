@@ -25,7 +25,7 @@ export const NAV_GROUPS: readonly { key: NavGroupKey; title: string; order: read
   { key: "ban_hang", title: "Bán hàng", order: ["contacts", "products", "pos"] },
   { key: "cham_soc", title: "Chăm sóc", order: ["inbox", "social", "newsfeed"] },
   { key: "van_hanh", title: "Vận hành", order: ["kanban", "reports"] },
-  { key: "he_thong", title: "Hệ thống", order: ["ai_actions", "connections"] },
+  { key: "he_thong", title: "Hệ thống", order: ["connections"] },
 ]
 
 export interface MenuItem {

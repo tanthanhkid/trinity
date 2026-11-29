@@ -19,9 +19,9 @@ describe("Settings tabs theo vai trò", () => {
     expect(visible(true).sort()).toEqual(ALL_TABS.map((t) => t.value).sort())
   })
 
-  it("Thành viên không thấy mục tích hợp, khoá API, tính năng, danh mục, phòng ban", () => {
+  it("Thành viên không thấy mục tích hợp, khoá API, tính năng, danh mục", () => {
     const v = visible(false)
-    for (const hidden of ["api-keys", "features", "departments", "customer-lists", "sales-assistant", "briefings"]) {
+    for (const hidden of ["api-keys", "features", "customer-lists", "sales-assistant", "briefings"]) {
       expect(v).not.toContain(hidden)
     }
   })
@@ -31,9 +31,9 @@ describe("Settings tabs theo vai trò", () => {
     expect(visible(true, features)).not.toContain("customer-lists")
   })
 
-  it("Người dùng / Vai trò / Team đã gộp vào Thành viên; mọi tab trong nhóm đều tồn tại", () => {
+  it("Người dùng / Vai trò / Team đã gộp vào Thành viên, Phòng ban đã bỏ; mọi tab trong nhóm đều tồn tại", () => {
     const values: string[] = ALL_TABS.map((t): string => t.value)
-    for (const gone of ["users", "roles", "teams"]) expect(values).not.toContain(gone)
+    for (const gone of ["users", "roles", "teams", "departments"]) expect(values).not.toContain(gone)
     for (const g of TAB_GROUPS) for (const t of g.tabs as readonly string[]) expect(values).toContain(t)
   })
 })

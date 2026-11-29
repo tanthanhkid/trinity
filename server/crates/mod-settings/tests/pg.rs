@@ -234,7 +234,7 @@ type UpdateOptionDefault = mod_settings::UpdateOption;
 
 #[tokio::test]
 #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
-async fn am_bao_va_phong_ban() {
+async fn am_bao() {
     let mut c = setup().await;
     assert_eq!(
         js(&general::get_notification_sound(&mut c).await),
@@ -270,47 +270,6 @@ async fn am_bao_va_phong_ban() {
         general::get_notification_sound(&mut c).await.sound_id,
         "beep",
         "giá trị rác ⇒ mặc định"
-    );
-
-    // Phòng ban: mặc định, làm sạch (cắt khoảng trắng, bỏ rỗng, bỏ trùng không phân biệt hoa thường), lưu đúng JSON.
-    assert_eq!(general::get_departments(&mut c).await.departments.len(), 7);
-    let input = vec![
-        json!("  Kinh doanh "),
-        json!("kinh DOANH"),
-        json!(""),
-        json!(5),
-        json!("Kế toán"),
-        json!("   "),
-    ];
-    let d = general::update_departments(&mut c, &input, 3).await.unwrap();
-    assert_eq!(d.departments, ["Kinh doanh", "Kế toán"]);
-    assert_eq!(
-        scalar(&mut c, "SELECT value FROM settings WHERE key = 'department_list'").await,
-        r#"["Kinh doanh","Kế toán"]"#
-    );
-    assert_eq!(
-        general::get_departments(&mut c).await.departments,
-        ["Kinh doanh", "Kế toán"]
-    );
-    // Cắt 100 ký tự, tối đa 50 mục.
-    let many: Vec<Value> = (0..60).map(|i| json!(format!("P{i}{}", "x".repeat(120)))).collect();
-    let capped = general::update_departments(&mut c, &many, 3).await.unwrap();
-    assert_eq!(capped.departments.len(), 50);
-    assert!(capped.departments.iter().all(|n| n.chars().count() <= 100));
-    expect_err(
-        general::update_departments(&mut c, &[json!(" "), json!(7)], 3).await,
-        400,
-        "Danh sách phòng ban không được rỗng",
-    );
-    exec(
-        &mut c,
-        "UPDATE settings SET value = '{\"a\":1}' WHERE key = 'department_list'",
-    )
-    .await;
-    assert_eq!(
-        general::get_departments(&mut c).await.departments.len(),
-        7,
-        "JSON rác ⇒ mặc định"
     );
 }
 

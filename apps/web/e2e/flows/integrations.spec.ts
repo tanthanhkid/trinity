@@ -14,7 +14,7 @@ import { optionId } from '../seed/lib'
  *      delivery được ghi nhận (bên nhận trả 400 vì khác định dạng là bình thường); bí mật chỉ hiện 1 lần.
  *   3. OAuth 2.1 PKCE → MCP: search/fetch (đọc), chế độ duyệt BẬT (tuỳ chọn, mặc định tắt) nên tool ghi chỉ tạo ĐỀ XUẤT; thiếu crm.write bị chặn; token thu hồi hết hiệu lực.
  *   4. Duyệt đề xuất CHỈ bằng JWT web (token OAuth → 401), duyệt/từ chối; khách tạo ra đúng; nhật ký tích hợp có dòng.
- *   5. Giao diện: Cài đặt > Kết nối & AI, /ai-actions (duyệt bằng nút), màn đồng ý /oauth/authorize.
+ *   5. Giao diện: Cài đặt > Kết nối & AI, khay đề xuất AI `?ai_action=` (duyệt bằng nút), màn đồng ý /oauth/authorize.
  */
 requireWrite()
 test.use({ storageState: storageStatePath('ADMIN') })
@@ -239,7 +239,7 @@ test('OAuth PKCE → MCP: đọc search/fetch, ghi chỉ tạo đề xuất, duy
   expect(channels.has('mcp') && channels.has('webhook_in'), `nhật ký phải có dòng mcp + webhook_in (có: ${[...channels].join(',')})`).toBe(true)
 })
 
-test('UI: Cài đặt > Kết nối & AI hiện endpoint/nguồn; /ai-actions duyệt bằng nút; màn đồng ý OAuth', async ({ page }) => {
+test('UI: Cài đặt > Kết nối & AI hiện endpoint/nguồn; khay đề xuất AI duyệt bằng nút; màn đồng ý OAuth', async ({ page }) => {
   // Đề xuất mới để duyệt bằng NÚT
   const clientId = await registerClient(anon, prefix('ung-dung-ui'))
   record({ kind: 'oauth-client', id: clientId, label: 'client OAuth thử (UI)', soft: { table: 'oauth_clients', note: 'không có API xoá' } })
@@ -250,10 +250,10 @@ test('UI: Cài đặt > Kết nối & AI hiện endpoint/nguồn; /ai-actions du
   const draft = pend.data.find((d) => d.summary.includes(nm.slice(nm.indexOf('khach-ai-ui'))))!
   record({ kind: 'ai-action', id: draft.id, label: `đề xuất AI ${draft.id}`, pre: [{ method: 'POST', url: `/integrations/ai-actions/${draft.id}/reject` }], soft: { table: 'ai_action_drafts', note: 'không có API xoá' } })
 
-  await page.goto('/ai-actions')
+  // Trang «Hoạt động AI» đã bỏ: đề xuất mở trong khay ngay tại Tổng quan (`?ai_action=<id>`).
+  await page.goto(`/dashboard?ai_action=${draft.id}`)
   const shown = new RegExp(nm.slice(nm.indexOf('khach-ai-ui')))
   await expect(page.getByText(shown).first()).toBeVisible({ timeout: 20_000 })
-  await page.getByText(shown).first().locator('xpath=ancestor::*[.//button[contains(.,"Xem & duyệt")]][1]').getByRole('button', { name: 'Xem & duyệt' }).click()
   await page.getByRole('button', { name: 'Duyệt và thực hiện' }).click()
   await expect.poll(async () => (await findContact(nm))?.id ?? 0, { message: 'Duyệt bằng nút trên UI phải tạo khách', timeout: 20_000 }).toBeGreaterThan(0)
   trackContact((await findContact(nm))!.id, nm)

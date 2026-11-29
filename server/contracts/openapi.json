@@ -2954,21 +2954,6 @@
         },
         "type": "object"
       },
-      "UpdateDepartmentsDto": {
-        "properties": {
-          "departments": {
-            "description": "Danh sách phòng ban",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "departments"
-        ],
-        "type": "object"
-      },
       "UpdateFacebookPageDto": {
         "properties": {
           "contact_source_id": {
@@ -14241,54 +14226,6 @@
           }
         ],
         "summary": "Cảnh báo cấu hình IP của khách (TRUSTED_PROXY) cho quản trị viên; người khác nhận warning null",
-        "tags": [
-          "Settings"
-        ]
-      }
-    },
-    "/api/v1/settings/departments": {
-      "get": {
-        "operationId": "SettingsController_getDepartments",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Lấy danh sách phòng ban cấu hình chung (mọi người đã đăng nhập — cho dropdown)",
-        "tags": [
-          "Settings"
-        ]
-      },
-      "patch": {
-        "operationId": "SettingsController_updateDepartments",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateDepartmentsDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Cập nhật danh sách phòng ban (quyền org.manage)",
         "tags": [
           "Settings"
         ]

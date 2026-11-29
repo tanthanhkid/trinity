@@ -86,6 +86,7 @@ async fn tim_bai_cua_fanpage() {
         ("m60perm", encrypt_secret("PTOKEN", &key), true),
         ("m60bad", encrypt_secret("PTOKEN", &key), true),
         ("m60loop", encrypt_secret("PTOKEN", &key), true),
+        ("m60dup", encrypt_secret("PTOKEN", &key), true),
     ] {
         let id: i32 = sqlx::query_scalar(
             "INSERT INTO facebook_pages (page_id, name, token_enc, subscribed, token_status, is_active, default_assignee_id, contact_source_id, connected_by, updated_at) \
@@ -96,7 +97,7 @@ async fn tim_bai_cua_fanpage() {
         ids.push(id);
     }
     drop(c); // pool chỉ 1 kết nối: trả lại trước khi gọi mô-đun
-    let (a, off, perm, bad, looping) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
+    let (a, off, perm, bad, looping, dup) = (ids[0], ids[1], ids[2], ids[3], ids[4], ids[5]);
 
     // Trang 1 (50 bài, còn trang sau) + trang 2 (còn 10 bài, hết): quét 60 bài, lọc ở máy chủ.
     let page1: Vec<Value> = (0..50)
@@ -144,12 +145,11 @@ async fn tim_bai_cua_fanpage() {
     assert_eq!(r.data[5].id, "m60a_55");
     assert_eq!(r.data[0].picture_url.as_deref(), Some("https://img/x.jpg"));
     // Cắt theo limit; q rỗng = bài mới nhất.
-    assert_eq!(
-        search(PageKey::Id(a), q("khuyen mai", "2")).await.unwrap().data.len(),
-        2
-    );
+    // Đủ bài khớp ngay trang 1 ⇒ dừng quét sớm (không gọi trang 2) nhưng vẫn báo còn bài.
+    let r2 = search(PageKey::Id(a), q("khuyen mai", "2")).await.unwrap();
+    assert_eq!((r2.data.len(), r2.scanned, r2.has_more), (2, 50, true));
     let all = search(PageKey::Id(a), q("", "50")).await.unwrap();
-    assert_eq!(all.data.len(), 50);
+    assert_eq!((all.data.len(), all.scanned, all.has_more), (50, 50, true));
 
     // Facebook thiếu quyền ⇒ 422, token hết hạn ⇒ 422 và đánh dấu Page; lỗi khác ⇒ 502; đều có câu tiếng Việt, không 500.
     Mock::given(method("GET"))
@@ -182,11 +182,42 @@ async fn tim_bai_cua_fanpage() {
             ResponseTemplate::new(200)
                 .set_body_json(json!({ "data": [], "paging": { "cursors": { "after": "Z" }, "next": "https://x/n" } })),
         )
-        .expect(1)
+        .expect(3)
         .mount(&server)
         .await;
     let r = search(PageKey::Id(looping), q("", "5")).await.unwrap();
-    assert_eq!((r.scanned, r.has_more, r.data.len()), (0, false, 0));
+    assert_eq!(
+        (r.scanned, r.has_more, r.data.len()),
+        (0, true, 0),
+        "hết lượt gọi mà Facebook vẫn báo còn"
+    );
+
+    // Phân trang theo thời gian (next chỉ có until/__paging_token), hai trang lặp bài ở mép ⇒ khử trùng theo id, giữ thứ tự.
+    let dpost = |i: usize| json!({ "id": format!("m60dup_{i}"), "message": "bài" });
+    Mock::given(method("GET"))
+        .and(path("/v25.0/m60dup/published_posts"))
+        .and(query_param_is_missing("until"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": (0..50).map(dpost).collect::<Vec<_>>(),
+            "paging": { "next": "https://graph.facebook.com/m60dup/published_posts?until=1700&__paging_token=enc_1" } })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v25.0/m60dup/published_posts"))
+        .and(query_param("until", "1700"))
+        .and(query_param("__paging_token", "enc_1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "data": (48..58).map(dpost).collect::<Vec<_>>() })),
+        )
+        .mount(&server)
+        .await;
+    let r = search(PageKey::Id(dup), q("", "100")).await.unwrap();
+    assert_eq!((r.scanned, r.has_more, r.data.len()), (58, false, 58));
+    let ids: Vec<&str> = r.data.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(
+        (ids[47], ids[48], ids[49], ids[57]),
+        ("m60dup_47", "m60dup_48", "m60dup_49", "m60dup_57")
+    );
 
     // Page ngắt ⇒ 400; Page lạ ⇒ 404.
     assert_eq!(err_of(search(PageKey::Id(off), q("a", "5")).await.unwrap_err()).0, 400);

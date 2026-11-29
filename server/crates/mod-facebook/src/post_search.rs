@@ -5,6 +5,8 @@
 // AppError của kernel là kiểu lỗi chung của service; giữ nguyên, không bọc Box (như `pages`, `routes`).
 #![allow(clippy::result_large_err)]
 
+use std::collections::HashSet;
+
 use serde::Serialize;
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::vi::{fold_vi, trim_js};
@@ -13,7 +15,7 @@ use crate::comments::explain_graph;
 use trinity_db::{CompanyRef, Db};
 
 use crate::config::Env;
-use crate::graph::{GraphApiError, GraphClient, GraphPost};
+use crate::graph::{GraphApiError, GraphClient, GraphPost, PageCursor};
 use crate::pages;
 
 /// Số bài gần nhất tối đa được quét mỗi lần tìm.
@@ -114,22 +116,27 @@ pub async fn search(
         }
     };
     let mut all: Vec<GraphPost> = Vec::new();
-    let mut after: Option<String> = None;
-    let mut has_more = false;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut after: Option<PageCursor> = None;
+    let mut has_more;
     // Trần số lần gọi: Facebook trả trang rỗng mà vẫn có `paging.next` không được làm vòng lặp chạy mãi.
-    for _ in 0..=MAX_SCAN / PER_CALL as usize {
+    let mut calls = 0;
+    loop {
+        calls += 1;
         let (batch, next) = match graph
-            .list_page_posts(&page.page_id, &token, after.as_deref(), PER_CALL)
+            .list_page_posts(&page.page_id, &token, after.as_ref(), PER_CALL)
             .await
         {
             Ok(r) => r,
             Err(e) => return Err(graph_failure(db, company, &e, &page.page_id).await),
         };
-        let empty = batch.is_empty();
-        all.extend(batch);
-        has_more = next.is_some() && !empty;
+        // Phân trang theo thời gian có thể lặp bài ở mép hai trang: khử trùng theo id, giữ thứ tự.
+        all.extend(batch.into_iter().filter(|p| seen.insert(p.id.clone())));
+        has_more = next.is_some();
+        // Dừng khi hết trang, đủ trần quét, hết lượt gọi, hoặc đã đủ bài khớp để trả.
+        let enough = filter_posts(&all, &params.q, params.limit).len() >= params.limit;
         match next {
-            Some(c) if !empty && all.len() < MAX_SCAN => after = Some(c),
+            Some(c) if all.len() < MAX_SCAN && calls <= MAX_SCAN / PER_CALL as usize && !enough => after = Some(c),
             _ => break,
         }
     }

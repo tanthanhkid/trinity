@@ -600,7 +600,7 @@ async fn bai_dang_cua_page_phan_trang_theo_con_tro() {
         "giờ Graph được chuẩn hoá RFC 3339"
     );
     assert_eq!(posts[1].message, "");
-    assert_eq!(next.as_deref(), Some("after=CUR2"));
+    assert_eq!(next, Some(vec![("after".to_owned(), "CUR2".to_owned())]));
     // Trang cuối: không `paging.next` ⇒ hết (dù có con trỏ).
     Mock::given(method("GET"))
         .and(path("/v25.0/P1/published_posts"))
@@ -611,7 +611,10 @@ async fn bai_dang_cua_page_phan_trang_theo_con_tro() {
         })))
         .mount(&server)
         .await;
-    let (posts, next) = c.list_page_posts("P1", "PT", Some("after=CUR2"), 2).await.unwrap();
+    let (posts, next) = c
+        .list_page_posts("P1", "PT", Some(&vec![("after".to_owned(), "CUR2".to_owned())]), 2)
+        .await
+        .unwrap();
     assert_eq!((posts.len(), next), (1, None));
     // Phân trang theo thời gian: `paging.next` chỉ có until/__paging_token, không có `cursors` ⇒ vẫn đi tiếp bằng các tham số đó.
     Mock::given(method("GET"))
@@ -619,7 +622,7 @@ async fn bai_dang_cua_page_phan_trang_theo_con_tro() {
         .and(wiremock::matchers::query_param_is_missing("until"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "data": [{ "id": "P4_1" }],
-            "paging": { "next": "https://evil.example/x/v25.0/P4/published_posts?limit=2&until=1700000000&__paging_token=enc_AbC&access_token=LEAK&fields=id" }
+            "paging": { "next": "https://evil.example/x/v25.0/P4/published_posts?limit=2&until=1700000000&__paging_token=enc_AbC&since=5&__previous=1&access_token=LEAK&fields=id" }
         })))
         .mount(&server)
         .await;
@@ -633,12 +636,44 @@ async fn bai_dang_cua_page_phan_trang_theo_con_tro() {
     let (posts, next) = c.list_page_posts("P4", "PT", None, 2).await.unwrap();
     assert_eq!(posts.len(), 1);
     let next = next.expect("có trang kế theo thời gian");
-    assert!(
-        !next.contains("LEAK") && !next.contains("fields"),
-        "chỉ giữ tham số phân trang: {next}"
+    let keys: Vec<&str> = next.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        keys,
+        ["until", "__paging_token"],
+        "chỉ giữ tham số phân trang: {next:?}"
     );
     let (posts, next2) = c.list_page_posts("P4", "PT", Some(&next), 2).await.unwrap();
     assert_eq!((posts[0].id.as_str(), next2), ("P4_2", None));
+    // `paging.next` có limit nhỏ hơn mức đang dùng ⇒ lượt sau dùng limit đó; limit lớn hơn thì bỏ.
+    Mock::given(method("GET"))
+        .and(path("/v25.0/P5/published_posts"))
+        .and(query_param("limit", "50"))
+        .and(wiremock::matchers::query_param_is_missing("after"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{ "id": "P5_1" }],
+            "paging": { "next": "https://graph.facebook.com/P5/published_posts?after=A9&limit=7" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v25.0/P5/published_posts"))
+        .and(query_param("after", "A9"))
+        .and(query_param("limit", "7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [{ "id": "P5_2" }],
+            "paging": { "next": "https://graph.facebook.com/P5/published_posts?after=B1&limit=500" }
+        })))
+        .mount(&server)
+        .await;
+    let (_, n1) = c.list_page_posts("P5", "PT", None, 50).await.unwrap();
+    let n1 = n1.unwrap();
+    assert!(n1.contains(&("limit".to_owned(), "7".to_owned())));
+    let (_, n2) = c.list_page_posts("P5", "PT", Some(&n1), 50).await.unwrap();
+    let n2 = n2.unwrap();
+    assert!(
+        n2.iter().all(|(k, _)| k != "limit"),
+        "limit lớn hơn mức hiện tại bị bỏ: {n2:?}"
+    );
     // Thiếu quyền ⇒ lỗi phân loại là quyền; thân `data` sai kiểu ⇒ lỗi định dạng.
     mount(&server, "GET", "/v25.0/P2/published_posts", 403, graph_error(10, None)).await;
     let e = c.list_page_posts("P2", "PT", None, 2).await.unwrap_err();

@@ -68,36 +68,45 @@ impl GraphApiError {
 }
 
 /// Tham số phân trang được phép lấy từ `paging.next` (không bao giờ đi theo host trong URL đó).
-const PAGING_KEYS: [&str; 5] = ["after", "until", "since", "__paging_token", "__previous"];
+const PAGING_KEYS: [&str; 3] = ["after", "until", "__paging_token"];
 
-/// Con trỏ trang kế dạng chuỗi tham số. Chỉ có khi `paging.next` tồn tại (Facebook báo còn trang). Lấy tham số phân trang từ chính
-/// URL `paging.next` (phân trang theo thời gian chỉ có `until`/`__paging_token`, không có `cursors`); URL không có tham số nào thì
-/// rơi về `paging.cursors.after`. Không gọi URL trong `paging.next`: chỉ đọc tham số, nên không thể bị dẫn tới host khác.
-fn paging_cursor(v: &Value) -> Option<String> {
+/// Con trỏ trang kế: các cặp tham số phân trang (`after`, hoặc `until` + `__paging_token` kiểu theo thời gian), có thể kèm
+/// `limit` nhỏ hơn mức đang dùng khi Facebook yêu cầu vậy.
+pub type PageCursor = Vec<(String, String)>;
+
+/// Con trỏ trang kế. Chỉ có khi `paging.next` tồn tại (Facebook báo còn trang). Lấy tham số từ chính URL `paging.next`
+/// (phân trang theo thời gian chỉ có `until`/`__paging_token`, không có `cursors`); không có tham số nào thì rơi về
+/// `paging.cursors.after`. Không gọi URL trong `paging.next`: chỉ đọc tham số, nên không thể bị dẫn tới host khác.
+/// `limit` trong URL mà nhỏ hơn `current` thì giữ lại để lượt sau dùng.
+fn paging_cursor(v: &Value, current: u32) -> Option<PageCursor> {
     let next = v
         .pointer("/paging/next")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())?;
-    let from_url: Vec<(String, String)> = reqwest::Url::parse(next)
-        .map(|u| {
-            u.query_pairs()
-                .filter(|(k, val)| PAGING_KEYS.contains(&k.as_ref()) && !val.is_empty())
-                .map(|(k, val)| (k.into_owned(), val.into_owned()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let pairs = if from_url.is_empty() {
+    let url = reqwest::Url::parse(next).ok();
+    let pairs = |keys: &[&str]| -> PageCursor {
+        url.iter()
+            .flat_map(|u| u.query_pairs())
+            .filter(|(k, val)| keys.contains(&k.as_ref()) && !val.is_empty())
+            .map(|(k, val)| (k.into_owned(), val.into_owned()))
+            .collect()
+    };
+    let mut cursor = pairs(&PAGING_KEYS);
+    if cursor.is_empty() {
         let a = v
             .pointer("/paging/cursors/after")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())?;
-        vec![("after".to_owned(), a.to_owned())]
-    } else {
-        from_url
-    };
-    let mut u = reqwest::Url::parse("http://cursor.invalid/").ok()?;
-    u.query_pairs_mut().extend_pairs(pairs);
-    u.query().map(str::to_owned)
+        cursor.push(("after".to_owned(), a.to_owned()));
+    }
+    let smaller = pairs(&["limit"])
+        .into_iter()
+        .find_map(|(_, n)| n.parse::<u32>().ok())
+        .filter(|n| (1..current).contains(n));
+    if let Some(n) = smaller {
+        cursor.push(("limit".to_owned(), n.to_string()));
+    }
+    Some(cursor)
 }
 
 /// Một bài đăng của Page (`published_posts`). `id` dạng `<page>_<post>`; `created_time` đã chuẩn hoá RFC 3339 (UTC, giây) khi đọc
@@ -737,25 +746,27 @@ impl GraphClient {
         &self,
         page_id: &str,
         page_token: &str,
-        after: Option<&str>,
+        after: Option<&PageCursor>,
         limit: u32,
-    ) -> Result<(Vec<GraphPost>, Option<String>), GraphApiError> {
-        let limit = limit.to_string();
+    ) -> Result<(Vec<GraphPost>, Option<PageCursor>), GraphApiError> {
+        let cursor_limit = after
+            .and_then(|c| c.iter().find(|(k, _)| k == "limit"))
+            .and_then(|(_, n)| n.parse::<u32>().ok())
+            .filter(|n| (1..limit).contains(n));
+        let eff = cursor_limit.unwrap_or(limit);
+        let limit_s = eff.to_string();
         let mut pairs = vec![
             ("fields", "id,message,created_time,permalink_url,full_picture"),
-            ("limit", limit.as_str()),
+            ("limit", limit_s.as_str()),
         ];
-        // `after`: chuỗi tham số trang do `paging_cursor` dựng (after=…, hoặc until=…&__paging_token=… kiểu theo thời gian).
-        let cursor: Vec<(String, String)> = after
-            .and_then(|a| reqwest::Url::parse(&format!("http://cursor.invalid/?{a}")).ok())
-            .map(|u| {
-                u.query_pairs()
-                    .filter(|(k, _)| PAGING_KEYS.contains(&k.as_ref()))
-                    .map(|(k, v)| (k.into_owned(), v.into_owned()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        pairs.extend(cursor.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        // Chỉ nhận đúng các khoá phân trang (con trỏ do bên gọi giữ, lọc một chỗ ở đây).
+        pairs.extend(
+            after
+                .into_iter()
+                .flatten()
+                .filter(|(k, _)| PAGING_KEYS.contains(&k.as_str()))
+                .map(|(k, v)| (k.as_str(), v.as_str())),
+        );
         let r = self
             .get(
                 &format!("{page_id}/published_posts"),
@@ -781,7 +792,7 @@ impl GraphClient {
                     .collect(),
                 Some(_) => return Err(GraphApiError::plain("Facebook trả dữ liệu không đúng định dạng")),
             };
-            Ok((posts, paging_cursor(v)))
+            Ok((posts, paging_cursor(v, eff)))
         })
     }
 

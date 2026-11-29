@@ -19,6 +19,8 @@ import {
 } from "lucide-react"
 import type { ContactFilters } from "@/hooks/use-contacts"
 import { useSettingsOptions } from "@/hooks/use-settings-options"
+import { useSourcePages } from "@/hooks/use-source-pages"
+import { SOURCE_PAGE_PREFIX } from "@/lib/contact-source"
 import { useActiveProjects } from "@/hooks/use-projects"
 import { cn } from "@/lib/utils"
 import { autoMaskVnDate, isoToVnDate, parseVnDate } from "@/lib/format"
@@ -347,9 +349,13 @@ export function ContactsFilters(props: ContactsFiltersProps) {
     "contact_detail_status",
   )
   const { data: sourcesManual = [] } = useSettingsOptions("contact_source")
+  // Nguồn + từng Page Facebook (giá trị `p<id>`: lọc khách đến từ đúng Page đó).
+  const { data: fbPages = [] } = useSourcePages()
   const sources = useMemo(() => {
-    return [...sourcesManual].sort((x, y) => x.label.localeCompare(y.label, "vi"))
-  }, [sourcesManual])
+    const base = [...sourcesManual].sort((x, y) => x.label.localeCompare(y.label, "vi"))
+    const pages = fbPages.map((p) => ({ id: `${SOURCE_PAGE_PREFIX}${p.id}`, label: `Facebook · ${p.name}` }))
+    return [...base, ...pages]
+  }, [sourcesManual, fbPages])
   const { data: projects = [], isLoading: projectsLoading } = useActiveProjects()
 
   // Dropdown "Phụ trách": nhân sự trong phạm vi `contacts.view` của CHÍNH người

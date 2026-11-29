@@ -18,6 +18,9 @@ pub(crate) const DETAIL_SELECT: &str = "SELECT c.id, c.code, c.phone, c.phone_2,
   c.team_id, c.created_by_id, c.gender, c.current_address, c.company_name, c.email, c.custom_fields, c.created_at, c.updated_at,
   c.lead_score, c.lead_label, c.lead_score_reasons, c.lead_scored_at, c.project_id, c.deleted_at,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.source_id) AS source,
+  (SELECT json_build_object('channel', c.source_channel, 'page_id', c.source_page_id,
+     'name', CASE c.source_channel WHEN 'facebook' THEN (SELECT fp.name FROM facebook_pages fp WHERE fp.id = c.source_page_id) END)
+     WHERE c.source_channel IS NOT NULL) AS source_page,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.stage_id) AS stage,
   (SELECT json_build_object('id', o.id, 'value', o.value, 'label', o.label) FROM setting_options o WHERE o.id = c.contact_status_id) AS contact_status,
   CASE WHEN cr.id IS NULL THEN NULL ELSE json_build_object('id', cr.id, 'full_name', cr.full_name, 'email', cr.email,
@@ -61,6 +64,9 @@ pub struct ContactDetail {
     #[serde(skip)]
     pub deleted_at: Option<NaiveTimestamp>,
     pub source: Option<JsonValue>,
+    /// Kênh + Page/OA khách đến (`{channel, page_id, name}`); không có khoá khi khách không có.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_page: Option<JsonValue>,
     /// `stage`: đối tượng giai đoạn ở response sửa khách, nhãn ở response chi tiết.
     #[sqlx(try_from = "Option<JsonValue>")]
     pub stage: StageField,

@@ -27,6 +27,8 @@ import {
 import { Can, usePermissions } from "@/lib/rbac"
 import { MobileActionBar } from "@/components/app-shell/mobile-action-bar"
 import { useSettingsOptions } from "@/hooks/use-settings-options"
+import { SourcePicker } from "@/components/source-picker"
+import { sourceText, type SourcePage } from "@/lib/contact-source"
 import { VnDateTimeInput } from "@/components/ui/vn-datetime-input"
 import { errorMessage } from "@/lib/error-messages"
 import { CONTACT_GENDERS } from "@/lib/contact-gender"
@@ -64,6 +66,7 @@ export interface ContactData {
   stage_id: number | null
   contact_status_id: number | null
   source?: { id: number; value: string; label: string } | null
+  source_page?: SourcePage | null
   stage_option?: { id: number; value: string; label: string } | null
   contact_status?: { id: number; value: string; label: string } | null
   job_title: string | null
@@ -443,33 +446,17 @@ export function ContactInfoForm({
                 "Quản trị" đổi được cả nguồn đã có/đã khoá (BE gate `isAdmin`). */}
             {editing && (isAdmin || (!contact.source_locked && !contact.source)) ? (
               <Field label="Nguồn">
-                <Select
+                <SourcePicker
                   value={form.source_id}
-                  onValueChange={(v) =>
-                    setForm((f) => ({ ...f, source_id: v ?? "" }))
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Chọn nguồn khách hàng">
-                      {(v) => {
-                        if (typeof v !== "string" || !v) return null
-                        return sources.find((o) => String(o.id) === v)?.label ?? null
-                      }}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {sources.map((o) => (
-                      <SelectItem key={o.id} value={String(o.id)}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onChange={(v) => setForm((f) => ({ ...f, source_id: v }))}
+                  options={sources}
+                  placeholder="Chọn nguồn khách hàng"
+                />
               </Field>
             ) : (
               <Info
                 label="Nguồn"
-                value={contact.source?.label ?? null}
+                value={sourceText(contact.source, contact.source_page)}
               />
             )}
             <Info label={creatorLabel} value={creatorName} />

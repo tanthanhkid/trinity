@@ -198,7 +198,7 @@ async fn fetch_contact(id: i32, ctx: &ToolCtx<'_>) -> Result<Fetched, ToolError>
     let mut text = format!("Khách hàng #{cid}: {title}\n");
     for (l, v) in [
         ("SĐT", c.get("phone").cloned()),
-        ("Nguồn", label("source")),
+        ("Nguồn", super::contacts::source_text(&c).map(Value::String)),
         ("Giai đoạn", label("stage_option")),
         ("Trạng thái", label("contact_status")),
         ("Người phụ trách", name_of("assigned_user", "full_name")),

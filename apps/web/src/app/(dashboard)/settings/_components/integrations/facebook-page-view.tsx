@@ -23,6 +23,7 @@ import {
 } from "./facebook-page-state"
 import { TOKEN_STATUS_LABELS, useAdminGuide, useFacebookPageMutations, type FacebookAdminGuide, type FacebookPageView } from "./use-facebook"
 import { apiErrorMessage, type SimpleOption } from "./webhook-types"
+import { SourcePicker } from "@/components/source-picker"
 
 const TEXT: Record<FbTone | "info", string> = { ok: "text-ax-success", bad: "text-ax-danger", off: "text-ax-ink-2", warn: "text-ax-warn", info: "text-ax-ink-2" }
 const SOFT: Record<FbTone, string> = { ok: "bg-ax-success-soft", bad: "bg-ax-danger-soft", off: "bg-ax-sunken", warn: "bg-ax-warn-soft" }
@@ -216,13 +217,15 @@ export function FacebookPageDesktop({ page, assignees, sources, canPickAssignee,
                   {assignees.length === 0 && <span className="text-sm text-ax-ink-2">Chưa có người để giao.</span>}
                 </div>
               </div>
-              <div role="radiogroup" aria-labelledby="fb-lb-sr" className="border-t border-ax-divider pt-[18px]">
+              <div role="group" aria-labelledby="fb-lb-sr" className="border-t border-ax-divider pt-[18px]">
                 <div id="fb-lb-sr" className="text-[15px] font-semibold">Ghi nguồn khách là</div>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {sources.map((s) => (
-                    <RadioChip round key={s.id} on={draft.source === s.id} disabled={locked} onClick={() => setDraft((d) => ({ ...d, source: s.id }))}>{s.label}</RadioChip>
-                  ))}
-                  {sources.length === 0 && <span className="text-sm text-ax-ink-2">{optLabel(sources, page.contact_source_id)}</span>}
+                <div className="mt-2.5 max-w-sm">
+                  <SourcePicker
+                    value={String(draft.source)}
+                    onChange={(v) => setDraft((d) => ({ ...d, source: Number(v) }))}
+                    options={sources}
+                    disabled={locked}
+                  />
                 </div>
               </div>
             </div>

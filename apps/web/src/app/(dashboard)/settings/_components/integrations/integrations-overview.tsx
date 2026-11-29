@@ -4,7 +4,6 @@ import type { ReactNode } from "react"
 import { AlertTriangle, Bot, History, Webhook } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useOrgRole } from "@/lib/rbac"
-import type { BrandKey } from "@/lib/brand-logos"
 import { ConnectionGroup, ConnectionLogo, ConnectionRow, StatusPill, type ConnectionTone } from "@/components/ui/connection-row"
 import { STATUS_LABEL } from "@/components/ui/status-tag"
 import { useFacebookPages, useFacebookStatus } from "./use-facebook"
@@ -128,11 +127,6 @@ function WebhookInRow({ open, enabled }: { open: Open; enabled: boolean | undefi
   return <Row section="webhook-in" open={open} logo={<ConnectionLogo color="#0e7490" icon={<Webhook />} />} title="Webhook vào" description="Nhận khách từ form web, landing page, Zapier" state={state} connectLabel="Thêm" />
 }
 
-/** Connector đang làm — hiện để khách biết sắp có, nhãn rõ chưa thử với tài khoản thật. */
-const COMING: ReadonlyArray<{ name: string; desc: string; color: string; text: string; brand?: BrandKey }> = [
-  { name: "iPOS", desc: "Khách, đơn từ máy bán hàng F&B", color: "#ea580c", text: "iP", brand: "ipos" },
-]
-
 /**
  * Tổng quan Kết nối & AI: mỗi kênh một dòng (logo · tên · trạng thái · nút). Chỉ hiện dòng của mục người dùng
  * được thấy (`visible`); bấm nút mở thẳng mục đó.
@@ -180,20 +174,6 @@ export function IntegrationsOverview({ visible, status, statusError, open, audit
               action={<Button variant="outline" onClick={() => open("audit")}>Xem</Button>}
             />
           )}
-        </ConnectionGroup>
-      )}
-      {(visible.has("webhook-out") || visible.has("facebook")) && (
-        <ConnectionGroup label="Sắp có">
-          {COMING.map((c) => (
-            <ConnectionRow
-              key={c.name}
-              logo={<ConnectionLogo brand={c.brand} color={c.color} text={c.text} />}
-              title={c.name}
-              description={c.desc}
-              status={<StatusPill tone="soon">Chờ đối tác</StatusPill>}
-              note="Chưa công bố API — chờ hãng cấp tài liệu cho đối tác"
-            />
-          ))}
         </ConnectionGroup>
       )}
     </div>

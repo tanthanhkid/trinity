@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
 import { OptionSelect } from "./option-select"
+import { SourcePicker } from "@/components/source-picker"
 import { useChatLinkMutations, useChatLinks, type ChatLink, type FacebookPageView } from "./use-facebook"
 import { apiErrorMessage, type SimpleOption } from "./webhook-types"
 
@@ -144,13 +145,16 @@ function CreateDialog({ open, onOpenChange, pages, sources }: { open: boolean; o
           {pages.length > 1 && (
             <OptionSelect label="Fanpage" value={page} onChange={setPageId} options={pages.map((p) => ({ value: p.page_id, label: p.name }))} className="h-9 w-full max-sm:h-11" />
           )}
-          <OptionSelect
-            label="Nguồn khách"
-            value={source}
-            onChange={setSource}
-            options={[{ value: PAGE_SOURCE, label: "Theo Fanpage (mặc định)" }, ...sources.map((s) => ({ value: String(s.id), label: s.label }))]}
-            className="h-9 w-full max-sm:h-11"
-          />
+          <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+            <span>Nguồn khách</span>
+            <SourcePicker
+              value={source}
+              onChange={setSource}
+              options={sources}
+              extra={[{ value: PAGE_SOURCE, label: "Theo Fanpage (mặc định)" }]}
+              className="h-9 max-sm:h-11"
+            />
+          </div>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Huỷ</Button>

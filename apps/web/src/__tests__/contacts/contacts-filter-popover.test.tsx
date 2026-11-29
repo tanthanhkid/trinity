@@ -11,6 +11,7 @@ vi.mock("@/hooks/use-settings-options", () => ({
     data: type === "contact_stage" ? [{ id: 1, value: "new", label: "Mới" }] : type === "contact_source" ? [{ id: 2, value: "zalo", label: "Zalo" }] : [],
   }),
 }))
+vi.mock("@/hooks/use-source-pages", () => ({ useSourcePages: () => ({ data: [{ id: 4, name: "Tiệm Hoa" }] }) }))
 vi.mock("@/hooks/use-projects", () => ({ useActiveProjects: () => ({ data: [{ id: 9, name: "Dự án A" }], isLoading: false }) }))
 vi.mock("@/hooks/use-contact-assignable-users", () => ({
   useContactAssignableUsers: () => ({ data: [{ id: 7, full_name: "Sale Bảy", email: "s7@x.vn" }], isLoading: false }),

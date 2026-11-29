@@ -79,14 +79,15 @@ pub async fn export_xlsx(
     mask_phones: bool,
 ) -> Result<Vec<u8>, AppError> {
     let wh = resolve(filters, !mask_phones);
-    let mut qb = QueryBuilder::<Postgres>::new(
+    let mut qb = QueryBuilder::<Postgres>::new(format!(
         "SELECT c.full_name, c.zalo_account, c.created_at, c.phone, c.phone_2, c.gender, c.birthday,
            c.job_title, c.current_address, c.company_name, c.email, au.full_name AS assignee, cr.full_name AS creator,
-           so.label AS source, st.label AS stage, cs.label AS status
+           {} AS source, st.label AS stage, cs.label AS status
          FROM contacts c LEFT JOIN users au ON au.id = c.assigned_to LEFT JOIN users cr ON cr.id = c.created_by_id
          LEFT JOIN setting_options so ON so.id = c.source_id LEFT JOIN setting_options st ON st.id = c.stage_id
          LEFT JOIN setting_options cs ON cs.id = c.contact_status_id WHERE ",
-    );
+        crate::SOURCE_LABEL_SQL
+    ));
     wh.push_aliased(&mut qb);
     qb.push(" ORDER BY c.id DESC LIMIT ")
         .push_bind(i64::try_from(EXPORT_LIMIT + 1).unwrap_or(20_001));

@@ -34,6 +34,7 @@ import type { LeadLabel } from "@/components/lead-score-badge"
 import { ContactKanbanTab } from "@/components/kanban/contact-kanban-tab"
 import { MentionedIn } from "@/components/refs/mentioned-in"
 import { MentionText } from "@/components/refs/mention-text"
+import { sourceText } from "@/lib/contact-source"
 
 interface ContactDetail extends ContactData {
   /** Mã chung KH001… — gắn thẻ @ ở màn khác. */
@@ -323,7 +324,7 @@ function ContactDetailContent({ id }: { id: string }) {
         </nav>
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex min-w-[280px] max-w-[340px] flex-[1_1_300px] flex-col gap-4">
-            <ContactHero contactId={id} name={contact.full_name} phone={contact.phone} code={contact.code} avatarUrl={contact.avatar_url} sourceLabel={contact.source?.label} withActions />
+            <ContactHero contactId={id} name={contact.full_name} phone={contact.phone} code={contact.code} avatarUrl={contact.avatar_url} sourceLabel={sourceText(contact.source, contact.source_page)} withActions />
             <section aria-labelledby="contact-stage" className="ax-card px-5 py-[18px]">
               <h2 id="contact-stage" className="mb-2.5 text-sm font-bold tracking-[-0.011em]">Giai đoạn</h2>
               <StagePicker contact={contact} layout="list" />
@@ -365,7 +366,8 @@ function ContactDetailContent({ id }: { id: string }) {
   const summary = INLINE_FIELDS
     .map((f) => ({ label: f.label, value: fieldDisplay(f.key, contact) }))
     .filter((r) => r.value !== "")
-  if (contact.source?.label) summary.push({ label: "Nguồn", value: contact.source.label })
+  const sourceName = sourceText(contact.source, contact.source_page)
+  if (sourceName) summary.push({ label: "Nguồn", value: sourceName })
   if (assignee) summary.push({ label: "Phụ trách", value: assignee })
   const gender = genderLabel(contact.gender)
   if (gender) summary.push({ label: "Giới tính", value: gender })
@@ -385,7 +387,7 @@ function ContactDetailContent({ id }: { id: string }) {
           </button>
         </Can>
       </div>
-      <ContactHero contactId={id} name={contact.full_name} phone={contact.phone} code={contact.code} avatarUrl={contact.avatar_url} sourceLabel={contact.source?.label} />
+      <ContactHero contactId={id} name={contact.full_name} phone={contact.phone} code={contact.code} avatarUrl={contact.avatar_url} sourceLabel={sourceText(contact.source, contact.source_page)} />
       <div className="-mx-1"><StagePicker contact={contact} layout="chips" /></div>
       <Can perm="contacts.update"><QuickNoteCard contactId={id} variant="mobile" /></Can>
       <section aria-label="Thông tin" className="ax-card px-4 py-1.5">

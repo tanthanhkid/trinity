@@ -10,7 +10,12 @@ const toastWarning = vi.fn()
 vi.mock("sonner", () => ({
   toast: { warning: (m: string) => void toastWarning(m), error: vi.fn(), success: vi.fn() },
 }))
-vi.mock("@/hooks/use-settings-options", () => ({ useSettingsOptions: () => ({ data: [] }) }))
+vi.mock("@/hooks/use-settings-options", () => ({
+  useSettingsOptions: () => ({ data: [] }),
+  useCreateSettingOption: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  slugifyValue: (s: string) => s,
+}))
+vi.mock("@/hooks/use-source-pages", () => ({ useSourcePages: () => ({ data: [] }) }))
 vi.mock("@/hooks/use-projects", () => ({ useActiveProjects: () => ({ data: [], isLoading: false }) }))
 vi.mock("@/hooks/use-contact-assignable-users", () => ({
   useContactAssignableUsers: ({ enabled }: { enabled?: boolean } = {}) => ({

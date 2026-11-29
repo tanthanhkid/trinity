@@ -26,6 +26,7 @@ import { StageChip, type StageTone } from "@/components/ui/stage-chip"
 import { showUndoToast } from "@/components/ui/undo-toast"
 import { BottomSheet, BottomSheetClose, BottomSheetContent } from "@/components/ui/bottom-sheet"
 import { HeroChip } from "@/components/inbox/inbox-ui"
+import { sourceText } from "@/lib/contact-source"
 import type { ContactData } from "@/app/(dashboard)/contacts/[id]/_components/contact-info-form"
 
 /** Khách đã ghép với hội thoại: bản ghi chi tiết khách + vài trường BE trả thêm (người phụ trách, ngày tạo). */
@@ -337,7 +338,7 @@ export function CustomerProfile({
       </div>
 
       <p className={cn("border-t border-ax-divider px-4 pt-3 pb-4 text-[12px] leading-relaxed text-ax-ink-3", sheet && "mt-3 border-t-0 px-0")}>
-        Nguồn: {c.source?.label ?? channelLabel}
+        Nguồn: {sourceText(c.source, c.source_page) ?? channelLabel}
         {c.created_at ? <><br />Tạo lúc {formatDateTimeVn(c.created_at)} · Người tạo: {c.creator?.full_name ?? "Hệ thống"}</> : null}
       </p>
     </div>

@@ -52,6 +52,19 @@ fn find_in(dir: &Path, segs: &[String]) -> Option<PathBuf> {
         let index = dir.join("index.html");
         return index.is_file().then_some(index);
     };
+    // Đoạn cuối có đuôi tệp (vd `37.txt` — Next xin payload RSC): placeholder là `_` kèm đúng đuôi (`_.txt`), chỉ tệp,
+    // không rơi về `_.html` (trả HTML cho request RSC làm Next nạp lại cả trang).
+    if rest.is_empty()
+        && first != PLACEHOLDER
+        && let Some(ext) = file_ext(first)
+    {
+        let exact = dir.join(first);
+        if exact.is_file() {
+            return Some(exact);
+        }
+        let ph = dir.join(format!("{PLACEHOLDER}.{ext}"));
+        return ph.is_file().then_some(ph);
+    }
     let names: [&str; 2] = [first.as_str(), PLACEHOLDER];
     let tried = if first == PLACEHOLDER { 1 } else { 2 };
     for name in &names[..tried] {
@@ -78,6 +91,13 @@ fn find_in(dir: &Path, segs: &[String]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Đuôi tệp của đoạn cuối (`37.txt` → `txt`); `None` khi không có đuôi (không tính tên bắt đầu bằng dấu chấm).
+fn file_ext(seg: &str) -> Option<&str> {
+    let i = seg.rfind('.')?;
+    let ext = &seg[i + 1..];
+    (i > 0 && !ext.is_empty() && ext.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(ext)
 }
 
 /// Giải mã `%XX`. `None` khi sai cú pháp hoặc không phải UTF-8.
@@ -150,6 +170,7 @@ mod tests {
             "login.html",
             "contacts.html",
             "contacts/_.html",
+            "contacts/_.txt",
             "contacts/_/__next._tree.txt",
             "contacts/_/__next.contacts.$d$id.__PAGE__.txt",
             "x/_.html",
@@ -186,6 +207,10 @@ mod tests {
                 "/contacts/123/__next.contacts.$d$id.__PAGE__.txt",
                 Some("contacts/_/__next.contacts.$d$id.__PAGE__.txt"),
             ),
+            ("/contacts/123.txt", Some("contacts/_.txt")),
+            ("/contacts.txt", None),
+            ("/x/person.txt", None),
+            ("/x/person/99.json", None),
             ("/x/person", Some("x/_.html")),
             ("/x/person/new", Some("x/_/new.html")),
             ("/x/person/99", Some("x/_/_.html")),

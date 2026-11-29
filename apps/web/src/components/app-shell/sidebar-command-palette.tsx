@@ -1,5 +1,6 @@
 "use client"
 
+import { foldVi } from "@/lib/fold-vi"
 import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
@@ -29,7 +30,7 @@ function isContactListResponse(body: unknown): body is { data: ContactSearchHit[
 
 /** Bỏ dấu để gõ "khach" vẫn ra "Khách hàng". */
 function fold(s: string): string {
-  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase()
+  return foldVi(s)
 }
 
 const GROUP_HEADING =

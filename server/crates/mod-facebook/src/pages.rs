@@ -835,6 +835,15 @@ pub async fn check_token(ctx: &Ctx<'_>, id: i32, now_ms: i64) -> Result<PageView
     view_of(&mut conn, row).await
 }
 
+/// Page còn bật và có token ⇒ giải mã token; ngược lại `None`.
+fn unlock(page: Option<FacebookPage>, env: &Env) -> Result<Option<(FacebookPage, String)>, AppError> {
+    let Some(page) = page.filter(|p| p.is_active && !p.token_enc.is_empty()) else {
+        return Ok(None);
+    };
+    let token = decrypt_secret(&page.token_enc, &secret_key(env)?).map_err(|e| HttpError::service_unavailable(e.0))?;
+    Ok(Some((page, token)))
+}
+
 /// Page và token giải mã cho nội bộ (gửi tin, lấy lead). Page tắt hoặc không có ⇒ `None`.
 pub async fn active_page_with_token(
     conn: &mut PgConnection,
@@ -848,11 +857,17 @@ pub async fn active_page_with_token(
     .fetch_optional(conn)
     .await
     .map_err(db)?;
-    let Some(page) = page.filter(|p| p.is_active && !p.token_enc.is_empty()) else {
-        return Ok(None);
-    };
-    let token = decrypt_secret(&page.token_enc, &secret_key(env)?).map_err(|e| HttpError::service_unavailable(e.0))?;
-    Ok(Some((page, token)))
+    unlock(page, env)
+}
+
+/// Như [`active_page_with_token`] nhưng theo id trong DB (route REST): không có Page ⇒ 404; Page ngắt/tắt ⇒ 400.
+pub async fn active_token_by_id(
+    conn: &mut PgConnection,
+    env: &Env,
+    id: i32,
+) -> Result<(FacebookPage, String), AppError> {
+    let page = find(conn, id).await?;
+    unlock(Some(page), env)?.ok_or_else(|| HttpError::bad_request("Fanpage chưa kết nối hoặc đã tắt").into())
 }
 
 /// Graph trả lỗi token (190) ⇒ đánh dấu Page để giao diện báo "cần kết nối lại".

@@ -7975,6 +7975,51 @@
         ]
       }
     },
+    "/api/v1/facebook/pages/{id}/posts": {
+      "get": {
+        "operationId": "FacebookController_searchPosts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Tìm bài đăng của Fanpage (kể cả bài đăng thẳng trên Facebook) để gắn vào luật bình luận",
+        "tags": [
+          "Facebook"
+        ]
+      }
+    },
     "/api/v1/facebook/status": {
       "get": {
         "operationId": "FacebookController_status",

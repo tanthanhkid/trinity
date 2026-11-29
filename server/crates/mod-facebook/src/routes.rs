@@ -39,7 +39,7 @@ use crate::{chat_links, comments};
 
 const ID: &[&str] = &["param.id:ParseIntPipe"];
 
-/// Mọi route Facebook đã có service (35): kết nối và hộp thư (18), bình luận (7), gửi hàng loạt (9), `tick`. 6 route `flows` ở `flows::flow_routes`
+/// Mọi route Facebook đã có service (36): kết nối và hộp thư (19), bình luận (7), gửi hàng loạt (9), `tick`. 6 route `flows` ở `flows::flow_routes`
 /// (M50b). `trinity-bin` khai bảng này.
 pub fn routes() -> Vec<RouteSpec> {
     let mut v = connect_routes();
@@ -71,6 +71,8 @@ pub fn connect_routes() -> Vec<RouteSpec> {
         manage(Method::POST, "/api/v1/facebook/pages/:id/check", 200).param_pipes(ID),
         manage(Method::POST, "/api/v1/facebook/pages/:id/admin-guide", 200).param_pipes(ID),
         manage(Method::DELETE, "/api/v1/facebook/pages/:id", 204).param_pipes(ID),
+        // Tìm bài của Fanpage để gắn vào luật bình luận (chỉ đọc từ Facebook).
+        r(Method::GET, "/api/v1/facebook/pages/:id/posts", 200).param_pipes(ID),
         // Hộp thư Messenger (M48).
         r(Method::GET, "/api/v1/facebook/conversations", 200),
         r(Method::GET, "/api/v1/facebook/conversations/:id/messages", 200).param_pipes(ID),
@@ -375,6 +377,34 @@ async fn admin_guide(
     }
     .await;
     ok(guide)
+}
+
+/// Tìm bài đăng của Fanpage (kể cả bài đăng thẳng trên Facebook) để chọn gắn vào luật bình luận.
+async fn search_posts(
+    State(s): State<Arc<FacebookState>>,
+    Extension(u): Extension<CurrentUser>,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let company = company!(u);
+    let id = match id_of(&id) {
+        Ok(id) => id,
+        Err(e) => return fail(e),
+    };
+    let params = match crate::post_search::PostSearch::from_params(param(&q, "q"), param(&q, "limit")) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    let graph = (s.graph_for)(company);
+    ok(crate::post_search::search(
+        &s.db,
+        &s.env,
+        &graph,
+        company,
+        crate::post_search::PageKey::Id(id),
+        &params,
+    )
+    .await)
 }
 
 async fn disconnect(
@@ -921,7 +951,7 @@ async fn tick(State(s): State<Arc<FacebookState>>, Extension(u): Extension<Curre
     ok(s.ingest.facebook_tick(company, chrono::Utc::now()).await)
 }
 
-/// Router của module: 35 route, quyền và mã thành công khớp `routes.json`.
+/// Router của module: 36 route, quyền và mã thành công khớp `routes.json`.
 pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<FacebookState>> {
     let table = routes();
     let spec = |m: &Method, p: &str| {
@@ -939,6 +969,7 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<FacebookState>> {
         .route(spec(&Method::POST, "/api/v1/facebook/pages/:id/check"), check)
         .route(spec(&Method::POST, "/api/v1/facebook/pages/:id/admin-guide"), admin_guide)
         .route(spec(&Method::DELETE, "/api/v1/facebook/pages/:id"), disconnect)
+        .route(spec(&Method::GET, "/api/v1/facebook/pages/:id/posts"), search_posts)
         .route(spec(&Method::GET, "/api/v1/facebook/oauth/callback"), callback)
         .route(spec(&Method::GET, "/api/v1/facebook/webhook"), webhook_verify)
         .route(spec(&Method::POST, "/api/v1/facebook/webhook"), webhook_receive)
@@ -980,9 +1011,9 @@ mod tests {
     #[test]
     fn khop_hop_dong_routes_json() {
         let table = routes();
-        assert_eq!(table.len(), 35);
+        assert_eq!(table.len(), 36);
         let rep = trinity_http::router::check::check_embedded(&table, false);
         assert!(rep.ok(), "{:#?}", rep.problems);
-        assert_eq!(rep.declared, 35);
+        assert_eq!(rep.declared, 36);
     }
 }

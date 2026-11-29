@@ -19,6 +19,7 @@ use mod_facebook::config::Env;
 use mod_facebook::flows::FlowInput;
 use mod_facebook::ingest::{FacebookIngest, GraphFactory};
 use mod_facebook::pages;
+use mod_facebook::post_search::{self, PostSearch};
 use mod_social::media::MediaStore;
 use mod_social::posts::{self, PostCtx};
 use serde_json::{Map, Value};
@@ -28,8 +29,8 @@ use trinity_kernel::instant::parse_instant_with;
 use trinity_kernel::vn_time::js_iso_string;
 
 use super::fanpage::{
-    AdminGuidePort, BroadcastsPort, ChatLinksPort, CommentQuery, CommentsPort, FanpagePorts, FlowsPort, PageRef,
-    PagesPort, ScheduledPostsPort,
+    AdminGuidePort, BroadcastsPort, ChatLinksPort, CommentQuery, CommentsPort, FanpagePorts, FlowsPort, PagePostsPort,
+    PageRef, PagesPort, ScheduledPostsPort,
 };
 use crate::deps::{app_err, to_json};
 use crate::exec::ToolError;
@@ -60,6 +61,7 @@ pub fn fanpage_deps(ingest: Arc<FacebookIngest>, kick: Option<Kick>, posts: Opti
         chat_links: Some(Arc::new(ChatLinksAdapter { ingest: ingest.clone() })),
         flows: Some(Arc::new(FlowsAdapter { ingest: ingest.clone() })),
         admin_guide: Some(Arc::new(AdminGuideAdapter { ingest: ingest.clone() })),
+        page_posts: Some(Arc::new(PagePostsAdapter { ingest: ingest.clone() })),
         broadcasts: Some(Arc::new(BroadcastsAdapter {
             ingest: ingest.clone(),
             kick,
@@ -88,6 +90,14 @@ fn port_err(e: AppError) -> ToolError {
     match e {
         AppError::Http(h) if matches!(h.status(), 400 | 404) => ToolError::User(message_text(h.body().message)),
         other => app_err(other),
+    }
+}
+
+/// Như [`port_err`], thêm 422/502 của việc đọc Facebook (thiếu quyền, token hết hạn, Facebook lỗi): câu tiếng Việt cho người dùng.
+fn port_err_graph(e: AppError) -> ToolError {
+    match e {
+        AppError::Http(h) if matches!(h.status(), 422 | 502) => ToolError::User(message_text(h.body().message)),
+        other => port_err(other),
     }
 }
 
@@ -287,6 +297,39 @@ impl AdminGuidePort for AdminGuideAdapter {
                 .await
                 .map_err(port_err)?;
             to_json(&g)
+        })
+    }
+}
+
+// ------------------------------------------------------------------ tìm bài của Fanpage
+
+struct PagePostsAdapter {
+    ingest: Arc<FacebookIngest>,
+}
+
+impl PagePostsPort for PagePostsAdapter {
+    fn search<'a>(
+        &'a self,
+        company: CompanyRef,
+        page_id: &'a str,
+        query: Option<String>,
+        limit: i64,
+    ) -> PortFut<'a, Value> {
+        Box::pin(async move {
+            // Cùng kiểm độ dài `query` như route REST (inputSchema `maxLength` không được máy chủ ép).
+            let params = PostSearch::from_params(query.as_deref(), Some(&limit.to_string())).map_err(port_err)?;
+            let graph = (self.ingest.graph_for)(company);
+            let r = post_search::search(
+                &self.ingest.db,
+                &self.ingest.env,
+                &graph,
+                company,
+                post_search::PageKey::FacebookId(page_id),
+                &params,
+            )
+            .await
+            .map_err(port_err_graph)?;
+            to_json(&r)
         })
     }
 }

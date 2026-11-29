@@ -126,6 +126,19 @@ pub trait AdminGuidePort: Send + Sync {
     ) -> PortFut<'a, Value>;
 }
 
+/// Tìm bài đăng của một Fanpage (kể cả bài đăng thẳng trên Facebook) để gắn vào luật bình luận; chỉ đọc từ Facebook.
+/// `page_id` là id của Facebook; `limit` đã kẹp 1..=50. Trả `{ data: [{ id, message, created_time, permalink_url, picture_url }],
+/// scanned, has_more }`; Page ngắt/lạ hoặc Facebook từ chối ⇒ `ToolError::User` (câu tiếng Việt).
+pub trait PagePostsPort: Send + Sync {
+    fn search<'a>(
+        &'a self,
+        company: CompanyRef,
+        page_id: &'a str,
+        query: Option<String>,
+        limit: i64,
+    ) -> PortFut<'a, Value>;
+}
+
 /// Bài đăng đa kênh hẹn giờ (M54a): bài có `id, status, content, scheduled_at, targets: [{ status, account_id, account_name }]`.
 pub trait ScheduledPostsPort: Send + Sync {
     fn get(&self, company: CompanyRef, id: i32) -> PortFut<'_, Value>;
@@ -142,6 +155,7 @@ pub struct FanpagePorts {
     pub broadcasts: Option<Arc<dyn BroadcastsPort>>,
     pub posts: Option<Arc<dyn ScheduledPostsPort>>,
     pub admin_guide: Option<Arc<dyn AdminGuidePort>>,
+    pub page_posts: Option<Arc<dyn PagePostsPort>>,
 }
 
 /// Ngữ cảnh chạy của thân tool (không cần DB: test gọi thẳng với port giả).
@@ -214,7 +228,7 @@ fn reg(r: &mut ToolRegistry, ports: &Arc<FanpagePorts>, name: &'static str, writ
     });
 }
 
-/// Đăng ký 16 tool Fanpage vào `r` (mỗi tool một dòng riêng, không đụng nhóm khác).
+/// Đăng ký 17 tool Fanpage vào `r` (mỗi tool một dòng riêng, không đụng nhóm khác).
 pub fn register_fanpage(r: &mut ToolRegistry, ports: Arc<FanpagePorts>) {
     let p = &ports;
     reg(r, p, "list_facebook_comments", false, list_facebook_comments);
@@ -225,6 +239,7 @@ pub fn register_fanpage(r: &mut ToolRegistry, ports: Arc<FanpagePorts>) {
     reg(r, p, "list_chat_links", false, list_chat_links);
     reg(r, p, "create_chat_link", true, create_chat_link);
     reg(r, p, "get_page_admin_guide", false, get_page_admin_guide);
+    reg(r, p, "search_facebook_page_posts", false, search_facebook_page_posts);
     reg(r, p, "list_message_flows", false, list_message_flows);
     reg(r, p, "create_message_flow", true, create_message_flow);
     reg(r, p, "update_message_flow", true, update_message_flow);
@@ -477,6 +492,14 @@ fn comments(p: &FanpagePorts) -> Result<&Arc<dyn CommentsPort>, ToolError> {
         &p.comments,
         "Máy chủ này chưa có tính năng bình luận Fanpage.",
         "Facebook comment automation is not available on this server.",
+    )
+}
+
+fn page_posts(p: &FanpagePorts) -> Result<&Arc<dyn PagePostsPort>, ToolError> {
+    need(
+        &p.page_posts,
+        "Máy chủ này chưa có tính năng tìm bài của Fanpage.",
+        "Page post search is not available on this server.",
     )
 }
 
@@ -1121,6 +1144,52 @@ fn get_page_admin_guide<'a>(
             );
         }
         out(&data)
+    })
+}
+
+/// Tìm bài của Fanpage: trả `post_id` (`<page>_<post>`) để điền vào `post_link` của luật bình luận.
+fn search_facebook_page_posts<'a>(
+    p: &'a FanpagePorts,
+    args: &'a Value,
+    env: &'a Env<'a>,
+) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+    Box::pin(async move {
+        let svc = page_posts(p)?;
+        let page_id = resolve_page(p, env, args).await?;
+        let query = s(args, "query")
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned);
+        let limit = clamp_limit(args.get("limit"));
+        let r = svc.search(env.company, &page_id, query.clone(), limit).await?;
+        let posts: Vec<Value> = arr_of(&r, "data")
+            .iter()
+            .map(|h| {
+                json!({
+                    "post_id": json_field(h, "id"),
+                    "text": slice16(str_of(h, "message").unwrap_or(""), 200),
+                    "created_time": json_field(h, "created_time"),
+                    "link": json_field(h, "permalink_url"),
+                    "has_image": h.get("picture_url").is_some_and(|v| !v.is_null()),
+                })
+            })
+            .collect();
+        let found = posts.len();
+        let scanned = r.get("scanned").and_then(Value::as_u64).unwrap_or(0);
+        out(&json!({
+            "page_id": page_id,
+            "query": query,
+            "posts": posts,
+            "scanned": json_field(&r, "scanned"),
+            "has_more": bool_of(&r, "has_more"),
+            "next_step": if scanned == 0 {
+                "Fanpage chưa có bài nào để chọn (hoặc Facebook không trả bài nào). Nếu người dùng biết bài, bảo họ dán link bài."
+            } else if found == 0 {
+                "Không có bài nào khớp trong các bài gần nhất của Fanpage; thử từ khoá khác, hoặc bảo người dùng dán link bài."
+            } else {
+                "Dùng post_id (hoặc link) của bài người dùng chọn làm post_link khi tạo/sửa luật bình luận (create_comment_rule / update_comment_rule)."
+            },
+        }))
     })
 }
 

@@ -69,7 +69,7 @@ async fn app(feature_on: bool) -> Router {
         guards: Default::default(),
     });
     let (router, table) = api_router(deps).into_parts();
-    assert_eq!(table.len(), 35);
+    assert_eq!(table.len(), 36);
     router.with_state(state)
 }
 
@@ -412,5 +412,51 @@ async fn luat_binh_luan_va_gui_hang_loat() {
     assert_eq!(r.status.as_u16(), 200, "{}", r.body);
     assert_eq!(r.body["due"], false);
     assert!(r.body["next_at"].is_null(), "{}", r.body);
+    teardown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "cần Postgres"]
+async fn tim_bai_cua_page_quyen_va_kiem_tham_so() {
+    setup().await;
+    let a = app(true).await;
+    let id: i32 = {
+        let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
+        sqlx::query_scalar("SELECT id FROM facebook_pages WHERE page_id = 'xrfp'")
+            .fetch_one(&mut c)
+            .await
+            .unwrap()
+    };
+    let path = format!("{B}/pages/{id}/posts");
+    // Đăng nhập; mọi thành viên của tổ chức (không cần Quản trị) đều tìm được.
+    assert_eq!(call(&a, Method::GET, &path, None, None).await.status, 401);
+    // Tham số sai ⇒ 400 trước khi đụng Facebook.
+    for q in ["?limit=0", "?limit=101", "?limit=abc"] {
+        let r = call(&a, Method::GET, &format!("{path}{q}"), Some(ADMIN), None).await;
+        assert_eq!(r.status.as_u16(), 400, "{q}: {}", r.body);
+    }
+    let long = "a".repeat(101);
+    let r = call(&a, Method::GET, &format!("{path}?q={long}"), Some(ADMIN), None).await;
+    assert_eq!(r.status.as_u16(), 400, "{}", r.body);
+    // Page lạ ⇒ 404; id chữ ⇒ 400.
+    let r = call(
+        &a,
+        Method::GET,
+        &format!("{B}/pages/2147483647/posts"),
+        Some(ADMIN),
+        None,
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 404);
+    let r = call(&a, Method::GET, &format!("{B}/pages/abc/posts"), Some(ADMIN), None).await;
+    assert_eq!(r.status.as_u16(), 400);
+    // Page đã tắt ⇒ 400 có câu tiếng Việt (chưa gọi Facebook).
+    exec("UPDATE facebook_pages SET is_active = false WHERE page_id = 'xrfp'").await;
+    let r = call(&a, Method::GET, &format!("{path}?q=gi%C3%A1"), Some(ADMIN), None).await;
+    assert_eq!(r.status.as_u16(), 400, "{}", r.body);
+    assert!(r.body.to_string().contains("chưa kết nối"), "{}", r.body);
+    // Tính năng tổ chức tắt ⇒ 403.
+    let off = app(false).await;
+    assert_eq!(call(&off, Method::GET, &path, Some(ADMIN), None).await.status, 403);
     teardown().await;
 }

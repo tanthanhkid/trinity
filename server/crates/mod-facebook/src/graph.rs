@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use mod_channel_guard::GraphOutcome;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::config::{Env, graph_url, load_facebook_config};
@@ -65,6 +65,68 @@ impl GraphApiError {
     pub fn is_outside_window(&self) -> bool {
         matches!(self.subcode, Some(2_018_278 | 1_545_041)) || self.code == Some(1_545_041)
     }
+}
+
+/// Tham số phân trang được phép lấy từ `paging.next` (không bao giờ đi theo host trong URL đó).
+const PAGING_KEYS: [&str; 3] = ["after", "until", "__paging_token"];
+
+/// Con trỏ trang kế: các cặp tham số phân trang (`after`, hoặc `until` + `__paging_token` kiểu theo thời gian), có thể kèm
+/// `limit` nhỏ hơn mức đang dùng khi Facebook yêu cầu vậy.
+pub type PageCursor = Vec<(String, String)>;
+
+/// Con trỏ trang kế. Chỉ có khi `paging.next` tồn tại (Facebook báo còn trang). Lấy tham số từ chính URL `paging.next`
+/// (phân trang theo thời gian chỉ có `until`/`__paging_token`, không có `cursors`); không có tham số nào thì rơi về
+/// `paging.cursors.after`. Không gọi URL trong `paging.next`: chỉ đọc tham số, nên không thể bị dẫn tới host khác.
+/// `limit` trong URL mà nhỏ hơn `current` thì giữ lại để lượt sau dùng.
+fn paging_cursor(v: &Value, current: u32) -> Option<PageCursor> {
+    let next = v
+        .pointer("/paging/next")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let url = reqwest::Url::parse(next).ok();
+    let pairs = |keys: &[&str]| -> PageCursor {
+        url.iter()
+            .flat_map(|u| u.query_pairs())
+            .filter(|(k, val)| keys.contains(&k.as_ref()) && !val.is_empty())
+            .map(|(k, val)| (k.into_owned(), val.into_owned()))
+            .collect()
+    };
+    let mut cursor = pairs(&PAGING_KEYS);
+    if cursor.is_empty() {
+        let a = v
+            .pointer("/paging/cursors/after")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())?;
+        cursor.push(("after".to_owned(), a.to_owned()));
+    }
+    let smaller = pairs(&["limit"])
+        .into_iter()
+        .find_map(|(_, n)| n.parse::<u32>().ok())
+        .filter(|n| (1..current).contains(n));
+    if let Some(n) = smaller {
+        cursor.push(("limit".to_owned(), n.to_string()));
+    }
+    Some(cursor)
+}
+
+/// Một bài đăng của Page (`published_posts`). `id` dạng `<page>_<post>`; `created_time` đã chuẩn hoá RFC 3339 (UTC, giây) khi đọc
+/// từ Graph (Graph trả `+0000` không có dấu hai chấm); `message` rỗng khi bài không có chữ. Serialize ra JSON cho REST và tool.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct GraphPost {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub message: String,
+    #[serde(default)]
+    pub created_time: Option<String>,
+    #[serde(default)]
+    pub permalink_url: Option<String>,
+    #[serde(default, alias = "full_picture", rename = "picture_url")]
+    pub picture_url: Option<String>,
+}
+
+fn text_or_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// Một phần tử của `me/accounts`. Mọi trường là `Option`: Page thiếu `access_token`/`name`/`id` (hoặc phần tử không phải
@@ -676,6 +738,62 @@ impl GraphClient {
             )
             .await?;
         self.finish(r, |v| Ok(v.clone()))
+    }
+
+    /// Một trang bài đăng của Page (`GET /{page-id}/published_posts`), mới đến cũ: gồm cả bài đăng thẳng trên Facebook, không
+    /// qua Trinity. Trả các bài và con trỏ trang kế (`None` = hết). Không phải lời gọi gửi ra.
+    pub async fn list_page_posts(
+        &self,
+        page_id: &str,
+        page_token: &str,
+        after: Option<&PageCursor>,
+        limit: u32,
+    ) -> Result<(Vec<GraphPost>, Option<PageCursor>), GraphApiError> {
+        let cursor_limit = after
+            .and_then(|c| c.iter().find(|(k, _)| k == "limit"))
+            .and_then(|(_, n)| n.parse::<u32>().ok())
+            .filter(|n| (1..limit).contains(n));
+        let eff = cursor_limit.unwrap_or(limit);
+        let limit_s = eff.to_string();
+        let mut pairs = vec![
+            ("fields", "id,message,created_time,permalink_url,full_picture"),
+            ("limit", limit_s.as_str()),
+        ];
+        // Chỉ nhận đúng các khoá phân trang (con trỏ do bên gọi giữ, lọc một chỗ ở đây).
+        pairs.extend(
+            after
+                .into_iter()
+                .flatten()
+                .filter(|(k, _)| PAGING_KEYS.contains(&k.as_str()))
+                .map(|(k, v)| (k.as_str(), v.as_str())),
+        );
+        let r = self
+            .get(
+                &format!("{page_id}/published_posts"),
+                "{page}/published_posts",
+                Some(page_token),
+                q(&pairs),
+            )
+            .await?;
+        self.finish(r, |v| {
+            let posts = match v.get("data") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(|el| serde_json::from_value::<GraphPost>(el.clone()).ok())
+                    .filter(|p| !p.id.is_empty())
+                    .map(|mut p| {
+                        p.created_time = p.created_time.as_deref().and_then(|t| {
+                            trinity_kernel::instant::parse_instant_with(t, 0)
+                                .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+                        });
+                        p
+                    })
+                    .collect(),
+                Some(_) => return Err(GraphApiError::plain("Facebook trả dữ liệu không đúng định dạng")),
+            };
+            Ok((posts, paging_cursor(v, eff)))
+        })
     }
 
     /// Đọc một đối tượng với `fields` (`GET {object}?fields=…`), vd số liệu bài. Không phải lời gọi gửi ra.

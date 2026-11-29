@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useCreateSettingOption, slugifyValue, type SettingOption } from "@/hooks/use-settings-options"
 import { usePermissions } from "@/lib/rbac"
 import { errorMessage } from "@/lib/error-messages"
+import { foldVi } from "@/lib/fold-vi"
 import { cn } from "@/lib/utils"
 
 export interface SourceOption {
@@ -17,7 +18,7 @@ export interface SourceOption {
 }
 
 function fold(s: string): string {
-  return s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase().trim()
+  return foldVi(s).trim()
 }
 
 /**

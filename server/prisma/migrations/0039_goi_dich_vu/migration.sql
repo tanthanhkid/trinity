@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS "plan_rollout" (
     "id" INTEGER PRIMARY KEY CHECK ("id" = 1),
     "started_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- Mốc ghi NGAY lúc migrate (không phụ thuộc máy chủ khởi động thành công): người tạo sau mốc này mà chưa có dòng gói luôn là Free.
+DO $$
+BEGIN
+  PERFORM set_config('app.platform', 'on', true);
+  INSERT INTO "plan_rollout" ("id", "started_at") VALUES (1, now()) ON CONFLICT ("id") DO NOTHING;
+END $$;
 
 -- Khoá email thống nhất: lower(btrim(email)) (Rust dùng cùng biểu thức qua SQL, trinity_db::plans::EMAIL_KEY_SQL).
 -- Tra người dùng theo email (không phân biệt hoa thường): đăng nhập, mời, đổi gói, danh sách admin.
@@ -95,20 +101,27 @@ ALTER TABLE "webhook_inbound_receipts" ADD COLUMN IF NOT EXISTS "payload" JSONB;
 
 -- Số khách còn hiệu lực của nhiều công ty trong MỘT lời gọi (trang admin, tránh N+1). Chỉ kết nối platform được gọi (kết nối công ty
 -- bị từ chối, không đếm được công ty khác); đặt app.org_id cục bộ cho từng công ty rồi khôi phục.
-CREATE OR REPLACE FUNCTION platform_contact_counts(org_ids bigint[]) RETURNS TABLE (oid bigint, cnt bigint)
+-- `caps[i]` = trần khách của gói công ty thứ i: đếm DỪNG ở trần + 1 (công ty hàng triệu khách vẫn nhanh, số hiển thị tối đa trần + 1);
+-- `caps[i]` NULL (không giới hạn, Enterprise) ⇒ `cnt` NULL, không quét bảng khách.
+CREATE OR REPLACE FUNCTION platform_contact_counts(org_ids bigint[], caps bigint[]) RETURNS TABLE (oid bigint, cnt bigint)
     LANGUAGE plpgsql VOLATILE
     AS $fn$
 DECLARE
     prev text := coalesce(current_setting('app.org_id', true), '');
     o bigint;
     c bigint;
+    i int := 0;
 BEGIN
     IF NOT trinity_platform() THEN
         RAISE EXCEPTION 'platform_contact_counts: chỉ kết nối platform' USING ERRCODE = '42501';
     END IF;
     FOREACH o IN ARRAY org_ids LOOP
-        PERFORM set_config('app.org_id', o::text, true);
-        SELECT count(*) INTO c FROM contacts WHERE deleted_at IS NULL;
+        i := i + 1;
+        c := NULL;
+        IF caps[i] IS NOT NULL THEN
+            PERFORM set_config('app.org_id', o::text, true);
+            SELECT count(*) INTO c FROM (SELECT 1 FROM contacts WHERE deleted_at IS NULL LIMIT caps[i] + 1) t;
+        END IF;
         oid := o;
         cnt := c;
         RETURN NEXT;

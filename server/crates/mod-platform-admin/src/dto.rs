@@ -80,10 +80,10 @@ impl OtpVerify {
     }
 
     pub fn validate(&self) -> Result<(), HttpError> {
-        if self.code.len() == 6 && self.code.bytes().all(|b| b.is_ascii_digit()) {
+        if self.code.len() == 8 && self.code.bytes().all(|b| b.is_ascii_digit()) {
             Ok(())
         } else {
-            Err(HttpError::bad_request("Mã gồm đúng 6 chữ số"))
+            Err(HttpError::bad_request("Mã gồm đúng 8 chữ số"))
         }
     }
 }
@@ -222,15 +222,15 @@ mod tests {
 
     #[test]
     fn otp_verify_ma_dung_6_so() {
-        assert!(OtpVerify::parse(&json!({"email": "a@b.co", "code": "123456"})).is_ok());
-        for bad in ["12345", "1234567", "12345a", "", " "] {
+        assert!(OtpVerify::parse(&json!({"email": "a@b.co", "code": "12345678"})).is_ok());
+        for bad in ["12345", "123456", "123456789", "1234567a", "", " "] {
             assert!(
                 OtpVerify::parse(&json!({"email": "a@b.co", "code": bad})).is_err(),
                 "{bad}"
             );
         }
         assert!(OtpVerify::parse(&json!({"email": "a@b.co", "code": null})).is_err());
-        assert!(OtpVerify::parse(&json!({"email": "a@b.co", "code": 123456})).is_err());
+        assert!(OtpVerify::parse(&json!({"email": "a@b.co", "code": 12345678})).is_err());
     }
 
     #[test]

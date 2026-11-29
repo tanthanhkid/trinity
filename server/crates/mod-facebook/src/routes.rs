@@ -67,8 +67,8 @@ pub fn connect_routes() -> Vec<RouteSpec> {
         r(Method::GET, "/api/v1/facebook/status", 200),
         manage(Method::POST, "/api/v1/facebook/connect-url", 200),
         r(Method::GET, "/api/v1/facebook/pages", 200),
-        // Lead Ads bị giữ lại vì công ty đủ trần khách của gói (docs/goi-dich-vu.md).
-        r(Method::GET, "/api/v1/facebook/lead-receipts", 200),
+        // Lead Ads bị giữ lại vì công ty đủ trần khách của gói (docs/goi-dich-vu.md): có tên/SĐT/email nên chỉ quản trị công ty xem.
+        manage(Method::GET, "/api/v1/facebook/lead-receipts", 200),
         manage(Method::PATCH, "/api/v1/facebook/pages/:id", 200).param_pipes(ID),
         manage(Method::POST, "/api/v1/facebook/pages/:id/check", 200).param_pipes(ID),
         manage(Method::POST, "/api/v1/facebook/pages/:id/admin-guide", 200).param_pipes(ID),

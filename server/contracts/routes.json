@@ -3008,7 +3008,7 @@
       "validation": "strict"
     },
     {
-      "access": "member",
+      "access": "admin",
       "body_limit_bytes": 5242880,
       "cached": false,
       "controller": "FacebookController",

@@ -53,7 +53,7 @@ beforeEach(() => {
       if (url.endsWith("/me")) return loggedIn ? json(200, { email: "quan-tri@example.test" }) : json(401, { message: "Cần đăng nhập quản trị nền tảng" })
       if (url.endsWith("/otp/request")) return json(200, { message: "Nếu email này thuộc danh sách quản trị, mã đăng nhập đã được gửi tới hộp thư." })
       if (url.endsWith("/otp/verify")) {
-        if (body.code !== "123456") return json(401, { message: "Mã không đúng hoặc đã hết hạn. Hãy gửi mã mới." })
+        if (body.code !== "12345678") return json(401, { message: "Mã không đúng hoặc đã hết hạn. Hãy gửi mã mới." })
         loggedIn = true
         return json(200, { email: body.email })
       }
@@ -76,10 +76,10 @@ describe("/platform-admin", () => {
     fireEvent.change(await screen.findByLabelText("Email quản trị"), { target: { value: "quan-tri@example.test" } })
     fireEvent.click(screen.getByRole("button", { name: "Gửi mã" }))
     expect(await screen.findByText(/đã được gửi tới hộp thư/)).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText("Mã 6 số"), { target: { value: "000000" } })
+    fireEvent.change(screen.getByLabelText("Mã 8 số"), { target: { value: "00000000" } })
     fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("Mã không đúng")
-        fireEvent.change(screen.getByLabelText("Mã 6 số"), { target: { value: "123456" } })
+        fireEvent.change(screen.getByLabelText("Mã 8 số"), { target: { value: "12345678" } })
     fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }))
     expect(await screen.findByText("an@example.test")).toBeInTheDocument()
     expect(calls.every((c) => c.url.startsWith("/api/v1/platform-admin/"))).toBe(true)

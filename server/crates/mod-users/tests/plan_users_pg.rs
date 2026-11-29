@@ -225,3 +225,102 @@ async fn chuyen_quyen_chu_chi_khi_nguoi_nhan_con_cho_cong_ty_theo_goi() {
     assert_eq!(s, StatusCode::OK, "{body}");
     let _ = app.b;
 }
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn doi_email_kem_trang_thai_sai_thi_khong_doi_gi() {
+    let app = app().await;
+    let m = add_member(&app, app.a, "giu@plan.test").await;
+    set_plan(&app, "giu@plan.test", Plan::Pro).await;
+    let (s, body) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{m}"),
+        (app.owner_a, app.a),
+        json!({ "email": "doi-roi@plan.test", "status": "bogus" }),
+    )
+    .await;
+    assert!(s.is_client_error(), "{s} {body}");
+    let email: String = tscalar(&app.db, app.a, &format!("SELECT email FROM users WHERE id = {m}")).await;
+    assert_eq!(
+        email, "giu@plan.test",
+        "email KHÔNG được đổi khi phần còn lại không áp được"
+    );
+    let mut p = app.db.platform().acquire().await.unwrap();
+    assert_eq!(
+        plans::plan_of_email(&mut p, "giu@plan.test").await.unwrap().plan,
+        Plan::Pro,
+        "gói vẫn ở email cũ"
+    );
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn chuyen_quyen_chu_cho_nguoi_goi_thap_hon_bi_tu_choi_409() {
+    let app = app().await;
+    set_plan(&app, "chu-a@plan.test", Plan::Pro).await;
+    // Thành viên Free chưa làm chủ công ty nào (còn chỗ), được thêm active vào A.
+    let m = add_member(&app, app.a, "thap@plan.test").await;
+    let (s, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/org/transfer-owner",
+        (app.owner_a, app.a),
+        json!({ "user_id": m }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{body}");
+    let msg = body.to_string();
+    assert!(
+        msg.contains("Free") && msg.contains("50") && msg.contains("nâng gói"),
+        "{msg}"
+    );
+    let role: String = tscalar(
+        &app.db,
+        app.a,
+        &format!(
+            "SELECT role FROM org_members WHERE org_id = trinity_org_id() AND user_id = {}",
+            app.owner_a
+        ),
+    )
+    .await;
+    assert_eq!(role, "owner", "không đổi gì khi bị từ chối");
+    // Nâng người nhận lên Pro ⇒ chuyển được.
+    set_plan(&app, "thap@plan.test", Plan::Pro).await;
+    let (s, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/org/transfer-owner",
+        (app.owner_a, app.a),
+        json!({ "user_id": m }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn moc_rollout_ghi_o_migration_va_nguoi_tao_moi_co_dong_free() {
+    let app = app().await;
+    let mut c = app.t.owner().await;
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM plan_rollout WHERE id = 1")
+        .fetch_one(&mut c)
+        .await
+        .unwrap();
+    assert_eq!(n, 1, "migration 0039 phải tự ghi mốc");
+    let (s, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/users",
+        (app.owner_a, app.a),
+        json!({ "email": "Moi-Tao@Plan.Test", "full_name": "Mới", "password": "password-123" }),
+    )
+    .await;
+    assert!(s.is_success(), "{s} {body}");
+    let (plan, by): (String, String) =
+        sqlx::query_as("SELECT plan, updated_by FROM user_plans WHERE email = 'moi-tao@plan.test'")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!((plan.as_str(), by.as_str()), ("free", "signup"));
+}

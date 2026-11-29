@@ -13,6 +13,8 @@ export interface PlatformCompany {
   id: number
   name: string
   contacts: number | null
+  /** Gói Enterprise: không đếm khách (contacts = null nghĩa là không giới hạn). */
+  contacts_unlimited?: boolean
 }
 
 export interface PlatformUser {

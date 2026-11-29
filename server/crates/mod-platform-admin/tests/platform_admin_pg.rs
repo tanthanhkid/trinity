@@ -139,7 +139,7 @@ async fn code_from_mail(app: &App) -> String {
     for _ in 0..40 {
         if let Some(m) = app.mail.take().pop() {
             let digits: String = m.subject.chars().filter(char::is_ascii_digit).collect();
-            assert_eq!(digits.len(), 6, "{}", m.subject);
+            assert_eq!(digits.len(), 8, "{}", m.subject);
             return digits;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -272,7 +272,7 @@ async fn otp_sai_het_han_va_qua_5_lan() {
     let app = app(ADMIN).await;
     request_code(&app, ADMIN).await;
     let code = code_from_mail(&app).await;
-    let wrong = if code == "000000" { "000001" } else { "000000" };
+    let wrong = if code == "00000000" { "00000001" } else { "00000000" };
     assert_eq!(verify(&app, ADMIN, wrong).await, StatusCode::UNAUTHORIZED);
     // Hết hạn: đúng mã vẫn 401.
     sql(
@@ -289,7 +289,7 @@ async fn otp_sai_het_han_va_qua_5_lan() {
     .await;
     request_code(&app, ADMIN).await;
     let code2 = code_from_mail(&app).await;
-    let wrong2 = if code2 == "000000" { "000001" } else { "000000" };
+    let wrong2 = if code2 == "00000000" { "00000001" } else { "00000000" };
     for _ in 0..5 {
         assert_eq!(verify(&app, ADMIN, wrong2).await, StatusCode::UNAUTHORIZED);
     }
@@ -321,7 +321,7 @@ async fn email_la_nhan_cung_phan_hoi_va_khong_gui_thu() {
         .unwrap();
     assert_eq!(n, 0);
     assert_eq!(
-        verify(&app, "la@example.test", "123456").await,
+        verify(&app, "la@example.test", "12345678").await,
         StatusCode::UNAUTHORIZED
     );
 }
@@ -608,16 +608,16 @@ async fn xin_ma_cua_so_truot_24_gio_khong_dat_lai_khi_het_han() {
     // Gọi thẳng `issue_otp` (bỏ qua trần theo IP của route) để thử riêng trần theo email.
     let cfg = Config::from_lookup(|k| (k == "PLATFORM_ADMIN_EMAILS").then(|| ADMIN.to_owned())).unwrap();
     let svc = Service::new(app.db.clone(), cfg, Some(Arc::new(app.mail.clone())), JWT);
-    for i in 0..20 {
+    for i in 0..30 {
         svc.issue_otp(ADMIN, &format!("nonce-{i}")).await.unwrap();
         age_codes(&app).await; // lùi 1 giờ: bỏ qua trần 15 phút/30 giây, vẫn trong cửa sổ 24 giờ
     }
-    assert_eq!((sent(&app).await, app.mail.take().len()), (20, 20));
-    svc.issue_otp(ADMIN, "nonce-21").await.unwrap(); // thứ 21: chặn lặng lẽ
+    assert_eq!((sent(&app).await, app.mail.take().len()), (30, 30));
+    svc.issue_otp(ADMIN, "nonce-31").await.unwrap(); // thứ 31: chặn lặng lẽ
     assert_eq!(
         (sent(&app).await, app.mail.take().len()),
-        (20, 0),
-        "mã thứ 21 trong 24 giờ không được gửi"
+        (30, 0),
+        "mã thứ 31 trong 24 giờ không được gửi"
     );
     // Cửa sổ TRƯỢT: chỉ một mã già hơn 24 giờ trôi ra ⇒ đúng MỘT chỗ trống (không đặt lại cả bộ đếm).
     sql(
@@ -625,11 +625,46 @@ async fn xin_ma_cua_so_truot_24_gio_khong_dat_lai_khi_het_han() {
         "UPDATE platform_admin_otps SET created_at = now() - interval '25 hours' WHERE id = (SELECT min(id) FROM platform_admin_otps)",
     )
     .await;
-    svc.issue_otp(ADMIN, "nonce-22").await.unwrap();
+    svc.issue_otp(ADMIN, "nonce-32").await.unwrap();
     assert_eq!(app.mail.take().len(), 1);
     age_codes(&app).await;
-    svc.issue_otp(ADMIN, "nonce-23").await.unwrap();
+    svc.issue_otp(ADMIN, "nonce-33").await.unwrap();
     assert!(app.mail.take().is_empty(), "chỉ nhả đúng một chỗ");
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn tran_theo_trinh_duyet_va_ma_cu_cung_trinh_duyet_chet() {
+    let app = app(ADMIN).await;
+    let cfg = Config::from_lookup(|k| (k == "PLATFORM_ADMIN_EMAILS").then(|| ADMIN.to_owned())).unwrap();
+    let svc = Service::new(app.db.clone(), cfg, Some(Arc::new(app.mail.clone())), JWT);
+    svc.issue_otp(ADMIN, "trinh-duyet-a").await.unwrap();
+    back40(&app).await;
+    svc.issue_otp(ADMIN, "trinh-duyet-a").await.unwrap();
+    back40(&app).await;
+    svc.issue_otp(ADMIN, "trinh-duyet-a").await.unwrap();
+    back40(&app).await;
+    assert_eq!(app.mail.take().len(), 3);
+    // Mã cũ chưa dùng của cùng trình duyệt đã chết, chỉ mã mới nhất còn sống.
+    let alive: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_admin_otps WHERE attempts < 5")
+        .fetch_one(&mut app.t.owner().await)
+        .await
+        .unwrap();
+    assert_eq!(alive, 1);
+    // Trần 3 mã chưa dùng / 15 phút cho MỘT trình duyệt: mã thứ 4 bị chặn lặng lẽ...
+    svc.issue_otp(ADMIN, "trinh-duyet-a").await.unwrap();
+    assert!(app.mail.take().is_empty());
+    // ...nhưng trình duyệt khác (cùng email) vẫn xin được, trần theo email là 6.
+    svc.issue_otp(ADMIN, "trinh-duyet-b").await.unwrap();
+    assert_eq!(app.mail.take().len(), 1);
+}
+
+async fn back40(app: &App) {
+    sql(
+        app,
+        "UPDATE platform_admin_otps SET created_at = created_at - interval '40 seconds'",
+    )
+    .await;
 }
 
 async fn company_count(app: &App, tok: &str) -> (i64, usize) {
@@ -668,6 +703,41 @@ async fn danh_sach_cong_ty_so_huu_bo_cong_ty_da_xoa_nhu_count_owned_orgs() {
     let tok = login(&app).await;
     assert_eq!(company_count(&app, &tok).await, (1, 1));
     let mut pc = app.db.platform().acquire().await.unwrap();
+    // Enterprise: không đếm khách (null + không giới hạn); Free: đếm có trần.
+    let company = |v: &Value| v["data"][0]["companies"][0].clone();
+    let (_, v, _) = call(
+        &app,
+        Method::GET,
+        "/api/v1/platform-admin/users?q=chu%40x.test",
+        Some(&tok),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            company(&v)["contacts_unlimited"].clone(),
+            company(&v)["contacts"].is_number()
+        ),
+        (json!(false), true)
+    );
+    trinity_db::plans::set_plan(&mut pc, "chu@x.test", trinity_db::plans::Plan::Enterprise, true, "test")
+        .await
+        .unwrap();
+    let (_, v, _) = call(
+        &app,
+        Method::GET,
+        "/api/v1/platform-admin/users?q=chu%40x.test",
+        Some(&tok),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (
+            company(&v)["contacts_unlimited"].clone(),
+            company(&v)["contacts"].clone()
+        ),
+        (json!(true), Value::Null)
+    );
     assert_eq!(
         trinity_db::plans::count_owned_orgs(&mut pc, r.admin_user_id)
             .await

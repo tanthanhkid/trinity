@@ -304,6 +304,8 @@ async fn bu_nguoi_lot_khe_chuyen_giao_khi_khoi_dong_lap_lai_duoc() {
     {
         let mut c = e.t.owner().await;
         exec(&mut c, "DELETE FROM user_plans WHERE email = 'cu@plan.test'").await;
+        // Migration đã ghi mốc lúc tạo DB; đặt mốc = bây giờ để "cu" nằm TRƯỚC mốc (người tạo trước lần bật gói).
+        exec(&mut c, "UPDATE plan_rollout SET started_at = now() WHERE id = 1").await;
     }
     let mut pc = e.db.platform().acquire().await.unwrap();
     assert_eq!(plans::backfill_legacy_users(&mut pc).await.unwrap(), 1);
@@ -369,14 +371,31 @@ async fn dem_khach_nhieu_cong_ty_mot_lan_goi_chi_platform_va_co_chi_muc_email() 
     }
     let na = na - 1;
     let mut pc = e.db.platform().acquire().await.unwrap();
-    let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT oid, cnt FROM platform_contact_counts($1) ORDER BY oid")
+    let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT oid, cnt FROM platform_contact_counts($1, $2) ORDER BY oid")
         .bind(vec![i64::from(a.company.id()), i64::from(b.company.id())])
+        .bind(vec![Some(1_000_000_i64), Some(1_000_000_i64)])
         .fetch_all(&mut *pc)
         .await
         .unwrap();
     assert_eq!(
         rows,
         vec![(i64::from(a.company.id()), na), (i64::from(b.company.id()), nb)]
+    );
+    // Trần: đếm dừng ở trần + 1; trần NULL (Enterprise) ⇒ cnt NULL, không đếm.
+    let capped: Vec<(i64, Option<i64>)> =
+        sqlx::query_as("SELECT oid, cnt FROM platform_contact_counts($1, $2) ORDER BY oid")
+            .bind(vec![i64::from(a.company.id()), i64::from(b.company.id())])
+            .bind(vec![Some(1_i64), None])
+            .fetch_all(&mut *pc)
+            .await
+            .unwrap();
+    assert_eq!(
+        capped,
+        vec![
+            (i64::from(a.company.id()), Some(na.min(2))),
+            (i64::from(b.company.id()), None)
+        ],
+        "trần 1 ⇒ đếm tối đa 2; Enterprise ⇒ null"
     );
     // Sau lời gọi, kết nối platform không bị "dính" app.org_id của công ty nào.
     let after: Option<String> = sqlx::query_scalar("SELECT nullif(current_setting('app.org_id', true), '')")
@@ -386,8 +405,9 @@ async fn dem_khach_nhieu_cong_ty_mot_lan_goi_chi_platform_va_co_chi_muc_email() 
     assert_eq!(after, None);
     // Kết nối CÔNG TY không được gọi (không đếm lén công ty khác).
     let mut tc = e.t.org_conn(a.company).await;
-    let denied = sqlx::query("SELECT * FROM platform_contact_counts($1)")
+    let denied = sqlx::query("SELECT * FROM platform_contact_counts($1, $2)")
         .bind(vec![i64::from(b.company.id())])
+        .bind(vec![Some(10_i64)])
         .fetch_all(&mut tc)
         .await;
     assert!(denied.is_err(), "kết nối công ty phải bị từ chối");

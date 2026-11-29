@@ -141,6 +141,7 @@ fn doi_so_theo_schema() {
     // Tổ chức, thành viên, lời mời.
     assert!(ok("list_my_orgs", json!({})));
     assert!(ok("get_org", json!({})));
+    assert!(ok("get_service_plan", json!({})));
     assert!(ok("list_org_members", json!({})));
     assert!(ok("create_org", json!({ "name": "Công ty mới" })));
     assert!(ok("create_org", json!({ "name": "A", "confirmed_by_user": "ok" })));
@@ -170,4 +171,26 @@ fn doi_so_theo_schema() {
         "resend_org_invitation",
         json!({ "invitation_id": 2_147_483_648_i64 })
     ));
+}
+
+/// `get_service_plan` chỉ đọc và không có tool đổi gói qua MCP.
+#[test]
+fn goi_dich_vu_chi_doc_khong_co_tool_doi_goi() {
+    let f = Frozen::embedded();
+    let tools: Value = serde_json::from_str::<Value>(TOOLS_JSON).unwrap()["tools"].clone();
+    let t = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "get_service_plan")
+        .expect("có tool get_service_plan");
+    assert_eq!(t["annotations"]["readOnlyHint"], true);
+    for n in [
+        "set_service_plan",
+        "update_service_plan",
+        "change_plan",
+        "delete_service_plan",
+    ] {
+        assert!(f.tool(n).is_none(), "{n}");
+    }
 }

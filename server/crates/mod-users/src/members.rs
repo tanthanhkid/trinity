@@ -154,6 +154,35 @@ pub async fn transfer_owner(ctx: &Ctx, actor: &Actor, to: i32) -> R<Value> {
     if to == actor.user_id {
         return Err(HttpError::bad_request("Bạn đang là Chủ sở hữu").into());
     }
+    if !actor.role.is_owner() {
+        return Err(HttpError::forbidden("Chỉ Chủ sở hữu mới chuyển được quyền chủ").into());
+    }
+    // Gói dịch vụ, kiểm bằng kết nối platform XONG và trả lại kết nối TRƯỚC khi mở giao dịch tổ chức (không giữ hai kết nối):
+    // (a) người nhận còn chỗ cho thêm một công ty theo gói của họ (403 plan_limit_companies);
+    // (b) gói người nhận không thấp hơn gói chủ hiện tại, vì hạn mức khách của công ty theo gói CHỦ SỞ HỮU (409).
+    {
+        let mut p = ctx.db.platform().acquire().await.map_err(AppError::internal)?;
+        if let Some(limit) = trinity_db::plans::org_limit_hit(&mut p, Some(to)).await.map_err(db)? {
+            return Err(limit.http().into());
+        }
+        let from_plan = trinity_db::plans::effective_plan_of_user(&mut p, actor.user_id)
+            .await
+            .map_err(db)?;
+        let to_plan = trinity_db::plans::effective_plan_of_user(&mut p, to)
+            .await
+            .map_err(db)?;
+        if to_plan.rank() < from_plan.rank() {
+            let cap = to_plan
+                .limits()
+                .contacts_per_company
+                .map_or_else(|| "không giới hạn".to_owned(), |c| c.to_string());
+            return Err(HttpError::conflict(format!(
+                "Người nhận đang ở gói {}, công ty sẽ bị giới hạn {cap} khách; hãy nâng gói của người nhận trước khi chuyển quyền chủ",
+                to_plan.label()
+            ))
+            .into());
+        }
+    }
     let mut tx = ctx.begin(actor.company).await?;
     lock_admin_mutation(&mut tx).await?;
     if owner_of(&mut tx).await? != Some(actor.user_id) {
@@ -170,13 +199,13 @@ pub async fn transfer_owner(ctx: &Ctx, actor: &Actor, to: i32) -> R<Value> {
     if !ok {
         return Err(HttpError::bad_request("Người nhận quyền chủ phải là thành viên đang hoạt động").into());
     }
-    // Gói dịch vụ: người nhận thành chủ của THÊM một công ty ⇒ phải còn chỗ theo số công ty của gói người nhận (403 plan_limit_companies).
-    {
-        let mut p = ctx.db.platform().acquire().await.map_err(AppError::internal)?;
-        if let Some(limit) = trinity_db::plans::org_limit_hit(&mut p, Some(to)).await.map_err(db)? {
-            return Err(limit.http().into());
-        }
-    }
+    // Khoá theo người nhận, CÙNG khoá với `create_org`: không tạo thêm công ty của người nhận chen vào lúc đang chuyển.
+    sqlx::query("SELECT pg_advisory_xact_lock($1::int, $2::int)")
+        .bind(trinity_db::platform::SIGNUP_LOCK)
+        .bind(to)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
     // Hạ chủ cũ trước (chỉ một owner mỗi tổ chức: chỉ mục duy nhất).
     sqlx::query("UPDATE org_members SET role = 'admin' WHERE org_id = trinity_org_id() AND user_id = $1")
         .bind(actor.user_id)

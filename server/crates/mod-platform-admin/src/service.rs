@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use mod_auth::login::{ChallengeHasher, WindowLimiter, new_code, random_secret, same_hash};
+use mod_auth::login::{ChallengeHasher, WindowLimiter, new_code8, random_secret, same_hash};
 use serde_json::{Value, json};
 use trinity_db::Db;
 use trinity_db::plans::{self, Plan, PlanState};
@@ -22,7 +22,7 @@ pub const OTP_TTL_MINUTES: i64 = 10;
 /// Số lần nhập sai tối đa cho một mã.
 pub const MAX_ATTEMPTS: i32 = 5;
 /// Số mã gửi tối đa cho một email trong cửa sổ [`SEND_WINDOW_MINUTES`].
-pub const MAX_SENDS_PER_WINDOW: i64 = 3;
+pub const MAX_SENDS_PER_WINDOW: i64 = 6;
 pub const SEND_WINDOW_MINUTES: i64 = 15;
 /// Khoảng cách tối thiểu giữa hai lần gửi cho cùng email (giây).
 pub const RESEND_AFTER_SECS: i64 = 30;
@@ -36,7 +36,9 @@ pub const MAX_VERIFIES_PER_IP_HOUR: u32 = 60;
 /// không để kẻ lạ làm cạn một hạn mức dùng chung khiến admin thật không đăng nhập được.
 pub const MAX_REQUESTS_GLOBAL_HOUR: u32 = 200;
 /// Số mã gửi tối đa cho một email trong cửa sổ TRƯỢT 24 giờ (đếm từ chính các dòng mã đã gửi, không có mốc đặt lại).
-pub const MAX_SENDS_PER_DAY: i64 = 20;
+pub const MAX_SENDS_PER_DAY: i64 = 30;
+/// Số mã chưa dùng tối đa của MỘT trình duyệt (một nonce) trong cửa sổ [`SEND_WINDOW_MINUTES`].
+pub const MAX_SENDS_PER_NONCE_WINDOW: i64 = 3;
 /// Cookie giữ nonce của mã vừa xin (httpOnly): mã chỉ nhập được từ đúng trình duyệt đã xin nó.
 pub const NONCE_COOKIE: &str = "trinity_pa_otp";
 
@@ -137,7 +139,7 @@ impl Service {
             tracing::warn!("[platform-admin] chưa cấu hình SMTP: không gửi được mã OTP");
             return Ok(());
         };
-        let code = new_code().map_err(|e| internal("sinh mã", e))?;
+        let code = new_code8().map_err(|e| internal("sinh mã", e))?;
         let nonce_hash = self.hasher.token(nonce);
         let hash = self
             .hasher
@@ -149,19 +151,24 @@ impl Service {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| internal("khoá", e))?;
-            let (recent, day, since_last): (i64, i64, Option<f64>) = sqlx::query_as(
-                "SELECT count(*) FILTER (WHERE created_at > now() - make_interval(mins => $2::int)),
-                        count(*) FILTER (WHERE created_at > now() - interval '24 hours'),
-                        extract(epoch FROM now() - max(created_at))::float8
+            // Trần theo email chỉ đếm mã CHƯA dùng (admin đăng nhập xong thì không bị trừ); khoảng cách 30 giây và trần
+            // theo trình duyệt tính riêng cho nonce này.
+            let (recent, day, nonce_recent, since_last): (i64, i64, i64, Option<f64>) = sqlx::query_as(
+                "SELECT count(*) FILTER (WHERE consumed_at IS NULL AND created_at > now() - make_interval(mins => $2::int)),
+                        count(*) FILTER (WHERE consumed_at IS NULL AND created_at > now() - interval '24 hours'),
+                        count(*) FILTER (WHERE nonce_hash = $3 AND consumed_at IS NULL AND created_at > now() - make_interval(mins => $2::int)),
+                        extract(epoch FROM now() - max(created_at) FILTER (WHERE nonce_hash = $3))::float8
                    FROM platform_admin_otps WHERE email = $1",
             )
             .bind(&email)
             .bind(SEND_WINDOW_MINUTES as i32)
+            .bind(&nonce_hash)
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| internal("đếm mã", e))?;
             if recent >= MAX_SENDS_PER_WINDOW
                 || day >= MAX_SENDS_PER_DAY
+                || nonce_recent >= MAX_SENDS_PER_NONCE_WINDOW
                 || since_last.is_some_and(|s| s < RESEND_AFTER_SECS as f64)
             {
                 tx.rollback().await.map_err(|e| internal("rollback", e))?;
@@ -173,6 +180,16 @@ impl Service {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| internal("dọn mã cũ", e))?;
+            // Mã cũ chưa dùng của CÙNG trình duyệt chết đi (chỉ mã mới còn nhập được): giữ số mã sống của một nonce là 1.
+            sqlx::query(
+                "UPDATE platform_admin_otps SET attempts = $3 WHERE email = $1 AND nonce_hash = $2 AND consumed_at IS NULL",
+            )
+            .bind(&email)
+            .bind(&nonce_hash)
+            .bind(MAX_ATTEMPTS)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| internal("vô hiệu mã cũ cùng trình duyệt", e))?;
             sqlx::query(
                 "INSERT INTO platform_admin_otps (email, code_hash, nonce_hash, expires_at)
                  VALUES ($1, $2, $3, now() + make_interval(mins => $4::int))",
@@ -347,13 +364,25 @@ impl Service {
         let total = rows.first().map_or(0, |r| r.5);
         // Số khách của mọi công ty trong MỘT lời gọi (hàm SQL `platform_contact_counts`, chỉ chạy được trên kết nối platform),
         // thay cho mỗi công ty một kết nối/một truy vấn. Lỗi đếm không làm hỏng cả danh sách (số khách ra null).
-        let org_ids: Vec<i64> = {
-            let mut v: Vec<i64> = owned.iter().map(|(_, org_id, _)| *org_id).collect();
-            v.sort_unstable();
-            v.dedup();
-            v
-        };
-        let contacts = self.count_contacts_of(&org_ids).await;
+        // Trần đếm theo gói CHỦ SỞ HỮU (gói đang áp dụng): Enterprise ⇒ không đếm (null = không giới hạn); còn lại đếm dừng ở trần + 1.
+        let state_of =
+            |plan: &str, enabled: bool| Plan::parse(plan).map_or(PlanState::FREE, |plan| PlanState { plan, enabled });
+        let owner_state: std::collections::HashMap<i32, PlanState> = rows
+            .iter()
+            .map(|(id, _, _, plan, enabled, _)| (*id, state_of(plan, *enabled)))
+            .collect();
+        let mut org_caps: Vec<(i64, Option<i64>)> = owned
+            .iter()
+            .map(|(uid, org_id, _)| {
+                let cap = owner_state
+                    .get(uid)
+                    .and_then(|s| s.effective().limits().contacts_per_company);
+                (*org_id, cap)
+            })
+            .collect();
+        org_caps.sort_unstable();
+        org_caps.dedup_by_key(|(o, _)| *o);
+        let contacts = self.count_contacts_of(&org_caps).await;
         let data: Vec<Value> = rows
             .iter()
             .map(|(id, email, created_at, plan, enabled, _)| {
@@ -365,7 +394,11 @@ impl Service {
                     .iter()
                     .filter(|(uid, _, _)| uid == id)
                     .map(|(_, org_id, name)| {
-                        json!({ "id": org_id, "name": name, "contacts": contacts.get(org_id).copied() })
+                        json!({
+                            "id": org_id, "name": name,
+                            "contacts": contacts.get(org_id).copied().flatten(),
+                            "contacts_unlimited": state.effective().limits().contacts_per_company.is_none(),
+                        })
                     })
                     .collect();
                 let contacts_total: i64 = companies.iter().filter_map(|c| c["contacts"].as_i64()).sum();
@@ -385,15 +418,19 @@ impl Service {
         Ok(json!({ "data": data, "total": total, "page": q.page, "per_page": q.per_page }))
     }
 
-    /// Số khách còn hiệu lực của nhiều công ty bằng một câu SQL; lỗi ⇒ bảng rỗng (số khách hiện null), chỉ ghi log.
-    async fn count_contacts_of(&self, org_ids: &[i64]) -> std::collections::HashMap<i64, i64> {
-        if org_ids.is_empty() {
+    /// Số khách còn hiệu lực của nhiều công ty bằng một câu SQL, DỪNG ở trần + 1 của gói (`None` ở trần = không giới hạn ⇒ không đếm,
+    /// giá trị `None`). Lỗi ⇒ bảng rỗng (số khách hiện null), chỉ ghi log.
+    async fn count_contacts_of(&self, org_caps: &[(i64, Option<i64>)]) -> std::collections::HashMap<i64, Option<i64>> {
+        if org_caps.is_empty() {
             return std::collections::HashMap::new();
         }
-        let res: Result<Vec<(i64, i64)>, String> = async {
+        let ids: Vec<i64> = org_caps.iter().map(|(o, _)| *o).collect();
+        let caps: Vec<Option<i64>> = org_caps.iter().map(|(_, c)| *c).collect();
+        let res: Result<Vec<(i64, Option<i64>)>, String> = async {
             let mut c = self.db.platform().acquire().await.map_err(|e| e.to_string())?;
-            sqlx::query_as("SELECT oid, cnt FROM platform_contact_counts($1)")
-                .bind(org_ids)
+            sqlx::query_as("SELECT oid, cnt FROM platform_contact_counts($1, $2)")
+                .bind(&ids)
+                .bind(&caps)
                 .fetch_all(&mut *c)
                 .await
                 .map_err(|e| e.to_string())

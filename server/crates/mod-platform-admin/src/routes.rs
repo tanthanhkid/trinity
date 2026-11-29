@@ -71,6 +71,11 @@ pub fn set_cookie(token: &str, max_age: i64, secure: bool) -> String {
 }
 
 /// Cookie nonce của mã OTP (httpOnly, Strict, chỉ gửi tới `/api/v1/platform-admin`); `max_age = 0` để xoá.
+/// Nonce hợp lệ: chuỗi base64url do máy chủ sinh (32 byte ⇒ 43 ký tự), chặn giá trị lạ nhồi vào cookie.
+fn valid_nonce(n: &str) -> bool {
+    n.len() == 43 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 pub fn nonce_cookie(nonce: &str, max_age: i64, secure: bool) -> String {
     format!(
         "{NONCE_COOKIE}={nonce}; Path={BASE}; Max-Age={max_age}; HttpOnly; SameSite=Strict{}",
@@ -108,6 +113,7 @@ macro_rules! admin {
 
 async fn otp_request(State(c): S, req: Request) -> Response {
     let ip = resolve_client_ip(&c.ip, &req).rate_key;
+    let old_nonce = cookie_value(req.headers(), NONCE_COOKIE).filter(|n| valid_nonce(n));
     let body = match read_body_strict(req).await {
         Ok(b) => b,
         Err(r) => return r,
@@ -117,9 +123,13 @@ async fn otp_request(State(c): S, req: Request) -> Response {
         Err(e) => return fail(e),
     };
     // Nonce của mã: đặt cookie httpOnly cho MỌI email (trả lời không lộ email nào thuộc danh sách); mã chỉ nhập được từ trình duyệt này.
-    let nonce = match Service::new_nonce() {
-        Ok(n) => n,
-        Err(e) => return fail(e),
+    // Trình duyệt đã có nonce hợp lệ thì GIỮ nguyên (gửi lại mã không đổi "trình duyệt", để trần theo trình duyệt có nghĩa).
+    let nonce = match old_nonce {
+        Some(n) => n,
+        None => match Service::new_nonce() {
+            Ok(n) => n,
+            Err(e) => return fail(e),
+        },
     };
     match c.svc.request_otp(&dto.email, &ip, &nonce).await {
         Ok(()) => {

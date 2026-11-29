@@ -493,6 +493,7 @@ pub async fn create(ctx: &Ctx, actor: &Actor, input: &CreateUser) -> R<Value> {
     )
     .await?;
     tx.commit().await.map_err(AppError::internal)?;
+    ensure_free_plan(ctx, &email).await;
     log_password_change(ctx, actor.company, Some(actor.user_id), row.0, "user_create").await;
     Ok(json!({
         "id": row.0, "email": row.1, "full_name": row.2, "team_id": input.team_id, "manager_id": Value::Null,
@@ -556,63 +557,39 @@ async fn set_member_status(tx: &mut TenantTx, actor: &Actor, id: i32, status: &s
     .await
 }
 
-/// `PATCH /users/:id`: tên, SĐT, nhóm, trạng thái (khoá trong tổ chức). Đổi email/tên/SĐT (hồ sơ của tài khoản) chỉ khi tài
-/// khoản chỉ thuộc tổ chức này; nhóm và trạng thái là của tư cách thành viên nên luôn sửa được.
-pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Value> {
-    let mut conn = ctx.conn(actor.company).await?;
-    assert_can_manage_user(&mut conn, actor, id, "sửa").await?;
-    let current: (String,) = sqlx::query_as("SELECT email FROM users WHERE id = $1")
+/// Người dùng mới tạo: ghi dòng gói Free (không đè dòng có sẵn). Chạy SAU commit trên kết nối platform; lỗi chỉ ghi log vì người
+/// không có dòng sau mốc `plan_rollout` vẫn được tính Free.
+async fn ensure_free_plan(ctx: &Ctx, email: &str) {
+    let r = async {
+        let mut p = ctx.db.platform().acquire().await.map_err(|e| e.to_string())?;
+        trinity_db::plans::ensure_free(&mut p, email)
+            .await
+            .map_err(|e| e.to_string())
+    }
+    .await;
+    if let Err(e) = r {
+        tracing::warn!("[user-create] ghi gói Free lỗi: {e}");
+    }
+}
+
+/// Giao dịch platform của đổi email: đổi `users.email` + dời gói + nhật ký (cũng dùng để hoàn lại: `from` ↔ `to`).
+async fn change_email_platform(ctx: &Ctx, from: &str, to: &str, id: i32, by: &str) -> R<()> {
+    let mut ptx = ctx.db.platform().begin().await.map_err(AppError::internal)?;
+    sqlx::query("UPDATE users SET updated_at = now(), email = $2 WHERE id = $1")
         .bind(id)
-        .fetch_one(&mut *conn)
+        .bind(to)
+        .execute(&mut *ptx)
+        .await
+        .map_err(wr)?;
+    trinity_db::plans::move_plan_on_email_change(&mut ptx, from, to, by)
         .await
         .map_err(db)?;
-    let new_email = dto
-        .email
-        .clone()
-        .filter(|e| !e.is_empty() && e.to_lowercase() != current.0.to_lowercase());
-    if let Some(e) = &new_email {
-        if !valid_email(e) {
-            return Err(HttpError::validation(vec!["Email không hợp lệ".to_owned()]).into());
-        }
-        assert_account_only_here(&ctx.db, actor.company, id).await?;
-        if ctx
-            .platform
-            .user_id_by_email(e)
-            .await
-            .map_err(AppError::internal)?
-            .is_some_and(|other| other != id)
-        {
-            return Err(HttpError::conflict("Email đã tồn tại").into());
-        }
-    }
-    // Tên, SĐT là hồ sơ của TÀI KHOẢN (dùng chung mọi tổ chức của người đó): chỉ sửa khi tài khoản chỉ thuộc tổ chức này.
-    if new_email.is_none() && (dto.full_name.is_some() || dto.phone != Patch::Keep) {
-        assert_account_only_here(&ctx.db, actor.company, id).await?;
-    }
-    if let Patch::Set(t) = dto.team_id {
-        assert_team(&mut conn, t).await?;
-    }
-    drop(conn);
-    // Đổi email: câu UPDATE `users` + dời gói dịch vụ (khoá `user_plans` là email) + nhật ký chạy trong MỘT giao dịch platform, làm
-    // TRƯỚC phần của tổ chức để email trùng/lỗi trigger dừng sớm, không để dở dang.
-    if let Some(e) = &new_email {
-        let mut ptx = ctx.db.platform().begin().await.map_err(AppError::internal)?;
-        sqlx::query("UPDATE users SET updated_at = now(), email = $2 WHERE id = $1")
-            .bind(id)
-            .bind(e)
-            .execute(&mut *ptx)
-            .await
-            .map_err(wr)?;
-        trinity_db::plans::move_plan_on_email_change(
-            &mut ptx,
-            &current.0,
-            e,
-            &format!("email-change:user#{}", actor.user_id),
-        )
-        .await
-        .map_err(db)?;
-        ptx.commit().await.map_err(AppError::internal)?;
-    }
+    ptx.commit().await.map_err(AppError::internal)?;
+    Ok(())
+}
+
+/// Phần của tổ chức trong `PATCH /users/:id`: trạng thái, nhóm, hồ sơ (không gồm email), một giao dịch.
+async fn apply_tenant_update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<()> {
     let mut tx = ctx.begin(actor.company).await?;
     if let Some(s) = &dto.status {
         set_member_status(&mut tx, actor, id, s).await?;
@@ -651,6 +628,79 @@ pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Va
     qb.push(" WHERE id = ").push_bind(id);
     qb.build().execute(&mut *tx).await.map_err(wr)?;
     tx.commit().await.map_err(AppError::internal)?;
+    Ok(())
+}
+
+/// `PATCH /users/:id`: tên, SĐT, nhóm, trạng thái (khoá trong tổ chức). Đổi email/tên/SĐT (hồ sơ của tài khoản) chỉ khi tài
+/// khoản chỉ thuộc tổ chức này; nhóm và trạng thái là của tư cách thành viên nên luôn sửa được.
+pub async fn update(ctx: &Ctx, actor: &Actor, id: i32, dto: &UpdateUser) -> R<Value> {
+    let mut conn = ctx.conn(actor.company).await?;
+    assert_can_manage_user(&mut conn, actor, id, "sửa").await?;
+    let current: (String,) = sqlx::query_as("SELECT email FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+    let new_email = dto
+        .email
+        .clone()
+        .filter(|e| !e.is_empty() && e.to_lowercase() != current.0.to_lowercase());
+    if let Some(e) = &new_email {
+        if !valid_email(e) {
+            return Err(HttpError::validation(vec!["Email không hợp lệ".to_owned()]).into());
+        }
+        assert_account_only_here(&ctx.db, actor.company, id).await?;
+        if ctx
+            .platform
+            .user_id_by_email(e)
+            .await
+            .map_err(AppError::internal)?
+            .is_some_and(|other| other != id)
+        {
+            return Err(HttpError::conflict("Email đã tồn tại").into());
+        }
+    }
+    // Tên, SĐT là hồ sơ của TÀI KHOẢN (dùng chung mọi tổ chức của người đó): chỉ sửa khi tài khoản chỉ thuộc tổ chức này.
+    if new_email.is_none() && (dto.full_name.is_some() || dto.phone != Patch::Keep) {
+        assert_account_only_here(&ctx.db, actor.company, id).await?;
+    }
+    if let Patch::Set(t) = dto.team_id {
+        assert_team(&mut conn, t).await?;
+    }
+    // Kiểm TRƯỚC mọi điều kiện của phần tổ chức (giá trị trạng thái, còn chỗ người dùng khi mở khoá) để đổi email không bị commit
+    // rồi mới phát hiện phần tổ chức không thể xong.
+    if let Some(s) = &dto.status {
+        if s != "active" && s != "locked" {
+            return Err(HttpError::validation(vec!["status phải là active hoặc locked".to_owned()]).into());
+        }
+        let (_, cur, _) = crate::guards::membership(&mut conn, id).await?;
+        if s == "active" && cur != "active" {
+            assert_user_slot_available(&mut conn, actor.company).await?;
+        }
+    }
+    drop(conn);
+    // Đổi email: câu UPDATE `users` + dời gói dịch vụ (khoá `user_plans` là email) + nhật ký chạy trong MỘT giao dịch platform và
+    // commit TRƯỚC phần của tổ chức (hai giao dịch không được cùng giữ dòng `users` này). Mọi điều kiện của phần tổ chức đã kiểm ở
+    // trên; nếu vẫn lỗi (đua), phần platform được hoàn lại bằng giao dịch bù để không để email đổi mà các sửa khác không áp.
+    if let Some(e) = &new_email {
+        change_email_platform(ctx, &current.0, e, id, &format!("email-change:user#{}", actor.user_id)).await?;
+    }
+    let tenant_part = apply_tenant_update(ctx, actor, id, dto).await;
+    if let Err(err) = tenant_part {
+        if let Some(e) = &new_email
+            && let Err(re) = change_email_platform(
+                ctx,
+                e,
+                &current.0,
+                id,
+                &format!("email-change-rollback:user#{}", actor.user_id),
+            )
+            .await
+        {
+            tracing::error!("[user-update] hoàn lại email user#{id} lỗi: {re:?}");
+        }
+        return Err(err);
+    }
     if dto.status.as_deref() == Some("locked") {
         ctx.security.blacklist_user(actor.company.id(), id).await;
     }

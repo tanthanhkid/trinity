@@ -277,11 +277,7 @@ pub async fn contact_limit_hit_adding(conn: &mut PgConnection, add: i64) -> Resu
         return Ok(None);
     };
     // Đếm tối đa `limit` dòng: nhanh kể cả công ty có hàng nghìn khách.
-    let n: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM (SELECT 1 FROM contacts WHERE deleted_at IS NULL LIMIT $1) t")
-            .bind(limit)
-            .fetch_one(&mut *conn)
-            .await?;
+    let n = count_contacts_capped(conn, limit).await?;
     Ok((n + add > limit).then_some(PlanLimit {
         kind: LimitKind::Contacts,
         plan,
@@ -362,6 +358,31 @@ pub async fn org_limit_hit(conn: &mut PgConnection, user_id: Option<i32>) -> Res
         limit,
         disabled: !state.enabled && state.plan != Plan::Free,
     }))
+}
+
+/// Gói đang áp dụng (theo [`PlanState::for_limits`]) của người dùng `user_id`; chưa có tài khoản/dòng ⇒ Free (hoặc Enterprise khi
+/// tắt giới hạn). Chạy trên kết nối platform.
+pub async fn effective_plan_of_user(conn: &mut PgConnection, user_id: i32) -> Result<Plan, sqlx::Error> {
+    let email: Option<String> = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    let state = match email {
+        Some(e) => plan_of_email(conn, &e).await?,
+        None => PlanState::FREE,
+    };
+    Ok(state.for_limits())
+}
+
+impl Plan {
+    /// Thứ hạng gói (Free < Pro < Enterprise) để so sánh khi chuyển quyền chủ.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Free => 0,
+            Self::Pro => 1,
+            Self::Enterprise => 2,
+        }
+    }
 }
 
 /// Ghi gói của một email (tạo hoặc đổi). Kết nối platform. Trả gói TRƯỚC khi đổi (`None` = chưa có dòng).

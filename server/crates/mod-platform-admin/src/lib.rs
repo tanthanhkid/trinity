@@ -3,7 +3,7 @@
 //!
 //! - Danh sách email admin lấy từ biến môi trường `PLATFORM_ADMIN_EMAILS` (phân cách dấu phẩy) — [`Config`]. Không có email nào
 //!   trong mã nguồn; biến trống thì không ai đăng nhập được.
-//! - Đăng nhập: `POST /otp/request` (luôn trả cùng một câu, dù email có thuộc danh sách hay không) rồi `POST /otp/verify`. Mã 6 số,
+//! - Đăng nhập: `POST /otp/request` (luôn trả cùng một câu, dù email có thuộc danh sách hay không) rồi `POST /otp/verify`. Mã 8 số,
 //!   hạn 10 phút, chỉ lưu băm, sai tối đa 5 lần, gửi tối đa 3 mã mỗi 15 phút cho một email. Đúng mã ⇒ phiên admin riêng: cookie
 //!   `HttpOnly` + `SameSite=Strict` chứa token ngẫu nhiên (DB chỉ giữ băm), hạn 8 giờ, tách hẳn phiên người dùng công ty.
 //! - Mọi route ở `/api/v1/platform-admin/*` khai `Access::Public` (không dùng token công ty) và tự kiểm phiên admin ở handler;

@@ -71,7 +71,7 @@ dùng dùng `create_contact_in_tx` / `create_in_tx` (có kiểm).
 |---|---|
 | Zalo OA (`mod-zalo::contacts`) | Hội thoại vẫn lưu, chưa gắn khách |
 | Messenger, bình luận Facebook, link chat Facebook (`mod-facebook`) | Tin/bình luận vẫn lưu, chưa gắn khách |
-| Facebook Lead Ads (`mod-facebook::leads`) | Ghi biên nhận `plan_limit` KÈM dữ liệu lead (tên, SĐT, email, câu trả lời form ở `facebook_lead_receipts.payload`), trả OK (Meta không gửi lại), không tạo khách. Đọc lại bằng `GET /api/v1/facebook/lead-receipts` (mới nhất trước, tối đa 200) để tạo khách bằng tay sau khi nâng gói |
+| Facebook Lead Ads (`mod-facebook::leads`) | Ghi biên nhận `plan_limit` KÈM dữ liệu lead (tên, SĐT, email, câu trả lời form ở `facebook_lead_receipts.payload`), trả OK (Meta không gửi lại), không tạo khách. Đọc lại bằng `GET /api/v1/facebook/lead-receipts` (CHỈ Admin/Owner; thành viên thường 403; mới nhất trước, tối đa 200) để tạo khách bằng tay sau khi nâng gói |
 | Webhook nhận khách vào (`trinity-integrations::webhooks::inbound`) | Trả 200 như thường (không rollback, bên gửi không gửi lại), không tạo khách; dữ liệu giữ ở `webhook_inbound_receipts.payload` (biên nhận không có `external_id` thì sinh khoá `plan_limit:<uuid>`); nhật ký kiểm toán ghi `result = plan_limit`. Khách đã có (cùng SĐT) vẫn được ghép |
 | Trang bán hàng (`mod-store::shop`) | Đơn hàng vẫn nhận, không tạo khách và không ghi hoạt động khách |
 
@@ -81,7 +81,14 @@ Cũng tính vào hạn mức:
   chặn 403 `plan_limit_contacts` như tạo mới (kiểm sau kiểm trùng SĐT). Khôi phục nhiều khách một lúc (nếu có) dùng
   `assert_contact_capacity_for(conn, n)`: kiểm theo số lượng, `hiện có + n > trần` mới chặn.
 - **Chuyển quyền chủ** (`POST /org/transfer-owner`): người nhận thành chủ của THÊM một công ty nên phải còn chỗ theo số công ty của
-  gói người nhận (`org_limit_hit`), không thì 403 `plan_limit_companies`, không đổi gì.
+  gói người nhận (`org_limit_hit`), không thì 403 `plan_limit_companies`, không đổi gì. Hạn mức khách của công ty theo gói CHỦ SỞ HỮU,
+  nên người nhận ở gói THẤP hơn chủ hiện tại (có tính `PLAN_LIMITS_ENABLED`) ⇒ 409 «Người nhận đang ở gói X, công ty sẽ bị giới hạn Y
+  khách; hãy nâng gói của người nhận trước khi chuyển quyền chủ». Kiểm tra gói chạy bằng kết nối platform XONG rồi mới mở giao dịch
+  tổ chức (không giữ hai kết nối); giao dịch tổ chức lấy khoá advisory theo người nhận (`SIGNUP_LOCK`, cùng khoá `create_org`) nên
+  hai việc không chen nhau lúc commit. Còn một khe hẹp: kiểm gói xảy ra trước khoá nên một lần `create_org` của người nhận hoàn tất
+  đúng giữa hai bước có thể làm người nhận vượt số công ty thêm một; chấp nhận vì hiếm và bị chặn ở lần tạo kế.
+- **Đổi email người dùng** (`PATCH /users/:id`): mọi điều kiện của phần tổ chức (giá trị `status`, còn chỗ người dùng khi mở khoá) kiểm
+  TRƯỚC; phần platform (email + dời gói) chạy trước phần tổ chức, và nếu phần tổ chức vẫn lỗi (đua) thì đổi lại email và gói về như cũ.
 - **Gán tay hội thoại Zalo theo SĐT** (`threads::link`, lưu SĐT từ tin nhắn): chỉ báo 403 `plan_limit_contacts` khi THẬT SỰ cần tạo
   khách mới mà hết chỗ (`contacts::Linked::PlanLimit`). SĐT sai hoặc chủ OA đã tắt vẫn báo đúng lỗi gốc (404), không bị che.
 
@@ -108,18 +115,23 @@ Không chặn: dữ liệu mẫu lúc thiết lập (`mod-setup`, 3 khách mẫu
 
 ### Đăng nhập
 
-1. Nhập email quản trị, máy chủ gửi **mã 6 số** (hết hạn sau 10 phút, DB chỉ lưu băm). Cùng lúc máy chủ đặt cookie **nonce**
+1. Nhập email quản trị, máy chủ gửi **mã 8 số** (hết hạn sau 10 phút, DB chỉ lưu băm). Cùng lúc máy chủ đặt cookie **nonce**
    ngẫu nhiên (`trinity_pa_otp`, `HttpOnly`, `SameSite=Strict`, chỉ gửi tới `/api/v1/platform-admin`) cho trình duyệt đã xin mã, cho
    MỌI email (kể cả email không phải admin, để phản hồi không lộ gì); DB chỉ giữ băm nonce (`platform_admin_otps.nonce_hash`).
 2. Nhập mã. **Mã chỉ nhập được từ đúng trình duyệt đã xin nó**: `otp/verify` đòi cookie nonce khớp mã; thiếu/sai nonce ⇒ 401 cùng một
    câu dù mã đúng. Mỗi mã sai tối đa **5 lần là chết**; số lần sai đếm theo từng mã (theo nonce) và **KHÔNG khoá cả email**: kẻ lạ biết
    email admin xin mã cũng chỉ nhận một nonce riêng của họ (mã gửi về hộp thư admin, họ không thấy), đoán sai chỉ đốt mã của chính họ,
    không đụng mã của admin và không khoá được admin. Xin mã mới không vô hiệu mã nào khác (mỗi mã gắn nonce của trình duyệt xin
-   nó); đăng nhập đúng thì dùng hết mã đó. Gửi lại cách nhau tối thiểu 30 giây, tối đa 3 mã mỗi 15 phút mỗi email.
-   **Giới hạn gửi theo email: cửa sổ TRƯỢT 24 giờ, tối đa 20 mã** (đếm từ chính các dòng mã đã gửi, không có mốc đặt lại nên không có
-   khoảng "hết khoá thì được xin lại cả loạt"; mã già hơn 24 giờ trôi ra thì nhả đúng từng chỗ). Dòng mã giữ 2 ngày rồi dọn.
-   Đánh đổi cần biết: kẻ lạ vẫn có thể xin dồn để dùng hết hạn mức gửi của email admin (tối đa chặn xin mã trong lúc đó, tối đa 3 mã
-   mỗi 15 phút); admin không bị khoá đăng nhập bằng mã đã có và hạn mức tự trôi sau 24 giờ.
+   nó), trừ mã cũ chưa dùng của CHÍNH trình duyệt đó: xin mã mới thì mã cũ cùng nonce chết (mỗi trình duyệt chỉ một mã sống). Trình
+   duyệt đã có nonce hợp lệ thì giữ nonce khi xin lại. Đăng nhập đúng thì dùng hết mã đó.
+   Giới hạn gửi (chỉ đếm mã CHƯA dùng; mã đã đăng nhập xong không bị trừ): mỗi **trình duyệt** (nonce) cách nhau tối thiểu 30 giây và
+   tối đa 3 mã mỗi 15 phút; mỗi **email** tối đa 6 mã mỗi 15 phút và **30 mã trong cửa sổ TRƯỢT 24 giờ** (đếm từ chính các dòng mã,
+   không có mốc đặt lại; mã già hơn 24 giờ trôi ra thì nhả đúng từng chỗ). Dòng mã giữ 2 ngày rồi dọn.
+   **Rủi ro còn lại (chấp nhận, ghi rõ):** (1) kẻ lạ biết email admin vẫn có thể xin dồn cho đến hết trần theo email (6 mã/15 phút, 30
+   mã/24 giờ) để chặn admin xin mã trong lúc đó; trần đã nới và chỉ đếm mã chưa dùng nên admin dùng mã đã có vẫn vào được, hạn mức
+   tự trôi, và admin có thể dùng email khác trong danh sách; (2) mỗi lần xin của kẻ lạ vẫn gửi một thư vào hộp thư admin (làm ồn
+   hộp thư, bị chặn bởi trần theo IP/toàn cục/email); (3) mã 8 số chỉ an toàn nhờ nonce httpOnly + 5 lần/mã + trần IP: ai chiếm được
+   cả cookie nonce lẫn thư thì vẫn là admin.
    Ngoài ra có trần theo IP (20 yêu cầu mã, 60 lần thử mã mỗi giờ) và trần **toàn cục** mọi IP/email cho việc XIN mã (200 mỗi giờ;
    vượt ⇒ 429, không phụ thuộc email nên không lộ email nào là admin). **Không có trần toàn cục cho việc nhập mã**, để kẻ lạ không
    làm cạn một hạn mức dùng chung rồi chặn admin thật; chống dò mã dựa vào nonce + 5 lần/mã + trần theo IP.
@@ -138,7 +150,10 @@ với email trong danh sách), nên thời gian đáp không cho dò được em
 - Đổi gói và/hoặc bật/tắt gói của một người dùng. Mỗi lần đổi ghi một dòng vào `platform_admin_audit` (ai đổi, đổi ai, từ gì sang
   gì, lúc nào). Ghi nhật ký lỗi chỉ cảnh báo trong log, không làm hỏng thao tác đổi gói.
 
-Không có công cụ AI (MCP) cho phần admin.
+Không có công cụ AI (MCP) cho phần admin, và không có tool MCP đổi gói. Có đúng một tool đọc `get_service_plan` (mọi thành viên): gói dịch vụ, hạn mức
+và mức dùng khách của công ty hiện tại (cùng dữ liệu `service_plan` của `GET /org`).
+Số khách ở danh sách người dùng đếm DỪNG ở trần + 1 theo gói chủ (`platform_contact_counts(org_ids, caps)`); gói Enterprise không đếm
+(`contacts` = null, `contacts_unlimited` = true, web ghi «không giới hạn»).
 
 ### API
 
@@ -155,7 +170,7 @@ Tất cả khai `public` trong bảng route (tự kiểm cookie admin ở handle
 
 ### Bảng dữ liệu
 
-`user_plans`, `plan_rollout` (mốc backfill khởi động), `platform_admin_otps`, `platform_admin_sessions`, `platform_admin_audit`.
+`user_plans`, `plan_rollout` (mốc ghi NGAY trong migration 0039 bằng `now()` lúc migrate, không phụ thuộc máy chủ khởi động thành công; backfill khởi động chỉ ghi `enterprise` cho người có `created_at` TRƯỚC mốc; mọi đường tạo người dùng mới gồm đăng ký, thêm người dùng, nhận lời mời bằng mật khẩu/mã/Google gọi `ensure_free`), `platform_admin_otps`, `platform_admin_sessions`, `platform_admin_audit`.
 Các bảng admin và `plan_rollout` chỉ truy cập được từ kết nối platform (RLS `trinity_platform()`). `user_plans` cho tổ chức đọc gói của chính các thành viên của mình, chỉ platform được ghi.
 
 ## Vận hành

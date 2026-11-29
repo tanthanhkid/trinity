@@ -148,7 +148,7 @@ export function PlatformUsers({ onSessionLost }: { onSessionLost: () => void }) 
                     ? "—"
                     : u.companies.map((c) => (
                         <div key={c.id}>
-                          {c.name}: {c.contacts ?? "?"}
+                          {c.name}: {c.contacts_unlimited ? "không giới hạn" : (c.contacts ?? "?")}
                         </div>
                       ))}
                 </td>

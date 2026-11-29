@@ -69,12 +69,12 @@ export function PlatformLogin({ onDone }: { onDone: (email: string) => void }) {
           <form onSubmit={verify} className="space-y-4">
             {info && <p className="text-sm text-muted-foreground">{info}</p>}
             <div className="space-y-1.5">
-              <Label htmlFor="pa-code">Mã 6 số</Label>
+              <Label htmlFor="pa-code">Mã 8 số</Label>
               <Input
                 id="pa-code"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                maxLength={6}
+                maxLength={8}
                 required
                 value={code}
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
@@ -86,7 +86,7 @@ export function PlatformLogin({ onDone }: { onDone: (email: string) => void }) {
                 {error}
               </p>
             )}
-            <Button type="submit" className="h-11 w-full" disabled={busy || code.length !== 6}>
+            <Button type="submit" className="h-11 w-full" disabled={busy || code.length !== 8}>
               Đăng nhập
             </Button>
             <Button

@@ -242,6 +242,22 @@ pub(crate) fn get_org<'a>(
     })
 }
 
+/// `get_service_plan`: gói dịch vụ, hạn mức và mức dùng khách của công ty hiện tại (lấy từ `service_plan` của `GET /org`).
+pub(crate) fn get_service_plan<'a>(
+    port: &'a Arc<dyn OrgPort>,
+    _args: &'a Value,
+    ctx: &'a ToolCtx<'a>,
+) -> BoxFuture<'a, Result<ToolOutput, ToolError>> {
+    Box::pin(async move {
+        let p = ctx.principal;
+        let v = port
+            .current_org(p.company, p.role)
+            .await
+            .map_err(|e| auth_err(&e, &[404]))?;
+        wrapped(&v.get("service_plan").cloned().unwrap_or(Value::Null))
+    })
+}
+
 pub(crate) fn create_org<'a>(
     _port: &'a Arc<dyn OrgPort>,
     args: &'a Value,

@@ -353,6 +353,7 @@ pub const ROWS: &[Row] = &[
     ),
     mirror("list_my_orgs", Member, "GET", "/api/v1/orgs"),
     mirror("get_org", Member, "GET", "/api/v1/org"),
+    mirror("get_service_plan", Member, "GET", "/api/v1/org"),
     mirror("create_org", Member, "POST", "/api/v1/orgs"),
     mirror("update_org", Admin, "PATCH", "/api/v1/org"),
     mirror("list_org_members", Member, "GET", "/api/v1/org/members"),

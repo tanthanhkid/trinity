@@ -30,7 +30,7 @@ pub fn escape_html(s: &str) -> String {
     out
 }
 
-/// Thư chứa mã 6 số và (tuỳ chọn) link đăng nhập một lần, hạn `minutes` phút.
+/// Thư chứa mã số (6 số đăng nhập thường, 8 số quản trị) và (tuỳ chọn) link đăng nhập một lần, hạn `minutes` phút.
 pub fn login_code_mail(
     to: &str,
     code: &str,

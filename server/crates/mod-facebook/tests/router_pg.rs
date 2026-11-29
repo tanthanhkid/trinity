@@ -161,6 +161,10 @@ async fn quyen_va_tinh_nang_to_chuc() {
         );
         assert_eq!(call(&a, Method::GET, &u, Some(ADMIN), None).await.status, 200, "{path}");
     }
+    // Lead bị giữ vì đủ trần gói có tên/SĐT/email: chỉ quản trị công ty xem, thành viên thường 403.
+    let lr = format!("{B}/lead-receipts");
+    assert_eq!(call(&a, Method::GET, &lr, Some(NOBODY), None).await.status, 403);
+    assert_eq!(call(&a, Method::GET, &lr, Some(ADMIN), None).await.status, 200);
     let off = app(false).await;
     assert_eq!(
         call(&off, Method::GET, &format!("{B}/broadcasts"), Some(ADMIN), None)

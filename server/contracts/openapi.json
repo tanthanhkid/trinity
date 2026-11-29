@@ -17933,6 +17933,26 @@
           "Platform admin"
         ]
       }
+    },
+    "/api/v1/facebook/lead-receipts": {
+      "get": {
+        "operationId": "FacebookController_leadReceipts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Lead Ads bị giữ lại vì công ty đủ trần khách của gói (kèm tên, SĐT, email để ghép tay sau khi nâng gói)",
+        "tags": [
+          "Facebook"
+        ]
+      }
     }
   },
   "servers": [],

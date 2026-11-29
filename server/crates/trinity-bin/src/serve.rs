@@ -419,6 +419,30 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     // Đăng nhập không mật khẩu (#675): SMTP (mã + link qua email) và Google OIDC; thiếu cấu hình thì ẩn luồng đó.
     .with_login_options(mod_auth::LoginOptions::from_lookup(lookup)?),
     );
+    // Gói dịch vụ (docs/goi-dich-vu.md): giới hạn gói chỉ áp khi `PLAN_LIMITS_ENABLED=true` (mặc định tắt cho bản tự cài).
+    let limits_on = match lookup(trinity_db::plans::LIMITS_ENV) {
+        None => false,
+        Some(v) => trinity_db::plans::parse_limits_flag(&v)
+            .ok_or_else(|| format!("{}: \"{v}\" không hợp lệ (true/false)", trinity_db::plans::LIMITS_ENV))?,
+    };
+    trinity_db::plans::set_limits_enabled(limits_on);
+    tracing::info!(
+        "Giới hạn gói dịch vụ: {}",
+        if limits_on {
+            "BẬT"
+        } else {
+            "tắt (mọi người dùng như Enterprise)"
+        }
+    );
+    // Bù gói cho người lọt khe chuyển giao (tạo bởi bản cũ sau lúc migration backfill): lặp lại được, lỗi chỉ cảnh báo.
+    match db.platform().acquire().await {
+        Ok(mut c) => match trinity_db::plans::backfill_legacy_users(&mut c).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("Đã bù gói enterprise cho {n} người dùng tạo trước khi có gói"),
+            Err(e) => tracing::warn!("Bù gói người dùng cũ lỗi (bỏ qua, lần khởi động sau thử lại): {e}"),
+        },
+        Err(e) => tracing::warn!("Bù gói người dùng cũ: không lấy được kết nối platform: {e}"),
+    }
     // Admin nền tảng (docs/goi-dich-vu.md): OTP qua email, danh sách người dùng, đổi gói. Email admin ở `PLATFORM_ADMIN_EMAILS`.
     let pa_cfg = mod_platform_admin::Config::from_lookup(lookup)?;
     if pa_cfg.emails.is_empty() {

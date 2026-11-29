@@ -29,6 +29,7 @@ function Meter({ label, used, limit }: { label: string; used: number; limit: num
 
 /** Cài đặt › Tổ chức: gói dịch vụ của chủ sở hữu, số khách hàng đã dùng so với trần, số công ty tối đa. */
 export function SettingsServicePlan({ plan }: { plan: ServicePlan }) {
+  if (plan.limits_enabled === false) return null
   const { limits, usage } = plan
   const full = limits.contacts_per_company !== null && usage.contacts >= limits.contacts_per_company
   const upgradable = plan.effective_plan !== "enterprise"

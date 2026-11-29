@@ -1,15 +1,15 @@
 //! Logic admin nền tảng: OTP, phiên, danh sách người dùng, đổi gói.
 //!
-//! Luật giữ kết nối: gửi thư SMTP chạy ở tác vụ nền KHÔNG giữ kết nối DB; đếm khách hàng của từng công ty mở kết nối của đúng
-//! công ty đó SAU khi đã trả kết nối platform; không giữ hai kết nối trong một giao dịch.
+//! Luật giữ kết nối: gửi thư SMTP chạy ở tác vụ nền KHÔNG giữ kết nối DB (giao dịch đã commit trước khi gửi); số khách của các công
+//! ở trang danh sách đếm bằng MỘT hàm SQL sau khi đã trả kết nối đọc người dùng; không giữ hai kết nối trong một giao dịch.
 
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use mod_auth::login::{ChallengeHasher, WindowLimiter, new_code, random_secret, same_hash};
 use serde_json::{Value, json};
+use trinity_db::Db;
 use trinity_db::plans::{self, Plan, PlanState};
-use trinity_db::{Db, OrgRef};
 use trinity_kernel::error::HttpError;
 use trinity_mail::MailSender;
 use trinity_mail::template::{CodePurpose, login_code_mail};
@@ -31,6 +31,13 @@ pub const SESSION_TTL_SECS: i64 = 8 * 3600;
 /// Trần theo IP mỗi giờ: yêu cầu mã / thử mã.
 pub const MAX_REQUESTS_PER_IP_HOUR: u32 = 20;
 pub const MAX_VERIFIES_PER_IP_HOUR: u32 = 60;
+/// Trần TOÀN CỤC mỗi giờ (mọi IP, mọi email): chặn đổ yêu cầu phân tán; không phụ thuộc email nên không lộ gì.
+pub const MAX_REQUESTS_GLOBAL_HOUR: u32 = 200;
+pub const MAX_VERIFIES_GLOBAL_HOUR: u32 = 600;
+/// Theo email, xuyên các mã, trong 24 giờ: số mã gửi tối đa và số lần nhập sai tối đa; vượt ⇒ khoá [`LOCK_MINUTES`] phút.
+pub const MAX_SENDS_PER_DAY: i32 = 10;
+pub const MAX_FAILS_PER_DAY: i32 = 10;
+pub const LOCK_MINUTES: i32 = 60;
 
 /// Câu trả cho `otp/request`: giống nhau với email trong và ngoài danh sách.
 pub const REQUEST_MESSAGE: &str = "Nếu email này thuộc danh sách quản trị, mã đăng nhập đã được gửi tới hộp thư.";
@@ -65,6 +72,63 @@ fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// Một lần đếm trong cửa sổ 1 giờ của `key`; quá `max` ⇒ 429 (không phụ thuộc email nên không lộ email nào thuộc danh sách).
+fn hit(limiter: &Mutex<WindowLimiter>, key: &str, max: u32) -> Result<(), HttpError> {
+    let mut l = limiter.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match l.hit(key, max, HOUR_MS, now_ms()) {
+        Some(_) => Err(HttpError::new(429, "Quá nhiều lần thử, vui lòng thử lại sau")),
+        None => Ok(()),
+    }
+}
+
+/// Email đang bị khoá (`locked_until` còn hạn)?
+async fn is_locked(tx: &mut sqlx::PgConnection, email: &str) -> Result<bool, HttpError> {
+    let locked: Option<bool> =
+        sqlx::query_scalar("SELECT locked_until > now() FROM platform_admin_throttle WHERE email = $1")
+            .bind(email)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| internal("đọc khoá", e))?
+            .flatten();
+    Ok(locked.unwrap_or(false))
+}
+
+/// Cộng bộ đếm theo email (cửa sổ 24 giờ, hết cửa sổ thì đếm lại từ đầu). Trả `(fails, sends)` sau khi cộng.
+async fn bump(tx: &mut sqlx::PgConnection, email: &str, fails: i32, sends: i32) -> Result<(i32, i32), HttpError> {
+    sqlx::query_as(
+        "INSERT INTO platform_admin_throttle (email, fails, sends, window_start) VALUES ($1, $2, $3, now())
+         ON CONFLICT (email) DO UPDATE SET
+           fails = CASE WHEN platform_admin_throttle.window_start < now() - interval '24 hours'
+                        THEN EXCLUDED.fails ELSE platform_admin_throttle.fails + EXCLUDED.fails END,
+           sends = CASE WHEN platform_admin_throttle.window_start < now() - interval '24 hours'
+                        THEN EXCLUDED.sends ELSE platform_admin_throttle.sends + EXCLUDED.sends END,
+           window_start = CASE WHEN platform_admin_throttle.window_start < now() - interval '24 hours'
+                               THEN now() ELSE platform_admin_throttle.window_start END
+         RETURNING fails, sends",
+    )
+    .bind(email)
+    .bind(fails)
+    .bind(sends)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| internal("đếm theo email", e))
+}
+
+/// Khoá email [`LOCK_MINUTES`] phút và đếm lại từ 0 (hết khoá không bị khoá lại ngay vì số cũ).
+async fn lock(tx: &mut sqlx::PgConnection, email: &str) -> Result<(), HttpError> {
+    sqlx::query(
+        "INSERT INTO platform_admin_throttle (email, fails, sends, window_start, locked_until)
+         VALUES ($1, 0, 0, now(), now() + make_interval(mins => $2::int))
+         ON CONFLICT (email) DO UPDATE SET fails = 0, sends = 0, window_start = now(), locked_until = EXCLUDED.locked_until",
+    )
+    .bind(email)
+    .bind(LOCK_MINUTES)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| internal("khoá email", e))?;
+    Ok(())
+}
+
 impl Service {
     pub fn new(db: Db, cfg: Config, mailer: Option<Arc<dyn MailSender>>, jwt_secret: &str) -> Self {
         Self {
@@ -81,23 +145,34 @@ impl Service {
     }
 
     fn limit(&self, key: &str, max: u32) -> Result<(), HttpError> {
-        let mut l = self.limiter.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match l.hit(key, max, HOUR_MS, now_ms()) {
-            Some(_) => Err(HttpError::new(429, "Quá nhiều lần thử, vui lòng thử lại sau")),
-            None => Ok(()),
-        }
+        hit(&self.limiter, key, max)
     }
 
     // ------------------------------------------------------------------------------------------------ OTP
 
-    /// Yêu cầu mã OTP. Luôn `Ok(())` với mọi email (không lộ email nào thuộc danh sách); chỉ trần theo IP mới trả 429.
-    /// Email ngoài danh sách, vượt trần gửi hoặc chưa cấu hình thư ⇒ lặng lẽ không gửi.
-    pub async fn request_otp(&self, email: &str, ip: &str) -> Result<(), HttpError> {
+    /// Yêu cầu mã OTP. Luôn `Ok(())` NGAY với mọi email, cùng một đường (không DB, không thư ở luồng yêu cầu) nên thời gian đáp
+    /// không lộ email nào thuộc danh sách; chỉ trần theo IP / toàn cục mới trả 429 (không phụ thuộc email). Việc thật
+    /// ([`Service::issue_otp`]) chạy ở tác vụ nền và chỉ làm với email trong danh sách.
+    pub async fn request_otp(self: &Arc<Self>, email: &str, ip: &str) -> Result<(), HttpError> {
         self.limit(&format!("pa-req-ip:{ip}"), MAX_REQUESTS_PER_IP_HOUR)?;
+        self.limit("pa-req-global", MAX_REQUESTS_GLOBAL_HOUR)?;
         let email = plans::norm_email(email);
-        if !self.cfg.is_admin(&email) {
-            return Ok(());
+        if self.cfg.is_admin(&email) {
+            let this = Arc::clone(self);
+            tokio::spawn(async move {
+                if let Err(e) = this.issue_otp(&email).await {
+                    tracing::error!("[platform-admin] cấp mã OTP lỗi: {e:?}");
+                }
+            });
         }
+        Ok(())
+    }
+
+    /// Cấp và gửi mã cho một email ĐÃ nằm trong danh sách admin (gọi ở nền; test gọi thẳng để chờ xong). Vượt trần ⇒ lặng lẽ không
+    /// gửi: cửa sổ 15 phút / 30 giây, và theo email xuyên các mã: quá [`MAX_SENDS_PER_DAY`] mã/24 giờ ⇒ khoá [`LOCK_MINUTES`] phút.
+    /// Mã mới KHÔNG vô hiệu mã còn hạn trước đó (chỉ giữ tối đa 2 mã sống) để người khác xin mã dồn không đá văng admin đang nhập.
+    pub async fn issue_otp(&self, email: &str) -> Result<(), HttpError> {
+        let email = plans::norm_email(email);
         let Some(mailer) = self.mailer.clone() else {
             tracing::warn!("[platform-admin] chưa cấu hình SMTP: không gửi được mã OTP");
             return Ok(());
@@ -111,6 +186,10 @@ impl Service {
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| internal("khoá", e))?;
+            if is_locked(&mut tx, &email).await? {
+                tx.rollback().await.map_err(|e| internal("rollback", e))?;
+                return Ok(());
+            }
             let (recent, since_last): (i64, Option<f64>) = sqlx::query_as(
                 "SELECT count(*) FILTER (WHERE created_at > now() - make_interval(mins => $2::int)),
                         extract(epoch FROM now() - max(created_at))::float8
@@ -125,12 +204,28 @@ impl Service {
                 tx.rollback().await.map_err(|e| internal("rollback", e))?;
                 return Ok(());
             }
-            // Mã mới thay mã cũ: chỉ một mã còn hiệu lực mỗi email (không cho thử 5 lần trên từng mã).
-            sqlx::query("UPDATE platform_admin_otps SET consumed_at = now() WHERE email = $1 AND consumed_at IS NULL")
-                .bind(&email)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| internal("huỷ mã cũ", e))?;
+            let (_, sends) = bump(&mut tx, &email, 0, 1).await?;
+            if sends > MAX_SENDS_PER_DAY {
+                lock(&mut tx, &email).await?;
+                tx.commit().await.map_err(|e| internal("commit", e))?;
+                tracing::warn!(
+                    "[platform-admin] {} xin quá {MAX_SENDS_PER_DAY} mã/24 giờ: khoá {LOCK_MINUTES} phút",
+                    mod_auth::mask_email(&email)
+                );
+                return Ok(());
+            }
+            // Giữ mã sống mới nhất (nếu có) và dập các mã sống cũ hơn: tối đa 2 mã sống sau khi chèn mã mới.
+            sqlx::query(
+                "UPDATE platform_admin_otps SET consumed_at = now()
+                  WHERE email = $1 AND consumed_at IS NULL
+                    AND id NOT IN (SELECT id FROM platform_admin_otps
+                                    WHERE email = $1 AND consumed_at IS NULL AND expires_at > now()
+                                    ORDER BY id DESC LIMIT 1)",
+            )
+            .bind(&email)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| internal("dọn mã cũ", e))?;
             sqlx::query(
                 "INSERT INTO platform_admin_otps (email, code_hash, expires_at)
                  VALUES ($1, $2, now() + make_interval(mins => $3::int))",
@@ -143,20 +238,22 @@ impl Service {
             .map_err(|e| internal("lưu mã", e))?;
             tx.commit().await.map_err(|e| internal("commit", e))?;
         }
-        // Gửi ở nền, không giữ kết nối DB; lỗi SMTP chỉ ghi log (phản hồi không đổi).
+        // Gửi thư KHÔNG giữ kết nối DB (đã commit ở trên); lỗi SMTP chỉ ghi log.
         let mail = login_code_mail(&email, &code, None, OTP_TTL_MINUTES as u32, CodePurpose::PlatformAdmin);
-        let masked = mod_auth::mask_email(&email);
-        tokio::spawn(async move {
-            if let Err(e) = mailer.send(mail).await {
-                tracing::error!("[platform-admin] gửi mã OTP tới {masked} lỗi: {e}");
-            }
-        });
+        if let Err(e) = mailer.send(mail).await {
+            tracing::error!(
+                "[platform-admin] gửi mã OTP tới {} lỗi: {e}",
+                mod_auth::mask_email(&email)
+            );
+        }
         Ok(())
     }
 
-    /// Xác thực mã. Đúng ⇒ phiên admin mới. Sai/hết hạn/email lạ ⇒ 401 cùng một câu; sai tối đa [`MAX_ATTEMPTS`] lần mỗi mã.
+    /// Xác thực mã. Đúng ⇒ phiên admin mới. Sai/hết hạn/email lạ/đang khoá ⇒ 401 cùng một câu. Mỗi mã sai tối đa [`MAX_ATTEMPTS`] lần;
+    /// xuyên các mã, [`MAX_FAILS_PER_DAY`] lần sai trong 24 giờ ⇒ khoá [`LOCK_MINUTES`] phút.
     pub async fn verify_otp(&self, email: &str, code: &str, ip: &str) -> Result<Session, HttpError> {
         self.limit(&format!("pa-verify-ip:{ip}"), MAX_VERIFIES_PER_IP_HOUR)?;
+        self.limit("pa-verify-global", MAX_VERIFIES_GLOBAL_HOUR)?;
         let email = plans::norm_email(email);
         let invalid = || HttpError::unauthorized(INVALID_CODE);
         if !self.cfg.is_admin(&email) {
@@ -168,36 +265,69 @@ impl Service {
             .execute(&mut *tx)
             .await
             .map_err(|e| internal("khoá", e))?;
-        let row: Option<(i64, String)> = sqlx::query_as(
+        if is_locked(&mut tx, &email).await? {
+            tx.rollback().await.map_err(|e| internal("rollback", e))?;
+            return Err(invalid());
+        }
+        // Mọi mã còn sống (tối đa 2): đúng mã nào cũng được.
+        let rows: Vec<(i64, String)> = sqlx::query_as(
             "SELECT id, code_hash FROM platform_admin_otps
               WHERE email = $1 AND consumed_at IS NULL AND expires_at > now() AND attempts < $2
-              ORDER BY id DESC LIMIT 1 FOR UPDATE",
+              ORDER BY id DESC LIMIT 3 FOR UPDATE",
         )
         .bind(&email)
         .bind(MAX_ATTEMPTS)
-        .fetch_optional(&mut *tx)
+        .fetch_all(&mut *tx)
         .await
         .map_err(|e| internal("đọc mã", e))?;
-        let Some((id, stored)) = row else {
+        if rows.is_empty() {
             tx.rollback().await.map_err(|e| internal("rollback", e))?;
             return Err(invalid());
-        };
+        }
         let given = self.hasher.code("platform-admin", &email, code.trim());
-        if !same_hash(&stored, &given) {
-            // Tăng số lần sai và GIỮ (commit) trước khi trả lỗi.
-            sqlx::query("UPDATE platform_admin_otps SET attempts = attempts + 1 WHERE id = $1")
-                .bind(id)
+        // Không dừng sớm: so hết các mã để thời gian không lộ mã nào khớp.
+        let matched = rows
+            .iter()
+            .fold(false, |acc, (_, stored)| acc | same_hash(stored, &given));
+        if !matched {
+            // Tăng số lần sai trên các mã sống VÀ bộ đếm theo email, rồi GIỮ (commit) trước khi trả lỗi.
+            sqlx::query(
+                "UPDATE platform_admin_otps SET attempts = attempts + 1
+                  WHERE email = $1 AND consumed_at IS NULL AND expires_at > now()",
+            )
+            .bind(&email)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| internal("đếm sai", e))?;
+            let (fails, _) = bump(&mut tx, &email, 1, 0).await?;
+            if fails >= MAX_FAILS_PER_DAY {
+                lock(&mut tx, &email).await?;
+                sqlx::query(
+                    "UPDATE platform_admin_otps SET consumed_at = now() WHERE email = $1 AND consumed_at IS NULL",
+                )
+                .bind(&email)
                 .execute(&mut *tx)
                 .await
-                .map_err(|e| internal("đếm sai", e))?;
+                .map_err(|e| internal("huỷ mã khi khoá", e))?;
+                tracing::warn!(
+                    "[platform-admin] {} nhập sai {fails} lần/24 giờ: khoá {LOCK_MINUTES} phút",
+                    mod_auth::mask_email(&email)
+                );
+            }
             tx.commit().await.map_err(|e| internal("commit", e))?;
             return Err(invalid());
         }
-        sqlx::query("UPDATE platform_admin_otps SET consumed_at = now() WHERE id = $1")
-            .bind(id)
+        // Đúng: dùng hết mã sống của email, xoá bộ đếm sai, cấp phiên.
+        sqlx::query("UPDATE platform_admin_otps SET consumed_at = now() WHERE email = $1 AND consumed_at IS NULL")
+            .bind(&email)
             .execute(&mut *tx)
             .await
             .map_err(|e| internal("dùng mã", e))?;
+        sqlx::query("UPDATE platform_admin_throttle SET fails = 0 WHERE email = $1")
+            .bind(&email)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| internal("xoá đếm sai", e))?;
         let token = random_secret(32).map_err(|e| internal("sinh token", e))?;
         sqlx::query(
             "INSERT INTO platform_admin_sessions (token_hash, email, expires_at)
@@ -209,11 +339,11 @@ impl Service {
         .execute(&mut *tx)
         .await
         .map_err(|e| internal("tạo phiên", e))?;
-        // Dọn dòng hết hạn (không quan trọng).
+        // Dọn dòng hết hạn (không quan trọng; mã giữ 2 ngày vì cửa sổ đếm 24 giờ đọc từ đó).
         let _ = sqlx::query("DELETE FROM platform_admin_sessions WHERE expires_at < now()")
             .execute(&mut *tx)
             .await;
-        let _ = sqlx::query("DELETE FROM platform_admin_otps WHERE expires_at < now() - interval '1 day'")
+        let _ = sqlx::query("DELETE FROM platform_admin_otps WHERE expires_at < now() - interval '2 days'")
             .execute(&mut *tx)
             .await;
         tx.commit().await.map_err(|e| internal("commit", e))?;
@@ -297,14 +427,15 @@ impl Service {
             (rows, owned)
         };
         let total = rows.first().map_or(0, |r| r.5);
-        // Số khách hàng từng công ty: mỗi công ty một kết nối riêng (bảng khách có RLS theo tổ chức), nối tiếp nhau.
-        let mut contacts: std::collections::HashMap<i64, Option<i64>> = std::collections::HashMap::new();
-        for (_, org_id, _) in &owned {
-            if contacts.contains_key(org_id) {
-                continue;
-            }
-            contacts.insert(*org_id, self.count_org_contacts(*org_id).await);
-        }
+        // Số khách của mọi công ty trong MỘT lời gọi (hàm SQL `platform_contact_counts`, chỉ chạy được trên kết nối platform),
+        // thay cho mỗi công ty một kết nối/một truy vấn. Lỗi đếm không làm hỏng cả danh sách (số khách ra null).
+        let org_ids: Vec<i64> = {
+            let mut v: Vec<i64> = owned.iter().map(|(_, org_id, _)| *org_id).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let contacts = self.count_contacts_of(&org_ids).await;
         let data: Vec<Value> = rows
             .iter()
             .map(|(id, email, created_at, plan, enabled, _)| {
@@ -316,7 +447,7 @@ impl Service {
                     .iter()
                     .filter(|(uid, _, _)| uid == id)
                     .map(|(_, org_id, name)| {
-                        json!({ "id": org_id, "name": name, "contacts": contacts.get(org_id).copied().flatten() })
+                        json!({ "id": org_id, "name": name, "contacts": contacts.get(org_id).copied() })
                     })
                     .collect();
                 let contacts_total: i64 = companies.iter().filter_map(|c| c["contacts"].as_i64()).sum();
@@ -336,18 +467,27 @@ impl Service {
         Ok(json!({ "data": data, "total": total, "page": q.page, "per_page": q.per_page }))
     }
 
-    /// Số khách còn hiệu lực của một công ty; công ty không dùng được (tạm khoá, lỗi) ⇒ `None` (không làm hỏng cả danh sách).
-    async fn count_org_contacts(&self, org_id: i64) -> Option<i64> {
-        let org = OrgRef::new(org_id).ok()?;
-        let tenant = match self.db.tenant(org).await {
-            Ok(t) => t,
+    /// Số khách còn hiệu lực của nhiều công ty bằng một câu SQL; lỗi ⇒ bảng rỗng (số khách hiện null), chỉ ghi log.
+    async fn count_contacts_of(&self, org_ids: &[i64]) -> std::collections::HashMap<i64, i64> {
+        if org_ids.is_empty() {
+            return std::collections::HashMap::new();
+        }
+        let res: Result<Vec<(i64, i64)>, String> = async {
+            let mut c = self.db.platform().acquire().await.map_err(|e| e.to_string())?;
+            sqlx::query_as("SELECT oid, cnt FROM platform_contact_counts($1)")
+                .bind(org_ids)
+                .fetch_all(&mut *c)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        .await;
+        match res {
+            Ok(rows) => rows.into_iter().collect(),
             Err(e) => {
-                tracing::warn!("[platform-admin] không mở được công ty {org_id}: {e}");
-                return None;
+                tracing::warn!("[platform-admin] đếm khách theo công ty lỗi: {e}");
+                std::collections::HashMap::new()
             }
-        };
-        let mut c = tenant.acquire().await.ok()?;
-        plans::count_contacts(&mut c).await.ok()
+        }
     }
 
     /// Đổi gói / bật tắt cho một người dùng. Người dùng phải tồn tại (404). Ghi nhật ký sau khi đã lưu: lỗi nhật ký chỉ ghi log.
@@ -415,5 +555,22 @@ impl Service {
         .execute(&mut *c)
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tran_toan_cuc_chan_dong_yeu_cau_phan_tan() {
+        let l = Mutex::new(WindowLimiter::default());
+        for _ in 0..MAX_REQUESTS_GLOBAL_HOUR {
+            hit(&l, "pa-req-global", MAX_REQUESTS_GLOBAL_HOUR).unwrap();
+        }
+        let e = hit(&l, "pa-req-global", MAX_REQUESTS_GLOBAL_HOUR).unwrap_err();
+        assert_eq!(e.status(), 429);
+        // Khoá khác không bị ảnh hưởng.
+        hit(&l, "pa-verify-global", MAX_VERIFIES_GLOBAL_HOUR).unwrap();
     }
 }

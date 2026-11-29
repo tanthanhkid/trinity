@@ -3008,6 +3008,31 @@
       "validation": "strict"
     },
     {
+      "access": "member",
+      "body_limit_bytes": 5242880,
+      "cached": false,
+      "controller": "FacebookController",
+      "deprecated": false,
+      "guards": [
+        "OrgFeatureGuard"
+      ],
+      "handler": "leadReceipts",
+      "headers": {},
+      "interceptors": [],
+      "method": "GET",
+      "min_samples": 50,
+      "org_feature": "facebook_page",
+      "param_pipes": [],
+      "path": "/api/v1/facebook/lead-receipts",
+      "raw_response": false,
+      "res_passthrough": false,
+      "safe_for_shadow": false,
+      "status_ok": 200,
+      "transforms": [],
+      "upload": null,
+      "validation": "strict"
+    },
+    {
       "access": "admin",
       "body_limit_bytes": 5242880,
       "cached": false,

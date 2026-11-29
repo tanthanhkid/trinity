@@ -20,6 +20,7 @@ fn status_and_label(e: AppError) -> (u16, String) {
 #[tokio::test]
 #[ignore = "cần Postgres: xem đầu tệp"]
 async fn goi_free_du_50_khach_thi_chan_403_nang_pro_thi_tao_tiep() {
+    trinity_db::plans::set_limits_enabled(true);
     let t = TestDatabase::new("plan_ct").await;
     let db = t.db(6);
     let platform = Platform::new(&db);

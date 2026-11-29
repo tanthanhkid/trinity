@@ -76,11 +76,58 @@ CREATE TABLE IF NOT EXISTS "platform_admin_audit" (
 );
 CREATE INDEX IF NOT EXISTS "platform_admin_audit_target_idx" ON "platform_admin_audit" ("target_email", "created_at" DESC);
 
+-- Khoá/đếm theo email XUYÊN các mã OTP: tổng số lần nhập sai và số mã đã gửi trong cửa sổ 24 giờ, mốc hết khoá (khoá 1 giờ khi chạm trần).
+CREATE TABLE IF NOT EXISTS "platform_admin_throttle" (
+    "email" TEXT PRIMARY KEY,
+    "fails" INTEGER NOT NULL DEFAULT 0,
+    "sends" INTEGER NOT NULL DEFAULT 0,
+    "window_start" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "locked_until" TIMESTAMPTZ(3)
+);
+
+-- Mốc lần đầu bản có gói khởi động (một dòng): backfill lúc khởi động chỉ bù người tạo TRƯỚC mốc này (trinity_db::plans::backfill_legacy_users).
+CREATE TABLE IF NOT EXISTS "plan_rollout" (
+    "id" INTEGER PRIMARY KEY CHECK ("id" = 1),
+    "started_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Tra người dùng theo email (không phân biệt hoa thường): đăng nhập, mời, đổi gói, danh sách admin.
+CREATE INDEX IF NOT EXISTS "users_lower_email_idx" ON "users" (lower("email"));
+
+-- Lead Ads chạm trần gói: giữ nguyên dữ liệu khách (tên/SĐT/email/form) để ghép tay sau khi nâng gói, không mất lead.
+ALTER TABLE "facebook_lead_receipts" ADD COLUMN IF NOT EXISTS "payload" JSONB;
+-- Webhook vào chạm trần gói: giữ dữ liệu khách ở biên nhận (không tạo khách, vẫn trả 200 cho bên gửi).
+ALTER TABLE "webhook_inbound_receipts" ADD COLUMN IF NOT EXISTS "payload" JSONB;
+
+-- Số khách còn hiệu lực của nhiều công ty trong MỘT lời gọi (trang admin, tránh N+1). Chỉ kết nối platform được gọi (kết nối công ty
+-- bị từ chối, không đếm được công ty khác); đặt app.org_id cục bộ cho từng công ty rồi khôi phục.
+CREATE OR REPLACE FUNCTION platform_contact_counts(org_ids bigint[]) RETURNS TABLE (oid bigint, cnt bigint)
+    LANGUAGE plpgsql VOLATILE
+    AS $fn$
+DECLARE
+    prev text := coalesce(current_setting('app.org_id', true), '');
+    o bigint;
+    c bigint;
+BEGIN
+    IF NOT trinity_platform() THEN
+        RAISE EXCEPTION 'platform_contact_counts: chỉ kết nối platform' USING ERRCODE = '42501';
+    END IF;
+    FOREACH o IN ARRAY org_ids LOOP
+        PERFORM set_config('app.org_id', o::text, true);
+        SELECT count(*) INTO c FROM contacts WHERE deleted_at IS NULL;
+        oid := o;
+        cnt := c;
+        RETURN NEXT;
+    END LOOP;
+    PERFORM set_config('app.org_id', prev, true);
+END
+$fn$;
+
 DO $$
 DECLARE
     t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['platform_admin_otps', 'platform_admin_sessions', 'platform_admin_audit'] LOOP
+    FOREACH t IN ARRAY ARRAY['platform_admin_otps', 'platform_admin_sessions', 'platform_admin_audit', 'platform_admin_throttle', 'plan_rollout'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS platform_only ON %I', t);

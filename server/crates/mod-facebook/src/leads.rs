@@ -116,6 +116,44 @@ fn valid_leadgen_id(s: &str) -> bool {
 }
 
 /// Ghi chú lịch sử của một lead.
+/// Dữ liệu lead lưu ở `facebook_lead_receipts.payload` khi chạm trần gói: đủ để tạo khách bằng tay (tên, SĐT, email, câu trả lời form).
+pub fn lead_payload(p: &ParsedLead) -> serde_json::Value {
+    json!({
+        "full_name": p.full_name,
+        "phone": p.phone,
+        "email": p.email,
+        "others": p.others.iter().map(|(k, v)| json!({ "question": k, "answer": v })).collect::<Vec<_>>(),
+    })
+}
+
+/// Lead bị giữ lại vì công ty đủ trần khách của gói (mới nhất trước, tối đa `limit`): `[{id, leadgen_id, page_id, form_id,
+/// created_at, lead}]`. Sau khi nâng gói, người dùng tạo khách từ các lead này bằng tay.
+pub async fn list_plan_limit(conn: &mut PgConnection, limit: i64) -> Result<Vec<serde_json::Value>, AppError> {
+    type Row = (
+        i64,
+        String,
+        String,
+        Option<String>,
+        chrono::DateTime<chrono::Utc>,
+        Option<serde_json::Value>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, leadgen_id, page_id, form_id, created_at, payload FROM facebook_lead_receipts
+          WHERE result = 'plan_limit' ORDER BY id DESC LIMIT $1",
+    )
+    .bind(limit)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db)?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, leadgen_id, page_id, form_id, created_at, lead)| {
+            json!({ "id": id, "leadgen_id": leadgen_id, "page_id": page_id, "form_id": form_id,
+                    "created_at": created_at, "lead": lead })
+        })
+        .collect())
+}
+
 fn activity_description(page_name: &str, p: &ParsedLead, duplicate: bool) -> String {
     let head = if duplicate {
         format!("Khách gửi lại form Lead Ads của \"{page_name}\"")
@@ -315,9 +353,11 @@ impl FacebookIngest {
             (None, Some(phone)) => {
                 // Hạn mức khách hàng của gói: đủ trần ⇒ ghi biên nhận `plan_limit`, không tạo khách (không báo lỗi để Meta khỏi gửi lại).
                 if !trinity_db::plans::has_contact_capacity(&mut tx, "Lead Ads").await? {
-                    sqlx::query("UPDATE facebook_lead_receipts SET result = $2 WHERE leadgen_id = $1")
+                    // Giữ nguyên dữ liệu khách để ghép tay sau khi nâng gói (xem `list_plan_limit`).
+                    sqlx::query("UPDATE facebook_lead_receipts SET result = $2, payload = $3::text::jsonb WHERE leadgen_id = $1")
                         .bind(leadgen_id)
                         .bind(LeadResult::PlanLimit.as_str())
+                        .bind(trinity_kernel::json::js_json(&lead_payload(p)))
                         .execute(&mut *tx)
                         .await
                         .map_err(db)?;

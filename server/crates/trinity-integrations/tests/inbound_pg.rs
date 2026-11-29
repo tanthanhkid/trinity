@@ -905,3 +905,103 @@ async fn tran_50_nguon_khong_vuot_khi_tao_song_song() {
     assert_eq!(ok, 2);
     assert_eq!(e.scalar("SELECT count(*) FROM webhook_inbound_sources").await, 50);
 }
+
+/// Webhook vào khi công ty đủ trần khách của gói (docs/goi-dich-vu.md): như các nguồn tự động khác ⇒ KHÔNG tạo khách, vẫn trả
+/// 200 (bên gửi không gửi lại, không rollback), dữ liệu giữ ở biên nhận, nhật ký ghi `plan_limit`; khách đã có thì vẫn ghép được.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "cần Postgres (TEST_DATABASE_URL)"]
+async fn du_tran_khach_cua_goi_van_tra_200_giu_du_lieu_khong_tao_khach() {
+    struct LimitsOn;
+    impl Drop for LimitsOn {
+        fn drop(&mut self) {
+            trinity_db::plans::set_limits_enabled(false);
+        }
+    }
+    trinity_db::plans::set_limits_enabled(true);
+    let _on = LimitsOn;
+    let e = env().await;
+    let svc = service(true);
+    let created = create_source(&e, false).await;
+    let token = created["token"].as_str().unwrap().to_owned();
+    let public = json!({ "status": "accepted", "contact_id": null });
+    // Điền đủ 50 khách còn hiệu lực.
+    e.scalar(
+        "WITH ins AS (INSERT INTO contacts (phone, full_name, updated_at)
+                      SELECT '0711' || lpad(g::text, 6, '0'), 'Khách', now()
+                        FROM generate_series(1, 50 - (SELECT count(*)::int FROM contacts WHERE deleted_at IS NULL)) g RETURNING 1)
+         SELECT count(*) FROM ins",
+    )
+    .await;
+    assert_eq!(
+        e.scalar("SELECT count(*) FROM contacts WHERE deleted_at IS NULL").await,
+        50
+    );
+
+    // Có external_id: 200, không tạo khách, biên nhận giữ dữ liệu.
+    let r = post(
+        &svc,
+        &e,
+        &token,
+        &lead(
+            "0912 000 777",
+            json!({ "email": "cap@x.vn", "note": "quan tâm", "external_id": "CAP-1" }),
+        ),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!((r.http_status, &r.body, r.outcome), (200, &public, Outcome::PlanLimit));
+    assert_eq!(r.contact_id, None);
+    assert_eq!(
+        e.scalar("SELECT count(*) FROM contacts WHERE deleted_at IS NULL").await,
+        50
+    );
+    let payload: Value = sqlx::query_scalar(
+        "SELECT payload FROM webhook_inbound_receipts WHERE external_id = 'CAP-1' AND contact_id IS NULL",
+    )
+    .fetch_one(&mut e.conn().await)
+    .await
+    .unwrap();
+    assert_eq!(
+        (payload["phone"].as_str(), payload["email"].as_str()),
+        (Some("0912000777"), Some("cap@x.vn"))
+    );
+    // Gửi lại cùng external_id: vẫn 200 (Replayed), không tạo gì thêm.
+    let r = post(
+        &svc,
+        &e,
+        &token,
+        &lead("0912 000 777", json!({ "external_id": "CAP-1" })),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!((r.http_status, r.outcome), (200, Outcome::Replayed));
+    // Không có external_id: vẫn giữ dữ liệu (biên nhận sinh khoá riêng).
+    let r = post(&svc, &e, &token, &lead("0912 000 778", json!({})), None)
+        .await
+        .unwrap();
+    assert_eq!((r.http_status, r.outcome), (200, Outcome::PlanLimit));
+    assert_eq!(
+        e.scalar("SELECT count(*) FROM webhook_inbound_receipts WHERE payload->>'phone' = '0912000778'")
+            .await,
+        1
+    );
+    assert_eq!(
+        e.scalar("SELECT count(*) FROM contacts WHERE deleted_at IS NULL").await,
+        50
+    );
+    // Nhật ký kiểm toán ghi kết quả plan_limit.
+    assert_eq!(
+        e.scalar("SELECT count(*) FROM integration_audit_logs WHERE metadata->>'result' = 'plan_limit'")
+            .await,
+        2
+    );
+    // Khách ĐÃ CÓ (cùng SĐT) vẫn được ghép dù đủ trần.
+    e.scalar("UPDATE contacts SET phone = '0912000999' WHERE id = (SELECT min(id) FROM contacts) RETURNING 1::bigint")
+        .await;
+    let r = post(&svc, &e, &token, &lead("0912 000 999", json!({})), None)
+        .await
+        .unwrap();
+    assert_eq!((r.http_status, r.outcome), (200, Outcome::Duplicate));
+}

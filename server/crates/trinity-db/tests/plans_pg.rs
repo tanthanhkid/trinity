@@ -26,6 +26,8 @@ struct Env {
 }
 
 async fn env(tag: &str) -> Env {
+    // Giới hạn gói mặc định TẮT (bản tự cài): các ca ở tệp này kiểm hành vi KHI BẬT (ca khi tắt ở `plans_off_pg.rs`).
+    plans::set_limits_enabled(true);
     let t = TestDatabase::new(tag).await;
     let db = t.db(8);
     let platform = Platform::new(&db);
@@ -263,4 +265,136 @@ async fn migration_bu_enterprise_cho_nguoi_da_co_du_bi_rls_ep_ca_chu_bang() {
             .is_err(),
         "gói lạ bị CHECK chặn"
     );
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn dem_cong_ty_so_huu_bo_cong_ty_da_xoa() {
+    let e = env("plan_owned").await;
+    let r = provision_company(&e.db, &e.platform, &input("chu@plan.test", "C1"))
+        .await
+        .unwrap();
+    let uid = r.admin_user_id;
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    assert_eq!(plans::count_owned_orgs(&mut pc, uid).await.unwrap(), 1);
+    let err = create_org(&e.db, &e.platform, uid, "C2").await.unwrap_err();
+    assert!(matches!(err, ProvisionError::PlanLimit(_)), "Free đủ 1 công ty");
+    // Xoá công ty (đúng cách `DELETE /org` đánh dấu) ⇒ không còn tính, tạo lại được.
+    sqlx::query("UPDATE orgs SET status = 'deleted', deleted_at = now() WHERE id = $1")
+        .bind(i64::from(r.company.id()))
+        .execute(&mut *pc)
+        .await
+        .unwrap();
+    assert_eq!(plans::count_owned_orgs(&mut pc, uid).await.unwrap(), 0);
+    drop(pc);
+    create_org(&e.db, &e.platform, uid, "C2").await.unwrap();
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    assert_eq!(plans::count_owned_orgs(&mut pc, uid).await.unwrap(), 1);
+    // (Chủ sở hữu không thể bị gỡ/khoá khỏi chính công ty: ràng buộc `org_members_owner_active_check`.)
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn bu_nguoi_lot_khe_chuyen_giao_khi_khoi_dong_lap_lai_duoc() {
+    let e = env("plan_boot").await;
+    // Người tạo bởi bản CŨ (không qua ensure_free): có hàng users nhưng không có dòng gói.
+    provision_company(&e.db, &e.platform, &input("cu@plan.test", "Cu"))
+        .await
+        .unwrap();
+    {
+        let mut c = e.t.owner().await;
+        exec(&mut c, "DELETE FROM user_plans WHERE email = 'cu@plan.test'").await;
+    }
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    assert_eq!(plans::backfill_legacy_users(&mut pc).await.unwrap(), 1);
+    assert_eq!(
+        plans::plan_of_email(&mut pc, "cu@plan.test").await.unwrap().plan,
+        Plan::Enterprise
+    );
+    // Lặp lại: không ghi thêm, không đổi gói đã được quản trị hạ.
+    plans::set_plan(&mut pc, "cu@plan.test", Plan::Free, true, "admin")
+        .await
+        .unwrap();
+    assert_eq!(plans::backfill_legacy_users(&mut pc).await.unwrap(), 0);
+    assert_eq!(
+        plans::plan_of_email(&mut pc, "cu@plan.test").await.unwrap().plan,
+        Plan::Free
+    );
+    drop(pc);
+    // Người đăng ký SAU mốc khởi động mà không có dòng (lỗi đường tạo khác) vẫn là Free, không bị bù lên Enterprise.
+    provision_company(&e.db, &e.platform, &input("moi@plan.test", "Moi"))
+        .await
+        .unwrap();
+    {
+        let mut c = e.t.owner().await;
+        exec(&mut c, "DELETE FROM user_plans WHERE email = 'moi@plan.test'").await;
+    }
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    assert_eq!(plans::backfill_legacy_users(&mut pc).await.unwrap(), 0);
+    assert_eq!(
+        plans::plan_of_email(&mut pc, "moi@plan.test").await.unwrap().plan,
+        Plan::Free
+    );
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn dem_khach_nhieu_cong_ty_mot_lan_goi_chi_platform_va_co_chi_muc_email() {
+    let e = env("plan_cnt").await;
+    let a = provision_company(&e.db, &e.platform, &input("a@plan.test", "A"))
+        .await
+        .unwrap();
+    let b = provision_company(&e.db, &e.platform, &input("b@plan.test", "B"))
+        .await
+        .unwrap();
+    // Công ty mới có sẵn vài khách mẫu: lấy số thật bằng kết nối công ty rồi so với hàm gom.
+    them_khach(&e.t, a.company, 3).await;
+    them_khach(&e.t, b.company, 1).await;
+    let real = |org: OrgRef| {
+        let t = &e.t;
+        async move {
+            let mut c = t.org_conn(org).await;
+            plans::count_contacts(&mut c).await.unwrap()
+        }
+    };
+    let (na, nb) = (real(a.company).await, real(b.company).await);
+    assert!(na > nb);
+    // Khách xoá mềm không tính.
+    {
+        let mut c = e.t.org_conn(a.company).await;
+        sqlx::query("UPDATE contacts SET deleted_at = now() WHERE phone = '0900000000'")
+            .execute(&mut c)
+            .await
+            .unwrap();
+    }
+    let na = na - 1;
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    let rows: Vec<(i64, i64)> = sqlx::query_as("SELECT oid, cnt FROM platform_contact_counts($1) ORDER BY oid")
+        .bind(vec![i64::from(a.company.id()), i64::from(b.company.id())])
+        .fetch_all(&mut *pc)
+        .await
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![(i64::from(a.company.id()), na), (i64::from(b.company.id()), nb)]
+    );
+    // Sau lời gọi, kết nối platform không bị "dính" app.org_id của công ty nào.
+    let after: Option<String> = sqlx::query_scalar("SELECT nullif(current_setting('app.org_id', true), '')")
+        .fetch_one(&mut *pc)
+        .await
+        .unwrap();
+    assert_eq!(after, None);
+    // Kết nối CÔNG TY không được gọi (không đếm lén công ty khác).
+    let mut tc = e.t.org_conn(a.company).await;
+    let denied = sqlx::query("SELECT * FROM platform_contact_counts($1)")
+        .bind(vec![i64::from(b.company.id())])
+        .fetch_all(&mut tc)
+        .await;
+    assert!(denied.is_err(), "kết nối công ty phải bị từ chối");
+    // Chỉ mục tra email không phân biệt hoa thường có mặt.
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_indexes WHERE indexname = 'users_lower_email_idx'")
+        .fetch_one(&mut *pc)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
 }

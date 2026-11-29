@@ -55,6 +55,8 @@ async fn tscalar<T: for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::
 }
 
 async fn setup_env(signup: bool) -> Env {
+    // Giới hạn gói mặc định TẮT (bản tự cài); ca này kiểm trần công ty của gói khi BẬT.
+    trinity_db::plans::set_limits_enabled(true);
     let t = TestDatabase::new("m02").await;
     let db = t.db(6);
     let platform = Platform::new(&db);

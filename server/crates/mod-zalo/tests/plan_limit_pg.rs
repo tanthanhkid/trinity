@@ -11,6 +11,7 @@ use trinity_db::testing::TestDatabase;
 #[tokio::test]
 #[ignore = "cần Postgres: xem đầu tệp"]
 async fn du_tran_khach_khong_tao_khach_moi_nhung_van_tim_khach_co_san() {
+    trinity_db::plans::set_limits_enabled(true);
     let t = TestDatabase::new("plan_zalo").await;
     let db = t.db(6);
     let platform = Platform::new(&db);

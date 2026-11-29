@@ -579,6 +579,7 @@ async fn gioi_han_dat_don_tra_cuu_va_trang_thai_don() {
 #[tokio::test]
 #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
 async fn du_tran_khach_cua_goi_van_nhan_don_khong_tao_khach() {
+    trinity_db::plans::set_limits_enabled(true);
     let e = env().await;
     let a = e.a;
     let p = product(&e, a, "SPG", "Áo", Some(100_000), true).await;

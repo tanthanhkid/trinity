@@ -23,6 +23,16 @@ function http403(error: string, message: string) {
 }
 
 describe("gói dịch vụ: hiển thị trong Cài đặt", () => {
+  it("bản tự cài (limits_enabled=false): ẩn thẻ gói, không hiện x / 50", () => {
+    const { container } = render(<SettingsServicePlan plan={{ ...free, limits_enabled: false }} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it("máy chủ cũ không trả limits_enabled: coi như bật, vẫn hiện thẻ gói", () => {
+    render(<SettingsServicePlan plan={free} />)
+    expect(screen.getByTestId("service-plan")).toBeInTheDocument()
+  })
+
   it("Free: hiện 37 / 50, thanh tiến độ, số công ty tối đa", () => {
     render(<SettingsServicePlan plan={free} />)
     expect(screen.getByTestId("service-plan")).toHaveTextContent("Free")

@@ -69,7 +69,7 @@ async fn app(feature_on: bool) -> Router {
         guards: Default::default(),
     });
     let (router, table) = api_router(deps).into_parts();
-    assert_eq!(table.len(), 36);
+    assert_eq!(table.len(), 37);
     router.with_state(state)
 }
 

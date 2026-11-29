@@ -35,6 +35,8 @@ pub enum Outcome {
     Created,
     Duplicate,
     Replayed,
+    /// Công ty đủ trần khách của gói: KHÔNG tạo khách, dữ liệu giữ ở `webhook_inbound_receipts.payload`; vẫn trả 200 cho bên gửi.
+    PlanLimit,
 }
 
 impl Outcome {
@@ -43,6 +45,7 @@ impl Outcome {
             Self::Created => "created",
             Self::Duplicate => "duplicate",
             Self::Replayed => "replayed",
+            Self::PlanLimit => "plan_limit",
         }
     }
 }
@@ -386,6 +389,33 @@ async fn persist(
     let contact_id = match dup {
         Some((id, _)) => id,
         None => {
+            // Hạn mức khách của gói: như các nguồn tự động khác, không tạo khách và không báo lỗi (bên gửi nhận 200, khỏi gửi lại);
+            // dữ liệu giữ ở biên nhận để ghép tay sau khi nâng gói, nhật ký kiểm toán ghi `result = plan_limit`.
+            if !trinity_db::plans::has_contact_capacity(conn, "webhook vào").await? {
+                let payload = trinity_kernel::json::js_json(&json!({
+                    "name": p.name, "phone": p.phone, "email": p.email, "note": p.note,
+                    "source": p.source, "extra": p.extra,
+                }));
+                if let Some(ext) = &p.external_id {
+                    sqlx::query("UPDATE webhook_inbound_receipts SET payload = $3::text::jsonb WHERE source_id = $1 AND external_id = $2")
+                        .bind(src.id)
+                        .bind(ext)
+                        .bind(&payload)
+                        .execute(&mut *conn)
+                        .await?;
+                } else {
+                    sqlx::query(
+                        "INSERT INTO webhook_inbound_receipts (source_id, external_id, payload)
+                         VALUES ($1, 'plan_limit:' || gen_random_uuid()::text, $2::text::jsonb)",
+                    )
+                    .bind(src.id)
+                    .bind(&payload)
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                tx.commit().await.map_err(trinity_kernel::error::AppError::internal)?;
+                return Ok((Outcome::PlanLimit, None));
+            }
             create_in_tx(
                 conn,
                 &ThirdPartyContact {

@@ -1,0 +1,53 @@
+//! Công tắc `PLAN_LIMITS_ENABLED` TẮT (mặc định của bản tự cài mã nguồn mở, docs/goi-dich-vu.md): mọi người dùng như Enterprise, không
+//! chặn công ty/khách dù là gói Free; bảng gói và đổi gói vẫn hoạt động. Tệp riêng vì công tắc là trạng thái toàn tiến trình.
+//! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/postgres cargo test -p trinity-db --test plans_off_pg -- --ignored`
+
+use trinity_db::plans::{self, Plan};
+use trinity_db::platform::Platform;
+use trinity_db::provision::{ProvisionInput, create_org, provision_company};
+use trinity_db::testing::TestDatabase;
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn tat_cong_tac_thi_goi_free_khong_bi_chan_ma_bang_goi_van_chay() {
+    plans::set_limits_enabled(false);
+    assert!(!plans::limits_enabled());
+    let t = TestDatabase::new("plan_off").await;
+    let db = t.db(6);
+    let platform = Platform::new(&db);
+    let r = provision_company(
+        &db,
+        &platform,
+        &ProvisionInput {
+            company_name: "A".into(),
+            admin_email: "chu@off.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ".into(),
+        },
+    )
+    .await
+    .unwrap();
+    // Dòng gói vẫn được ghi (free) và đổi gói vẫn chạy.
+    let mut pc = db.platform().acquire().await.unwrap();
+    let st = plans::plan_of_email(&mut pc, "chu@off.test").await.unwrap();
+    assert_eq!(st.plan, Plan::Free);
+    plans::set_plan(&mut pc, "chu@off.test", Plan::Pro, false, "admin")
+        .await
+        .unwrap();
+    drop(pc);
+    // Công ty thứ 2 và thứ 3 tạo được dù Free (và gói bị tắt).
+    create_org(&db, &platform, r.admin_user_id, "B").await.unwrap();
+    create_org(&db, &platform, r.admin_user_id, "C").await.unwrap();
+    // Khách vượt 50: không bị chặn ở đường người dùng lẫn đường tự động.
+    let mut c = t.org_conn(r.company).await;
+    sqlx::query(
+        "INSERT INTO contacts (phone, full_name, updated_at)
+         SELECT '07' || lpad(g::text, 8, '0'), 'Khách', now() FROM generate_series(1, 60) g",
+    )
+    .execute(&mut c)
+    .await
+    .unwrap();
+    assert!(plans::contact_limit_hit(&mut c).await.unwrap().is_none());
+    plans::assert_contact_capacity(&mut c).await.unwrap();
+    assert!(plans::has_contact_capacity(&mut c, "test").await.unwrap());
+}

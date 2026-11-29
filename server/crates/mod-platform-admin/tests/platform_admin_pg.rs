@@ -470,3 +470,149 @@ async fn danh_sach_tim_phan_trang_va_doi_goi_co_nhat_ky() {
         assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
     }
 }
+
+/// Cho tất cả mã của email lùi `created_at` về 1 giờ trước (bỏ qua trần 15 phút / 30 giây) mà KHÔNG đổi hạn dùng.
+async fn age_codes(app: &App) {
+    sql(
+        app,
+        "UPDATE platform_admin_otps SET created_at = now() - interval '1 hour'",
+    )
+    .await;
+}
+
+async fn throttle(app: &App) -> Option<(i32, i32, bool)> {
+    sqlx::query_as(
+        "SELECT fails, sends, coalesce(locked_until > now(), false) FROM platform_admin_throttle WHERE email = $1",
+    )
+    .bind(ADMIN)
+    .fetch_optional(&mut app.t.owner().await)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn xin_ma_moi_khong_da_ma_cu_con_han_chi_giu_toi_da_2_ma_song() {
+    let app = app(ADMIN).await;
+    let mut codes = Vec::new();
+    for _ in 0..3 {
+        request_code(&app, ADMIN).await;
+        codes.push(code_from_mail(&app).await);
+        age_codes(&app).await;
+    }
+    let live: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM platform_admin_otps WHERE consumed_at IS NULL AND expires_at > now()")
+            .fetch_one(&mut app.t.owner().await)
+            .await
+            .unwrap();
+    assert_eq!(live, 2, "tối đa 2 mã sống");
+    // Mã cũ nhất (A) bị dập, hai mã sau (B, C) còn dùng được: người khác xin mã dồn không đá admin đang nhập mã B.
+    let (a, b) = (&codes[0], &codes[1]);
+    if a != b {
+        assert_eq!(verify(&app, ADMIN, a).await, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(verify(&app, ADMIN, b).await, StatusCode::OK);
+    // Đăng nhập xong thì mọi mã sống của email bị dùng hết.
+    assert_eq!(verify(&app, ADMIN, &codes[2]).await, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn sai_qua_10_lan_xuyen_cac_ma_trong_24_gio_thi_khoa_1_gio() {
+    let app = app(ADMIN).await;
+    // Mỗi mã chỉ bị đoán sai 1 lần (không mã nào chạm 5), nhưng tổng 10 lần/24 giờ ⇒ khoá.
+    for i in 0..10 {
+        request_code(&app, ADMIN).await;
+        let code = code_from_mail(&app).await;
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        assert_eq!(verify(&app, ADMIN, wrong).await, StatusCode::UNAUTHORIZED, "lần {i}");
+        age_codes(&app).await;
+        if i < 9 {
+            assert_eq!(throttle(&app).await.map(|t| t.2), Some(false), "chưa khoá ở lần {i}");
+        }
+    }
+    let (_, _, locked) = throttle(&app).await.unwrap();
+    assert!(locked, "đủ 10 lần sai ⇒ khoá");
+    // Đang khoá: xin mã mới không ra thư, mã đúng cũng 401.
+    request_code(&app, ADMIN).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(app.mail.take().is_empty(), "đang khoá thì không gửi mã");
+    // Hết khoá (giả lập) ⇒ đăng nhập lại được và bộ đếm sai về 0.
+    sql(
+        &app,
+        "UPDATE platform_admin_throttle SET locked_until = now() - interval '1 second'",
+    )
+    .await;
+    request_code(&app, ADMIN).await;
+    let code = code_from_mail(&app).await;
+    assert_eq!(verify(&app, ADMIN, &code).await, StatusCode::OK);
+    assert_eq!(throttle(&app).await.map(|t| t.0), Some(0));
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn xin_qua_10_ma_trong_24_gio_thi_khoa_va_khong_tu_khoa_lai_khi_het_khoa() {
+    let app = app(ADMIN).await;
+    for _ in 0..10 {
+        request_code(&app, ADMIN).await;
+        let _ = code_from_mail(&app).await;
+        age_codes(&app).await;
+    }
+    assert_eq!(throttle(&app).await.map(|t| (t.1, t.2)), Some((10, false)));
+    request_code(&app, ADMIN).await; // thứ 11: khoá
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(app.mail.take().is_empty(), "mã thứ 11 trong 24 giờ không được gửi");
+    assert_eq!(throttle(&app).await.map(|t| (t.1, t.2)), Some((0, true)));
+    // Hết khoá: đếm lại từ 0 nên xin được ngay (không bị khoá lại vì 10 mã cũ).
+    sql(
+        &app,
+        "UPDATE platform_admin_throttle SET locked_until = now() - interval '1 second'",
+    )
+    .await;
+    request_code(&app, ADMIN).await;
+    let _ = code_from_mail(&app).await;
+}
+
+/// Thời gian đáp của `otp/request` không phụ thuộc DB/thư: giữ khoá của email admin ở một kết nối khác, yêu cầu vẫn trả 200 ngay
+/// (việc thật chờ ở nền), và email lạ cũng vậy ⇒ không đo thời gian để dò email nào thuộc danh sách.
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn request_otp_tra_ngay_khong_cho_db_nen_khong_lo_thoi_gian() {
+    let app = app(ADMIN).await;
+    let mut holder = app.t.owner().await;
+    sqlx::query("SELECT pg_advisory_lock(hashtext($1))")
+        .bind(format!("platform-admin-otp:{ADMIN}"))
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    for email in [ADMIN, "la@example.test"] {
+        let t = std::time::Instant::now();
+        let (s, _) = request_code(&app, email).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(
+            t.elapsed() < std::time::Duration::from_millis(500),
+            "{email}: {:?}",
+            t.elapsed()
+        );
+    }
+    sqlx::query("SELECT pg_advisory_unlock(hashtext($1))")
+        .bind(format!("platform-admin-otp:{ADMIN}"))
+        .execute(&mut holder)
+        .await
+        .unwrap();
+    let _ = code_from_mail(&app).await; // thư tới sau khi nhả khoá
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn route_ghi_doi_content_type_json_va_cookie_dung_lai_cua_mod_auth() {
+    let app = app(ADMIN).await;
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/platform-admin/otp/request")
+        .header("content-type", "text/plain")
+        .body(Body::from(r#"{"email":"quan-tri@example.test"}"#))
+        .unwrap();
+    let resp = app.router.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}

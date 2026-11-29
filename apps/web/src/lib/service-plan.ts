@@ -2,6 +2,8 @@
 import { isHttpError } from "./error-messages"
 
 export interface ServicePlan {
+  /** `false` = bản tự cài, `PLAN_LIMITS_ENABLED` tắt: không giới hạn, web ẩn thẻ gói. Máy chủ cũ không trả ⇒ coi là bật. */
+  limits_enabled?: boolean
   plan: "free" | "pro" | "enterprise"
   enabled: boolean
   /** Gói thật sự áp dụng: gói bị tắt rơi về Free. */

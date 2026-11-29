@@ -10,8 +10,8 @@ use axum::Json;
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use mod_auth::routes::read_body;
-use serde_json::{Value, json};
+use mod_auth::routes::read_body_strict;
+use serde_json::json;
 use trinity_http::edge::client_ip::{ClientIpResolver, resolve_client_ip};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, RouteSpec};
 use trinity_kernel::error::{AppError, HttpError};
@@ -57,17 +57,9 @@ fn no_store(mut r: Response) -> Response {
     r
 }
 
-/// Giá trị cookie `name` trong header `Cookie`.
+/// Giá trị cookie `name` (dùng lại của mod-auth); cookie rỗng coi như không có.
 pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .flat_map(|v| v.split(';'))
-        .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == name)
-        .map(|(_, v)| v.trim().to_owned())
-        .filter(|v| !v.is_empty())
+    mod_auth::routes::cookie_value(headers, name).filter(|v| !v.is_empty())
 }
 
 /// Chuỗi `Set-Cookie` cấp phiên (`max_age = 0` để xoá).
@@ -83,25 +75,6 @@ fn with_cookie(mut r: Response, value: &str) -> Response {
         r.headers_mut().append(header::SET_COOKIE, v);
     }
     r
-}
-
-/// Thân JSON của route ghi: đòi `Content-Type: application/json`.
-async fn json_body(req: Request) -> Result<Value, Response> {
-    let is_json = req
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|ct| {
-            ct.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .eq_ignore_ascii_case("application/json")
-        });
-    if !is_json {
-        return Err(fail(HttpError::new(415, "Content-Type phải là application/json")));
-    }
-    read_body(req).await
 }
 
 /// Email admin của phiên (cookie), hoặc 401.
@@ -125,7 +98,7 @@ macro_rules! admin {
 
 async fn otp_request(State(c): S, req: Request) -> Response {
     let ip = resolve_client_ip(&c.ip, &req).rate_key;
-    let body = match json_body(req).await {
+    let body = match read_body_strict(req).await {
         Ok(b) => b,
         Err(r) => return r,
     };
@@ -144,7 +117,7 @@ async fn otp_request(State(c): S, req: Request) -> Response {
 
 async fn otp_verify(State(c): S, req: Request) -> Response {
     let ip = resolve_client_ip(&c.ip, &req).rate_key;
-    let body = match json_body(req).await {
+    let body = match read_body_strict(req).await {
         Ok(b) => b,
         Err(r) => return r,
     };
@@ -166,7 +139,7 @@ async fn otp_verify(State(c): S, req: Request) -> Response {
 
 async fn logout(State(c): S, req: Request) -> Response {
     let token = cookie_value(req.headers(), COOKIE);
-    if let Err(r) = json_body(req).await {
+    if let Err(r) = read_body_strict(req).await {
         return r;
     }
     if let Some(t) = token
@@ -197,7 +170,7 @@ async fn users(State(c): S, Query(pairs): Query<Vec<(String, String)>>, req: Req
 
 async fn change_plan(State(c): S, req: Request) -> Response {
     let admin = admin!(c, req);
-    let body = match json_body(req).await {
+    let body = match read_body_strict(req).await {
         Ok(b) => b,
         Err(r) => return r,
     };

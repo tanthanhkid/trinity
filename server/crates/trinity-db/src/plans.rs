@@ -13,8 +13,47 @@
 //! Hạn mức kiểm bằng `COUNT` trước khi ghi, không khoá bảng: hai request cùng lúc sát trần có thể vượt vài bản ghi (với công ty
 //! mới thì [`check_can_create_org`] chạy trong giao dịch giữ khoá advisory theo chủ nên không vượt).
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 use sqlx::PgConnection;
 use trinity_kernel::error::{AppError, HttpError};
+
+/// Tên biến môi trường bật giới hạn gói.
+pub const LIMITS_ENV: &str = "PLAN_LIMITS_ENABLED";
+
+/// 0 = chưa quyết (đọc env lần đầu), 1 = tắt, 2 = bật.
+static LIMITS: AtomicU8 = AtomicU8::new(0);
+
+/// Giá trị hợp lệ của [`LIMITS_ENV`]: `true/1/yes/on` ⇒ bật, `false/0/no/off` hoặc để trống ⇒ tắt, khác ⇒ `None` (cấu hình sai).
+pub fn parse_limits_flag(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "" | "false" | "0" | "no" | "off" => Some(false),
+        "true" | "1" | "yes" | "on" => Some(true),
+        _ => None,
+    }
+}
+
+/// Có áp giới hạn gói không? MẶC ĐỊNH TẮT (bản tự cài mã nguồn mở: mọi người dùng như Enterprise); bản SaaS đặt
+/// `PLAN_LIMITS_ENABLED=true`. Tắt thì chỉ bỏ việc CHẶN: bảng gói, trang `/platform-admin` và đổi gói vẫn chạy.
+pub fn limits_enabled() -> bool {
+    match LIMITS.load(Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => {
+            let on = std::env::var(LIMITS_ENV)
+                .ok()
+                .and_then(|v| parse_limits_flag(&v))
+                .unwrap_or(false);
+            LIMITS.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+    }
+}
+
+/// Đặt cứng công tắc (test, hoặc khởi động theo cấu hình đã kiểm).
+pub fn set_limits_enabled(on: bool) {
+    LIMITS.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+}
 
 /// Gói dịch vụ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -95,6 +134,15 @@ impl PlanState {
     /// Gói thực sự áp dụng: tắt ⇒ rơi về Free.
     pub fn effective(self) -> Plan {
         if self.enabled { self.plan } else { Plan::Free }
+    }
+
+    /// Gói dùng để TÍNH hạn mức: công tắc [`limits_enabled`] tắt ⇒ mọi người như Enterprise.
+    pub fn for_limits(self) -> Plan {
+        if limits_enabled() {
+            self.effective()
+        } else {
+            Plan::Enterprise
+        }
     }
 }
 
@@ -199,7 +247,7 @@ pub async fn count_contacts(conn: &mut PgConnection) -> Result<i64, sqlx::Error>
 /// Gọi TRƯỚC câu `INSERT INTO contacts` (trên cùng kết nối/giao dịch). Gói không giới hạn thì không đếm (một truy vấn nhẹ).
 pub async fn contact_limit_hit(conn: &mut PgConnection) -> Result<Option<PlanLimit>, sqlx::Error> {
     let state = org_plan(conn).await?;
-    let plan = state.effective();
+    let plan = state.for_limits();
     let Some(limit) = plan.limits().contacts_per_company else {
         return Ok(None);
     };
@@ -248,10 +296,14 @@ pub async fn has_contact_capacity(conn: &mut PgConnection, source: &str) -> Resu
 
 /// Số công ty mà người dùng đang làm chủ sở hữu (kết nối platform: thấy mọi tổ chức).
 pub async fn count_owned_orgs(conn: &mut PgConnection, user_id: i32) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT count(*) FROM org_members WHERE user_id = $1 AND role = 'owner'")
-        .bind(user_id)
-        .fetch_one(&mut *conn)
-        .await
+    // Cùng bộ lọc với `Platform::memberships`: công ty đã xoá / thành viên bị gỡ hoặc khoá không tính ⇒ xoá công ty thì được tạo lại.
+    sqlx::query_scalar(
+        "SELECT count(*) FROM org_members m JOIN orgs o ON o.id = m.org_id
+          WHERE m.user_id = $1 AND m.role = 'owner' AND o.status = 'active' AND m.removed_at IS NULL AND m.status = 'active'",
+    )
+    .bind(user_id)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 /// Người dùng này có tạo thêm được một công ty (làm chủ sở hữu) không? `Some` = đã đủ số công ty của gói. Chạy trên kết nối
@@ -268,7 +320,7 @@ pub async fn org_limit_hit(conn: &mut PgConnection, user_id: Option<i32>) -> Res
         Some(e) => plan_of_email(conn, &e).await?,
         None => PlanState::FREE,
     };
-    let plan = state.effective();
+    let plan = state.for_limits();
     let Some(limit) = plan.limits().companies else {
         return Ok(None);
     };
@@ -316,6 +368,26 @@ pub async fn ensure_free(conn: &mut PgConnection, email: &str) -> Result<(), sql
         .execute(&mut *conn)
         .await?;
     Ok(())
+}
+
+/// Bù gói cho người dùng LỌT KHE CHUYỂN GIAO: người tạo bởi bản chạy trước khi có gói (sau lúc migration 0039 backfill, trước lúc bản
+/// mới thay thế) không có dòng `user_plans` nên sẽ bị tính Free. Chạy mỗi lần máy chủ khởi động, lặp lại được: lần đầu ghi mốc
+/// `plan_rollout.started_at`; chỉ người có `created_at` TRƯỚC mốc và chưa có dòng mới được ghi `enterprise`. Người đăng ký sau mốc
+/// luôn qua [`ensure_free`], nên người không dòng nào sau mốc vẫn là Free. Kết nối platform. Trả số dòng đã ghi.
+pub async fn backfill_legacy_users(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
+    sqlx::query("INSERT INTO plan_rollout (id, started_at) VALUES (1, now()) ON CONFLICT (id) DO NOTHING")
+        .execute(&mut *conn)
+        .await?;
+    let r = sqlx::query(
+        "INSERT INTO user_plans (email, plan, enabled, updated_by)
+         SELECT DISTINCT lower(u.email), 'enterprise', true, 'startup-backfill'
+           FROM users u, plan_rollout r
+          WHERE r.id = 1 AND u.created_at < r.started_at
+         ON CONFLICT (email) DO NOTHING",
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(r.rows_affected())
 }
 
 #[cfg(test)]
@@ -391,6 +463,15 @@ mod tests {
         assert!(l.message().contains("50 khách hàng"));
         assert!(l.message().contains("đang tắt"));
         assert_eq!(l.http().status(), 403);
+    }
+
+    #[test]
+    fn co_gioi_han_doc_dung_gia_tri() {
+        assert_eq!(parse_limits_flag("true"), Some(true));
+        assert_eq!(parse_limits_flag(" 1 "), Some(true));
+        assert_eq!(parse_limits_flag(""), Some(false));
+        assert_eq!(parse_limits_flag("Off"), Some(false));
+        assert_eq!(parse_limits_flag("co"), None);
     }
 
     #[test]

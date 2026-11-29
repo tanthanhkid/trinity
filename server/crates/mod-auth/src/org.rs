@@ -38,9 +38,11 @@ async fn service_plan_json(c: &mut sqlx::PgConnection) -> Res<Value> {
     let contacts = trinity_db::plans::count_contacts(c)
         .await
         .map_err(|e| internal("đếm khách hàng", e))?;
-    let effective = state.effective();
+    // Công tắc `PLAN_LIMITS_ENABLED` tắt (bản tự cài): không giới hạn gì, web ẩn thẻ gói.
+    let effective = state.for_limits();
     let limits = effective.limits();
     Ok(json!({
+        "limits_enabled": trinity_db::plans::limits_enabled(),
         "plan": state.plan.as_str(),
         "enabled": state.enabled,
         "effective_plan": effective.as_str(),

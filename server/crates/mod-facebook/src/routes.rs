@@ -466,19 +466,18 @@ async fn callback(State(s): State<Arc<FacebookState>>, Query(q): Query<HashMap<S
     match pages::handle_callback(&s.pages_ctx(&graph, company), code, state, now_ms()).await {
         // Khách đăng nhập xong nhưng không có Page nào trả về: thường do không là quản trị Page hoặc bỏ chọn hết.
         Ok(r) if r.connected == 0 && r.failed == 0 => back("facebook=error&reason=no_page"),
-        // Mọi Page đều đã thuộc công ty khác: báo lỗi kèm câu giải thích từng Page.
+        // Mọi Page đều đã thuộc công ty khác (chỉ còn khi tranh chấp hiếm): báo lỗi kèm câu giải thích từng Page.
         Ok(r) if r.connected == 0 && !r.taken.is_empty() => back(&format!(
             "facebook=error&reason=taken&notice={}",
             encode_uri_component(&utf16_prefix(&r.taken.join(" "), 600))
         )),
         Ok(r) => {
-            let notice = if r.taken.is_empty() {
+            // Page vừa chuyển từ công ty khác sang cũng được nêu rõ cho người nối.
+            let said: Vec<&str> = r.moved.iter().chain(r.taken.iter()).map(String::as_str).collect();
+            let notice = if said.is_empty() {
                 String::new()
             } else {
-                format!(
-                    "&notice={}",
-                    encode_uri_component(&utf16_prefix(&r.taken.join(" "), 600))
-                )
+                format!("&notice={}", encode_uri_component(&utf16_prefix(&said.join(" "), 600)))
             };
             back(&format!(
                 "facebook=connected&pages={}&failed={}&posting={}{notice}",

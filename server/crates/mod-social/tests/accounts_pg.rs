@@ -270,8 +270,8 @@ async fn tai_khoan_fanpage_day_du() {
     clean(&mut c).await;
 }
 
-/// Callback có Page đã thuộc công ty khác: các Page còn trống vẫn được nối; câu giải thích nêu tên Page, tên công ty kia chỉ
-/// lộ cho chủ/quản trị ở đó.
+/// Callback có Page đang ở công ty khác: Page chuyển sang công ty này (người nối sau thắng); công ty cũ mất kênh + bài hẹn giờ
+/// dừng + được báo; tên công ty kia chỉ lộ cho chủ/quản trị ở đó.
 #[tokio::test]
 #[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
 async fn callback_co_page_trung_cong_ty_khac() {
@@ -314,27 +314,73 @@ async fn callback_co_page_trung_cong_ty_khac() {
     )
     .await;
 
-    // Người ngoài công ty kia: nối Page B, bỏ Page A; câu nêu tên Page, KHÔNG lộ tên công ty.
+    exec(&mut c, &format!("INSERT INTO social_accounts (org_id, network, external_id, name, access_token_enc, connected_by, status) VALUES ({other}, 'facebook', 'm53aa', 'Quán A cũ', 'tok', {actor}, 'active')")).await;
+    exec(&mut c, &format!("INSERT INTO social_posts (org_id, content, scheduled_at, created_by) VALUES ({other}, 'm53a hẹn giờ', now() + interval '1 day', {actor})")).await;
+    exec(&mut c, &format!("INSERT INTO social_post_targets (org_id, post_id, account_id, network, status) SELECT {other}, p.id, a.id, 'facebook', 'queued' FROM social_posts p, social_accounts a WHERE p.org_id = {other} AND a.org_id = {other}")).await;
+
+    // Người ngoài công ty kia: Page A chuyển sang công ty này; câu báo KHÔNG lộ tên công ty cũ.
     let state = sign_social_state("bi-mat-jwt", actor, "facebook", None, None, NOW);
     let out = accounts::handle_callback_detail(&ctx, "facebook", "CODE", &state, NOW)
         .await
         .unwrap();
-    assert_eq!(out.connected, 1);
-    assert_eq!(out.skipped.len(), 1);
-    let m = &out.skipped[0].message;
-    assert_eq!(out.skipped[0].name, "Quán A");
+    assert!(out.skipped.is_empty(), "{out:?}");
+    assert_eq!(out.moved.len(), 1, "{out:?}");
     assert!(
-        m.contains("«Quán A»") && m.contains("Gỡ Page khỏi công ty kia (Cài đặt › Kênh) rồi nối lại ở đây"),
-        "{m}"
+        out.moved[0].contains("«Quán A»") && out.moved[0].contains("chuyển từ công ty khác"),
+        "{:?}",
+        out.moved
     );
-    assert!(!m.contains("Công ty kia"), "không lộ tên công ty: {m}");
-    let loc = accounts::callback_location(&ctx, "facebook", Some("CODE"), Some(&state), None, NOW).await;
     assert!(
-        loc.contains("social=connected&network=facebook&count=1&notice="),
-        "{loc}"
+        !out.moved[0].contains("Công ty kia"),
+        "không lộ tên công ty: {:?}",
+        out.moved
     );
+    let a_status: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT status FROM social_accounts WHERE org_id = {other} AND external_id = 'm53aa'"
+    )))
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(a_status, "disabled");
+    let t_status: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT status FROM social_post_targets WHERE org_id = {other}"
+    )))
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(t_status, "cancelled", "lịch hẹn giờ của công ty cũ dừng");
+    let mine: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM social_accounts WHERE org_id = 1 AND external_id = 'm53aa' AND status = 'active'",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(mine, 1);
+    let route: i64 =
+        sqlx::query_scalar("SELECT org_id FROM org_routes WHERE kind = 'facebook_page' AND external_id = 'm53aa'")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(route, 1);
+    let aud: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM audit_logs WHERE org_id = {other} AND action = 'transfer_out'"
+    )))
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(aud, 1);
 
-    // Là quản trị ở công ty kia: câu nêu tên công ty.
+    // Nối lại: Page đã thuộc công ty này ⇒ không chuyển nữa.
+    let loc = accounts::callback_location(&ctx, "facebook", Some("CODE"), Some(&state), None, NOW).await;
+    assert!(loc.contains("social=connected&network=facebook&count=2"), "{loc}");
+    assert!(!loc.contains("notice="), "{loc}");
+
+    // Là quản trị ở công ty kia (Page quay về công ty kia trước): câu nêu tên công ty.
+    exec(
+        &mut c,
+        &format!("UPDATE org_routes SET org_id = {other} WHERE kind = 'facebook_page' AND external_id = 'm53aa'"),
+    )
+    .await;
     exec(
         &mut c,
         &format!("INSERT INTO org_members (org_id, user_id, role) VALUES ({other}, {actor}, 'admin')"),
@@ -343,29 +389,24 @@ async fn callback_co_page_trung_cong_ty_khac() {
     let out = accounts::handle_callback_detail(&ctx, "facebook", "CODE", &state, NOW)
         .await
         .unwrap();
-    assert_eq!(out.connected, 1);
-    assert!(
-        out.skipped[0].message.contains("«m53a Công ty kia»"),
-        "{}",
-        out.skipped[0].message
-    );
+    assert!(out.moved[0].contains("«m53a Công ty kia»"), "{:?}", out.moved);
+    let loc = accounts::callback_location(&ctx, "facebook", Some("CODE"), Some(&state), None, NOW).await;
+    assert!(loc.contains("social=connected"), "{loc}");
 
-    // Mọi Page đều bị chiếm ⇒ handle_callback 409 kèm câu giải thích; callback_location về social=error&reason.
+    exec(&mut c, &format!("DELETE FROM notification_logs WHERE org_id IN ({other}, 1) AND event_type LIKE 'facebook.page.transferred%'")).await;
     exec(
         &mut c,
-        &format!("INSERT INTO org_routes (kind, external_id, org_id) VALUES ('facebook_page', 'm53ab', {other})"),
+        &format!("DELETE FROM audit_logs WHERE org_id IN ({other}, 1) AND action LIKE 'transfer_%'"),
     )
     .await;
-    let (s, m) = status(
-        accounts::handle_callback(&ctx, "facebook", "CODE", &state, NOW)
-            .await
-            .unwrap_err(),
-    );
-    assert_eq!(s, 409);
-    assert!(m.contains("Quán A") && m.contains("Quán B"), "{m}");
-    let loc = accounts::callback_location(&ctx, "facebook", Some("CODE"), Some(&state), None, NOW).await;
-    assert!(loc.contains("social=error&network=facebook&reason="), "{loc}");
-
+    exec(
+        &mut c,
+        &format!("DELETE FROM social_post_targets WHERE org_id = {other}"),
+    )
+    .await;
+    exec(&mut c, &format!("DELETE FROM social_posts WHERE org_id = {other}")).await;
+    exec(&mut c, &format!("DELETE FROM social_accounts WHERE org_id = {other}")).await;
+    exec(&mut c, &format!("DELETE FROM org_members WHERE org_id = {other}")).await;
     exec(&mut c, "DELETE FROM orgs WHERE name = 'm53a Công ty kia'").await;
     clean(&mut c).await;
 }

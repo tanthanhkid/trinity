@@ -32,6 +32,12 @@ Connecting a Facebook Page under **Connections › Facebook Page** also creates 
 permissions as well, and every Page where `pages_manage_posts` was granted and you can create content gets a channel (`social_accounts`,
 `network = facebook`). You do not have to link the same Page again under **Channels**.
 
+A Page belongs to one company at a time and the last company to connect it wins: if the Page was linked in another company, the person
+connecting it has just proved (Facebook login) that they administer it, so the Page moves to the company they connect from. The old
+company loses the Page (receiving side switched off, channel `disabled`, queued scheduled posts cancelled, scheduled broadcasts cancelled),
+keeps its old conversations and history, and its owners/admins are told in the app: "Page «…» đã được kết nối sang một công ty khác bởi
+quản trị viên của Page; Trinity đã gỡ Page khỏi công ty này." The new company's connect result says the Page "đã chuyển từ công ty khác".
+
 - Reconnecting never turns anything back on by itself. A channel you removed stays removed (`disabled`): the new login only refreshes its
   token and name. Channels in `active` or `reauth` are refreshed and set to `active`.
 - Linking Facebook from **Channels** only touches the posting side; it never changes the Page's receiving connection, because its token

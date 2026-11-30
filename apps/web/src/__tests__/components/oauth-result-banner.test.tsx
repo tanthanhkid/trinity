@@ -15,7 +15,7 @@ import { OAuthResultBanner } from "@/components/oauth-result-banner"
 import { OAUTH_EVENT, oauthResultFromParams, stripOAuthParams } from "@/lib/oauth-result"
 import { facebookResultMessage } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 
-const REASON = "Page «Quán A» đã được một công ty khác nối với Trinity. Gỡ Page khỏi công ty kia (Cài đặt › Kênh) rồi nối lại ở đây."
+const REASON = "Page «Quán A» vừa được kết nối ở nơi khác cùng lúc. Bạn bấm Kết nối lại để chuyển Page về công ty này."
 
 function mount(path: string, qs: string) {
   nav.path = path
@@ -42,7 +42,7 @@ describe("OAuthResultBanner", () => {
     expect(nav.replace).toHaveBeenCalledWith(`${path}?tab=channels`)
   })
 
-  it("thành công hiện xanh kèm số Page và câu về Page bị bỏ qua", () => {
+  it("thành công hiện xanh kèm số Page và câu báo kèm (Page chuyển từ công ty khác)", () => {
     mount("/social", `social=connected&network=facebook&count=2&notice=${encodeURIComponent(REASON)}`)
     const el = screen.getByRole("status")
     expect(el.getAttribute("data-kind")).toBe("success")

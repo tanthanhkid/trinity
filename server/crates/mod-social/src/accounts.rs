@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use mod_facebook::config::{Env, encode_uri_component};
 use mod_facebook::graph::utf16_prefix;
 use mod_facebook::pages::Ctx;
-use mod_facebook::pages::taken_page_message;
+use mod_facebook::pages::take_over_page;
 use mod_facebook::state::jwt_secret;
 use serde::Serialize;
 use serde_json::Value;
@@ -18,7 +18,7 @@ use sqlx::PgConnection;
 use trinity_db::TenantConn;
 use trinity_db::models::SocialAccount;
 use trinity_db::pg_error::app_error;
-use trinity_db::platform::{PlatformError, RouteKind, conflict_from_trigger};
+use trinity_db::platform::conflict_from_trigger;
 use trinity_db::types::Timestamp;
 use trinity_integrations::status::public_base_url;
 use trinity_integrations::webhooks::secret::{Key, decrypt_secret, encrypt_secret, load_secret_key};
@@ -38,14 +38,6 @@ fn db(e: sqlx::Error) -> AppError {
 
 fn platform_db(d: trinity_db::DbError) -> AppError {
     HttpError::new(500, d.to_string()).into()
-}
-
-fn platform_err(e: PlatformError) -> AppError {
-    match e {
-        PlatformError::Conflict(m) => HttpError::conflict(m).into(),
-        PlatformError::Db(d) => platform_db(d),
-        other => HttpError::new(500, other.to_string()).into(),
-    }
 }
 
 async fn acquire(ctx: &Ctx<'_>) -> Result<TenantConn, AppError> {
@@ -282,6 +274,8 @@ pub struct SkippedPage {
 pub struct CallbackOutcome {
     pub connected: usize,
     pub skipped: Vec<SkippedPage>,
+    /// Câu cho từng Page vừa chuyển từ công ty khác sang (đã tính trong `connected`).
+    pub moved: Vec<String>,
 }
 
 impl CallbackOutcome {
@@ -328,25 +322,17 @@ pub async fn handle_callback_detail(
         .map_err(|e| HttpError::new(502, e.message))?;
     let mut out = CallbackOutcome::default();
     for a in &accounts {
-        // Một Fanpage chỉ một công ty. Chỉ "thuộc công ty khác" (409) mới bỏ qua Page; lỗi DB phải nổi lên, không được coi là đã bị chiếm.
-        let free = match ctx
-            .platform
-            .assert_route_available(RouteKind::FacebookPage, &a.external_id, ctx.company)
-            .await
-        {
-            Ok(()) => true,
-            Err(PlatformError::Conflict(_)) => false,
-            Err(e) => return Err(platform_err(e)),
-        };
-        if !free {
-            out.skipped.push(SkippedPage {
-                name: a.name.clone(),
-                message: taken_page_message(ctx, &a.external_id, &a.name, st.user_id).await,
-            });
-            continue;
-        }
+        // Một Fanpage chỉ một công ty, người kết nối sau thắng: Page đang ở công ty khác thì chuyển sang đây, cùng giao dịch với
+        // việc lưu kênh (người nối vừa chứng minh là quản trị Page qua OAuth).
         let mut conn = acquire(ctx).await?;
-        upsert_account(&mut conn, network, a, st.user_id, &key).await?;
+        let mut tx = sqlx::Acquire::begin(&mut *conn).await.map_err(db)?;
+        if network == "facebook"
+            && let Some(m) = take_over_page(&mut tx, &a.external_id, &a.name, ctx.company.id(), st.user_id).await?
+        {
+            out.moved.push(m.message_for_new_owner(&a.name));
+        }
+        upsert_account(&mut tx, network, a, st.user_id, &key).await?;
+        tx.commit().await.map_err(db)?;
         out.connected += 1;
     }
     tracing::info!(
@@ -413,10 +399,13 @@ pub async fn callback_location(
             "social=error&network={network}&reason={}",
             enc(&utf16_prefix(&o.skipped_text(), 600))
         )),
-        Ok(o) if !o.skipped.is_empty() => back(format!(
+        Ok(o) if !o.skipped.is_empty() || !o.moved.is_empty() => back(format!(
             "social=connected&network={network}&count={}&notice={}",
             o.connected,
-            enc(&utf16_prefix(&o.skipped_text(), 600))
+            enc(&utf16_prefix(
+                format!("{} {}", o.moved.join(" "), o.skipped_text()).trim(),
+                600
+            ))
         )),
         Ok(o) => back(format!("social=connected&network={network}&count={}", o.connected)),
         Err(e) => {

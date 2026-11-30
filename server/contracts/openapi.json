@@ -17802,6 +17802,64 @@
         ]
       }
     },
+    "/api/v1/platform-admin/methods": {
+      "get": {
+        "operationId": "PlatformAdminController_methods",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Cách đăng nhập đang bật: {otp: true, password: bool}"
+          }
+        },
+        "summary": "Cách đăng nhập quản trị nền tảng đang bật (Công khai)",
+        "tags": [
+          "Platform admin"
+        ]
+      }
+    },
+    "/api/v1/platform-admin/password/login": {
+      "post": {
+        "operationId": "PlatformAdminController_passwordLogin",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "password"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Đúng email + mật khẩu: đặt cookie phiên admin (như otp/verify)"
+          },
+          "401": {
+            "description": "Email hoặc mật khẩu không đúng (một câu chung)"
+          },
+          "429": {
+            "description": "Quá nhiều lần thử"
+          }
+        },
+        "summary": "Đăng nhập quản trị nền tảng bằng email + mật khẩu (Công khai)",
+        "tags": [
+          "Platform admin"
+        ]
+      }
+    },
     "/api/v1/platform-admin/logout": {
       "post": {
         "operationId": "PlatformAdminController_logout",

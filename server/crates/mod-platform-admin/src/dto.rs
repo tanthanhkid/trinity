@@ -88,6 +88,44 @@ impl OtpVerify {
     }
 }
 
+/// `POST /password/login`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PasswordLogin {
+    pub email: String,
+    pub password: String,
+}
+
+// Không derive Debug để mật khẩu không lọt vào log.
+impl std::fmt::Debug for PasswordLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordLogin")
+            .field("email", &self.email)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PasswordLogin {
+    pub fn parse(v: &Value) -> Result<Self, HttpError> {
+        let m = obj(v)?;
+        only_keys(m, &["email", "password"])?;
+        let s = Self {
+            email: email_of(m)?,
+            password: req_str(m, "password")?.to_owned(),
+        };
+        s.validate()?;
+        Ok(s)
+    }
+
+    /// Không cắt khoảng trắng của mật khẩu. 72 byte là giới hạn của bcrypt.
+    pub fn validate(&self) -> Result<(), HttpError> {
+        if self.password.is_empty() || self.password.len() > 72 {
+            Err(HttpError::bad_request("Mật khẩu không hợp lệ"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// `PATCH /users/plan`: đổi gói và/hoặc bật/tắt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanChange {
@@ -231,6 +269,30 @@ mod tests {
         }
         assert!(OtpVerify::parse(&json!({"email": "a@b.co", "code": null})).is_err());
         assert!(OtpVerify::parse(&json!({"email": "a@b.co", "code": 12345678})).is_err());
+    }
+
+    #[test]
+    fn mat_khau_dto() {
+        assert!(
+            PasswordLogin::parse(&json!({"email": "A@b.co", "password": " x y "}))
+                .unwrap()
+                .password
+                == " x y "
+        );
+        for bad in [
+            json!({"email": "a@b.co"}),
+            json!({"email": "a@b.co", "password": ""}),
+            json!({"email": "a@b.co", "password": 1}),
+            json!({"email": "a@b.co", "password": "x".repeat(73)}),
+            json!({"email": "a@b.co", "password": "x", "code": "1"}),
+        ] {
+            assert!(PasswordLogin::parse(&bad).is_err());
+        }
+        let dbg = format!(
+            "{:?}",
+            PasswordLogin::parse(&json!({"email": "a@b.co", "password": "bi-mat"})).unwrap()
+        );
+        assert!(!dbg.contains("bi-mat"));
     }
 
     #[test]

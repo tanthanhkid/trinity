@@ -16,7 +16,7 @@ use trinity_http::edge::client_ip::{ClientIpResolver, resolve_client_ip};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, RouteSpec};
 use trinity_kernel::error::{AppError, HttpError};
 
-use crate::dto::{OtpRequest, OtpVerify, PlanChange, UsersQuery};
+use crate::dto::{OtpRequest, OtpVerify, PasswordLogin, PlanChange, UsersQuery};
 use crate::service::{NONCE_COOKIE, REQUEST_MESSAGE, SESSION_TTL_SECS, Service, UNAUTHORIZED};
 
 pub const BASE: &str = "/api/v1/platform-admin";
@@ -30,11 +30,13 @@ pub struct Ctx {
 
 type S = State<Arc<Ctx>>;
 
-/// Bảng route của module (6 dòng), so với `routes.json` bởi `trinity check-routes`.
+/// Bảng route của module (8 dòng), so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
     vec![
         RouteSpec::new(Method::POST, "/api/v1/platform-admin/otp/request", Access::Public).status_ok(200),
         RouteSpec::new(Method::POST, "/api/v1/platform-admin/otp/verify", Access::Public).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/platform-admin/methods", Access::Public).status_ok(200),
+        RouteSpec::new(Method::POST, "/api/v1/platform-admin/password/login", Access::Public).status_ok(200),
         RouteSpec::new(Method::POST, "/api/v1/platform-admin/logout", Access::Public).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/platform-admin/me", Access::Public).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/platform-admin/users", Access::Public).status_ok(200),
@@ -168,6 +170,33 @@ async fn otp_verify(State(c): S, req: Request) -> Response {
     }
 }
 
+/// Web hỏi cách đăng nhập nào đang bật (không lộ email nào có mật khẩu).
+async fn methods(State(c): S) -> Response {
+    no_store(Json(json!({ "otp": true, "password": c.svc.config().password_enabled() })).into_response())
+}
+
+async fn password_login(State(c): S, req: Request) -> Response {
+    let ip = resolve_client_ip(&c.ip, &req).rate_key;
+    let body = match read_body_strict(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let dto = match PasswordLogin::parse(&body) {
+        Ok(d) => d,
+        Err(e) => return fail(e),
+    };
+    match c.svc.password_login(&dto.email, &dto.password, &ip).await {
+        Ok(s) => {
+            let cookie = set_cookie(&s.token, SESSION_TTL_SECS, c.svc.config().cookie_secure);
+            no_store(with_cookie(
+                Json(json!({ "email": s.email, "expires_in": SESSION_TTL_SECS })).into_response(),
+                &cookie,
+            ))
+        }
+        Err(e) => fail(e),
+    }
+}
+
 async fn logout(State(c): S, req: Request) -> Response {
     let token = cookie_value(req.headers(), COOKIE);
     if let Err(r) = read_body_strict(req).await {
@@ -227,6 +256,11 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<Ctx>> {
     ApiRouter::new(deps)
         .route(spec(&Method::POST, "/api/v1/platform-admin/otp/request"), otp_request)
         .route(spec(&Method::POST, "/api/v1/platform-admin/otp/verify"), otp_verify)
+        .route(spec(&Method::GET, "/api/v1/platform-admin/methods"), methods)
+        .route(
+            spec(&Method::POST, "/api/v1/platform-admin/password/login"),
+            password_login,
+        )
         .route(spec(&Method::POST, "/api/v1/platform-admin/logout"), logout)
         .route(spec(&Method::GET, "/api/v1/platform-admin/me"), me)
         .route(spec(&Method::GET, "/api/v1/platform-admin/users"), users)

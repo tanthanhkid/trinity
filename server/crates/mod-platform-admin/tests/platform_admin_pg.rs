@@ -37,7 +37,16 @@ struct App {
 }
 
 fn router_for(db: &Db, platform: &Platform, admins: &str, mail: &MemoryMailer) -> Router {
-    let cfg = Config::from_lookup(|k| (k == "PLATFORM_ADMIN_EMAILS").then(|| admins.to_owned())).unwrap();
+    router_for_pw(db, platform, admins, None, mail)
+}
+
+fn router_for_pw(db: &Db, platform: &Platform, admins: &str, hashes: Option<&str>, mail: &MemoryMailer) -> Router {
+    let cfg = Config::from_lookup(|k| match k {
+        "PLATFORM_ADMIN_EMAILS" => Some(admins.to_owned()),
+        "PLATFORM_ADMIN_PASSWORD_HASHES" => hashes.map(str::to_owned),
+        _ => None,
+    })
+    .unwrap();
     let svc = Arc::new(Service::new(db.clone(), cfg, Some(Arc::new(mail.clone())), JWT));
     let security = Security::new(db.clone(), platform.clone(), false);
     let deps = Arc::new(AccessDeps {
@@ -60,11 +69,15 @@ fn router_for(db: &Db, platform: &Platform, admins: &str, mail: &MemoryMailer) -
 }
 
 async fn app(admins: &str) -> App {
+    app_pw(admins, None).await
+}
+
+async fn app_pw(admins: &str, hashes: Option<&str>) -> App {
     let t = TestDatabase::new("padmin").await;
     let db = t.db(6);
     let platform = Platform::new(&db);
     let mail = MemoryMailer::default();
-    let router = router_for(&db, &platform, admins, &mail);
+    let router = router_for_pw(&db, &platform, admins, hashes, &mail);
     App {
         jar: Jar::default(),
         t,
@@ -801,4 +814,94 @@ async fn route_ghi_doi_content_type_json_va_cookie_dung_lai_cua_mod_auth() {
         .unwrap();
     let resp = app.router.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+/// Giá trị thử nghiệm sinh tại chỗ (không phải mật khẩu thật của ai).
+const TEST_PW: &str = "mat-khau-chi-de-thu-nghiem-1";
+
+async fn pw_login(app: &App, email: &str, pw: &str) -> (StatusCode, Value, Option<String>) {
+    call(
+        app,
+        Method::POST,
+        "/api/v1/platform-admin/password/login",
+        None,
+        Some(json!({ "email": email, "password": pw })),
+    )
+    .await
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn mat_khau_dung_mo_phien_sai_va_email_la_cung_mot_loi() {
+    let hash = bcrypt::hash(TEST_PW, 4).unwrap();
+    // Admin thứ hai không có băm; email ngoài danh sách không có phiên.
+    let app = app_pw(&format!("{ADMIN},khac@example.test"), Some(&format!("{ADMIN}:{hash}"))).await;
+    let (s, v, _) = call(&app, Method::GET, "/api/v1/platform-admin/methods", None, None).await;
+    assert_eq!((s, v), (StatusCode::OK, json!({"otp": true, "password": true})));
+
+    let (s, v, set) = pw_login(&app, "Quan-Tri@Example.test", TEST_PW).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["email"], ADMIN);
+    let set = set.expect("cookie phiên");
+    assert!(
+        set.contains("HttpOnly") && set.contains("SameSite=Strict") && set.contains("Max-Age=28800"),
+        "{set}"
+    );
+    let (s, me, _) = call(
+        &app,
+        Method::GET,
+        "/api/v1/platform-admin/me",
+        Some(&token_of(&set)),
+        None,
+    )
+    .await;
+    assert_eq!((s, me["email"].as_str()), (StatusCode::OK, Some(ADMIN)));
+
+    let (s1, v1, c1) = pw_login(&app, ADMIN, "sai-mat-khau").await;
+    let (s2, v2, _) = pw_login(&app, "khac@example.test", TEST_PW).await; // admin không có băm
+    let (s3, v3, _) = pw_login(&app, "la@example.test", TEST_PW).await; // ngoài danh sách
+    assert_eq!(
+        (s1, s2, s3),
+        (
+            StatusCode::UNAUTHORIZED,
+            StatusCode::UNAUTHORIZED,
+            StatusCode::UNAUTHORIZED
+        )
+    );
+    assert_eq!(v1, v2);
+    assert_eq!(v2, v3);
+    assert!(c1.is_none(), "đăng nhập sai không đặt cookie");
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn mat_khau_tat_khi_env_trong_va_methods_bao_false() {
+    let app = app(ADMIN).await;
+    let (_, v, _) = call(&app, Method::GET, "/api/v1/platform-admin/methods", None, None).await;
+    assert_eq!(v, json!({"otp": true, "password": false}));
+    let (s, _, set) = pw_login(&app, ADMIN, TEST_PW).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert!(set.is_none());
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn mat_khau_sai_qua_so_lan_thi_429_va_chan_dung_mat_khau_dung() {
+    let hash = bcrypt::hash(TEST_PW, 4).unwrap();
+    let app = app_pw(ADMIN, Some(&format!("{ADMIN}:{hash}"))).await;
+    for _ in 0..mod_platform_admin::service::MAX_PASSWORD_PER_EMAIL_IP_HOUR {
+        assert_eq!(pw_login(&app, ADMIN, "sai").await.0, StatusCode::UNAUTHORIZED);
+    }
+    // Quá trần: kể cả mật khẩu đúng cũng bị chặn.
+    assert_eq!(pw_login(&app, ADMIN, TEST_PW).await.0, StatusCode::TOO_MANY_REQUESTS);
+    // DTO sai ⇒ 400.
+    let (s, _, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/platform-admin/password/login",
+        None,
+        Some(json!({ "email": ADMIN })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }

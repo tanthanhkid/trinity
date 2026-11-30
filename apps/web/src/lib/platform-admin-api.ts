@@ -80,6 +80,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const platformAdminApi = {
   requestCode: (email: string) => call<{ message: string }>("POST", "/otp/request", { email }),
   verifyCode: (email: string, code: string) => call<{ email: string }>("POST", "/otp/verify", { email, code }),
+  /** Cách đăng nhập đang bật. Máy chủ cũ (không có route) ⇒ chỉ mã email. */
+  methods: async (): Promise<{ otp: boolean; password: boolean }> => {
+    try {
+      return await call<{ otp: boolean; password: boolean }>("GET", "/methods")
+    } catch {
+      return { otp: true, password: false }
+    }
+  },
+  passwordLogin: (email: string, password: string) =>
+    call<{ email: string }>("POST", "/password/login", { email, password }),
   logout: () => call<{ ok: boolean }>("POST", "/logout", {}),
   me: () => call<{ email: string }>("GET", "/me"),
   users: (p: { q?: string; page?: number; perPage?: number }) => {

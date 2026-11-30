@@ -45,6 +45,12 @@ pub const NONCE_COOKIE: &str = "trinity_pa_otp";
 /// Câu trả cho `otp/request`: giống nhau với email trong và ngoài danh sách.
 pub const REQUEST_MESSAGE: &str = "Nếu email này thuộc danh sách quản trị, mã đăng nhập đã được gửi tới hộp thư.";
 pub const INVALID_CODE: &str = "Mã không đúng hoặc đã hết hạn. Hãy gửi mã mới.";
+/// Đăng nhập mật khẩu: trần theo IP (mỗi giờ) và theo cặp email+IP (mỗi giờ). Sai chỉ tính vào cặp email+IP của chính kẻ thử nên
+/// không khoá được admin từ IP khác.
+pub const MAX_PASSWORD_PER_IP_HOUR: u32 = 30;
+pub const MAX_PASSWORD_PER_EMAIL_IP_HOUR: u32 = 8;
+/// Một câu chung cho mọi lỗi đăng nhập mật khẩu (email lạ, email không có mật khẩu, mật khẩu sai).
+pub const INVALID_PASSWORD: &str = "Email hoặc mật khẩu không đúng.";
 pub const UNAUTHORIZED: &str = "Cần đăng nhập quản trị nền tảng";
 
 const HOUR_MS: u64 = 3_600_000;
@@ -62,6 +68,8 @@ pub struct Service {
     mailer: Option<Arc<dyn MailSender>>,
     hasher: ChallengeHasher,
     limiter: Mutex<WindowLimiter>,
+    /// Băm bcrypt của một chuỗi ngẫu nhiên bỏ đi, để so khi email không có băm (cân thời gian đáp).
+    dummy_hash: String,
 }
 
 fn internal(what: &str, e: impl std::fmt::Display) -> HttpError {
@@ -86,12 +94,19 @@ fn hit(limiter: &Mutex<WindowLimiter>, key: &str, max: u32) -> Result<(), HttpEr
 
 impl Service {
     pub fn new(db: Db, cfg: Config, mailer: Option<Arc<dyn MailSender>>, jwt_secret: &str) -> Self {
+        let dummy_hash = if cfg.password_enabled() {
+            let junk = random_secret(16).unwrap_or_default();
+            bcrypt::hash(junk, 10).unwrap_or_default()
+        } else {
+            String::new()
+        };
         Self {
             db,
             cfg,
             mailer,
             hasher: ChallengeHasher::new(&format!("platform-admin:{jwt_secret}")),
             limiter: Mutex::new(WindowLimiter::default()),
+            dummy_hash,
         }
     }
 
@@ -282,6 +297,64 @@ impl Service {
             .await;
         tx.commit().await.map_err(|e| internal("commit", e))?;
         Ok(Session { token, email })
+    }
+
+    // ------------------------------------------------------------------------------------------------ mật khẩu
+
+    /// Đăng nhập bằng email + mật khẩu (chỉ khi `PLATFORM_ADMIN_PASSWORD_HASHES` có băm của email đó). Email lạ, email không có
+    /// băm, mật khẩu sai ⇒ cùng một 401; email không có băm vẫn tốn một lần so bcrypt giả để thời gian đáp không lộ ra.
+    pub async fn password_login(&self, email: &str, password: &str, ip: &str) -> Result<Session, HttpError> {
+        let invalid = || HttpError::unauthorized(INVALID_PASSWORD);
+        if !self.cfg.password_enabled() {
+            return Err(invalid());
+        }
+        let email = plans::norm_email(email);
+        self.limit(&format!("pa-pw-ip:{ip}"), MAX_PASSWORD_PER_IP_HOUR)?;
+        self.limit(&format!("pa-pw:{email}:{ip}"), MAX_PASSWORD_PER_EMAIL_IP_HOUR)?;
+        let hash = self
+            .cfg
+            .password_hashes
+            .get(&email)
+            .filter(|_| self.cfg.is_admin(&email))
+            .cloned();
+        let known = hash.is_some();
+        let hash = hash.unwrap_or_else(|| self.dummy_hash.clone());
+        let pw = password.to_owned();
+        let ok = tokio::task::spawn_blocking(move || bcrypt::verify(pw, &hash).unwrap_or(false))
+            .await
+            .map_err(|e| internal("bcrypt", e))?;
+        if !(ok && known) {
+            return Err(invalid());
+        }
+        self.new_session(&email).await
+    }
+
+    /// Tạo phiên admin mới (cùng bảng, cùng hạn với luồng OTP) và dọn phiên hết hạn.
+    async fn new_session(&self, email: &str) -> Result<Session, HttpError> {
+        let token = random_secret(32).map_err(|e| internal("sinh token", e))?;
+        let mut c = self
+            .db
+            .platform()
+            .acquire()
+            .await
+            .map_err(|e| internal("platform", e))?;
+        sqlx::query(
+            "INSERT INTO platform_admin_sessions (token_hash, email, expires_at)
+             VALUES ($1, $2, now() + make_interval(secs => $3::int))",
+        )
+        .bind(self.hasher.token(&token))
+        .bind(email)
+        .bind(SESSION_TTL_SECS as i32)
+        .execute(&mut *c)
+        .await
+        .map_err(|e| internal("tạo phiên", e))?;
+        let _ = sqlx::query("DELETE FROM platform_admin_sessions WHERE expires_at < now()")
+            .execute(&mut *c)
+            .await;
+        Ok(Session {
+            token,
+            email: email.to_owned(),
+        })
     }
 
     // ------------------------------------------------------------------------------------------------ phiên

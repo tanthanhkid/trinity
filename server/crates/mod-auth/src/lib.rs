@@ -119,7 +119,8 @@ struct UserRow {
     password_hash: String,
     full_name: String,
     avatar_url: Option<String>,
-    /// `active` khi cả tài khoản lẫn tư cách thành viên của tổ chức đang hoạt động.
+    /// `active`: thành viên đang hoạt động; `locked`: quản trị đã khoá; `removed`: không còn là thành viên (đã rời / bị xoá
+    /// khỏi tổ chức, hoặc chưa từng có dòng thành viên).
     status: String,
     tokens_valid_after: Option<DateTime<Utc>>,
     team_name: Option<String>,
@@ -134,8 +135,8 @@ impl UserRow {
 }
 
 const USER_SELECT: &str = "SELECT u.id, u.email, u.password_hash, u.full_name, u.avatar_url, \
-     CASE WHEN m.status = 'active' AND m.removed_at IS NULL \
-          THEN 'active' ELSE 'locked' END AS status, \
+     CASE WHEN m.user_id IS NULL OR m.removed_at IS NOT NULL THEN 'removed' \
+          WHEN m.status = 'active' THEN 'active' ELSE 'locked' END AS status, \
      u.tokens_valid_after, t.name AS team_name, m.role \
      FROM users u LEFT JOIN org_members m ON m.user_id = u.id AND m.org_id = trinity_org_id() \
      LEFT JOIN teams t ON t.id = m.team_id";
@@ -162,6 +163,8 @@ pub enum LoginReason {
     EmailNotFound,
     BadPassword,
     AccountLocked,
+    /// Mật khẩu/mã đúng nhưng người dùng không còn là thành viên tổ chức nào (đã rời hoặc bị xoá).
+    NotMember,
     RateLimited,
     OwnerMismatch,
     RoleNotAllowed,
@@ -186,6 +189,7 @@ impl LoginReason {
             Self::EmailNotFound => "email_not_found",
             Self::BadPassword => "bad_password",
             Self::AccountLocked => "account_locked",
+            Self::NotMember => "not_member",
             Self::RateLimited => "rate_limited",
             Self::OwnerMismatch => "owner_mismatch",
             Self::RoleNotAllowed => "role_not_allowed",
@@ -198,6 +202,9 @@ impl LoginReason {
         }
     }
 }
+
+const MSG_LOCKED: &str = "Tài khoản đã bị khoá";
+const MSG_NOT_MEMBER: &str = "Bạn không còn là thành viên công ty nào. Nhờ quản trị công ty mời lại.";
 
 pub struct AuthService {
     db: Db,
@@ -506,6 +513,25 @@ impl AuthService {
             .unwrap_or(CompanyRef::DEFAULT))
     }
 
+    /// Lý do + câu trả về khi người dùng KHÔNG `active` trong tổ chức đang xét (gọi sau khi mật khẩu/mã đã đúng).
+    /// Quản trị khoá ⇒ "bị khoá". Đã rời/bị xoá ⇒ "không còn là thành viên", trừ khi họ vẫn bị khoá ở một tổ chức khác
+    /// (khi đó người dùng thấy đúng tình trạng thật: tài khoản đang bị khoá).
+    async fn inactive_denial(&self, user: &UserRow) -> Res<(LoginReason, &'static str)> {
+        if user.status != "removed" {
+            return Ok((LoginReason::AccountLocked, MSG_LOCKED));
+        }
+        let locked_elsewhere = self
+            .platform
+            .has_locked_membership(user.id)
+            .await
+            .map_err(|e| internal("tổ chức của tôi", e))?;
+        Ok(if locked_elsewhere {
+            (LoginReason::AccountLocked, MSG_LOCKED)
+        } else {
+            (LoginReason::NotMember, MSG_NOT_MEMBER)
+        })
+    }
+
     fn enforce_rate_limit(&self, key: &str) -> Option<u64> {
         let now = Self::now();
         let mut l = self.limiter();
@@ -577,9 +603,9 @@ impl AuthService {
         }
         if user.status != "active" {
             fail(self);
-            self.log_login(company, Some(user.id), email, false, ip, LoginReason::AccountLocked)
-                .await;
-            return Err(unauthorized("Tài khoản đã bị khoá"));
+            let (reason, text) = self.inactive_denial(&user).await?;
+            self.log_login(company, Some(user.id), email, false, ip, reason).await;
+            return Err(unauthorized(text));
         }
         {
             let mut l = self.limiter();
@@ -666,9 +692,9 @@ impl AuthService {
         }
         if user.status != "active" {
             fail(self);
-            self.log_login(company, Some(user.id), email, false, ip, LoginReason::AccountLocked)
-                .await;
-            return Err(unauthorized("Tài khoản đã bị khoá"));
+            let (reason, text) = self.inactive_denial(&user).await?;
+            self.log_login(company, Some(user.id), email, false, ip, reason).await;
+            return Err(unauthorized(text));
         }
         if user.id != expected_owner {
             // Khoá cấp cho owner X chỉ đăng nhập được dưới X: không dùng một khoá để lấy JWT của người khác.

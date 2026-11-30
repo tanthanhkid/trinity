@@ -794,17 +794,23 @@ impl AuthService {
         method: &str,
     ) -> Res<Value> {
         if user.status != "active" {
-            self.log_login_via(
-                company,
-                Some(user.id),
-                &user.email,
-                false,
-                ip,
-                LoginReason::AccountLocked,
-                method,
-            )
-            .await;
-            return Err(HttpError::unauthorized("Tài khoản đã bị khoá").into());
+            // Đã rời/bị xoá khỏi tổ chức này nhưng còn là thành viên hoạt động ở tổ chức khác ⇒ vào tổ chức đó.
+            if user.status == "removed"
+                && let Some(next) = self
+                    .platform
+                    .default_org_for_user(user.id)
+                    .await
+                    .map_err(|e| internal("tổ chức của tôi", e))?
+                && next != company
+                && let Some(u) = self.find_by_id(next, user.id).await?
+                && u.status == "active"
+            {
+                return Box::pin(self.complete_login(next, u, ip, method)).await;
+            }
+            let (reason, text) = self.inactive_denial(&user).await?;
+            self.log_login_via(company, Some(user.id), &user.email, false, ip, reason, method)
+                .await;
+            return Err(HttpError::unauthorized(text).into());
         }
         self.log_login_via(company, Some(user.id), &user.email, true, ip, LoginReason::Ok, method)
             .await;

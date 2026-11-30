@@ -359,6 +359,18 @@ impl Platform {
             .collect())
     }
 
+    /// Người dùng có đang bị quản trị KHOÁ ở một tổ chức còn hoạt động không (còn dòng thành viên, chưa rời, `status` khác `active`).
+    pub async fn has_locked_membership(&self, user_id: i32) -> Result<bool, DbError> {
+        let mut conn = self.pdb.acquire().await?;
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM org_members m JOIN orgs o ON o.id = m.org_id
+              WHERE m.user_id = $1 AND o.status = 'active' AND m.removed_at IS NULL AND m.status <> 'active')",
+        )
+        .bind(user_id)
+        .fetch_one(&mut *conn)
+        .await?)
+    }
+
     /// Tổ chức đăng nhập mặc định của người dùng: tổ chức dùng gần nhất.
     pub async fn default_org_for_user(&self, user_id: i32) -> Result<Option<OrgRef>, DbError> {
         Ok(self.memberships(user_id).await?.first().map(|m| m.org))
@@ -380,7 +392,20 @@ impl Platform {
         let Some(user) = self.user_id_by_email(email).await? else {
             return Ok(None);
         };
-        Ok(self.default_org_for_user(user).await?.map(|o| o.id()))
+        if let Some(o) = self.default_org_for_user(user).await? {
+            return Ok(Some(o.id()));
+        }
+        // Không còn tổ chức hoạt động nào: lấy tổ chức gần nhất còn dòng thành viên (đã rời / bị khoá) để đăng nhập báo đúng
+        // tình trạng; không có dòng nào thì `None` (như email lạ).
+        let mut conn = self.pdb.acquire().await?;
+        Ok(sqlx::query_scalar(
+            "SELECT o.id::int FROM org_members m JOIN orgs o ON o.id = m.org_id
+              WHERE m.user_id = $1 AND o.status = 'active'
+              ORDER BY (m.removed_at IS NULL) DESC, m.last_used_at DESC NULLS LAST, o.id LIMIT 1",
+        )
+        .bind(user)
+        .fetch_optional(&mut *conn)
+        .await?)
     }
 
     /// Ghi lúc người dùng vào tổ chức (đăng nhập, đổi tổ chức): tổ chức này thành mặc định lần sau.

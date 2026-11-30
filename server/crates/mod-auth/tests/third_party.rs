@@ -151,13 +151,19 @@ async fn tu_choi_dung_cau_va_ghi_nhat_ky() {
         (code(&e), msg(&e).as_str()),
         (401, "Email không khớp với owner của API key")
     );
-    // Owner bị xoá khỏi tổ chức: tư cách thành viên không còn hoạt động ⇒ như tài khoản bị khoá.
+    // Owner bị xoá khỏi tổ chức: không còn là thành viên ⇒ thông điệp riêng, không nói "bị khoá".
     exec("UPDATE org_members SET removed_at = now() WHERE org_id = 1 AND user_id = 9101").await;
     let e = s
         .login_third_party(CO, "owner@m05.example.com", PASS, ip, 9101, true)
         .await
         .unwrap_err();
-    assert_eq!((code(&e), msg(&e).as_str()), (401, "Tài khoản đã bị khoá"));
+    assert_eq!(
+        (code(&e), msg(&e).as_str()),
+        (
+            401,
+            "Bạn không còn là thành viên công ty nào. Nhờ quản trị công ty mời lại."
+        )
+    );
     exec("UPDATE org_members SET removed_at = NULL WHERE org_id = 1 AND user_id = 9101").await;
     let reasons: Vec<String> = {
         let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
@@ -175,7 +181,7 @@ async fn tu_choi_dung_cau_va_ghi_nhat_ky() {
             "email_not_found",
             "account_locked",
             "owner_mismatch",
-            "account_locked"
+            "not_member"
         ]
     );
 }

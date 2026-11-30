@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use mod_facebook::config::{Env, encode_uri_component};
 use mod_facebook::graph::utf16_prefix;
 use mod_facebook::pages::Ctx;
+use mod_facebook::pages::taken_page_message;
 use mod_facebook::state::jwt_secret;
 use serde::Serialize;
 use serde_json::Value;
@@ -269,15 +270,40 @@ async fn upsert_account(
     Ok(())
 }
 
+/// Page bị bỏ qua ở callback: tên + câu giải thích đã viết cho người dùng (không lộ công ty khác cho người không có quyền ở đó).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedPage {
+    pub name: String,
+    pub message: String,
+}
+
+/// Kết quả callback: số Page đã nối và các Page bị bỏ qua.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallbackOutcome {
+    pub connected: usize,
+    pub skipped: Vec<SkippedPage>,
+}
+
+impl CallbackOutcome {
+    /// Mọi câu giải thích nối nhau (mỗi Page một câu).
+    pub fn skipped_text(&self) -> String {
+        self.skipped
+            .iter()
+            .map(|s| s.message.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
 /// Callback OAuth (công khai, xác thực bằng `state`): lưu/ghi đè mọi Page nhận được. `state` sai/hết hạn/sai công ty/sai mạng ⇒ 400.
-/// Page đã thuộc công ty khác thì bỏ qua (không lưu token của họ vào công ty này); mọi Page bị bỏ ⇒ 409. Trả số Page đã nối.
-pub async fn handle_callback(
+/// Page đã thuộc công ty khác thì bỏ qua (không lưu token của họ vào công ty này), các Page còn trống vẫn được nối.
+pub async fn handle_callback_detail(
     ctx: &Ctx<'_>,
     network: &str,
     code: &str,
     state: &str,
     now_ms: i64,
-) -> Result<usize, AppError> {
+) -> Result<CallbackOutcome, AppError> {
     if let Some(m) = removed_network_message(network) {
         return Err(HttpError::bad_request(m).into());
     }
@@ -300,7 +326,7 @@ pub async fn handle_callback(
     let accounts = provider::exchange(ctx.graph, code, &social_redirect_uri(&base, network))
         .await
         .map_err(|e| HttpError::new(502, e.message))?;
-    let mut skipped = 0_usize;
+    let mut out = CallbackOutcome::default();
     for a in &accounts {
         // Một Fanpage chỉ một công ty. Chỉ "thuộc công ty khác" (409) mới bỏ qua Page; lỗi DB phải nổi lên, không được coi là đã bị chiếm.
         let free = match ctx
@@ -313,21 +339,38 @@ pub async fn handle_callback(
             Err(e) => return Err(platform_err(e)),
         };
         if !free {
-            skipped += 1;
+            out.skipped.push(SkippedPage {
+                name: a.name.clone(),
+                message: taken_page_message(ctx, &a.external_id, &a.name, st.user_id).await,
+            });
             continue;
         }
         let mut conn = acquire(ctx).await?;
         upsert_account(&mut conn, network, a, st.user_id, &key).await?;
-    }
-    if skipped > 0 && skipped == accounts.len() {
-        return Err(HttpError::conflict("Trang Facebook này đã được một công ty khác kết nối với Trinity").into());
+        out.connected += 1;
     }
     tracing::info!(
-        "Liên kết {network}: {} tài khoản (user {})",
-        accounts.len() - skipped,
+        "Liên kết {network}: {} tài khoản, bỏ qua {} (user {})",
+        out.connected,
+        out.skipped.len(),
         st.user_id
     );
-    Ok(accounts.len() - skipped)
+    Ok(out)
+}
+
+/// Như `handle_callback_detail` nhưng mọi Page bị bỏ ⇒ 409 kèm câu giải thích. Trả số Page đã nối.
+pub async fn handle_callback(
+    ctx: &Ctx<'_>,
+    network: &str,
+    code: &str,
+    state: &str,
+    now_ms: i64,
+) -> Result<usize, AppError> {
+    let out = handle_callback_detail(ctx, network, code, state, now_ms).await?;
+    if out.connected == 0 && !out.skipped.is_empty() {
+        return Err(HttpError::conflict(out.skipped_text()).into());
+    }
+    Ok(out.connected)
 }
 
 /// Câu của lỗi đã viết cho người dùng (không chứa token), cắt 300 đơn vị UTF-16; lỗi khác ⇒ rỗng.
@@ -365,8 +408,17 @@ pub async fn callback_location(
     let (Some(code), Some(state), false) = (code, state, has_error) else {
         return back(format!("social=cancelled&network={network}"));
     };
-    match handle_callback(ctx, network, code, state, now_ms).await {
-        Ok(n) => back(format!("social=connected&network={network}&count={n}")),
+    match handle_callback_detail(ctx, network, code, state, now_ms).await {
+        Ok(o) if o.connected == 0 && !o.skipped.is_empty() => back(format!(
+            "social=error&network={network}&reason={}",
+            enc(&utf16_prefix(&o.skipped_text(), 600))
+        )),
+        Ok(o) if !o.skipped.is_empty() => back(format!(
+            "social=connected&network={network}&count={}&notice={}",
+            o.connected,
+            enc(&utf16_prefix(&o.skipped_text(), 600))
+        )),
+        Ok(o) => back(format!("social=connected&network={network}&count={}", o.connected)),
         Err(e) => {
             tracing::warn!("Callback {network} lỗi");
             let reason = public_reason(&e);

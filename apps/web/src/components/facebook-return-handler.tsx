@@ -3,7 +3,7 @@
 import { useEffect } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
-import { toast } from "sonner"
+import { OAUTH_EVENT, type OAuthResult } from "@/lib/oauth-result"
 import { FB_KEYS, FB_RETURN_KEY, facebookResultMessage } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 
 /**
@@ -28,10 +28,13 @@ export function FacebookReturnHandler() {
     }
     // Chỉ đường dẫn nội bộ, không phải URL ngoài.
     if (!back || !back.startsWith("/") || back.startsWith("//") || back.startsWith("/connections")) return
-    if (result === "connected") toast.success(`Đã kết nối ${Number(params.get("pages") ?? 0)} Page`)
-    else {
-      const m = facebookResultMessage(result, params.get("reason"))
-      if (m) (m.kind === "info" ? toast.message : toast.error)(m.text)
+    // Báo bằng thanh thông báo (không tự tắt) để người dùng chắc chắn thấy, nhất là khi Page bị bỏ qua.
+    let out: OAuthResult | null = null
+    if (result === "connected") out = { kind: "success", text: `Đã kết nối ${Number(params.get("pages") ?? 0)} Page`, detail: params.get("notice") || undefined }
+    else out = facebookResultMessage(result, params.get("reason"), params.get("notice"))
+    if (out) {
+      const detail = out
+      window.dispatchEvent(new CustomEvent<OAuthResult>(OAUTH_EVENT, { detail }))
     }
     void qc.invalidateQueries({ queryKey: FB_KEYS.pages })
     void qc.invalidateQueries({ queryKey: ["setup", "wizard"] })

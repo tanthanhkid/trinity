@@ -15,7 +15,7 @@ use mod_facebook::pages::Ctx;
 use mod_social::accounts;
 use mod_social::state::sign_social_state;
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_integrations::webhooks::secret::{decrypt_secret, load_secret_key};
@@ -267,5 +267,105 @@ async fn tai_khoan_fanpage_day_du() {
     assert_eq!(loc, "https://crm.example.test/social?tab=channels&social=error");
 
     let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+    clean(&mut c).await;
+}
+
+/// Callback có Page đã thuộc công ty khác: các Page còn trống vẫn được nối; câu giải thích nêu tên Page, tên công ty kia chỉ
+/// lộ cho chủ/quản trị ở đó.
+#[tokio::test]
+#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
+async fn callback_co_page_trung_cong_ty_khac() {
+    let _g = serial().lock().await;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
+    let mut cfg = DbConfig::new(url);
+    cfg.pool_size = 1;
+    cfg.acquire_timeout = Duration::from_secs(3);
+    let db = Db::connect(&cfg).await.expect("nối DB");
+    let platform = Platform::new(&db);
+    let company = CompanyRef::DEFAULT;
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    let env = env_for(&server.uri());
+    let graph = GraphClient::new(env.clone(), Arc::new(|_| {}));
+    let ctx = Ctx {
+        db: &db,
+        env: &env,
+        graph: &graph,
+        platform: &platform,
+        company,
+    };
+
+    // Dữ liệu của "công ty kia" ghi bằng kết nối chủ (bảng tổ chức có RLS với vai trò ứng dụng).
+    let mut c = sqlx::PgConnection::connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    clean(&mut c).await;
+    exec(&mut c, "DELETE FROM orgs WHERE name = 'm53a Công ty kia'").await;
+    let actor = one_i32(&mut c, "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('m53aa@test.local', 'x', 'M53a', 'active', now()) RETURNING id").await;
+    let other = one_i32(
+        &mut c,
+        "INSERT INTO orgs (name) VALUES ('m53a Công ty kia') RETURNING id::int",
+    )
+    .await;
+    exec(
+        &mut c,
+        &format!("INSERT INTO org_routes (kind, external_id, org_id) VALUES ('facebook_page', 'm53aa', {other})"),
+    )
+    .await;
+
+    // Người ngoài công ty kia: nối Page B, bỏ Page A; câu nêu tên Page, KHÔNG lộ tên công ty.
+    let state = sign_social_state("bi-mat-jwt", actor, "facebook", None, None, NOW);
+    let out = accounts::handle_callback_detail(&ctx, "facebook", "CODE", &state, NOW)
+        .await
+        .unwrap();
+    assert_eq!(out.connected, 1);
+    assert_eq!(out.skipped.len(), 1);
+    let m = &out.skipped[0].message;
+    assert_eq!(out.skipped[0].name, "Quán A");
+    assert!(
+        m.contains("«Quán A»") && m.contains("Gỡ Page khỏi công ty kia (Cài đặt › Kênh) rồi nối lại ở đây"),
+        "{m}"
+    );
+    assert!(!m.contains("Công ty kia"), "không lộ tên công ty: {m}");
+    let loc = accounts::callback_location(&ctx, "facebook", Some("CODE"), Some(&state), None, NOW).await;
+    assert!(
+        loc.contains("social=connected&network=facebook&count=1&notice="),
+        "{loc}"
+    );
+
+    // Là quản trị ở công ty kia: câu nêu tên công ty.
+    exec(
+        &mut c,
+        &format!("INSERT INTO org_members (org_id, user_id, role) VALUES ({other}, {actor}, 'admin')"),
+    )
+    .await;
+    let out = accounts::handle_callback_detail(&ctx, "facebook", "CODE", &state, NOW)
+        .await
+        .unwrap();
+    assert_eq!(out.connected, 1);
+    assert!(
+        out.skipped[0].message.contains("«m53a Công ty kia»"),
+        "{}",
+        out.skipped[0].message
+    );
+
+    // Mọi Page đều bị chiếm ⇒ handle_callback 409 kèm câu giải thích; callback_location về social=error&reason.
+    exec(
+        &mut c,
+        &format!("INSERT INTO org_routes (kind, external_id, org_id) VALUES ('facebook_page', 'm53ab', {other})"),
+    )
+    .await;
+    let (s, m) = status(
+        accounts::handle_callback(&ctx, "facebook", "CODE", &state, NOW)
+            .await
+            .unwrap_err(),
+    );
+    assert_eq!(s, 409);
+    assert!(m.contains("Quán A") && m.contains("Quán B"), "{m}");
+    let loc = accounts::callback_location(&ctx, "facebook", Some("CODE"), Some(&state), None, NOW).await;
+    assert!(loc.contains("social=error&network=facebook&reason="), "{loc}");
+
+    exec(&mut c, "DELETE FROM orgs WHERE name = 'm53a Công ty kia'").await;
     clean(&mut c).await;
 }

@@ -338,9 +338,46 @@ pub(crate) async fn channel_source_id(conn: &mut PgConnection, value: &str, labe
     .map_err(db)
 }
 
+fn is_conflict(e: &AppError) -> bool {
+    matches!(e, AppError::Http(h) if h.status() == 409)
+}
+
+/// Câu cho Page đã thuộc công ty khác: luôn nêu TÊN Page; tên công ty kia chỉ nêu khi người đang nối là chủ/quản trị ở đó.
+pub fn taken_message(page: &str, owner_name: Option<&str>) -> String {
+    match owner_name {
+        Some(o) => format!(
+            "Page «{page}» đang nối ở công ty «{o}» của bạn. Gỡ Page khỏi công ty kia (Cài đặt › Kênh) rồi nối lại ở đây."
+        ),
+        None => format!(
+            "Page «{page}» đã được một công ty khác nối với Trinity. Gỡ Page khỏi công ty kia (Cài đặt › Kênh) rồi nối lại ở đây."
+        ),
+    }
+}
+
+/// Tên công ty đang giữ Page nếu `user_id` là chủ/quản trị ở công ty đó; ngược lại `None` (không lộ).
+pub async fn owner_name_if_admin(ctx: &Ctx<'_>, external_id: &str, user_id: i32) -> Option<String> {
+    let owner = ctx
+        .platform
+        .company_for_route(RouteKind::FacebookPage, external_id)
+        .await
+        .ok()??;
+    let ms = ctx.platform.memberships(user_id).await.ok()?;
+    ms.into_iter()
+        .find(|m| m.org.id() == owner && matches!(m.role.as_str(), "owner" | "admin"))
+        .map(|m| m.org_name)
+}
+
+/// Câu giải thích cho một Page đã thuộc công ty khác (xem `taken_message`), tra quyền của `user_id` ở công ty kia.
+pub async fn taken_page_message(ctx: &Ctx<'_>, external_id: &str, name: &str, user_id: i32) -> String {
+    let owner = owner_name_if_admin(ctx, external_id, user_id).await;
+    taken_message(name, owner.as_deref())
+}
+
 /// Kết quả callback OAuth.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CallbackResult {
+    /// Câu giải thích cho từng Page bị bỏ qua vì đã thuộc công ty khác (đã tính trong `failed`).
+    pub taken: Vec<String>,
     /// Số Page đã nối (nhận tin).
     pub connected: usize,
     pub failed: usize,
@@ -378,6 +415,7 @@ pub async fn handle_callback(ctx: &Ctx<'_>, code: &str, state: &str, now_ms: i64
         }
     };
     let (mut failed, mut posting) = (0, 0);
+    let mut taken: Vec<String> = Vec::new();
     for raw in &pages {
         // Page thiếu `id`/`name`/`access_token` chỉ tính là một Page lỗi, không làm hỏng cả lần kết nối.
         let Some(p) = ConnectPage::from_graph(raw) else {
@@ -392,6 +430,9 @@ pub async fn handle_callback(ctx: &Ctx<'_>, code: &str, state: &str, now_ms: i64
             Err(e) => {
                 failed += 1;
                 tracing::warn!("Kết nối Page {} lỗi: {e}", p.id);
+                if is_conflict(&e) {
+                    taken.push(taken_page_message(ctx, &p.id, &p.name, user_id).await);
+                }
                 continue;
             }
         };
@@ -404,6 +445,7 @@ pub async fn handle_callback(ctx: &Ctx<'_>, code: &str, state: &str, now_ms: i64
         }
     }
     Ok(CallbackResult {
+        taken,
         connected: pages.len() - failed,
         failed,
         posting,

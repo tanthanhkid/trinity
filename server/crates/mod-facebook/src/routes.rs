@@ -29,7 +29,9 @@ use trinity_kernel::error::{AppError, HttpError};
 use crate::broadcast::{BroadcastInput, parse_preview, parse_send};
 use crate::chat_links::{ChatLinkInput, LinkUrls};
 use crate::comments::{CommentCtx, CommentReply, DryRunInput, ListQuery, validate_rule_body};
+use crate::config::encode_uri_component;
 use crate::config::{Env, FORWARDED_HEADER, load_facebook_config};
+use crate::graph::utf16_prefix;
 use crate::graph::{GRAPH_TIMEOUT, GraphClient, Observer};
 use crate::inbox::parse_reply_text;
 use crate::ingest::{FacebookIngest, GraphFactory};
@@ -464,10 +466,25 @@ async fn callback(State(s): State<Arc<FacebookState>>, Query(q): Query<HashMap<S
     match pages::handle_callback(&s.pages_ctx(&graph, company), code, state, now_ms()).await {
         // Khách đăng nhập xong nhưng không có Page nào trả về: thường do không là quản trị Page hoặc bỏ chọn hết.
         Ok(r) if r.connected == 0 && r.failed == 0 => back("facebook=error&reason=no_page"),
-        Ok(r) => back(&format!(
-            "facebook=connected&pages={}&failed={}&posting={}",
-            r.connected, r.failed, r.posting
+        // Mọi Page đều đã thuộc công ty khác: báo lỗi kèm câu giải thích từng Page.
+        Ok(r) if r.connected == 0 && !r.taken.is_empty() => back(&format!(
+            "facebook=error&reason=taken&notice={}",
+            encode_uri_component(&utf16_prefix(&r.taken.join(" "), 600))
         )),
+        Ok(r) => {
+            let notice = if r.taken.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "&notice={}",
+                    encode_uri_component(&utf16_prefix(&r.taken.join(" "), 600))
+                )
+            };
+            back(&format!(
+                "facebook=connected&pages={}&failed={}&posting={}{notice}",
+                r.connected, r.failed, r.posting
+            ))
+        }
         Err(e) => back(&format!("facebook=error&reason={}", pages::failure_reason_of(&e))),
     }
 }

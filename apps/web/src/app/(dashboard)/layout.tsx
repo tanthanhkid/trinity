@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, type CSSProperties } from "react"
 import { FacebookReturnHandler } from "@/components/facebook-return-handler"
+import { OAuthResultBanner } from "@/components/oauth-result-banner"
 import { AiActionSheet } from "@/components/ai-actions/ai-action-sheet"
 import dynamic from "next/dynamic"
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
@@ -70,6 +71,7 @@ export default function DashboardLayout({
   if (wizard.data?.enabled && !wizard.data.completed) {
     return (
       <>
+        <Suspense fallback={null}><OAuthResultBanner /></Suspense>
         <Suspense fallback={null}><FacebookReturnHandler /></Suspense>
         <OnboardingWizard wizard={wizard.data} />
       </>
@@ -97,6 +99,7 @@ export default function DashboardLayout({
         </main>
       </SidebarInset>
       <NotificationSocket />
+      <Suspense fallback={null}><OAuthResultBanner /></Suspense>
       <Suspense fallback={null}><FacebookReturnHandler /></Suspense>
       {/* Chi tiết việc AI làm / đề xuất chờ duyệt mở chồng lên mọi trang bằng `?ai_action=` (không còn trang riêng). */}
       <Suspense fallback={null}><AiActionSheet /></Suspense>

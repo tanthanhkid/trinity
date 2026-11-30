@@ -11,14 +11,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { errorMessage } from "@/lib/error-messages"
 import { logout } from "@/lib/auth-api"
 import { useAuthStore } from "@/store/auth"
-import { createOrg, enterOrgSession, exitOrgKeepingSession, leaveOrg } from "@/lib/org-api"
+import { createOrg, enterNoOrgSession, enterOrgSession, exitOrgKeepingSession, leaveOrg } from "@/lib/org-api"
 import type { LoginResult } from "@/lib/auth-api"
 
 /** «Tạo tổ chức mới»: nhập tên → tạo (tôi là Chủ sở hữu) → vào luôn tổ chức đó. */
-export function CreateOrgDialog({ onClose }: { onClose: () => void }) {
+export function CreateOrgDialog({ onClose, create: createFn = createOrg }: { onClose: () => void; create?: (name: string) => Promise<LoginResult> }) {
   const [name, setName] = useState("")
   const create = useMutation({
-    mutationFn: () => createOrg(name.trim()),
+    mutationFn: () => createFn(name.trim()),
     onSuccess: (res) => enterOrgSession(res),
     onError: (e) => toast.error(errorMessage(e, "Chưa tạo được tổ chức")),
   })
@@ -51,7 +51,7 @@ export function CreateOrgDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** «Rời tổ chức»: phiên của tổ chức này bị thu hồi ngay ở máy chủ, nên xin sẵn phiên của tổ chức kế rồi vào đó (hết tổ chức thì về đăng nhập). */
+/** «Rời tổ chức»: phiên của tổ chức này bị thu hồi ngay ở máy chủ, nên xin sẵn phiên của tổ chức kế rồi vào đó (hết tổ chức thì sang màn «Chưa có công ty»). */
 export function LeaveOrgDialog({ orgName, onClose }: { orgName: string; onClose: () => void }) {
   const clearAuth = useAuthStore((s) => s.clearAuth)
   const orgId = useAuthStore((s) => s.org?.id)
@@ -68,7 +68,7 @@ export function LeaveOrgDialog({ orgName, onClose }: { orgName: string; onClose:
       open
       onOpenChange={(o) => !o && !leave.isPending && onClose()}
       title="Rời tổ chức"
-      description={<>Bạn sẽ không còn truy cập được <b>{orgName}</b>. Muốn quay lại phải nhờ Quản trị viên mời lại.</>}
+      description={<>Bạn sẽ không còn truy cập được <b>{orgName}</b>. Muốn quay lại, bạn cần được quản trị công ty mời lại (hoặc nhận lời mời đang chờ). Tài khoản của bạn vẫn còn: bạn có thể tạo công ty mới nếu gói còn chỗ.</>}
       confirmLabel="Rời tổ chức"
       pending={leave.isPending}
       onConfirm={() => leave.mutate()}
@@ -76,12 +76,13 @@ export function LeaveOrgDialog({ orgName, onClose }: { orgName: string; onClose:
   )
 }
 
-/** Có phiên của tổ chức kế ⇒ vào thẳng đó; không còn tổ chức nào ⇒ về trang đăng nhập. */
+/** Có phiên của tổ chức kế ⇒ vào thẳng đó; không còn tổ chức nào ⇒ màn «Chưa có công ty» (không đăng xuất); không được thì về đăng nhập. */
 export async function finishOrgExit(next: LoginResult | null, clearAuth: () => void): Promise<void> {
   if (next) {
     enterOrgSession(next)
     return
   }
+  if (await enterNoOrgSession()) return
   await endSessionAfterOrgExit(clearAuth)
 }
 

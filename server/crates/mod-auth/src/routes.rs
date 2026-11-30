@@ -591,9 +591,13 @@ async fn invite_accept(State(c): S, Path(token): Path<String>, req: Request) -> 
     let full_name = i.body.get("full_name").and_then(Value::as_str).unwrap_or("").to_owned();
     let code = i.body.get("code").and_then(Value::as_str).map(str::to_owned);
     let user = match &bearer {
-        Some(b) => match c.authn.authenticate(Some(b)).await {
+        // Token «chưa có công ty» (vừa rời công ty cuối) nhận lời mời bằng chính tài khoản đó.
+        Some(b) => match c.authn.authenticate_no_org(Some(b)).await {
             Ok(u) => Some(u.user_id),
-            Err(e) => return fail(HttpError::from(e)),
+            Err(_) => match c.authn.authenticate(Some(b)).await {
+                Ok(u) => Some(u.user_id),
+                Err(e) => return fail(HttpError::from(e)),
+            },
         },
         None => None,
     };
@@ -615,6 +619,10 @@ async fn invite_accept(State(c): S, Path(token): Path<String>, req: Request) -> 
 // ---------------------------------------------------------------- đăng nhập không mật khẩu (#675)
 
 const ACCOUNT_PASSWORD: &str = "/api/v1/auth/account/password";
+const NO_ORG_ME: &str = "/api/v1/auth/no-org/me";
+const NO_ORG_ORGS: &str = "/api/v1/auth/no-org/orgs";
+const NO_ORG_ACCEPT: &str = "/api/v1/auth/no-org/invitations/:id/accept";
+const NO_ORG_LOGOUT: &str = "/api/v1/auth/no-org/logout";
 
 /// Route đăng nhập không mật khẩu (#675), chỉ có ở bản Rust (`RUST_ONLY_*` của `trinity-http::router::check`). Không có tool
 /// MCP: đây là luồng người dùng tự đăng nhập/tự quản lý cách đăng nhập của mình, không phải tính năng cho agent.
@@ -631,12 +639,81 @@ pub fn login_specs() -> Vec<RouteSpec> {
         RouteSpec::new(Method::GET, "/api/v1/auth/google/callback", Access::Public),
         post("/api/v1/auth/ticket", Access::Public),
         post("/api/v1/auth/invitations/send-code", Access::Public),
+        // Trạng thái «chưa có công ty»: Public ở guard chung, tự xác thực bằng token riêng (`authenticate_no_org`).
+        get(NO_ORG_ME, Access::Public),
+        post(NO_ORG_ORGS, Access::Public),
+        post(NO_ORG_ACCEPT, Access::Public),
+        post(NO_ORG_LOGOUT, Access::Public),
         get("/api/v1/auth/account", Access::Member),
         post("/api/v1/auth/google/link", Access::Member),
         RouteSpec::new(Method::DELETE, "/api/v1/auth/account/identities/google", Access::Member).status_ok(200),
         RouteSpec::new(Method::PUT, ACCOUNT_PASSWORD, Access::Member).status_ok(200),
         RouteSpec::new(Method::DELETE, ACCOUNT_PASSWORD, Access::Member).status_ok(200),
     ]
+}
+
+fn bearer_of(req: &Request) -> Option<String> {
+    req.headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+}
+
+/// Xác thực token «chưa có công ty» của request (route công khai tự gọi): trả id tài khoản.
+async fn no_org_user(c: &AuthCtx, bearer: Option<&str>) -> Result<i32, Response> {
+    c.authn
+        .authenticate_no_org(bearer)
+        .await
+        .map(|u| u.user_id)
+        .map_err(|e| fail(HttpError::from(e)))
+}
+
+async fn no_org_me(State(c): S, req: Request) -> Response {
+    let uid = match no_org_user(&c, bearer_of(&req).as_deref()).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    res(c.auth.no_org_overview(uid).await)
+}
+
+/// `POST /auth/no-org/orgs`: tạo công ty đầu tiên (kiểm hạn mức gói và trần 20 như `POST /orgs`), xong cấp token công ty.
+async fn no_org_create(State(c): S, req: Request) -> Response {
+    let bearer = bearer_of(&req);
+    let uid = match no_org_user(&c, bearer.as_deref()).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(e) = c.auth.no_org_throttle(uid).await {
+        return auth_fail(e);
+    }
+    let i = inp!(c, req);
+    let name = i.body.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+    res(c.auth.create_my_org(uid, &name, i.ip()).await)
+}
+
+/// `POST /auth/no-org/invitations/:id/accept`: nhận một lời mời đang chờ gửi tới email của mình, xong cấp token công ty.
+async fn no_org_accept(State(c): S, Path(id): Path<String>, req: Request) -> Response {
+    let bearer = bearer_of(&req);
+    let uid = match no_org_user(&c, bearer.as_deref()).await {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(e) = c.auth.no_org_throttle(uid).await {
+        return auth_fail(e);
+    }
+    let i = inp!(c, req);
+    match id_of(&id) {
+        Ok(id) => res(c.auth.accept_pending_invitation(uid, id, i.ip()).await),
+        Err(e) => fail(e),
+    }
+}
+
+/// `POST /auth/no-org/logout`: thu hồi token «chưa có công ty» đã cấp (khi không còn công ty nào); web bỏ token.
+async fn no_org_logout(State(c): S, req: Request) -> Response {
+    match no_org_user(&c, bearer_of(&req).as_deref()).await {
+        Ok(uid) => res(c.auth.no_org_logout(uid).await),
+        Err(r) => r,
+    }
 }
 
 fn user_agent(req: &Request) -> Option<String> {
@@ -873,6 +950,10 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<AuthCtx>> {
             spec(&Method::POST, "/api/v1/auth/invitations/send-code"),
             invitation_send_code,
         )
+        .route(spec(&Method::GET, NO_ORG_ME), no_org_me)
+        .route(spec(&Method::POST, NO_ORG_ORGS), no_org_create)
+        .route(spec(&Method::POST, NO_ORG_ACCEPT), no_org_accept)
+        .route(spec(&Method::POST, NO_ORG_LOGOUT), no_org_logout)
         .route(spec(&Method::GET, "/api/v1/auth/account"), account)
         .route(spec(&Method::POST, "/api/v1/auth/google/link"), google_link)
         .route(
@@ -914,7 +995,7 @@ mod tests {
     #[test]
     fn route_dang_nhap_khong_mat_khau_chi_co_o_rust() {
         let table = login_specs();
-        assert_eq!(table.len(), 13);
+        assert_eq!(table.len(), 17);
         let rep = trinity_http::router::check::check_embedded(&table, false);
         assert!(rep.ok(), "{:#?}", rep.problems);
         assert_eq!(rep.declared, 0, "không trùng route nào trong routes.json");

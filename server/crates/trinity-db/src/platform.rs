@@ -371,6 +371,19 @@ impl Platform {
         .await?)
     }
 
+    /// Tên công ty (còn hoạt động) mà người dùng đang bị quản trị KHOÁ, công ty dùng gần nhất trước; không bị khoá ở đâu ⇒ `None`.
+    pub async fn locked_org_name(&self, user_id: i32) -> Result<Option<String>, DbError> {
+        let mut conn = self.pdb.acquire().await?;
+        Ok(sqlx::query_scalar(
+            "SELECT o.name FROM org_members m JOIN orgs o ON o.id = m.org_id
+              WHERE m.user_id = $1 AND o.status = 'active' AND m.removed_at IS NULL AND m.status <> 'active'
+              ORDER BY m.last_used_at DESC NULLS LAST, o.id LIMIT 1",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *conn)
+        .await?)
+    }
+
     /// Tổ chức đăng nhập mặc định của người dùng: tổ chức dùng gần nhất.
     pub async fn default_org_for_user(&self, user_id: i32) -> Result<Option<OrgRef>, DbError> {
         Ok(self.memberships(user_id).await?.first().map(|m| m.org))

@@ -21,6 +21,7 @@ import {
   type LoginMethods,
   type LoginResult,
 } from "@/lib/auth-api"
+import { landingPath } from "@/lib/landing"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { OtpInput, isCompleteCode } from "@/components/auth/otp-input"
 import { GoogleMark } from "@/components/auth/google-mark"
@@ -197,7 +198,8 @@ export default function LoginPage() {
     setAuth(res, res.tokens)
     // đang dở luồng cấp quyền AI (middleware chuyển `/oauth/authorize?...` sang `/login?next=...`) ⇒ quay lại đúng trang
     // đồng ý. Chỉ nhận `/oauth/authorize` (safeNextPath) — không dùng `next` làm open redirect.
-    router.push(readNext() ?? "/dashboard")
+    // Không còn công ty nào: vào màn «Chưa có công ty» (không bị chặn ở đăng nhập).
+    router.push(landingPath(res, readNext()))
   }
 
   const shownError = loginError ?? urlError

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { QueryClient, QueryClientProvider, QueryCache, MutationCache } from '@tanstack/react-query'
 import { Toaster } from 'sonner'
 import axios from 'axios'
+import { usePathname, useRouter } from 'next/navigation'
 import { useAuthStore } from '@/store/auth'
 import { getAccessToken, getRefreshToken } from '@/lib/token-storage'
 import { initGlobalErrorHandlers, logFrontendError } from '@/lib/fe-logger'
@@ -15,6 +16,7 @@ import { TokenRefreshScheduler } from '@/components/token-refresh-scheduler'
 import { ServiceWorkerRegister } from '@/components/sw-register'
 import { persistKey, restoreQueries, startPersisting } from '@/lib/query-persist'
 import { onWipe } from '@/lib/local-cache'
+import { NO_ORG_PATH, isNoOrgAllowedPath } from '@/lib/landing'
 
 function makeQueryClient(): QueryClient {
   return new QueryClient({
@@ -113,6 +115,21 @@ function QueryPersistence({ client }: { client: QueryClient }) {
   return null
 }
 
+/**
+ * Phiên «chưa có công ty» chỉ có việc ở màn riêng của nó (và trang đăng nhập/mời): vào vỏ ứng dụng thì token đó không gọi được
+ * API công ty nào, nên đưa về màn «Chưa có công ty» ngay thay vì để các lời gọi 401 rồi đăng xuất.
+ */
+function NoOrgGuard() {
+  const noOrg = useAuthStore((s: { noOrg: boolean }) => s.noOrg)
+  const hasToken = useAuthStore((s) => !!s.accessToken)
+  const pathname = usePathname()
+  const router = useRouter()
+  useEffect(() => {
+    if (noOrg && hasToken && !isNoOrgAllowedPath(pathname)) router.replace(NO_ORG_PATH)
+  }, [noOrg, hasToken, pathname, router])
+  return null
+}
+
 export default function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => getQueryClient())
   const hasHydrated = useAuthStore((s: { _hasHydrated: boolean }) => s._hasHydrated)
@@ -155,6 +172,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       <BuildIdWatcher />
       <ChunkErrorWatcher />
       <TokenRefreshScheduler />
+      <NoOrgGuard />
       <QueryPersistence client={queryClient} />
       <ServiceWorkerRegister />
     </QueryClientProvider>

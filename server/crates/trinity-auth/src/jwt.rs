@@ -85,6 +85,13 @@ pub const ACCESS_TTL_SECS: u64 = 15 * 60;
 /// Refresh token 7 ngày.
 pub const REFRESH_TTL_SECS: u64 = 7 * 24 * 3600;
 
+/// Refresh token «chưa có công ty» 24 giờ.
+pub const NO_ORG_REFRESH_TTL_SECS: u64 = 24 * 3600;
+/// `type` của access token «chưa có công ty».
+pub const KIND_NO_ORG: &str = "no_org";
+/// `type` của refresh token «chưa có công ty».
+pub const KIND_NO_ORG_REFRESH: &str = "no_org_refresh";
+
 /// Payload. Thứ tự trường là thứ tự Node ghi (để token Rust ký giống từng byte token Node với cùng đầu vào).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Claims {
@@ -165,6 +172,45 @@ impl Claims {
 
     pub fn is_refresh(&self) -> bool {
         self.kind.as_deref() == Some("refresh")
+    }
+
+    /// Access token thường (không `type`): chỉ loại này được vào API công ty. Token «chưa có công ty» mang `type` riêng nên
+    /// KHÔNG qua được kiểm này, dù `org_id` trống (thiếu `org_id` thường được hiểu là công ty 1).
+    pub fn is_plain_access(&self) -> bool {
+        self.kind.is_none()
+    }
+
+    /// Access token của tài khoản chưa có công ty nào: chỉ dùng cho nhóm route `/auth/no-org/*` và nhận lời mời.
+    pub fn no_org_access(sub: i64, email: &str, now: u64) -> Self {
+        Self {
+            kind: Some(KIND_NO_ORG.to_owned()),
+            ..Self::access(sub, email, None, None, now)
+        }
+    }
+
+    /// Refresh token của trạng thái chưa có công ty: hạn 24 giờ TUYỆT ĐỐI tính từ lần đăng nhập (làm mới giữ nguyên `exp` cũ
+    /// qua `until`, không gia hạn vô hạn). Đăng xuất thu hồi bằng `tokens_valid_after` (xem `no_org_logout`).
+    pub fn no_org_refresh(sub: i64, now: u64, until: Option<f64>) -> Self {
+        Self {
+            sub,
+            email: String::new(),
+            kind: Some(KIND_NO_ORG_REFRESH.to_owned()),
+            sid: None,
+            org_id: None,
+            cid: None,
+            jti: None,
+            iat: Some(now as f64),
+            exp: Some(until.unwrap_or((now + NO_ORG_REFRESH_TTL_SECS) as f64)),
+            nbf: None,
+        }
+    }
+
+    pub fn is_no_org_access(&self) -> bool {
+        self.kind.as_deref() == Some(KIND_NO_ORG)
+    }
+
+    pub fn is_no_org_refresh(&self) -> bool {
+        self.kind.as_deref() == Some(KIND_NO_ORG_REFRESH)
     }
 }
 

@@ -183,14 +183,19 @@ async fn ma_qua_smtp_gia_dang_nhap_mot_lan() {
         (json!(600), json!(30))
     );
     assert_eq!(b["expires_in"], c["expires_in"]);
-    let got = smtp.wait_for(1).await;
+    let mut got = smtp.wait_for(2).await;
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    got.extend(smtp.take());
     assert_eq!(
-        got.len() + smtp.take().len(),
-        1,
-        "chỉ một thư: email lạ và tài khoản khoá không nhận"
+        got.len(),
+        2,
+        "hai thư: tài khoản thường và tài khoản bị khoá (vào màn «chưa có công ty»); email lạ không nhận"
     );
-    let m = &got[0];
+    assert!(got.iter().all(|m| m.to != vec!["la@login.example.org".to_owned()]));
+    let m = got
+        .iter()
+        .find(|m| m.to == vec!["Mot@Login.example.org".to_owned()])
+        .unwrap();
     assert_eq!(m.to, vec!["Mot@Login.example.org".to_owned()]);
     assert_eq!(m.header("Reply-To").as_deref(), Some("ho-tro@example.test"));
     let body = m.decoded_text();
@@ -641,6 +646,35 @@ fn location(o: GoogleOutcome) -> String {
 
 #[tokio::test]
 #[ignore = "cần Postgres (TEST_DATABASE_URL)"]
+async fn google_khong_con_cong_ty_nao_van_dang_nhap_vao_man_chua_co_cong_ty() {
+    let _g = SERIAL.lock().await;
+    reset().await;
+    exec("UPDATE org_members SET removed_at = now() WHERE org_id = 1 AND user_id = 9201").await;
+    let idp = Idp::start().await;
+    let svc = service(LoginOptions {
+        google: Some(idp.config()),
+        ..LoginOptions::default()
+    })
+    .await;
+    // Lần đầu (chưa liên kết, khớp theo email) rồi lần hai (đã liên kết): đều vào «chưa có công ty».
+    for (i, sub) in ["g-no-org", "g-no-org"].iter().enumerate() {
+        let (state, nonce) = begin(&svc, None, None);
+        idp.next_token(idp.sign(&claims(&nonce, sub, "mot@login.example.org"), "k1"))
+            .await;
+        let ip = format!("10.0.7.{}", i + 1);
+        let loc = location(svc.google_callback(&cb(&state), Some(&state), Some(&ip), true).await);
+        assert!(loc.starts_with("/auth/complete#ticket="), "{loc}");
+        let frag: HashMap<String, String> = form_urlencoded::parse(loc.split('#').nth(1).unwrap().as_bytes())
+            .into_owned()
+            .collect();
+        let out = svc.redeem_ticket(&frag["ticket"]).unwrap();
+        assert_eq!(out["no_org"], true);
+        assert_eq!(out["user"]["id"], 9201);
+    }
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL)"]
 async fn google_gan_vao_tai_khoan_trung_email_va_ve_mot_lan() {
     let _g = SERIAL.lock().await;
     reset().await;
@@ -836,7 +870,8 @@ async fn google_tu_choi_state_nonce_aud_email_chua_xac_minh_va_email_la() {
         svc.google_callback(&cb(&state), Some(&state), Some("10.0.6.5"), true)
             .await,
     );
-    assert!(loc.contains("kho%C3%A1"), "{loc}");
+    // Bị khoá ở công ty duy nhất: vẫn đăng nhập được (vào màn «chưa có công ty»), không báo lỗi.
+    assert!(loc.starts_with("/auth/complete#ticket="), "{loc}");
     // next ngoài (open redirect) bị bỏ.
     let (state, nonce) = begin(&svc, Some("//evil.example/x"), None);
     idp.next_token(idp.sign(&claims(&nonce, "g-1", "mot@login.example.org"), "k1"))

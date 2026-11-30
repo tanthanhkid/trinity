@@ -13,6 +13,7 @@ import {
   clearTokens,
 } from './token-storage'
 import { logFrontendError } from './fe-logger'
+import { isNoOrgAllowedPath } from './landing'
 import type { AuthMe, Company, OrgSummary, Role, User } from '../types/auth'
 
 // Trình duyệt: /api/v1 (tương đối, cùng origin, không CORS) — qua route handler của Next (compose cũ) hoặc qua Rust (cấu hình lai).
@@ -53,6 +54,9 @@ interface RefreshResponse {
   company?: Company
   /** Tổ chức của phiên đã bị xoá: máy chủ cho vào tổ chức khác của người dùng. */
   org_switched?: boolean
+  /** Không còn công ty nào: phiên «chưa có công ty» (token riêng). */
+  no_org?: boolean
+  locked_org?: string | null
 }
 
 type FailedQueueItem = {
@@ -69,7 +73,20 @@ let failedQueue: FailedQueueItem[] = []
  * tổ chức cũ và nạp lại Tổng quan thay vì để người dùng nhìn dữ liệu cũ hay phải đăng nhập lại.
  */
 function landInOtherOrgIfSwitched(data: unknown): void {
-  if (!data || (data as { org_switched?: unknown }).org_switched !== true) return
+  if (!data) return
+  // Rời / bị xoá khỏi công ty cuối (hoặc công ty cuối bị xoá): máy chủ cấp phiên «chưa có công ty» thay vì đăng xuất.
+  // Đang ở màn đó rồi (làm mới token định kỳ) thì không điều hướng lại.
+  if ((data as { no_org?: unknown }).no_org === true) {
+    if (typeof window === 'undefined' || isNoOrgAllowedPath(window.location.pathname)) return
+    isLoggingOut = true
+    void import('./query-client').then(({ queryClient }) => {
+      void queryClient.cancelQueries()
+      queryClient.clear()
+      window.location.assign('/chua-co-cong-ty')
+    })
+    return
+  }
+  if ((data as { org_switched?: unknown }).org_switched !== true) return
   isLoggingOut = true
   void import('./query-client').then(({ queryClient }) => {
     void queryClient.cancelQueries()
@@ -154,6 +171,7 @@ function resolveRefreshedAuthMe(
 ): AuthMe | null {
   const user = data.user ?? current.user
   if (!user) return null
+  if (data.no_org === true) return { user, noOrg: true, lockedOrg: data.locked_org ?? null }
   return {
     user,
     role: data.role ?? current.role ?? undefined,

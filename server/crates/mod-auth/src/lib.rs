@@ -13,6 +13,7 @@ pub mod dto;
 pub mod google;
 mod invitations;
 pub mod login;
+pub mod no_org;
 pub mod org;
 mod rate_limit;
 pub mod routes;
@@ -266,6 +267,50 @@ impl AuthService {
         .fetch_optional(&mut *c)
         .await
         .map_err(|e| internal("tìm theo email", e))
+    }
+
+    /// Tìm người dùng để ĐĂNG NHẬP: trong công ty đang xét, không thấy thì tìm trong bảng toàn cục. Người không còn là thành
+    /// viên công ty nào không hiện qua kết nối công ty (RLS chỉ cho thấy thành viên) nhưng vẫn đăng nhập được vào trạng thái
+    /// «chưa có công ty»: dòng trả về có `status = 'removed'`, không vai trò.
+    async fn find_for_login(&self, company: CompanyRef, email: &str) -> Res<Option<UserRow>> {
+        if let Some(u) = self.find_by_email(company, email).await? {
+            return Ok(Some(u));
+        }
+        let Some(id) = self
+            .platform
+            .user_id_by_email(email)
+            .await
+            .map_err(|e| internal("tìm theo email", e))?
+        else {
+            return Ok(None);
+        };
+        self.find_global_by_id(id).await
+    }
+
+    /// Như [`Self::find_for_login`] nhưng theo id.
+    async fn find_for_login_by_id(&self, company: CompanyRef, id: i32) -> Res<Option<UserRow>> {
+        if let Some(u) = self.find_by_id(company, id).await? {
+            return Ok(Some(u));
+        }
+        self.find_global_by_id(id).await
+    }
+
+    /// Người dùng theo id qua kết nối nền tảng (thấy mọi tài khoản), không gắn công ty: `status = 'removed'`, không vai trò.
+    async fn find_global_by_id(&self, id: i32) -> Res<Option<UserRow>> {
+        let mut c = self
+            .db
+            .platform()
+            .acquire()
+            .await
+            .map_err(|e| internal("platform", e))?;
+        sqlx::query_as(
+            "SELECT u.id, u.email, u.password_hash, u.full_name, u.avatar_url, 'removed' AS status, \
+             u.tokens_valid_after, NULL::text AS team_name, NULL::text AS role FROM users u WHERE u.id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *c)
+        .await
+        .map_err(|e| internal("tìm theo id", e))
     }
 
     async fn find_by_id(&self, company: CompanyRef, id: i32) -> Res<Option<UserRow>> {
@@ -598,7 +643,7 @@ impl AuthService {
                 l.record_attempt(s, now);
             }
         };
-        let Some(user) = self.find_by_email(company, email).await? else {
+        let Some(user) = self.find_for_login(company, email).await? else {
             // Email lạ vẫn tốn một lần băm: thời gian trả lời không phân biệt được email có tài khoản hay không.
             password::verify(password_in.to_owned(), DUMMY_HASH.to_owned()).await;
             fail(self);
@@ -612,18 +657,17 @@ impl AuthService {
                 .await;
             return Err(unauthorized("Email hoặc mật khẩu không đúng"));
         }
-        if user.status != "active" {
-            fail(self);
-            let (reason, text) = self.inactive_denial(&user).await?;
-            self.log_login(company, Some(user.id), email, false, ip, reason).await;
-            return Err(unauthorized(text));
-        }
         {
             let mut l = self.limiter();
             l.reset_attempts(&key);
             if let Some(s) = &slow {
                 l.reset_attempts(s);
             }
+        }
+        if user.status != "active" {
+            // Mật khẩu đúng nhưng không còn là thành viên đang hoạt động của công ty này: vào công ty khác còn hoạt động, hoặc
+            // vào trạng thái «chưa có công ty» (không bao giờ bị kẹt ngoài).
+            return self.complete_login(company, user, ip, "password").await;
         }
         self.log_login(company, Some(user.id), email, true, ip, LoginReason::Ok)
             .await;
@@ -770,6 +814,11 @@ impl AuthService {
 
     /// `POST /auth/refresh`.
     pub async fn refresh(&self, refresh_token: &str) -> Res<Value> {
+        if let Ok(c) = jwt::verify(refresh_token, &self.cfg.jwt_secret)
+            && c.is_no_org_refresh()
+        {
+            return self.refresh_no_org(&c).await;
+        }
         let claims = self.verify_refresh(refresh_token)?;
         let cid = claims.company_id();
         // Token quyết định tổ chức, bất kể gợi ý nào ở route công khai.
@@ -787,9 +836,13 @@ impl AuthService {
             Some(id) => self.find_by_id(company, id).await?,
             None => None,
         };
-        let Some(user) = user.filter(|u| u.status == "active") else {
+        let Some(user) = user else {
             return Err(unauthorized("Tài khoản không hợp lệ hoặc đã bị khoá"));
         };
+        if user.status != "active" {
+            // Đã rời / bị xoá / bị khoá khỏi công ty này: sang công ty khác còn hoạt động, hoặc «chưa có công ty» (không đăng xuất).
+            return self.refresh_after_membership_lost(&claims, company, user).await;
+        }
         if self.security.is_blacklisted(company.id(), user.id) {
             return Err(expired());
         }
@@ -827,8 +880,8 @@ impl AuthService {
 
     /// Làm mới khi tổ chức của token không còn hoạt động (đã bị xoá): người dùng còn là thành viên hoạt động của tổ chức khác
     /// thì vào tổ chức dùng gần nhất của họ (phản hồi như đăng nhập, thêm `org_switched: true` để web nạp lại sạch cache);
-    /// không còn tổ chức nào ⇒ 401. Chỉ áp cho tổ chức đã xoá: người bị xoá/khoá khỏi tổ chức VẪN hoạt động thì không tới đây
-    /// (tìm người dùng trong tổ chức đó thất bại ⇒ 401). Phiên đã đăng xuất (blacklist theo tổ chức cũ) không dùng được.
+    /// không còn tổ chức nào ⇒ phiên «chưa có công ty» (không đăng xuất). Chỉ áp cho tổ chức đã xoá; người bị xoá/khoá khỏi tổ chức
+    /// VẪN hoạt động đi đường `refresh_after_membership_lost`. Phiên đã đăng xuất (blacklist theo tổ chức cũ) không dùng được.
     async fn refresh_after_org_gone(&self, claims: &Claims, old_org: i64) -> Res<Value> {
         let gone = || unauthorized("Công ty của tài khoản này không còn hoạt động");
         let Ok(user_id) = i32::try_from(claims.sub) else {
@@ -840,7 +893,20 @@ impl AuthService {
             .await
             .map_err(|e| internal("tổ chức của tôi", e))?
         else {
-            return Err(gone());
+            // Công ty cuối đã bị xoá: không đăng xuất, đưa sang «chưa có công ty» (phiên chưa bị đăng xuất, token chưa bị vô hiệu).
+            if let Ok(old) = i32::try_from(old_org)
+                && self.security.is_blacklisted(old, user_id)
+            {
+                return Err(gone());
+            }
+            let user = self.find_global_by_id(user_id).await?.ok_or_else(gone)?;
+            if user
+                .tokens_valid_after
+                .is_some_and(|a| claims.iat.unwrap_or(0.0).floor() < a.timestamp() as f64)
+            {
+                return Err(gone());
+            }
+            return self.no_org_token_response(&user, None).await;
         };
         if let Ok(old) = i32::try_from(old_org)
             && self.security.is_blacklisted(old, user_id)

@@ -10,6 +10,7 @@
 use serde_json::{Value, json};
 use trinity_auth::jwt::{self, Claims};
 use trinity_db::plans;
+use trinity_kernel::error::HttpError;
 
 use crate::org::MAX_OWNED_ORGS;
 use crate::{AuthService, LoginReason, Res, UserRow, internal, unauthorized};
@@ -17,27 +18,25 @@ use trinity_db::CompanyRef;
 
 impl AuthService {
     /// Đăng nhập đã xác thực xong mà không còn công ty hoạt động nào ⇒ vào trạng thái «chưa có công ty» (ghi nhật ký thành công).
-    pub(crate) async fn login_without_org(&self, user: &UserRow, ip: Option<&str>, method: &str) -> Res<Value> {
-        self.log_login_via(
-            CompanyRef::DEFAULT,
-            Some(user.id),
-            &user.email,
-            true,
-            ip,
-            LoginReason::Ok,
-            method,
-        )
-        .await;
-        self.no_org_token_response(user).await
+    pub(crate) async fn login_without_org(
+        &self,
+        company: CompanyRef,
+        user: &UserRow,
+        ip: Option<&str>,
+        method: &str,
+    ) -> Res<Value> {
+        self.log_login_via(company, Some(user.id), &user.email, true, ip, LoginReason::Ok, method)
+            .await;
+        self.no_org_token_response(user, None).await
     }
 
     /// Cặp token «chưa có công ty» + hồ sơ tối thiểu. `locked_org` = tên công ty đang khoá tài khoản (nếu có) để web nói đúng sự
     /// thật: bị quản trị khoá khác với đã rời.
-    pub(crate) async fn no_org_token_response(&self, user: &UserRow) -> Res<Value> {
+    pub(crate) async fn no_org_token_response(&self, user: &UserRow, refresh_until: Option<f64>) -> Res<Value> {
         let now = Self::now() / 1000;
         let sign = |c: &Claims| jwt::sign(c, &self.cfg.jwt_secret).map_err(|e| internal("ký token", e));
         let access = sign(&Claims::no_org_access(i64::from(user.id), &user.email, now))?;
-        let refresh = sign(&Claims::no_org_refresh(i64::from(user.id), now))?;
+        let refresh = sign(&Claims::no_org_refresh(i64::from(user.id), now, refresh_until))?;
         let locked_org = self
             .platform
             .locked_org_name(user.id)
@@ -85,7 +84,7 @@ impl AuthService {
             }
             return Ok(v);
         }
-        self.no_org_token_response(&user).await
+        self.no_org_token_response(&user, claims.exp).await
     }
 
     /// Làm mới khi người dùng không còn là thành viên đang hoạt động của công ty trong token (tự rời, bị xoá, bị khoá): không đăng
@@ -116,6 +115,15 @@ impl AuthService {
                 return Err(expired());
             }
         }
+        // Phiên bị thay bởi lần đăng nhập ở nơi khác (một phiên) thì không dùng để rơi sang công ty khác.
+        if !self
+            .security
+            .is_current_session(company.id(), user.id, claims.sid.as_deref())
+        {
+            return Err(unauthorized(
+                "Tài khoản vừa đăng nhập ở nơi khác, phiên này đã bị đăng xuất",
+            ));
+        }
         let mut v = self.complete_login(company, user, None, "org_fallback").await?;
         if v.get("no_org").is_none()
             && let Some(o) = v.as_object_mut()
@@ -123,6 +131,44 @@ impl AuthService {
             o.insert("org_switched".into(), Value::Bool(true));
         }
         Ok(v)
+    }
+
+    /// Giới hạn tốc độ cho các việc ghi của phiên «chưa có công ty» (tạo công ty, nhận lời mời): theo tài khoản.
+    pub async fn no_org_throttle(&self, user_id: i32) -> Res<()> {
+        let key = format!("no-org-act:{user_id}");
+        if let Some(retry) = self.enforce_rate_limit(&key) {
+            return Err(crate::AuthFail(Box::new(crate::AuthFailBody {
+                error: HttpError::new(429, "Quá nhiều lần thử, vui lòng thử lại sau"),
+                retry_after: Some(retry),
+            })));
+        }
+        self.limiter().record_attempt(&key, Self::now());
+        Ok(())
+    }
+
+    /// `POST /auth/no-org/logout`: không có phiên phía máy chủ để thu hồi, nên làm token cấp trước lúc này mất hiệu lực
+    /// (`tokens_valid_after`) — nhưng CHỈ khi người dùng thật sự không còn công ty nào (không đá phiên công ty ở thiết bị khác).
+    pub async fn no_org_logout(&self, user_id: i32) -> Res<Value> {
+        let has_org = self
+            .platform
+            .default_org_for_user(user_id)
+            .await
+            .map_err(|e| internal("tổ chức của tôi", e))?
+            .is_some();
+        if !has_org {
+            let mut c = self
+                .db
+                .platform()
+                .acquire()
+                .await
+                .map_err(|e| internal("platform", e))?;
+            sqlx::query("UPDATE users SET tokens_valid_after = now() WHERE id = $1")
+                .bind(user_id)
+                .execute(&mut *c)
+                .await
+                .map_err(|e| internal("đăng xuất", e))?;
+        }
+        Ok(json!({ "message": "Đăng xuất thành công" }))
     }
 
     /// `GET /auth/no-org/me`: hồ sơ tối thiểu, gói thực tế của tôi, số công ty còn được tạo, lời mời đang chờ.

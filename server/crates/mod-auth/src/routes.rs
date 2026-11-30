@@ -683,6 +683,9 @@ async fn no_org_create(State(c): S, req: Request) -> Response {
         Ok(u) => u,
         Err(r) => return r,
     };
+    if let Err(e) = c.auth.no_org_throttle(uid).await {
+        return auth_fail(e);
+    }
     let i = inp!(c, req);
     let name = i.body.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
     res(c.auth.create_my_org(uid, &name, i.ip()).await)
@@ -695,6 +698,9 @@ async fn no_org_accept(State(c): S, Path(id): Path<String>, req: Request) -> Res
         Ok(u) => u,
         Err(r) => return r,
     };
+    if let Err(e) = c.auth.no_org_throttle(uid).await {
+        return auth_fail(e);
+    }
     let i = inp!(c, req);
     match id_of(&id) {
         Ok(id) => res(c.auth.accept_pending_invitation(uid, id, i.ip()).await),
@@ -702,12 +708,12 @@ async fn no_org_accept(State(c): S, Path(id): Path<String>, req: Request) -> Res
     }
 }
 
-/// `POST /auth/no-org/logout`: phiên «chưa có công ty» không có trạng thái phía máy chủ; web bỏ token.
+/// `POST /auth/no-org/logout`: thu hồi token «chưa có công ty» đã cấp (khi không còn công ty nào); web bỏ token.
 async fn no_org_logout(State(c): S, req: Request) -> Response {
-    if let Err(r) = no_org_user(&c, bearer_of(&req).as_deref()).await {
-        return r;
+    match no_org_user(&c, bearer_of(&req).as_deref()).await {
+        Ok(uid) => res(c.auth.no_org_logout(uid).await),
+        Err(r) => r,
     }
-    Json(json!({ "message": "Đăng xuất thành công" })).into_response()
 }
 
 fn user_agent(req: &Request) -> Option<String> {

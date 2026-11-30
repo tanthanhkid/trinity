@@ -13,6 +13,7 @@ import {
   clearTokens,
 } from './token-storage'
 import { logFrontendError } from './fe-logger'
+import { isNoOrgAllowedPath } from './landing'
 import type { AuthMe, Company, OrgSummary, Role, User } from '../types/auth'
 
 // Trình duyệt: /api/v1 (tương đối, cùng origin, không CORS) — qua route handler của Next (compose cũ) hoặc qua Rust (cấu hình lai).
@@ -76,7 +77,7 @@ function landInOtherOrgIfSwitched(data: unknown): void {
   // Rời / bị xoá khỏi công ty cuối (hoặc công ty cuối bị xoá): máy chủ cấp phiên «chưa có công ty» thay vì đăng xuất.
   // Đang ở màn đó rồi (làm mới token định kỳ) thì không điều hướng lại.
   if ((data as { no_org?: unknown }).no_org === true) {
-    if (typeof window === 'undefined' || window.location.pathname.startsWith('/chua-co-cong-ty')) return
+    if (typeof window === 'undefined' || isNoOrgAllowedPath(window.location.pathname)) return
     isLoggingOut = true
     void import('./query-client').then(({ queryClient }) => {
       void queryClient.cancelQueries()

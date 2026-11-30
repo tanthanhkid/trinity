@@ -963,6 +963,10 @@ impl AuthService {
                JOIN orgs o ON o.id = i.org_id AND o.status = 'active'
                LEFT JOIN users u ON u.id = i.invited_by
               WHERE lower(i.email) = lower($1) AND {USABLE_INVITATION_SQL}
+                AND NOT EXISTS (
+                  SELECT 1 FROM org_members lm JOIN users lu ON lu.id = lm.user_id
+                   WHERE lm.org_id = i.org_id AND lower(lu.email) = lower(i.email)
+                     AND lm.removed_at IS NULL AND lm.status <> 'active')
               ORDER BY i.created_at DESC, i.id DESC"
         )))
         .bind(email)
@@ -1006,6 +1010,29 @@ impl AuthService {
                 .map_err(|e| fail_sql("lời mời", e))?
         };
         let Some(org) = org else { return Err(gone()) };
+        // Đang bị quản trị công ty đó khoá: lời mời không phải đường mở khoá.
+        let locked: bool = {
+            let mut c = self
+                .db
+                .platform()
+                .acquire()
+                .await
+                .map_err(|e| internal("platform", e))?;
+            sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM org_members WHERE org_id = $1 AND user_id = $2 AND removed_at IS NULL AND status <> 'active')",
+            )
+            .bind(org)
+            .bind(user_id)
+            .fetch_one(&mut *c)
+            .await
+            .map_err(|e| fail_sql("thành viên", e))?
+        };
+        if locked {
+            return Err(HttpError::forbidden(
+                "Bạn đang bị quản trị công ty này tạm khoá. Hãy nhờ họ mở khoá thay vì nhận lời mời.",
+            )
+            .into());
+        }
         let Some(company) = self
             .platform
             .active_company(org)

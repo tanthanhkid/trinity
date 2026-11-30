@@ -880,8 +880,8 @@ impl AuthService {
 
     /// Làm mới khi tổ chức của token không còn hoạt động (đã bị xoá): người dùng còn là thành viên hoạt động của tổ chức khác
     /// thì vào tổ chức dùng gần nhất của họ (phản hồi như đăng nhập, thêm `org_switched: true` để web nạp lại sạch cache);
-    /// không còn tổ chức nào ⇒ 401. Chỉ áp cho tổ chức đã xoá: người bị xoá/khoá khỏi tổ chức VẪN hoạt động thì không tới đây
-    /// (tìm người dùng trong tổ chức đó thất bại ⇒ 401). Phiên đã đăng xuất (blacklist theo tổ chức cũ) không dùng được.
+    /// không còn tổ chức nào ⇒ phiên «chưa có công ty» (không đăng xuất). Chỉ áp cho tổ chức đã xoá; người bị xoá/khoá khỏi tổ chức
+    /// VẪN hoạt động đi đường `refresh_after_membership_lost`. Phiên đã đăng xuất (blacklist theo tổ chức cũ) không dùng được.
     async fn refresh_after_org_gone(&self, claims: &Claims, old_org: i64) -> Res<Value> {
         let gone = || unauthorized("Công ty của tài khoản này không còn hoạt động");
         let Ok(user_id) = i32::try_from(claims.sub) else {
@@ -906,7 +906,7 @@ impl AuthService {
             {
                 return Err(gone());
             }
-            return self.no_org_token_response(&user).await;
+            return self.no_org_token_response(&user, None).await;
         };
         if let Ok(old) = i32::try_from(old_org)
             && self.security.is_blacklisted(old, user_id)

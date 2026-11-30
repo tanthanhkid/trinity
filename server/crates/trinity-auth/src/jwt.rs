@@ -188,8 +188,9 @@ impl Claims {
         }
     }
 
-    /// Refresh token của trạng thái chưa có công ty: hạn 24 giờ (ngắn hơn refresh thường vì không thu hồi theo phiên được).
-    pub fn no_org_refresh(sub: i64, now: u64) -> Self {
+    /// Refresh token của trạng thái chưa có công ty: hạn 24 giờ TUYỆT ĐỐI tính từ lần đăng nhập (làm mới giữ nguyên `exp` cũ
+    /// qua `until`, không gia hạn vô hạn). Đăng xuất thu hồi bằng `tokens_valid_after` (xem `no_org_logout`).
+    pub fn no_org_refresh(sub: i64, now: u64, until: Option<f64>) -> Self {
         Self {
             sub,
             email: String::new(),
@@ -199,7 +200,7 @@ impl Claims {
             cid: None,
             jti: None,
             iat: Some(now as f64),
-            exp: Some((now + NO_ORG_REFRESH_TTL_SECS) as f64),
+            exp: Some(until.unwrap_or((now + NO_ORG_REFRESH_TTL_SECS) as f64)),
             nbf: None,
         }
     }

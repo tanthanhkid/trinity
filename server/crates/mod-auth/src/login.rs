@@ -808,7 +808,7 @@ impl AuthService {
                 return Box::pin(self.complete_login(next, u, ip, method)).await;
             }
             // Không còn công ty nào hoạt động: đăng nhập thành công vào trạng thái «chưa có công ty».
-            return self.login_without_org(&user, ip, method).await;
+            return self.login_without_org(company, &user, ip, method).await;
         }
         self.log_login_via(company, Some(user.id), &user.email, true, ip, LoginReason::Ok, method)
             .await;

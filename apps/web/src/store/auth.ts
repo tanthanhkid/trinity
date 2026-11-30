@@ -89,7 +89,7 @@ export const useAuthStore = create<AuthState>()(
               isAdmin: false,
               isOwner: false,
               noOrg: true,
-              lockedOrg: auth.lockedOrg ?? prev.lockedOrg,
+              lockedOrg: auth.lockedOrg ?? null,
               accessToken: tokens.accessToken,
               refreshToken: tokens.refreshToken,
             }

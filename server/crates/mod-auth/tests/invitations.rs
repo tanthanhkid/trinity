@@ -748,6 +748,53 @@ async fn roi_cong_ty_cuoi_lam_moi_phien_vao_man_chua_co_cong_ty_con_dang_xuat_th
 
 #[tokio::test]
 #[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn chua_co_cong_ty_dang_xuat_thu_hoi_token_va_lam_moi_giu_han_tuyet_doi() {
+    let e = setup_env(false).await;
+    e.set_member(e.b, e.owner_b, "removed_at = now()").await;
+    let r = e.login_b("password-b-123").await.unwrap();
+    let refresh = r["refresh_token"].as_str().unwrap().to_owned();
+    let exp0 = jwt::verify(&refresh, SECRET).unwrap().exp.unwrap();
+    // Làm mới không gia hạn: hạn tuyệt đối 24 giờ từ lần đăng nhập.
+    let r2 = e.svc.refresh(&refresh).await.unwrap();
+    assert_eq!(
+        jwt::verify(r2["refresh_token"].as_str().unwrap(), SECRET)
+            .unwrap()
+            .exp
+            .unwrap(),
+        exp0
+    );
+    // Đăng xuất: token cấp trước đó chết (làm mới và gọi API đều bị chặn); đăng nhập lại thì vào được.
+    let access = format!("Bearer {}", r2["access_token"].as_str().unwrap());
+    let auth = e.authenticator();
+    assert!(auth.authenticate_no_org(Some(&access)).await.is_ok());
+    e.svc.no_org_logout(e.owner_b).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    assert!(auth.authenticate_no_org(Some(&access)).await.is_err());
+    assert_eq!(e.svc.refresh(&refresh).await.unwrap_err().error().status(), 401);
+    assert_eq!(e.login_b("password-b-123").await.unwrap()["no_org"], true);
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn bi_khoa_o_cong_ty_moi_thi_khong_nhan_loi_moi_de_mo_khoa() {
+    let e = setup_env(false).await;
+    // Chủ B bị khoá ở A (đã là thành viên A) và A còn lời mời đang chờ cho email đó.
+    let t = e.invite(&e.owner(e.a), &e.email_b, OrgRole::Member).await;
+    e.accept(&t, InviteProof::User(e.owner_b), "").await.unwrap();
+    e.set_member(e.b, e.owner_b, "removed_at = now()").await;
+    e.set_member(e.a, e.owner_b, "status = 'locked'").await;
+    e.invite(&e.owner(e.a), &e.email_b, OrgRole::Member).await;
+    let o = e.svc.no_org_overview(e.owner_b).await.unwrap();
+    assert_eq!(
+        o["invitations"],
+        serde_json::json!([]),
+        "không liệt kê lời mời của công ty đang khoá mình"
+    );
+    assert_eq!(o["locked_org"], "Công ty A");
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
 async fn chua_co_cong_ty_nhan_loi_moi_dang_cho() {
     let e = setup_env(false).await;
     e.invite(&e.owner(e.a), &e.email_b.to_uppercase(), OrgRole::Member)

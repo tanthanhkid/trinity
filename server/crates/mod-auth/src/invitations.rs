@@ -1119,6 +1119,13 @@ impl AuthService {
                 if matches!(&current, Some((_, None, st)) if st != "active") {
                     return Err(conflict(LOCKED_MEMBER_MESSAGE));
                 }
+                // Đang bị quản trị khoá ở tổ chức này: mọi đường nhận lời mời (token, mã, id, Google) đều không được mở khoá.
+                if matches!(&current, Some((_, None, st)) if st != "active") {
+                    return Err(HttpError::forbidden(
+                        "Bạn đang bị quản trị công ty này tạm khoá. Hãy nhờ họ mở khoá thay vì nhận lời mời.",
+                    )
+                    .into());
+                }
                 let already_active = matches!(&current, Some((_, None, st)) if st == "active");
                 if !already_active {
                     assert_user_slot_available(&mut tx, company).await?;

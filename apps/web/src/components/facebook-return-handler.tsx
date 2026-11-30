@@ -3,7 +3,7 @@
 import { useEffect } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
-import { OAUTH_EVENT, type OAuthResult } from "@/lib/oauth-result"
+import { pushOAuthResult, type OAuthResult } from "@/lib/oauth-result"
 import { FB_KEYS, FB_RETURN_KEY, facebookResultMessage } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 
 /**
@@ -33,8 +33,7 @@ export function FacebookReturnHandler() {
     if (result === "connected") out = { kind: "success", text: `Đã kết nối ${Number(params.get("pages") ?? 0)} Page`, detail: params.get("notice") || undefined }
     else out = facebookResultMessage(result, params.get("reason"), params.get("notice"))
     if (out) {
-      const detail = out
-      window.dispatchEvent(new CustomEvent<OAuthResult>(OAUTH_EVENT, { detail }))
+      pushOAuthResult(out)
     }
     void qc.invalidateQueries({ queryKey: FB_KEYS.pages })
     void qc.invalidateQueries({ queryKey: ["setup", "wizard"] })

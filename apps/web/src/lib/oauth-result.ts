@@ -11,7 +11,7 @@ export function oauthResultFromParams(p: URLSearchParams): OAuthResult | null {
   const r = p.get("social")
   if (!r) return null
   const net = NETWORK_LABEL[p.get("network") ?? ""] ?? "kênh"
-  const notice = p.get("notice") || undefined
+  const notice = p.get("notice")?.slice(0, 700) || undefined
   if (r === "connected") {
     const n = Number(p.get("count") ?? 0)
     const text = p.get("network") === "facebook" ? `Đã nối ${n} Page Facebook.` : `Đã liên kết ${n} kênh ${net}.`.replace("kênh kênh", "kênh")
@@ -20,7 +20,7 @@ export function oauthResultFromParams(p: URLSearchParams): OAuthResult | null {
   if (r === "cancelled") return { kind: "info", text: `Đã huỷ liên kết ${net}.` }
   return {
     kind: "error",
-    text: p.get("reason") || `Liên kết ${net} không thành công. Bạn thử lại, hoặc kiểm cấu hình ứng dụng của mạng.`,
+    text: p.get("reason")?.slice(0, 700) || `Liên kết ${net} không thành công. Bạn thử lại, hoặc kiểm cấu hình ứng dụng của mạng.`,
   }
 }
 
@@ -33,3 +33,17 @@ export function stripOAuthParams(pathname: string, p: URLSearchParams): string {
 }
 
 export const OAUTH_EVENT = "trinity:oauth-result"
+
+let pending: OAuthResult | null = null
+
+/** Báo kết quả cho thanh thông báo; nếu thanh chưa gắn thì giữ lại cho tới khi nó gắn. */
+export function pushOAuthResult(detail: OAuthResult) {
+  pending = detail
+  window.dispatchEvent(new CustomEvent<OAuthResult>(OAUTH_EVENT, { detail }))
+}
+
+export function takePendingOAuthResult(): OAuthResult | null {
+  const r = pending
+  pending = null
+  return r
+}

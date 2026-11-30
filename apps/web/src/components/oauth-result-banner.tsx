@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { X } from "lucide-react"
-import { OAUTH_EVENT, oauthResultFromParams, stripOAuthParams, type OAuthResult } from "@/lib/oauth-result"
+import { OAUTH_EVENT, oauthResultFromParams, stripOAuthParams, takePendingOAuthResult, type OAuthResult } from "@/lib/oauth-result"
 
 const TONE: Record<OAuthResult["kind"], string> = {
   error: "border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100",
@@ -29,14 +29,20 @@ export function OAuthResultBanner() {
     if (!r) return
     // Đồng bộ từ URL (hệ thống ngoài) sang trạng thái thanh báo.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setMsg(r)
+    setMsg((prev) => (prev?.detail && !r.detail && prev.kind === r.kind ? prev : r))
     void qc.invalidateQueries({ queryKey: ["social"] })
     void qc.invalidateQueries({ queryKey: ["setup", "wizard"] })
     router.replace(stripOAuthParams(pathname, params))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
   useEffect(() => {
-    const on = (e: Event) => setMsg((e as CustomEvent<OAuthResult>).detail)
+    const early = takePendingOAuthResult()
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (early) setMsg(early)
+    const on = (e: Event) => {
+      takePendingOAuthResult()
+      setMsg((e as CustomEvent<OAuthResult>).detail)
+    }
     window.addEventListener(OAUTH_EVENT, on)
     return () => window.removeEventListener(OAUTH_EVENT, on)
   }, [])

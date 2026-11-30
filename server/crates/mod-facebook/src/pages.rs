@@ -441,6 +441,9 @@ pub async fn handle_callback(ctx: &Ctx<'_>, code: &str, state: &str, now_ms: i64
             Err(e) => {
                 failed += 1;
                 tracing::warn!("Kết nối Page {} lỗi: {e}", p.id);
+                if is_conflict(&e) {
+                    taken.push(taken_page_message(ctx, &p.id, &p.name, user_id).await);
+                }
             }
         }
     }

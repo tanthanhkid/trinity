@@ -83,7 +83,7 @@ function withParams(path: string, src: URLSearchParams, keys: readonly string[])
  */
 export function legacySocialHref(params: URLSearchParams): string {
   const tab = params.get("tab")
-  if (params.get("social") !== null || tab === "channels") return withParams(MK.channels, params, ["social", "count", "reason", "network"])
+  if (params.get("social") !== null || tab === "channels") return withParams(MK.channels, params, ["social", "count", "reason", "network", "notice"])
   switch (tab) {
     case "compose": return MK.compose
     case "drafts": return withParams(MK.drafts, params, ["draft"])

@@ -69,6 +69,11 @@ async fn one_i32(c: &mut PgConnection, sql: &str) -> i32 {
 async fn clean(c: &mut PgConnection) {
     exec(
         c,
+        "DELETE FROM org_routes WHERE kind = 'facebook_post' AND external_id LIKE 'm53a%'",
+    )
+    .await;
+    exec(
+        c,
         "DELETE FROM social_post_targets WHERE post_id IN (SELECT id FROM social_posts WHERE content LIKE 'm53a%')",
     )
     .await;
@@ -393,6 +398,27 @@ async fn callback_co_page_trung_cong_ty_khac() {
     assert!(out.moved[0].contains("«m53a Công ty kia»"), "{:?}", out.moved);
     let loc = accounts::callback_location(&ctx, "facebook", Some("CODE"), Some(&state), None, NOW).await;
     assert!(loc.contains("social=connected"), "{loc}");
+
+    // Công ty kia nối lại kênh đăng bài: công ty này không được giữ kênh đăng bài chạy song song.
+    exec(&mut c, &format!("UPDATE social_accounts SET status = 'active', last_error = NULL, access_token_enc = 'tok' WHERE org_id = {other} AND external_id = 'm53aa'")).await;
+    let ctx_o = Ctx {
+        db: &db,
+        env: &env,
+        graph: &graph,
+        platform: &platform,
+        company: CompanyRef::new(i64::from(other)).unwrap(),
+    };
+    let state_o = sign_social_state("bi-mat-jwt", actor, "facebook", None, Some(other), NOW);
+    accounts::handle_callback_detail(&ctx_o, "facebook", "CODE", &state_o, NOW)
+        .await
+        .unwrap();
+    let b_live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM social_accounts WHERE org_id = 1 AND external_id = 'm53aa' AND status = 'active'",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(b_live, 0, "kênh đăng bài chỉ ở một công ty");
 
     exec(&mut c, &format!("DELETE FROM notification_logs WHERE org_id IN ({other}, 1) AND event_type LIKE 'facebook.page.transferred%'")).await;
     exec(

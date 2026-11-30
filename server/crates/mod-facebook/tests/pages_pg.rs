@@ -562,6 +562,11 @@ const OTHER: &str = "m46 Công ty kia";
 const THIRD: &str = "m46 Công ty ba";
 
 async fn cleanup_orgs(o: &mut PgConnection) {
+    exec(
+        o,
+        "DELETE FROM org_routes WHERE kind = 'facebook_post' AND external_id LIKE 'm46%'",
+    )
+    .await;
     for name in [OTHER, THIRD] {
         let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM orgs WHERE name = $1")
             .bind(name)

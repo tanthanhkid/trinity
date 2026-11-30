@@ -512,14 +512,21 @@ pub struct PageMove {
     pub from_org: i32,
     /// Tên công ty cũ, chỉ có khi người nối là chủ/quản trị ở đó (không thì không lộ).
     pub from_name: Option<String>,
+    /// `false` khi chỉ kênh đăng bài chuyển (hộp thư Page vẫn ở công ty cũ).
+    pub inbox: bool,
 }
 
 impl PageMove {
-    /// Câu báo cho người vừa nối: Page đã chuyển từ công ty khác sang.
+    /// Câu báo cho người vừa nối: Page (hoặc kênh đăng bài của Page) đã chuyển từ công ty khác sang.
     pub fn message_for_new_owner(&self, page: &str) -> String {
+        let what = if self.inbox {
+            "Page"
+        } else {
+            "Kênh đăng bài của Page"
+        };
         match &self.from_name {
-            Some(o) => format!("Page «{page}» đã chuyển từ công ty «{o}» của bạn sang công ty này."),
-            None => format!("Page «{page}» đã chuyển từ công ty khác sang công ty này."),
+            Some(o) => format!("{what} «{page}» đã chuyển từ công ty «{o}» của bạn sang công ty này."),
+            None => format!("{what} «{page}» đã chuyển từ công ty khác sang công ty này."),
         }
     }
 }
@@ -568,16 +575,31 @@ pub async fn take_over_page(
         .await
         .map_err(db)?;
     set_scope(conn, to_org, true).await?;
-    let owner: Option<i64> =
-        sqlx::query_scalar("SELECT org_id FROM org_routes WHERE kind = 'facebook_page' AND external_id = $1")
+    // Hộp thư (webhook) theo `facebook_page`; kênh đăng bài theo `facebook_post` (công ty nối đăng bài gần nhất): hai thứ có thể ở
+    // hai công ty khác nhau, nên mỗi lần nối đều dọn kênh đăng bài của MỌI công ty khác đang giữ một trong hai.
+    let route_of = |kind: &'static str| {
+        sqlx::query_scalar::<_, i64>("SELECT org_id FROM org_routes WHERE kind = $1 AND external_id = $2")
+            .bind(kind)
             .bind(page_id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-    let Some(from) = owner.and_then(|o| i32::try_from(o).ok()).filter(|o| *o != to_org) else {
+    };
+    let others = |o: Option<i64>| o.and_then(|o| i32::try_from(o).ok()).filter(|o| *o != to_org);
+    let inbox_owner = others(route_of("facebook_page").fetch_optional(&mut *conn).await.map_err(db)?);
+    let post_owner = others(route_of("facebook_post").fetch_optional(&mut *conn).await.map_err(db)?);
+    let mut victims: Vec<i32> = inbox_owner.into_iter().chain(post_owner).collect();
+    victims.dedup();
+    let claim_post = |org: i32| {
+        sqlx::query(
+            "INSERT INTO org_routes (kind, external_id, org_id) VALUES ('facebook_post', $1, $2) \
+             ON CONFLICT (kind, external_id) DO UPDATE SET org_id = EXCLUDED.org_id, created_at = now()",
+        )
+        .bind(page_id)
+        .bind(i64::from(org))
+    };
+    if victims.is_empty() {
+        claim_post(to_org).execute(&mut *conn).await.map_err(db)?;
         set_scope(conn, to_org, false).await?;
         return Ok(None);
-    };
+    }
     // Người nối là chủ/quản trị ở công ty nào thì được biết tên công ty đó.
     let admin_of = |org: i32| {
         sqlx::query_scalar::<_, String>(
@@ -588,21 +610,25 @@ pub async fn take_over_page(
         .bind(i64::from(org))
         .bind(user_id)
     };
-    let from_name: Option<String> = admin_of(from).fetch_optional(&mut *conn).await.map_err(db)?;
     let to_name: Option<String> = sqlx::query_scalar("SELECT name FROM orgs WHERE id = $1")
         .bind(i64::from(to_org))
         .fetch_optional(&mut *conn)
         .await
         .map_err(db)?;
-    let admins: Vec<i32> = sqlx::query_scalar(
-        "SELECT user_id FROM org_members WHERE org_id = $1 AND role IN ('owner', 'admin') AND removed_at IS NULL \
-         AND status = 'active' ORDER BY user_id",
-    )
-    .bind(i64::from(from))
-    .fetch_all(&mut *conn)
-    .await
-    .map_err(db)?;
-    if inbox {
+    let mut victim_info: Vec<(i32, Option<String>, Vec<i32>)> = Vec::new();
+    for v in &victims {
+        let name: Option<String> = admin_of(*v).fetch_optional(&mut *conn).await.map_err(db)?;
+        let admins: Vec<i32> = sqlx::query_scalar(
+            "SELECT user_id FROM org_members WHERE org_id = $1 AND role IN ('owner', 'admin') AND removed_at IS NULL \
+             AND status = 'active' ORDER BY user_id",
+        )
+        .bind(i64::from(*v))
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db)?;
+        victim_info.push((*v, name, admins));
+    }
+    if inbox && inbox_owner.is_some() {
         // Định tuyến webhook về công ty mới (trigger chỉ chạy khi đổi page_id/org_id nên phải ghi thẳng).
         sqlx::query(
             "UPDATE org_routes SET org_id = $2, created_at = now() WHERE kind = 'facebook_page' AND external_id = $1",
@@ -613,121 +639,137 @@ pub async fn take_over_page(
         .await
         .map_err(db)?;
     }
+    claim_post(to_org).execute(&mut *conn).await.map_err(db)?;
 
-    // --- công ty cũ
-    set_scope(conn, from, true).await?;
-    // Công ty cũ đã tự gỡ Page từ trước thì không báo «đã chuyển» (không còn gì để mất).
-    let social_live: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM social_accounts WHERE network = 'facebook' AND external_id = $1 AND status <> 'disabled')",
-    )
-    .bind(page_id)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(db)?;
-    if !inbox && !social_live {
-        // Chỉ nối kênh đăng bài mà công ty cũ không còn kênh nào đang chạy trên Page này: không có gì để lấy.
-        set_scope(conn, to_org, false).await?;
-        return Ok(None);
-    }
-    let mut fb_id: Option<i32> = None;
-    let mut inbox_live = false;
-    if inbox {
-        let row: Option<(i32, bool)> =
-            sqlx::query_as("SELECT id, (is_active OR token_enc <> '') FROM facebook_pages WHERE page_id = $1")
-                .bind(page_id)
-                .fetch_optional(&mut *conn)
-                .await
-                .map_err(db)?;
-        (fb_id, inbox_live) = row.map_or((None, false), |(i, l)| (Some(i), l));
-        sqlx::query(
-            "UPDATE facebook_pages SET is_active = false, token_enc = '', subscribed = false, updated_at = now() \
-             WHERE page_id = $1",
+    let mut first: Option<PageMove> = None;
+    for (from, from_name, admins) in victim_info {
+        // --- công ty cũ
+        set_scope(conn, from, true).await?;
+        let own_inbox = inbox && inbox_owner == Some(from);
+        // Công ty cũ đã tự gỡ Page từ trước thì không báo «đã chuyển» (không còn gì để mất).
+        let social_live: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM social_accounts WHERE network = 'facebook' AND external_id = $1 AND status <> 'disabled')",
         )
         .bind(page_id)
-        .execute(&mut *conn)
+        .fetch_one(&mut *conn)
         .await
         .map_err(db)?;
-    }
-    let live = inbox_live || social_live;
-    sqlx::query(
-        "UPDATE social_post_targets SET status = 'cancelled', last_error = 'Kênh đã bị gỡ', updated_at = now() \
-         WHERE status = 'queued' AND account_id IN (SELECT id FROM social_accounts WHERE network = 'facebook' AND external_id = $1)",
-    )
-    .bind(page_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(db)?;
-    sqlx::query(
-        "UPDATE social_accounts SET status = 'disabled', last_error = 'transferred_out', access_token_enc = '', refresh_token_enc = NULL, \
-         updated_at = now() WHERE network = 'facebook' AND external_id = $1 AND status <> 'disabled'",
-    )
-    .bind(page_id)
-    .execute(&mut *conn)
-    .await
-    .map_err(db)?;
-    if inbox {
-        sqlx::query(
-            "UPDATE facebook_broadcast_recipients SET status = 'skipped', note = 'Page đã chuyển sang công ty khác' \
-             WHERE status = 'queued' AND broadcast_id IN (SELECT id FROM facebook_broadcasts WHERE page_id = $1 AND status IN ('scheduled', 'sending'))",
-        )
-        .bind(page_id)
-        .execute(&mut *conn)
-        .await
-        .map_err(db)?;
-        sqlx::query(
-            "UPDATE facebook_broadcasts SET status = 'cancelled', finished_at = now(), updated_at = now() \
-             WHERE page_id = $1 AND status IN ('scheduled', 'sending')",
-        )
-        .bind(page_id)
-        .execute(&mut *conn)
-        .await
-        .map_err(db)?;
-    }
-    // Tên công ty mới chỉ lộ cho công ty cũ khi người nối cũng là quản trị ở công ty cũ.
-    let revealed = from_name.is_some();
-    let shown_to = to_name.as_deref().filter(|_| revealed);
-    let meta = serde_json::json!({
-        "page_id": page_id,
-        "page_name": page_name,
-        "reason": "page_admin_connected_elsewhere",
-        "to_org_name": shown_to,
-    });
-    if live {
-        sqlx::query(
-            "INSERT INTO audit_logs (user_id, action, resource, resource_id, metadata) VALUES ($1, 'transfer_out', 'facebook_pages', $2, $3::text::jsonb)",
-        )
-        .bind(if revealed { Some(user_id) } else { None })
-        .bind(fb_id)
-        .bind(meta.to_string())
-        .execute(&mut *conn)
-        .await
-        .map_err(db)?;
-        let body = match shown_to {
-            Some(n) => format!(
-                "Page «{page_name}» đã được kết nối sang công ty «{n}» bởi quản trị viên của Page; Trinity đã gỡ Page khỏi công ty này."
-            ),
-            None => format!(
-                "Page «{page_name}» đã được kết nối sang một công ty khác bởi quản trị viên của Page; Trinity đã gỡ Page khỏi công ty này."
-            ),
-        };
-        for a in &admins {
-            notify(
-                conn,
-                *a,
-                "facebook.page.transferred_out",
-                "Page Facebook đã chuyển sang công ty khác",
-                &body,
+        let mut fb_id: Option<i32> = None;
+        let mut inbox_live = false;
+        if own_inbox {
+            let row: Option<(i32, bool)> =
+                sqlx::query_as("SELECT id, (is_active OR token_enc <> '') FROM facebook_pages WHERE page_id = $1")
+                    .bind(page_id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(db)?;
+            (fb_id, inbox_live) = row.map_or((None, false), |(i, l)| (Some(i), l));
+            sqlx::query(
+                "UPDATE facebook_pages SET is_active = false, token_enc = '', subscribed = false, updated_at = now() \
+                 WHERE page_id = $1",
             )
-            .await?;
+            .bind(page_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+            sqlx::query(
+                "UPDATE facebook_broadcast_recipients SET status = 'skipped', note = 'Page đã chuyển sang công ty khác' \
+                 WHERE status = 'queued' AND broadcast_id IN (SELECT id FROM facebook_broadcasts WHERE page_id = $1 AND status IN ('scheduled', 'sending'))",
+            )
+            .bind(page_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+            sqlx::query(
+                "UPDATE facebook_broadcasts SET status = 'cancelled', finished_at = now(), updated_at = now() \
+                 WHERE page_id = $1 AND status IN ('scheduled', 'sending')",
+            )
+            .bind(page_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+        }
+        let live = inbox_live || social_live;
+        sqlx::query(
+            "UPDATE social_post_targets SET status = 'cancelled', last_error = 'Kênh đã bị gỡ', updated_at = now() \
+             WHERE status = 'queued' AND account_id IN (SELECT id FROM social_accounts WHERE network = 'facebook' AND external_id = $1)",
+        )
+        .bind(page_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(db)?;
+        sqlx::query(
+            "UPDATE social_accounts SET status = 'disabled', last_error = 'transferred_out', access_token_enc = '', refresh_token_enc = NULL, \
+             updated_at = now() WHERE network = 'facebook' AND external_id = $1 AND status <> 'disabled'",
+        )
+        .bind(page_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(db)?;
+        // Tên công ty mới chỉ lộ cho công ty cũ khi người nối cũng là quản trị ở công ty cũ.
+        let revealed = from_name.is_some();
+        let shown_to = to_name.as_deref().filter(|_| revealed);
+        if live {
+            let meta = serde_json::json!({
+                "page_id": page_id,
+                "page_name": page_name,
+                "reason": "page_admin_connected_elsewhere",
+                "inbox": own_inbox,
+                "to_org_name": shown_to,
+            });
+            sqlx::query(
+                "INSERT INTO audit_logs (user_id, action, resource, resource_id, metadata) VALUES ($1, 'transfer_out', 'facebook_pages', $2, $3::text::jsonb)",
+            )
+            .bind(if revealed { Some(user_id) } else { None })
+            .bind(fb_id)
+            .bind(meta.to_string())
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+            let (what, gone) = if own_inbox {
+                ("Page", "Page")
+            } else {
+                ("Kênh đăng bài của Page", "kênh đăng bài")
+            };
+            let body = match shown_to {
+                Some(n) => format!(
+                    "{what} «{page_name}» đã được kết nối sang công ty «{n}» bởi quản trị viên của Page; Trinity đã gỡ {gone} khỏi công ty này."
+                ),
+                None => format!(
+                    "{what} «{page_name}» đã được kết nối sang một công ty khác bởi quản trị viên của Page; Trinity đã gỡ {gone} khỏi công ty này."
+                ),
+            };
+            for a in &admins {
+                notify(
+                    conn,
+                    *a,
+                    "facebook.page.transferred_out",
+                    "Page Facebook đã chuyển sang công ty khác",
+                    &body,
+                )
+                .await?;
+            }
+        }
+        if first.is_none() && (live || own_inbox) {
+            first = Some(PageMove {
+                from_org: from,
+                from_name,
+                inbox: own_inbox,
+            });
         }
     }
+    let Some(mv) = first else {
+        set_scope(conn, to_org, false).await?;
+        return Ok(None);
+    };
 
     // --- công ty mới
     set_scope(conn, to_org, true).await?;
     let meta = serde_json::json!({
         "page_id": page_id,
         "page_name": page_name,
-        "from_org_name": from_name,
+        "from_org_name": mv.from_name,
+        "inbox": mv.inbox,
     });
     sqlx::query(
         "INSERT INTO audit_logs (user_id, action, resource, metadata) VALUES ($1, 'transfer_in', 'facebook_pages', $2::text::jsonb)",
@@ -737,10 +779,6 @@ pub async fn take_over_page(
     .execute(&mut *conn)
     .await
     .map_err(db)?;
-    let mv = PageMove {
-        from_org: from,
-        from_name,
-    };
     notify(
         conn,
         user_id,

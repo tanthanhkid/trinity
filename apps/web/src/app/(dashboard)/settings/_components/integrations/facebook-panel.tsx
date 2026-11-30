@@ -95,8 +95,9 @@ export function FacebookPanel() {
       const failed = Number(params.get("failed") ?? 0)
       toast.success(`Đã kết nối ${n} Page` + (posting > 0 ? `, ${posting} Page dùng được cả để đăng bài` : ""))
       const notice = params.get("notice")
-      if (notice) toast.error(notice, { duration: 15000 })
-      else if (failed > 0) toast.error(`${failed} Page chưa kết nối được (có thể đã thuộc công ty khác hoặc thiếu quyền). Bạn thử lại sau.`)
+      // `notice`: Page vừa chuyển từ công ty khác sang (thông tin, không phải lỗi).
+      if (notice) toast.message(notice, { duration: 15000 })
+      if (failed > 0) toast.error(`${failed} Page chưa kết nối được (có thể thiếu quyền quản trị Page). Bạn thử lại sau.`)
     } else {
       const m = facebookResultMessage(result, reason, params.get("notice"))
       if (m) (m.kind === "info" ? toast.message : toast.error)(m.text)

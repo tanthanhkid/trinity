@@ -558,74 +558,397 @@ async fn ket_noi_fanpage_day_du() {
     clean(&mut c).await;
 }
 
-/// Page đã thuộc công ty khác: các Page còn lại vẫn được nối, `taken` nêu tên Page (không lộ tên công ty kia cho người ngoài).
-#[tokio::test]
-#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
-async fn ket_noi_fanpage_co_page_cua_cong_ty_khac() {
-    let _g = serial().lock().await;
+const OTHER: &str = "m46 Công ty kia";
+const THIRD: &str = "m46 Công ty ba";
+
+async fn cleanup_orgs(o: &mut PgConnection) {
+    exec(
+        o,
+        "DELETE FROM org_routes WHERE kind = 'facebook_post' AND external_id LIKE 'm46%'",
+    )
+    .await;
+    for name in [OTHER, THIRD] {
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM orgs WHERE name = $1")
+            .bind(name)
+            .fetch_all(&mut *o)
+            .await
+            .unwrap();
+        for id in ids {
+            for t in [
+                "facebook_broadcast_recipients",
+                "facebook_broadcasts",
+                "facebook_conversations",
+                "social_post_targets",
+                "social_posts",
+                "social_accounts",
+                "facebook_pages",
+                "audit_logs",
+                "notification_logs",
+                "setting_options",
+                "org_members",
+            ] {
+                exec(o, &format!("DELETE FROM {t} WHERE org_id = {id}")).await;
+            }
+            exec(o, &format!("DELETE FROM orgs WHERE id = {id}")).await;
+        }
+        exec(o, "DELETE FROM notification_logs WHERE recipient_id IN (SELECT id FROM users WHERE email LIKE 'm46own%@test.local')").await;
+        exec(
+            o,
+            "DELETE FROM org_members WHERE user_id IN (SELECT id FROM users WHERE email LIKE 'm46own%@test.local')",
+        )
+        .await;
+        exec(o, "DELETE FROM users WHERE email LIKE 'm46own%@test.local'").await;
+    }
+}
+
+/// Công ty `name` đang giữ Page `m46a` kèm dữ liệu cũ; trả (id công ty, id quản trị của công ty đó).
+async fn org_holding_m46a(o: &mut PgConnection, name: &str) -> (i32, i32) {
+    let org = one_i32(
+        o,
+        &format!("INSERT INTO orgs (name) VALUES ('{name}') RETURNING id::int"),
+    )
+    .await;
+    let admin = one_i32(
+        o,
+        &format!("INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('m46own{org}@test.local', 'x', 'Chu', 'active', now()) RETURNING id"),
+    )
+    .await;
+    exec(
+        o,
+        &format!(
+            "INSERT INTO org_members (org_id, user_id, role) VALUES ({org}, {admin}, 'owner') ON CONFLICT DO NOTHING"
+        ),
+    )
+    .await;
+    exec(o, &format!("INSERT INTO setting_options (org_id, group_key, value, label, updated_at) VALUES ({org}, 'contact_source', 'm46_fb', 'Facebook', now())")).await;
+    exec(o, &format!("INSERT INTO facebook_pages (org_id, page_id, name, token_enc, subscribed, is_active, default_assignee_id, contact_source_id, connected_by) VALUES ({org}, 'm46a', 'Quán A cũ', 'tok', true, true, {admin}, 1, {admin})")).await;
+    exec(o, &format!("INSERT INTO social_accounts (org_id, network, external_id, name, access_token_enc, connected_by, status) VALUES ({org}, 'facebook', 'm46a', 'Quán A cũ', 'tok', {admin}, 'active')")).await;
+    exec(o, &format!("INSERT INTO social_posts (org_id, content, scheduled_at, created_by) VALUES ({org}, 'hẹn giờ', now() + interval '1 day', {admin})")).await;
+    exec(o, &format!("INSERT INTO social_post_targets (org_id, post_id, account_id, network, status) SELECT {org}, p.id, a.id, 'facebook', 'queued' FROM social_posts p, social_accounts a WHERE p.org_id = {org} AND a.org_id = {org}")).await;
+    exec(o, &format!("INSERT INTO facebook_conversations (org_id, page_id, psid, customer_name) VALUES ({org}, 'm46a', 'psid1', 'Khách cũ')")).await;
+    exec(o, &format!("INSERT INTO facebook_broadcasts (org_id, name, page_id, text, status, scheduled_at, created_by) VALUES ({org}, 'lô', 'm46a', 'xin chào', 'scheduled', now() + interval '1 day', {admin})")).await;
+    exec(o, &format!("INSERT INTO org_routes (kind, external_id, org_id) VALUES ('facebook_page', 'm46a', {org}) ON CONFLICT DO NOTHING")).await;
+    (org, admin)
+}
+
+struct Env1 {
+    db: Db,
+    platform: Platform,
+    env: Env,
+    graph: GraphClient,
+    _server: MockServer,
+    url: String,
+}
+
+async fn env1(pool: u32) -> Env1 {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
     let mut cfg = DbConfig::new(url.clone());
-    cfg.pool_size = 1;
-    cfg.acquire_timeout = Duration::from_secs(3);
+    cfg.pool_size = pool;
+    cfg.acquire_timeout = Duration::from_secs(5);
     let db = Db::connect(&cfg).await.expect("nối DB");
     let platform = Platform::new(&db);
-    let company = CompanyRef::DEFAULT;
     let server = MockServer::start().await;
     mount_login(&server).await;
     let env = env_for(&server.uri());
     let graph = GraphClient::new(env.clone(), Arc::new(|_| {}));
+    Env1 {
+        db,
+        platform,
+        env,
+        graph,
+        _server: server,
+        url,
+    }
+}
+
+async fn route_org(o: &mut PgConnection, page: &str) -> Option<i32> {
+    sqlx::query_scalar::<_, i64>("SELECT org_id FROM org_routes WHERE kind = 'facebook_page' AND external_id = $1")
+        .bind(page)
+        .fetch_optional(&mut *o)
+        .await
+        .unwrap()
+        .map(|v| i32::try_from(v).unwrap())
+}
+
+/// Người kết nối sau thắng: Page `m46a` đang ở công ty kia ⇒ chuyển sang công ty này; bên cũ mất Page, giữ dữ liệu, được báo.
+#[tokio::test]
+#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
+async fn ket_noi_fanpage_chuyen_page_tu_cong_ty_khac() {
+    let _g = serial().lock().await;
+    let e = env1(1).await;
+    let company = CompanyRef::DEFAULT;
     let ctx = Ctx {
-        db: &db,
-        env: &env,
-        graph: &graph,
-        platform: &platform,
+        db: &e.db,
+        env: &e.env,
+        graph: &e.graph,
+        platform: &e.platform,
         company,
     };
-    let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+    let mut c = e.db.tenant(company).await.unwrap().acquire().await.unwrap();
     clean(&mut c).await;
     let actor = one_i32(&mut c, "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('m46t@test.local', 'x', 'M46', 'active', now()) RETURNING id").await;
     exec(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', 'm46_fb', 'Facebook Ads', now())").await;
     drop(c);
-    // Công ty kia ghi bằng kết nối chủ (bảng tổ chức có RLS với vai trò ứng dụng).
-    let mut o = PgConnection::connect(&url).await.unwrap();
-    exec(&mut o, "DELETE FROM orgs WHERE name = 'm46 Công ty kia'").await;
-    let other = one_i32(
-        &mut o,
-        "INSERT INTO orgs (name) VALUES ('m46 Công ty kia') RETURNING id::int",
-    )
-    .await;
-    exec(
-        &mut o,
-        &format!("INSERT INTO org_routes (kind, external_id, org_id) VALUES ('facebook_page', 'm46a', {other})"),
-    )
-    .await;
+    let mut o = PgConnection::connect(&e.url).await.unwrap();
+    cleanup_orgs(&mut o).await;
+    let (other, owner) = org_holding_m46a(&mut o, OTHER).await;
     let state = sign_state("bi-mat-jwt", actor, None, NOW);
 
     let r = pages::handle_callback(&ctx, "CODE", &state, NOW).await.unwrap();
-    assert_eq!(r.connected, 2, "B và C vẫn được nối: {r:?}");
-    assert_eq!(r.taken.len(), 1);
+    assert_eq!(r.connected, 3, "cả A, B, C đều nối: {r:?}");
+    assert!(r.taken.is_empty(), "{r:?}");
+    assert_eq!(r.moved.len(), 1, "{r:?}");
     assert!(
-        r.taken[0].contains("«Quán A»") && r.taken[0].contains("Gỡ Page khỏi công ty kia"),
+        r.moved[0].contains("«Quán A»") && r.moved[0].contains("chuyển từ công ty khác"),
         "{:?}",
-        r.taken
+        r.moved
     );
     assert!(
-        !r.taken[0].contains("Công ty kia"),
-        "không lộ tên công ty: {:?}",
-        r.taken
+        !r.moved[0].contains("Công ty kia"),
+        "không lộ tên công ty cũ: {:?}",
+        r.moved
     );
 
-    // Quản trị ở công ty kia thì thấy tên công ty.
+    // Webhook định tuyến về công ty mới.
+    assert_eq!(route_org(&mut o, "m46a").await, Some(1));
+    assert_eq!(
+        e.platform
+            .company_for_route(trinity_db::platform::RouteKind::FacebookPage, "m46a")
+            .await
+            .unwrap(),
+        Some(1)
+    );
+    // Công ty mới có Page, token mới, đang bật.
+    let (active, tok): (bool, String) =
+        sqlx::query_as("SELECT is_active, token_enc FROM facebook_pages WHERE org_id = 1 AND page_id = 'm46a'")
+            .fetch_one(&mut o)
+            .await
+            .unwrap();
+    assert!(active && !tok.is_empty());
+    // Công ty cũ: Page tắt + hết token, kênh đăng bài tắt, lịch hẹn giờ và lượt gửi hàng loạt dừng.
+    let (active, tok, sub): (bool, String, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT is_active, token_enc, subscribed FROM facebook_pages WHERE org_id = {other} AND page_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert!(!active && tok.is_empty() && !sub);
+    let (st, atok): (String, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT status, access_token_enc FROM social_accounts WHERE org_id = {other} AND external_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert_eq!((st.as_str(), atok.as_str()), ("disabled", ""));
+    let ts: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT status FROM social_post_targets WHERE org_id = {other}"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert_eq!(ts, "cancelled");
+    let bs: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT status FROM facebook_broadcasts WHERE org_id = {other}"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert_eq!(bs, "cancelled");
+    // Dữ liệu cũ giữ ở công ty cũ.
+    let convs: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM facebook_conversations WHERE org_id = {other} AND page_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert_eq!(convs, 1);
+    let moved_convs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM facebook_conversations WHERE org_id = 1 AND page_id = 'm46a'")
+            .fetch_one(&mut o)
+            .await
+            .unwrap();
+    assert_eq!(moved_convs, 0, "dữ liệu cũ không chuyển");
+    // Audit + thông báo ở công ty cũ (không lộ tên công ty mới, người nối không phải quản trị ở đó).
+    let (aud_user, meta): (Option<i32>, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT user_id, metadata::text FROM audit_logs WHERE org_id = {other} AND action = 'transfer_out'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert_eq!(aud_user, None);
+    assert!(meta.contains("m46a"), "{meta}");
+    let body: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT body FROM notification_logs WHERE org_id = {other} AND recipient_id = {owner} AND event_type = 'facebook.page.transferred_out'")))
+        .fetch_one(&mut o).await.unwrap();
+    assert!(
+        body.contains("«Quán A»") && body.contains("một công ty khác") && body.contains("đã gỡ Page khỏi công ty này"),
+        "{body}"
+    );
+    // Bên mới: audit + thông báo cho người nối.
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE org_id = 1 AND action = 'transfer_in'")
+        .fetch_one(&mut o)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let nb: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT body FROM notification_logs WHERE org_id = 1 AND recipient_id = {actor} AND event_type = 'facebook.page.transferred_in'"))).fetch_one(&mut o).await.unwrap();
+    assert!(nb.contains("chuyển từ công ty khác"), "{nb}");
+
+    // Nối lại cùng công ty: không đổi gì, không thêm thông báo.
+    let r = pages::handle_callback(&ctx, "CODE", &state, NOW).await.unwrap();
+    assert_eq!(r.connected, 3);
+    assert!(r.moved.is_empty(), "{r:?}");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE action = 'transfer_in' AND org_id = 1")
+        .fetch_one(&mut o)
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+
+    // Vòng về: công ty cũ nối lại thì lấy lại Page, cả hộp thư lẫn kênh đăng bài (kênh bị lấy đi không bị coi là «người dùng tự gỡ»).
+    let last: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT last_error FROM social_accounts WHERE org_id = {other} AND external_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert_eq!(last.as_deref(), Some("transferred_out"));
+    let c_other = CompanyRef::new(i64::from(other)).unwrap();
+    let ctx_o = Ctx {
+        db: &e.db,
+        env: &e.env,
+        graph: &e.graph,
+        platform: &e.platform,
+        company: c_other,
+    };
+    let state_o = sign_state("bi-mat-jwt", actor, Some(other), NOW);
+    let r = pages::handle_callback(&ctx_o, "CODE", &state_o, NOW).await.unwrap();
+    assert!(r.moved.iter().any(|m| m.contains("«Quán A»")), "{r:?}");
+    assert_eq!(route_org(&mut o, "m46a").await, Some(other));
+    let (st, tok): (String, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT status, access_token_enc FROM social_accounts WHERE org_id = {other} AND external_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert!(st == "active" && !tok.is_empty(), "{st}");
+    let live: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT is_active AND token_enc <> '' FROM facebook_pages WHERE org_id = {other} AND page_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert!(live);
+
+    cleanup_orgs(&mut o).await;
+    let mut c = e.db.tenant(company).await.unwrap().acquire().await.unwrap();
+    exec(
+        &mut c,
+        "DELETE FROM audit_logs WHERE action IN ('transfer_in', 'transfer_out')",
+    )
+    .await;
+    clean(&mut c).await;
+}
+
+/// Người nối cũng là quản trị ở công ty cũ ⇒ hai bên thấy tên công ty còn lại.
+#[tokio::test]
+#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
+async fn ket_noi_fanpage_chuyen_page_nguoi_noi_la_quan_tri_cong_ty_cu() {
+    let _g = serial().lock().await;
+    let e = env1(1).await;
+    let company = CompanyRef::DEFAULT;
+    let ctx = Ctx {
+        db: &e.db,
+        env: &e.env,
+        graph: &e.graph,
+        platform: &e.platform,
+        company,
+    };
+    let mut c = e.db.tenant(company).await.unwrap().acquire().await.unwrap();
+    clean(&mut c).await;
+    let actor = one_i32(&mut c, "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('m46t@test.local', 'x', 'M46', 'active', now()) RETURNING id").await;
+    exec(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', 'm46_fb', 'Facebook Ads', now())").await;
+    drop(c);
+    let mut o = PgConnection::connect(&e.url).await.unwrap();
+    cleanup_orgs(&mut o).await;
+    let (other, _) = org_holding_m46a(&mut o, OTHER).await;
     exec(
         &mut o,
         &format!("INSERT INTO org_members (org_id, user_id, role) VALUES ({other}, {actor}, 'admin')"),
     )
     .await;
+    let state = sign_state("bi-mat-jwt", actor, None, NOW);
     let r = pages::handle_callback(&ctx, "CODE", &state, NOW).await.unwrap();
-    assert!(r.taken[0].contains("«m46 Công ty kia»"), "{:?}", r.taken);
+    assert!(r.moved[0].contains("«m46 Công ty kia»"), "{:?}", r.moved);
+    let body: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT body FROM notification_logs WHERE org_id = {other} AND event_type = 'facebook.page.transferred_out' LIMIT 1"))).fetch_one(&mut o).await.unwrap();
+    assert!(body.contains("sang công ty «"), "{body}");
+    cleanup_orgs(&mut o).await;
+    let mut c = e.db.tenant(company).await.unwrap().acquire().await.unwrap();
+    exec(
+        &mut c,
+        "DELETE FROM audit_logs WHERE action IN ('transfer_in', 'transfer_out')",
+    )
+    .await;
+    clean(&mut c).await;
+}
 
-    exec(&mut o, "DELETE FROM orgs WHERE name = 'm46 Công ty kia'").await;
-    let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+/// Hai công ty cùng nối Page đang ở công ty thứ ba, đồng thời: tuần tự hoá, cuối cùng đúng MỘT công ty giữ Page đang bật.
+#[tokio::test]
+#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
+async fn ket_noi_fanpage_hai_cong_ty_dong_thoi() {
+    let _g = serial().lock().await;
+    let e = env1(6).await;
+    let mut o = PgConnection::connect(&e.url).await.unwrap();
+    let mut c = e.db.tenant(CompanyRef::DEFAULT).await.unwrap().acquire().await.unwrap();
+    clean(&mut c).await;
+    let actor = one_i32(&mut c, "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('m46t@test.local', 'x', 'M46', 'active', now()) RETURNING id").await;
+    exec(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', 'm46_fb', 'Facebook Ads', now())").await;
+    drop(c);
+    cleanup_orgs(&mut o).await;
+    let (other, _) = org_holding_m46a(&mut o, OTHER).await;
+    let third = one_i32(
+        &mut o,
+        &format!("INSERT INTO orgs (name) VALUES ('{THIRD}') RETURNING id::int"),
+    )
+    .await;
+    exec(&mut o, &format!("INSERT INTO setting_options (org_id, group_key, value, label, updated_at) VALUES ({third}, 'contact_source', 'm46_fb', 'Facebook', now())")).await;
+    let c1 = CompanyRef::DEFAULT;
+    let c3 = CompanyRef::new(i64::from(third)).unwrap();
+    let ctx1 = Ctx {
+        db: &e.db,
+        env: &e.env,
+        graph: &e.graph,
+        platform: &e.platform,
+        company: c1,
+    };
+    let ctx3 = Ctx {
+        db: &e.db,
+        env: &e.env,
+        graph: &e.graph,
+        platform: &e.platform,
+        company: c3,
+    };
+    let (s1, s3) = (
+        sign_state("bi-mat-jwt", actor, Some(1), NOW),
+        sign_state("bi-mat-jwt", actor, Some(third), NOW),
+    );
+    let (r1, r3) = tokio::join!(
+        pages::handle_callback(&ctx1, "CODE", &s1, NOW),
+        pages::handle_callback(&ctx3, "CODE", &s3, NOW)
+    );
+    r1.unwrap();
+    r3.unwrap();
+    let owner = route_org(&mut o, "m46a").await.expect("có người giữ Page");
+    assert!(owner == 1 || owner == third, "{owner}");
+    let active: Vec<(i32, bool)> = sqlx::query_as("SELECT org_id::int, (is_active AND token_enc <> '') FROM facebook_pages WHERE page_id = 'm46a' ORDER BY org_id")
+        .fetch_all(&mut o).await.unwrap();
+    let live: Vec<i32> = active.iter().filter(|(_, a)| *a).map(|(i, _)| *i).collect();
+    assert_eq!(live, vec![owner], "đúng một công ty giữ Page đang bật: {active:?}");
+    let _ = other;
+    cleanup_orgs(&mut o).await;
+    let mut c = e.db.tenant(CompanyRef::DEFAULT).await.unwrap().acquire().await.unwrap();
+    exec(
+        &mut c,
+        "DELETE FROM audit_logs WHERE action IN ('transfer_in', 'transfer_out')",
+    )
+    .await;
     clean(&mut c).await;
 }

@@ -11,7 +11,7 @@ use serde_json::Value;
 use sqlx::{PgConnection, Postgres, QueryBuilder};
 use trinity_db::models::FacebookPage;
 use trinity_db::pg_error::app_error;
-use trinity_db::platform::{Platform, PlatformError, RouteKind, conflict_from_trigger};
+use trinity_db::platform::{Platform, RouteKind, conflict_from_trigger};
 use trinity_db::types::Timestamp;
 use trinity_db::{CompanyRef, Db, TenantConn};
 use trinity_integrations::webhooks::secret::{Key, decrypt_secret, encrypt_secret, load_secret_key};
@@ -54,14 +54,6 @@ fn db(e: sqlx::Error) -> AppError {
 
 fn platform_db(d: trinity_db::DbError) -> AppError {
     HttpError::new(500, d.to_string()).into()
-}
-
-fn platform_err(e: PlatformError) -> AppError {
-    match e {
-        PlatformError::Conflict(m) => HttpError::conflict(m).into(),
-        PlatformError::Db(d) => platform_db(d),
-        other => HttpError::new(500, other.to_string()).into(),
-    }
 }
 
 /// Môi trường gọi của một công ty: nguồn env, client Graph (đã gắn `observer` của công ty), nền tảng đa công ty.
@@ -342,14 +334,14 @@ fn is_conflict(e: &AppError) -> bool {
     matches!(e, AppError::Http(h) if h.status() == 409)
 }
 
-/// Câu cho Page đã thuộc công ty khác: luôn nêu TÊN Page; tên công ty kia chỉ nêu khi người đang nối là chủ/quản trị ở đó.
+/// Câu cho Page tranh chấp hiếm (hai lần nối cùng lúc, chuyển Page bị lệch pha): nêu TÊN Page; tên công ty kia chỉ nêu khi người nối là chủ/quản trị ở đó.
 pub fn taken_message(page: &str, owner_name: Option<&str>) -> String {
     match owner_name {
         Some(o) => format!(
-            "Page «{page}» đang nối ở công ty «{o}» của bạn. Gỡ Page khỏi công ty kia (Cài đặt › Kênh) rồi nối lại ở đây."
+            "Page «{page}» vừa được kết nối ở công ty «{o}» của bạn cùng lúc. Bạn bấm Kết nối lại để chuyển Page về công ty này."
         ),
         None => format!(
-            "Page «{page}» đã được một công ty khác nối với Trinity. Gỡ Page khỏi công ty kia (Cài đặt › Kênh) rồi nối lại ở đây."
+            "Page «{page}» vừa được kết nối ở nơi khác cùng lúc. Bạn bấm Kết nối lại để chuyển Page về công ty này."
         ),
     }
 }
@@ -378,6 +370,8 @@ pub async fn taken_page_message(ctx: &Ctx<'_>, external_id: &str, name: &str, us
 pub struct CallbackResult {
     /// Câu giải thích cho từng Page bị bỏ qua vì đã thuộc công ty khác (đã tính trong `failed`).
     pub taken: Vec<String>,
+    /// Câu cho từng Page vừa chuyển từ công ty khác sang (đã tính trong `connected`).
+    pub moved: Vec<String>,
     /// Số Page đã nối (nhận tin).
     pub connected: usize,
     pub failed: usize,
@@ -416,6 +410,7 @@ pub async fn handle_callback(ctx: &Ctx<'_>, code: &str, state: &str, now_ms: i64
     };
     let (mut failed, mut posting) = (0, 0);
     let mut taken: Vec<String> = Vec::new();
+    let mut moved: Vec<String> = Vec::new();
     for raw in &pages {
         // Page thiếu `id`/`name`/`access_token` chỉ tính là một Page lỗi, không làm hỏng cả lần kết nối.
         let Some(p) = ConnectPage::from_graph(raw) else {
@@ -437,7 +432,12 @@ pub async fn handle_callback(ctx: &Ctx<'_>, code: &str, state: &str, now_ms: i64
             }
         };
         match write_page(ctx, &p, &pre, &granted, user_id, source_id, &key).await {
-            Ok(has_posting) => posting += usize::from(has_posting),
+            Ok(o) => {
+                posting += usize::from(o.posting);
+                if let Some(m) = o.moved {
+                    moved.push(m.message_for_new_owner(&p.name));
+                }
+            }
             Err(e) => {
                 failed += 1;
                 tracing::warn!("Kết nối Page {} lỗi: {e}", p.id);
@@ -449,6 +449,7 @@ pub async fn handle_callback(ctx: &Ctx<'_>, code: &str, state: &str, now_ms: i64
     }
     Ok(CallbackResult {
         taken,
+        moved,
         connected: pages.len() - failed,
         failed,
         posting,
@@ -491,13 +492,10 @@ struct Prepared {
     state: Option<TokenState>,
 }
 
-/// Bước HTTP: kiểm Page chưa thuộc công ty khác, đăng ký webhook, kiểm token.
+/// Bước HTTP: đăng ký webhook, kiểm token.
 async fn prepare_page(ctx: &Ctx<'_>, p: &ConnectPage, now_ms: i64) -> Result<Prepared, AppError> {
-    // Một Page chỉ một công ty: báo sớm, trước khi đăng ký webhook (trigger DB vẫn là chốt chặn cứng).
-    ctx.platform
-        .assert_route_available(RouteKind::FacebookPage, &p.id, ctx.company)
-        .await
-        .map_err(platform_err)?;
+    // Page đang nối ở công ty khác KHÔNG bị chặn: người nối đã chứng minh là quản trị Page (OAuth) ⇒ chuyển sang công ty này
+    // trong `write_page` (xem `take_over_page`). Đăng ký webhook cùng app nên dùng chung cho cả hai công ty.
     let subscribed = subscribe(ctx, &p.id, &p.access_token).await;
     let state = ctx
         .graph
@@ -508,7 +506,307 @@ async fn prepare_page(ctx: &Ctx<'_>, p: &ConnectPage, now_ms: i64) -> Result<Pre
     Ok(Prepared { subscribed, state })
 }
 
-/// Bước ghi: nối Page rồi (savepoint riêng) phần đăng bài. Trả `true` nếu Page có phần đăng bài sau lần nối.
+/// Page vừa được lấy khỏi công ty khác (người kết nối sau thắng).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageMove {
+    pub from_org: i32,
+    /// Tên công ty cũ, chỉ có khi người nối là chủ/quản trị ở đó (không thì không lộ).
+    pub from_name: Option<String>,
+    /// `false` khi chỉ kênh đăng bài chuyển (hộp thư Page vẫn ở công ty cũ).
+    pub inbox: bool,
+}
+
+impl PageMove {
+    /// Câu báo cho người vừa nối: Page (hoặc kênh đăng bài của Page) đã chuyển từ công ty khác sang.
+    pub fn message_for_new_owner(&self, page: &str) -> String {
+        let what = if self.inbox {
+            "Page"
+        } else {
+            "Kênh đăng bài của Page"
+        };
+        match &self.from_name {
+            Some(o) => format!("{what} «{page}» đã chuyển từ công ty «{o}» của bạn sang công ty này."),
+            None => format!("{what} «{page}» đã chuyển từ công ty khác sang công ty này."),
+        }
+    }
+}
+
+struct WriteOutcome {
+    posting: bool,
+    moved: Option<PageMove>,
+}
+
+async fn set_scope(conn: &mut PgConnection, org: i32, platform: bool) -> Result<(), AppError> {
+    sqlx::query("SELECT set_config('app.org_id', $1, true), set_config('app.platform', $2, true)")
+        .bind(org.to_string())
+        .bind(if platform { "on" } else { "off" })
+        .execute(conn)
+        .await
+        .map_err(db)?;
+    Ok(())
+}
+
+/// Page `page_id` đang nối ở công ty khác `to_org` ⇒ chuyển sang `to_org` (người kết nối sau thắng; họ vừa chứng minh là quản trị
+/// Page qua OAuth). PHẢI gọi trong một giao dịch đã đặt `app.org_id = to_org`; mọi bước (kể cả bên công ty cũ) cùng giao dịch đó.
+///
+/// - Khoá advisory theo `page_id` giữ tới commit ⇒ hai lần nối đồng thời tuần tự hoá, người sau thắng.
+/// - Công ty cũ: dòng `facebook_pages` tắt + xoá token (như khi tự gỡ Page; KHÔNG huỷ đăng ký webhook vì cùng app, công ty mới cần),
+///   kênh đăng bài `disabled` + bài hẹn giờ đang chờ chuyển «đã huỷ», lượt gửi hàng loạt đang chờ bị huỷ. Dữ liệu cũ (hội thoại,
+///   khách, bình luận, lịch sử bài) giữ nguyên ở công ty cũ.
+/// - `org_routes` chuyển sang công ty mới ⇒ webhook định tuyến về đó.
+/// - Công ty cũ: dòng `audit_logs` + thông báo trong app cho chủ/quản trị; không nêu tên công ty mới trừ khi người nối cũng là
+///   quản trị ở đó. Công ty mới: dòng audit + thông báo cho người nối.
+///
+/// `inbox = false` (chỉ nối kênh đăng bài, công ty mới không có hộp thư Page): chỉ dừng kênh đăng bài của công ty cũ, KHÔNG đổi
+/// định tuyến webhook và KHÔNG tắt hộp thư của công ty cũ (nếu không tin nhắn sẽ rơi vào khoảng trống).
+///
+/// Trả `None` khi Page chưa thuộc ai hoặc đã thuộc `to_org` (không đổi gì).
+pub async fn take_over_page(
+    conn: &mut PgConnection,
+    page_id: &str,
+    page_name: &str,
+    to_org: i32,
+    user_id: i32,
+    inbox: bool,
+) -> Result<Option<PageMove>, AppError> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("facebook_page:{page_id}"))
+        .execute(&mut *conn)
+        .await
+        .map_err(db)?;
+    set_scope(conn, to_org, true).await?;
+    // Hộp thư (webhook) theo `facebook_page`; kênh đăng bài theo `facebook_post` (công ty nối đăng bài gần nhất): hai thứ có thể ở
+    // hai công ty khác nhau, nên mỗi lần nối đều dọn kênh đăng bài của MỌI công ty khác đang giữ một trong hai.
+    let route_of = |kind: &'static str| {
+        sqlx::query_scalar::<_, i64>("SELECT org_id FROM org_routes WHERE kind = $1 AND external_id = $2")
+            .bind(kind)
+            .bind(page_id)
+    };
+    let others = |o: Option<i64>| o.and_then(|o| i32::try_from(o).ok()).filter(|o| *o != to_org);
+    let inbox_owner = others(route_of("facebook_page").fetch_optional(&mut *conn).await.map_err(db)?);
+    let post_owner = others(route_of("facebook_post").fetch_optional(&mut *conn).await.map_err(db)?);
+    let mut victims: Vec<i32> = inbox_owner.into_iter().chain(post_owner).collect();
+    victims.dedup();
+    let claim_post = |org: i32| {
+        sqlx::query(
+            "INSERT INTO org_routes (kind, external_id, org_id) VALUES ('facebook_post', $1, $2) \
+             ON CONFLICT (kind, external_id) DO UPDATE SET org_id = EXCLUDED.org_id, created_at = now()",
+        )
+        .bind(page_id)
+        .bind(i64::from(org))
+    };
+    if victims.is_empty() {
+        claim_post(to_org).execute(&mut *conn).await.map_err(db)?;
+        set_scope(conn, to_org, false).await?;
+        return Ok(None);
+    }
+    // Người nối là chủ/quản trị ở công ty nào thì được biết tên công ty đó.
+    let admin_of = |org: i32| {
+        sqlx::query_scalar::<_, String>(
+            "SELECT o.name FROM org_members m JOIN orgs o ON o.id = m.org_id \
+             WHERE m.org_id = $1 AND m.user_id = $2 AND m.role IN ('owner', 'admin') AND m.removed_at IS NULL \
+               AND m.status = 'active'",
+        )
+        .bind(i64::from(org))
+        .bind(user_id)
+    };
+    let to_name: Option<String> = sqlx::query_scalar("SELECT name FROM orgs WHERE id = $1")
+        .bind(i64::from(to_org))
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?;
+    let mut victim_info: Vec<(i32, Option<String>, Vec<i32>)> = Vec::new();
+    for v in &victims {
+        let name: Option<String> = admin_of(*v).fetch_optional(&mut *conn).await.map_err(db)?;
+        let admins: Vec<i32> = sqlx::query_scalar(
+            "SELECT user_id FROM org_members WHERE org_id = $1 AND role IN ('owner', 'admin') AND removed_at IS NULL \
+             AND status = 'active' ORDER BY user_id",
+        )
+        .bind(i64::from(*v))
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db)?;
+        victim_info.push((*v, name, admins));
+    }
+    if inbox && inbox_owner.is_some() {
+        // Định tuyến webhook về công ty mới (trigger chỉ chạy khi đổi page_id/org_id nên phải ghi thẳng).
+        sqlx::query(
+            "UPDATE org_routes SET org_id = $2, created_at = now() WHERE kind = 'facebook_page' AND external_id = $1",
+        )
+        .bind(page_id)
+        .bind(i64::from(to_org))
+        .execute(&mut *conn)
+        .await
+        .map_err(db)?;
+    }
+    claim_post(to_org).execute(&mut *conn).await.map_err(db)?;
+
+    let mut first: Option<PageMove> = None;
+    for (from, from_name, admins) in victim_info {
+        // --- công ty cũ
+        set_scope(conn, from, true).await?;
+        let own_inbox = inbox && inbox_owner == Some(from);
+        // Công ty cũ đã tự gỡ Page từ trước thì không báo «đã chuyển» (không còn gì để mất).
+        let social_live: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM social_accounts WHERE network = 'facebook' AND external_id = $1 AND status <> 'disabled')",
+        )
+        .bind(page_id)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+        let mut fb_id: Option<i32> = None;
+        let mut inbox_live = false;
+        if own_inbox {
+            let row: Option<(i32, bool)> =
+                sqlx::query_as("SELECT id, (is_active OR token_enc <> '') FROM facebook_pages WHERE page_id = $1")
+                    .bind(page_id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(db)?;
+            (fb_id, inbox_live) = row.map_or((None, false), |(i, l)| (Some(i), l));
+            sqlx::query(
+                "UPDATE facebook_pages SET is_active = false, token_enc = '', subscribed = false, updated_at = now() \
+                 WHERE page_id = $1",
+            )
+            .bind(page_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+            sqlx::query(
+                "UPDATE facebook_broadcast_recipients SET status = 'skipped', note = 'Page đã chuyển sang công ty khác' \
+                 WHERE status = 'queued' AND broadcast_id IN (SELECT id FROM facebook_broadcasts WHERE page_id = $1 AND status IN ('scheduled', 'sending'))",
+            )
+            .bind(page_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+            sqlx::query(
+                "UPDATE facebook_broadcasts SET status = 'cancelled', finished_at = now(), updated_at = now() \
+                 WHERE page_id = $1 AND status IN ('scheduled', 'sending')",
+            )
+            .bind(page_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+        }
+        let live = inbox_live || social_live;
+        sqlx::query(
+            "UPDATE social_post_targets SET status = 'cancelled', last_error = 'Kênh đã bị gỡ', updated_at = now() \
+             WHERE status = 'queued' AND account_id IN (SELECT id FROM social_accounts WHERE network = 'facebook' AND external_id = $1)",
+        )
+        .bind(page_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(db)?;
+        sqlx::query(
+            "UPDATE social_accounts SET status = 'disabled', last_error = 'transferred_out', access_token_enc = '', refresh_token_enc = NULL, \
+             updated_at = now() WHERE network = 'facebook' AND external_id = $1 AND status <> 'disabled'",
+        )
+        .bind(page_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(db)?;
+        // Tên công ty mới chỉ lộ cho công ty cũ khi người nối cũng là quản trị ở công ty cũ.
+        let revealed = from_name.is_some();
+        let shown_to = to_name.as_deref().filter(|_| revealed);
+        if live {
+            let meta = serde_json::json!({
+                "page_id": page_id,
+                "page_name": page_name,
+                "reason": "page_admin_connected_elsewhere",
+                "inbox": own_inbox,
+                "to_org_name": shown_to,
+            });
+            sqlx::query(
+                "INSERT INTO audit_logs (user_id, action, resource, resource_id, metadata) VALUES ($1, 'transfer_out', 'facebook_pages', $2, $3::text::jsonb)",
+            )
+            .bind(if revealed { Some(user_id) } else { None })
+            .bind(fb_id)
+            .bind(meta.to_string())
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+            let (what, gone) = if own_inbox {
+                ("Page", "Page")
+            } else {
+                ("Kênh đăng bài của Page", "kênh đăng bài")
+            };
+            let body = match shown_to {
+                Some(n) => format!(
+                    "{what} «{page_name}» đã được kết nối sang công ty «{n}» bởi quản trị viên của Page; Trinity đã gỡ {gone} khỏi công ty này."
+                ),
+                None => format!(
+                    "{what} «{page_name}» đã được kết nối sang một công ty khác bởi quản trị viên của Page; Trinity đã gỡ {gone} khỏi công ty này."
+                ),
+            };
+            for a in &admins {
+                notify(
+                    conn,
+                    *a,
+                    "facebook.page.transferred_out",
+                    "Page Facebook đã chuyển sang công ty khác",
+                    &body,
+                )
+                .await?;
+            }
+        }
+        if first.is_none() && (live || own_inbox) {
+            first = Some(PageMove {
+                from_org: from,
+                from_name,
+                inbox: own_inbox,
+            });
+        }
+    }
+    let Some(mv) = first else {
+        set_scope(conn, to_org, false).await?;
+        return Ok(None);
+    };
+
+    // --- công ty mới
+    set_scope(conn, to_org, true).await?;
+    let meta = serde_json::json!({
+        "page_id": page_id,
+        "page_name": page_name,
+        "from_org_name": mv.from_name,
+        "inbox": mv.inbox,
+    });
+    sqlx::query(
+        "INSERT INTO audit_logs (user_id, action, resource, metadata) VALUES ($1, 'transfer_in', 'facebook_pages', $2::text::jsonb)",
+    )
+    .bind(user_id)
+    .bind(meta.to_string())
+    .execute(&mut *conn)
+    .await
+    .map_err(db)?;
+    notify(
+        conn,
+        user_id,
+        "facebook.page.transferred_in",
+        "Đã kết nối Page Facebook",
+        &mv.message_for_new_owner(page_name),
+    )
+    .await?;
+    set_scope(conn, to_org, false).await?;
+    Ok(Some(mv))
+}
+
+async fn notify(conn: &mut PgConnection, user: i32, event: &str, title: &str, body: &str) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO notification_logs (recipient_id, event_type, channel, title, body, status, sent_at, action_url) \
+         VALUES ($1, $2, 'in_app', $3, $4, 'sent', now(), '/settings?tab=integrations')",
+    )
+    .bind(user)
+    .bind(event)
+    .bind(title)
+    .bind(body)
+    .execute(conn)
+    .await
+    .map_err(db)?;
+    Ok(())
+}
+
+/// Bước ghi: nối Page rồi (savepoint riêng) phần đăng bài.
 async fn write_page(
     ctx: &Ctx<'_>,
     p: &ConnectPage,
@@ -517,9 +815,11 @@ async fn write_page(
     user_id: i32,
     source_id: i32,
     key: &Key,
-) -> Result<bool, AppError> {
+) -> Result<WriteOutcome, AppError> {
     let mut conn = acquire(ctx).await?;
     let mut tx = sqlx::Acquire::begin(&mut *conn).await.map_err(db)?;
+    // Page đang ở công ty khác ⇒ chuyển sang công ty này, cùng giao dịch với việc nối (khoá theo page_id giữ tới commit).
+    let moved = take_over_page(&mut tx, &p.id, &p.name, ctx.company.id(), user_id, true).await?;
     upsert_page(&mut tx, p, pre, user_id, source_id, key).await?;
     let posting = {
         let mut sp = sqlx::Acquire::begin(&mut *tx).await.map_err(db)?;
@@ -536,7 +836,7 @@ async fn write_page(
         }
     };
     tx.commit().await.map_err(db)?;
-    Ok(posting)
+    Ok(WriteOutcome { posting, moved })
 }
 
 async fn upsert_page(
@@ -588,12 +888,13 @@ async fn save_social_account(
     if !can_post_to_page(granted, p.tasks.as_deref()) {
         return Ok(false);
     }
-    let existing: Option<(i32, String)> =
-        sqlx::query_as("SELECT id, status FROM social_accounts WHERE network = 'facebook' AND external_id = $1")
-            .bind(&p.id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
+    let existing: Option<(i32, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, status, last_error FROM social_accounts WHERE network = 'facebook' AND external_id = $1",
+    )
+    .bind(&p.id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db)?;
     let scopes = FACEBOOK_SOCIAL_SCOPES
         .iter()
         .filter(|x| granted.iter().any(|g| g == *x))
@@ -619,8 +920,9 @@ async fn save_social_account(
             .map_err(db)?;
             Ok(true)
         }
-        Some((id, status)) => {
-            let keep = status == "disabled";
+        Some((id, status, last_error)) => {
+            // Kênh do người dùng tự gỡ giữ nguyên tắt; kênh bị lấy đi vì Page chuyển công ty thì bật lại khi nối lại.
+            let keep = status == "disabled" && last_error.as_deref() != Some("transferred_out");
             sqlx::query(
                 "UPDATE social_accounts SET name = $2, avatar_url = $3, access_token_enc = $4, refresh_token_enc = NULL, \
                  token_expires_at = NULL, scopes = $5, connected_by = $6, \

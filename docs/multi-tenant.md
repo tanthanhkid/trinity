@@ -74,6 +74,14 @@ with that state. Routes declare the minimum role; see [thanh-vien.md](thanh-vien
   string).
 - Facebook / Zalo webhooks: routed through `org_routes`; a Page or OA belongs to one org (a trigger on `facebook_pages` /
   `zalo_oa_connections` keeps the routes in sync and refuses a second org: `TRINITY_ROUTE_TAKEN`).
+- A Facebook Page moves to the org of whoever connects it last (the OAuth login proves they administer the Page). In one
+  transaction under an advisory lock on the `page_id` (`mod_facebook::pages::take_over_page`, used by both the Facebook
+  Page callback and the posting-channel callback): `org_routes` points to the new org (webhooks follow), the old org's
+  `facebook_pages` row is switched off and its token wiped (the Graph subscription is NOT removed: same app, the new org
+  needs it), its posting channel becomes `disabled` with queued targets and scheduled broadcasts cancelled, and its owners and
+  admins get an in-app notification plus an `audit_logs` row (`transfer_out`). Old data (conversations, contacts, comments,
+  post history) stays in the old org. The new org gets `transfer_in` audit and a notification. Org names are shown to
+  the other side only when the connecting user is also owner/admin there. The DB trigger stays the hard guard for a second org.
 - Public links Trinity hands out (inbound webhooks, store, chat links) keep the `?cid=<org>` hint for orgs other than 1. The
   hint only picks the org; the token, slug or signature must still match inside it.
 - Background jobs (`trinity-jobs`) iterate the active orgs (`orgs.status = 'active'`) and run each org on its own tenant

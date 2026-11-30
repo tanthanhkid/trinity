@@ -21,9 +21,10 @@ export interface FacebookStatus {
 }
 
 /** Câu tiếng Việt cho từng lý do kết nối Facebook thất bại / bị huỷ (tham số `facebook` + `reason` trên URL quay về). */
-export function facebookResultMessage(result: string | null, reason: string | null): { kind: "success" | "info" | "error"; text: string } | null {
+export function facebookResultMessage(result: string | null, reason: string | null, notice?: string | null): { kind: "success" | "info" | "error"; text: string } | null {
   if (result === "cancelled") return { kind: "info", text: "Bạn đã huỷ kết nối Facebook. Khi nào sẵn sàng, bấm Kết nối Fanpage để thử lại." }
   if (result !== "error") return null
+  if (reason === "taken") return { kind: "error", text: notice || "Page này đã được một công ty khác nối với Trinity. Gỡ Page khỏi công ty kia (Cài đặt › Kênh) rồi nối lại ở đây." }
   if (reason === "no_page") return { kind: "error", text: "Facebook không trả về Page nào. Hãy đăng nhập bằng tài khoản là quản trị viên của Page và chọn ít nhất một Page trong hộp thoại." }
   if (reason === "permission") return { kind: "error", text: "Tài khoản Facebook của bạn chưa đủ quyền quản trị Page hoặc chưa cho phép đủ quyền. Hãy nhờ quản trị viên Page cấp quyền, rồi kết nối lại." }
   if (reason === "token") return { kind: "error", text: "Phiên đăng nhập Facebook đã hết hạn. Bấm Kết nối Fanpage để đăng nhập lại." }

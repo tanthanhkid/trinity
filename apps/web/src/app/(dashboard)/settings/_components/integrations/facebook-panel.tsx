@@ -94,9 +94,11 @@ export function FacebookPanel() {
       const posting = Number(params.get("posting") ?? 0)
       const failed = Number(params.get("failed") ?? 0)
       toast.success(`Đã kết nối ${n} Page` + (posting > 0 ? `, ${posting} Page dùng được cả để đăng bài` : ""))
-      if (failed > 0) toast.error(`${failed} Page chưa kết nối được (có thể đã thuộc công ty khác hoặc thiếu quyền). Bạn thử lại sau.`)
+      const notice = params.get("notice")
+      if (notice) toast.error(notice, { duration: 15000 })
+      else if (failed > 0) toast.error(`${failed} Page chưa kết nối được (có thể đã thuộc công ty khác hoặc thiếu quyền). Bạn thử lại sau.`)
     } else {
-      const m = facebookResultMessage(result, reason)
+      const m = facebookResultMessage(result, reason, params.get("notice"))
       if (m) (m.kind === "info" ? toast.message : toast.error)(m.text)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

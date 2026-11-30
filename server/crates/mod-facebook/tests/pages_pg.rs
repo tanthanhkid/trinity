@@ -14,7 +14,7 @@ use mod_facebook::graph::GraphClient;
 use mod_facebook::pages::{self, Ctx, UpdatePage};
 use mod_facebook::state::{sign_state, verify_state};
 use serde_json::{Value, json};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 use trinity_db::platform::Platform;
 use trinity_db::{CompanyRef, Db, DbConfig};
 use trinity_integrations::webhooks::secret::{decrypt_secret, load_secret_key};
@@ -555,5 +555,77 @@ async fn ket_noi_fanpage_day_du() {
         .await
         .unwrap();
     assert_eq!(rows, 0, "Page thiếu token không được lưu");
+    clean(&mut c).await;
+}
+
+/// Page đã thuộc công ty khác: các Page còn lại vẫn được nối, `taken` nêu tên Page (không lộ tên công ty kia cho người ngoài).
+#[tokio::test]
+#[ignore = "cần Postgres: đặt TEST_DATABASE_URL rồi chạy với --ignored"]
+async fn ket_noi_fanpage_co_page_cua_cong_ty_khac() {
+    let _g = serial().lock().await;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let url = std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL");
+    let mut cfg = DbConfig::new(url.clone());
+    cfg.pool_size = 1;
+    cfg.acquire_timeout = Duration::from_secs(3);
+    let db = Db::connect(&cfg).await.expect("nối DB");
+    let platform = Platform::new(&db);
+    let company = CompanyRef::DEFAULT;
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    let env = env_for(&server.uri());
+    let graph = GraphClient::new(env.clone(), Arc::new(|_| {}));
+    let ctx = Ctx {
+        db: &db,
+        env: &env,
+        graph: &graph,
+        platform: &platform,
+        company,
+    };
+    let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+    clean(&mut c).await;
+    let actor = one_i32(&mut c, "INSERT INTO users (email, password_hash, full_name, status, updated_at) VALUES ('m46t@test.local', 'x', 'M46', 'active', now()) RETURNING id").await;
+    exec(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', 'm46_fb', 'Facebook Ads', now())").await;
+    drop(c);
+    // Công ty kia ghi bằng kết nối chủ (bảng tổ chức có RLS với vai trò ứng dụng).
+    let mut o = PgConnection::connect(&url).await.unwrap();
+    exec(&mut o, "DELETE FROM orgs WHERE name = 'm46 Công ty kia'").await;
+    let other = one_i32(
+        &mut o,
+        "INSERT INTO orgs (name) VALUES ('m46 Công ty kia') RETURNING id::int",
+    )
+    .await;
+    exec(
+        &mut o,
+        &format!("INSERT INTO org_routes (kind, external_id, org_id) VALUES ('facebook_page', 'm46a', {other})"),
+    )
+    .await;
+    let state = sign_state("bi-mat-jwt", actor, None, NOW);
+
+    let r = pages::handle_callback(&ctx, "CODE", &state, NOW).await.unwrap();
+    assert_eq!(r.connected, 2, "B và C vẫn được nối: {r:?}");
+    assert_eq!(r.taken.len(), 1);
+    assert!(
+        r.taken[0].contains("«Quán A»") && r.taken[0].contains("Gỡ Page khỏi công ty kia"),
+        "{:?}",
+        r.taken
+    );
+    assert!(
+        !r.taken[0].contains("Công ty kia"),
+        "không lộ tên công ty: {:?}",
+        r.taken
+    );
+
+    // Quản trị ở công ty kia thì thấy tên công ty.
+    exec(
+        &mut o,
+        &format!("INSERT INTO org_members (org_id, user_id, role) VALUES ({other}, {actor}, 'admin')"),
+    )
+    .await;
+    let r = pages::handle_callback(&ctx, "CODE", &state, NOW).await.unwrap();
+    assert!(r.taken[0].contains("«m46 Công ty kia»"), "{:?}", r.taken);
+
+    exec(&mut o, "DELETE FROM orgs WHERE name = 'm46 Công ty kia'").await;
+    let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
     clean(&mut c).await;
 }

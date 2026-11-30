@@ -133,18 +133,8 @@ export function LibraryPage() {
   )
 }
 
-/** Kênh đăng bài đã liên kết; nhận kết quả OAuth `?social=` (máy chủ chuyển về `/social?tab=channels`, trang đó chuyển sang đây). */
+/** Kênh đăng bài đã liên kết. Kết quả OAuth `?social=` do `OAuthResultBanner` (layout) báo, kể cả khi wizard chiếm màn hình. */
 export function ChannelsPage() {
-  const params = useSearchParams()
-  const router = useRouter()
-  useEffect(() => {
-    const r = params.get("social")
-    if (!r) return
-    if (r === "connected") toast.success(`Đã liên kết ${params.get("count") ?? ""} kênh.`)
-    else if (r === "cancelled") toast.info("Đã huỷ liên kết.")
-    else toast.error(params.get("reason") || "Liên kết không thành công. Thử lại, hoặc kiểm cấu hình ứng dụng của mạng.")
-    router.replace(MK.channels)
-  }, [params, router])
   return (
     <div className="space-y-4">
       <ContentTabs />

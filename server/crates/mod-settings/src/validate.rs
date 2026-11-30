@@ -235,6 +235,6 @@ pub fn validate_org_features(v: &Value) -> Result<OrgFeaturesInput, HttpError> {
 }
 
 /// Thân `PUT /settings/plan` (kiểu inline, không qua DTO): `plan` phải là khoá gói.
-pub fn validate_plan_body(v: &Value) -> Result<trinity_rbac::plan::PlanKey, HttpError> {
+pub fn validate_plan_body(v: &Value) -> Result<crate::features::PlanKey, HttpError> {
     crate::features::parse_plan(v.get("plan"))
 }

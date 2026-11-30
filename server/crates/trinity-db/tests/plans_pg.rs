@@ -492,3 +492,179 @@ async fn khoa_email_thong_nhat_trim_va_chu_thuong_o_rust_va_sql() {
     let st = plans::plan_of_email(&mut pc, " Khoa@Plan.Test ").await.unwrap();
     assert_eq!(st.plan, Plan::Pro);
 }
+
+async fn dat_ghi_de(e: &Env, org: OrgRef, value: Option<&str>) {
+    let mut c = e.t.org_conn(org).await;
+    match value {
+        Some(v) => {
+            sqlx::query(
+                "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', $1, now())
+                 ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+            )
+            .bind(v)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        }
+        None => {
+            sqlx::query("DELETE FROM settings WHERE key = 'org_plan'")
+                .execute(&mut c)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+async fn goi_thuc_te(e: &Env, org: OrgRef) -> plans::OrgPlan {
+    let mut c = e.t.org_conn(org).await;
+    plans::org_plan(&mut c).await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn goi_thuc_te_theo_chu_hoac_ghi_de_va_mac_dinh_la_khong_ghi_de() {
+    let e = env("plan_eff").await;
+    let r = provision_company(&e.db, &e.platform, &input("eff@plan.test", "E1"))
+        .await
+        .unwrap();
+    let org = r.company;
+    // Công ty mới đăng ký mang dòng `mac_dinh` = không ghi đè ⇒ theo gói chủ (Free).
+    let p = goi_thuc_te(&e, org).await;
+    assert_eq!(
+        (p.tier.as_str(), p.source, p.owner_email.as_deref()),
+        ("free", plans::PlanSource::Owner, Some("eff@plan.test"))
+    );
+    assert_eq!(p.max_users(), Some(3));
+    assert!(!p.has_feature("ai_briefing") && p.has_feature("zalo_oa"));
+    // Chủ lên Pro ⇒ công ty theo ngay: 30 người, đủ tính năng.
+    dat_goi(&e, "eff@plan.test", Plan::Pro, true).await;
+    let p = goi_thuc_te(&e, org).await;
+    assert_eq!(
+        (p.tier.as_str(), p.max_users(), p.has_feature("ai_briefing")),
+        ("pro", Some(30), true)
+    );
+    // Ghi đè theo công ty thắng gói chủ.
+    dat_ghi_de(&e, org, Some("enterprise")).await;
+    let p = goi_thuc_te(&e, org).await;
+    assert_eq!(
+        (p.tier.as_str(), p.source, p.max_users()),
+        ("enterprise", plans::PlanSource::Override, None)
+    );
+    dat_ghi_de(&e, org, Some("free")).await;
+    assert_eq!(
+        goi_thuc_te(&e, org).await.max_users(),
+        Some(3),
+        "ghi đè Free thắng cả chủ Pro"
+    );
+    // Giá trị cũ `mac_dinh` hoặc rác = không ghi đè.
+    for raw in ["mac_dinh", "", "rac"] {
+        dat_ghi_de(&e, org, Some(raw)).await;
+        let p = goi_thuc_te(&e, org).await;
+        assert_eq!(
+            (p.tier.as_str(), p.source),
+            ("pro", plans::PlanSource::Owner),
+            "{raw:?}"
+        );
+    }
+    dat_ghi_de(&e, org, None).await;
+    assert_eq!(goi_thuc_te(&e, org).await.tier.as_str(), "pro");
+    // Chủ bị tắt hoặc hết hạn ⇒ Free; xoá hạn ⇒ trở lại ngay.
+    dat_goi(&e, "eff@plan.test", Plan::Pro, false).await;
+    assert_eq!(goi_thuc_te(&e, org).await.tier.as_str(), "free");
+    dat_goi(&e, "eff@plan.test", Plan::Pro, true).await;
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    plans::set_expiry(
+        &mut pc,
+        "eff@plan.test",
+        Some(chrono::Utc::now() - chrono::TimeDelta::hours(1)),
+        "t",
+    )
+    .await
+    .unwrap();
+    drop(pc);
+    let p = goi_thuc_te(&e, org).await;
+    assert_eq!(p.tier.as_str(), "free");
+    assert!(
+        p.lapsed() && p.owner.expired && p.owner.plan == Plan::Pro,
+        "gói đã đặt vẫn nhớ là Pro"
+    );
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    let st = plans::set_expiry(
+        &mut pc,
+        "eff@plan.test",
+        Some(chrono::Utc::now() + chrono::TimeDelta::days(5)),
+        "t",
+    )
+    .await
+    .unwrap();
+    assert!(!st.expired && st.expires_at.is_some());
+    drop(pc);
+    let p = goi_thuc_te(&e, org).await;
+    assert_eq!(p.tier.as_str(), "pro");
+    assert!(p.expires_at().is_some());
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    plans::set_expiry(&mut pc, "eff@plan.test", None, "t").await.unwrap();
+    drop(pc);
+    assert!(goi_thuc_te(&e, org).await.expires_at().is_none());
+    // Người chưa từng có dòng mà đặt hạn ⇒ tạo dòng Free kèm hạn.
+    let mut pc = e.db.platform().acquire().await.unwrap();
+    let st = plans::set_expiry(&mut pc, "moi-tinh@plan.test", Some(chrono::Utc::now()), "t")
+        .await
+        .unwrap();
+    assert_eq!(st.plan, Plan::Free);
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn cong_ty_1_khong_dong_ghi_de_la_custom() {
+    let e = env("plan_c1").await;
+    let org1 = OrgRef::new(1).unwrap();
+    let p = goi_thuc_te(&e, org1).await;
+    assert_eq!(
+        (p.tier.as_str(), p.tier.label(), p.source),
+        ("custom", "Tuỳ biến", plans::PlanSource::Override)
+    );
+    assert_eq!((p.max_users(), p.has_feature("ai_briefing")), (None, true));
+    assert_eq!(p.tier.limits().channel.bulk_messages_per_day, 5000);
+    // Công ty 1 chọn `mac_dinh` rõ ràng ⇒ theo chủ.
+    dat_ghi_de(&e, org1, Some("mac_dinh")).await;
+    assert_eq!(goi_thuc_te(&e, org1).await.source, plans::PlanSource::Owner);
+    dat_ghi_de(&e, org1, None).await;
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn ha_goi_khong_xoa_khong_da_nguoi_chi_chan_them() {
+    let e = env("plan_down").await;
+    let r = provision_company(&e.db, &e.platform, &input("ha@plan.test", "H1"))
+        .await
+        .unwrap();
+    let org = r.company;
+    dat_goi(&e, "ha@plan.test", Plan::Pro, true).await;
+    // 5 người đang hoạt động (chủ + 4) và 60 khách khi còn Pro.
+    {
+        let mut c = e.t.org_conn(org).await;
+        for i in 0..4 {
+            sqlx::query("INSERT INTO users (email, password_hash, full_name, updated_at) VALUES ($1, '', 'N', now())")
+                .bind(format!("nv{i}@plan.test"))
+                .execute(&mut c)
+                .await
+                .unwrap();
+        }
+    }
+    them_khach(&e.t, org, 60).await;
+    // Hạ về Free (3 người, 50 khách).
+    dat_goi(&e, "ha@plan.test", Plan::Free, true).await;
+    let mut c = e.t.org_conn(org).await;
+    assert_eq!(plans::org_max_users(&mut c).await.unwrap(), Some(3));
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM org_members WHERE org_id = trinity_org_id() AND removed_at IS NULL AND status = 'active'",
+    )
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(active, 5, "không ai bị đá khi hạ gói");
+    assert_eq!(plans::count_contacts(&mut c).await.unwrap(), 60, "không xoá khách");
+    // Chỉ chặn TẠO THÊM khách.
+    assert!(plans::contact_limit_hit(&mut c).await.unwrap().is_some());
+}

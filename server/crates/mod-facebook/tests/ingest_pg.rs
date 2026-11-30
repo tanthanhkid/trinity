@@ -323,6 +323,13 @@ async fn lead_ads_du_tran_giu_du_lieu_de_ghep_tay() {
     .execute(&mut *c)
     .await
     .unwrap();
+    // Công ty 1 không có dòng `org_plan` là `custom` (không trần): `mac_dinh` = không ghi đè ⇒ theo gói của chủ (Free).
+    exec(
+        &mut c,
+        "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'mac_dinh', now())
+         ON CONFLICT (org_id, key) DO UPDATE SET value = 'mac_dinh'",
+    )
+    .await;
     // Đủ trần Free: điền cho đủ 50 khách còn hiệu lực (khách có sẵn của DB thử cũng được tính).
     exec(
         &mut c,

@@ -57,6 +57,28 @@ async fn usage_contacts_bo_dem_khi_tat_gioi_han_hoac_enterprise_con_lai_dem_co_t
     let p = usage().await;
     assert_eq!(p["limits_enabled"], true);
     assert_eq!(p["usage"]["contacts"], 51, "{p}");
+    // Gói thực tế theo chủ sở hữu (không ghi đè): Free, nguồn `owner`, người dùng 1/3 (chủ), không hạn.
+    assert_eq!(
+        (p["plan"].as_str(), p["source"].as_str(), p["label"].as_str()),
+        (Some("free"), Some("owner"), Some("Free"))
+    );
+    assert_eq!(p["owner_email"], "chu@svc.test");
+    assert_eq!(
+        (p["usage"]["users"].as_i64(), p["limits"]["users_per_company"].as_i64()),
+        (Some(1), Some(3)),
+        "{p}"
+    );
+    assert!(p["expires_at"].is_null());
+    let missing: Vec<&str> = p["missing_features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        missing,
+        ["ai_briefing", "lead_scoring", "stale_reminders", "online_store"]
+    );
     // Enterprise: không giới hạn ⇒ không đếm.
     let mut pc = db.platform().acquire().await.unwrap();
     plans::set_plan(&mut pc, "chu@svc.test", Plan::Enterprise, true, "t")
@@ -65,6 +87,45 @@ async fn usage_contacts_bo_dem_khi_tat_gioi_han_hoac_enterprise_con_lai_dem_co_t
     drop(pc);
     let p = usage().await;
     assert!(p["usage"]["contacts"].is_null(), "{p}");
+    assert_eq!(p["plan"], "enterprise");
+    assert!(p["limits"]["users_per_company"].is_null() && p["missing_features"].as_array().unwrap().is_empty());
+    // Hết hạn ⇒ tính Free, cờ `expired` bật; còn ≤ 7 ngày thì web cảnh báo theo `expires_at`.
+    let mut pc = db.platform().acquire().await.unwrap();
+    plans::set_expiry(
+        &mut pc,
+        "chu@svc.test",
+        Some(chrono::Utc::now() - chrono::TimeDelta::days(1)),
+        "t",
+    )
+    .await
+    .unwrap();
+    drop(pc);
+    let p = usage().await;
+    assert_eq!(
+        (p["plan"].as_str(), p["expired"].as_bool()),
+        (Some("free"), Some(true)),
+        "{p}"
+    );
+    let mut pc = db.platform().acquire().await.unwrap();
+    plans::set_expiry(
+        &mut pc,
+        "chu@svc.test",
+        Some(chrono::Utc::now() + chrono::TimeDelta::days(3)),
+        "t",
+    )
+    .await
+    .unwrap();
+    drop(pc);
+    let p = usage().await;
+    assert_eq!(
+        (p["plan"].as_str(), p["expired"].as_bool()),
+        (Some("enterprise"), Some(false)),
+        "{p}"
+    );
+    assert!(p["expires_at"].is_string());
+    let mut pc = db.platform().acquire().await.unwrap();
+    plans::set_expiry(&mut pc, "chu@svc.test", None, "t").await.unwrap();
+    drop(pc);
     // Tắt giới hạn: không đếm dù gói thật là Free.
     let mut pc = db.platform().acquire().await.unwrap();
     plans::set_plan(&mut pc, "chu@svc.test", Plan::Free, true, "t")

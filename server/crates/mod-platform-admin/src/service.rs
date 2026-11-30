@@ -9,13 +9,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use mod_auth::login::{ChallengeHasher, WindowLimiter, new_code8, random_secret, same_hash};
 use serde_json::{Value, json};
 use trinity_db::Db;
-use trinity_db::plans::{self, Plan, PlanState};
+use trinity_db::plans::{self, AuditEntry, Plan, PlanState};
 use trinity_kernel::error::HttpError;
 use trinity_mail::MailSender;
 use trinity_mail::template::{CodePurpose, login_code_mail};
 
 use crate::config::Config;
-use crate::dto::{PlanChange, UsersQuery, like_pattern};
+use crate::dto::{OrgPlanChange, PlanChange, UsersQuery, like_pattern};
 
 /// Hạn của mã OTP (phút).
 pub const OTP_TTL_MINUTES: i64 = 10;
@@ -400,7 +400,16 @@ impl Service {
     /// Danh sách người dùng (tìm theo email, phân trang) kèm gói, số công ty làm chủ và số khách hàng từng công ty.
     pub async fn list_users(&self, q: &UsersQuery) -> Result<Value, HttpError> {
         let pattern = q.q.as_deref().map(like_pattern);
-        type UserRow = (i32, String, chrono::DateTime<chrono::Utc>, String, bool, i64);
+        type UserRow = (
+            i32,
+            String,
+            chrono::DateTime<chrono::Utc>,
+            String,
+            bool,
+            Option<chrono::DateTime<chrono::Utc>>,
+            bool,
+            i64,
+        );
         let (rows, owned): (Vec<UserRow>, Vec<(i32, i64, String)>) = {
             let mut c = self
                 .db
@@ -410,6 +419,7 @@ impl Service {
                 .map_err(|e| internal("platform", e))?;
             let rows: Vec<UserRow> = sqlx::query_as(
                 "SELECT u.id, u.email, u.created_at, COALESCE(p.plan, 'free'), COALESCE(p.enabled, true),
+                        p.plan_expires_at, COALESCE(p.plan_expires_at <= now(), false),
                         count(*) OVER ()
                    FROM users u LEFT JOIN user_plans p ON p.email = lower(btrim(u.email))
                   WHERE u.deleted_at IS NULL AND ($1::text IS NULL OR lower(btrim(u.email)) LIKE $1 ESCAPE '\\')
@@ -434,15 +444,21 @@ impl Service {
             .map_err(|e| internal("công ty của người dùng", e))?;
             (rows, owned)
         };
-        let total = rows.first().map_or(0, |r| r.5);
+        let total = rows.first().map_or(0, |r| r.7);
         // Số khách của mọi công ty trong MỘT lời gọi (hàm SQL `platform_contact_counts`, chỉ chạy được trên kết nối platform),
         // thay cho mỗi công ty một kết nối/một truy vấn. Lỗi đếm không làm hỏng cả danh sách (số khách ra null).
         // Trần đếm theo gói CHỦ SỞ HỮU (gói đang áp dụng): Enterprise ⇒ không đếm (null = không giới hạn); còn lại đếm dừng ở trần + 1.
-        let state_of =
-            |plan: &str, enabled: bool| Plan::parse(plan).map_or(PlanState::FREE, |plan| PlanState { plan, enabled });
+        let state_of = |plan: &str, enabled: bool, expires_at, expired| {
+            Plan::parse(plan).map_or(PlanState::FREE, |plan| PlanState {
+                plan,
+                enabled,
+                expires_at,
+                expired,
+            })
+        };
         let owner_state: std::collections::HashMap<i32, PlanState> = rows
             .iter()
-            .map(|(id, _, _, plan, enabled, _)| (*id, state_of(plan, *enabled)))
+            .map(|(id, _, _, plan, enabled, exp, expired, _)| (*id, state_of(plan, *enabled, *exp, *expired)))
             .collect();
         let mut org_caps: Vec<(i64, Option<i64>)> = owned
             .iter()
@@ -458,11 +474,8 @@ impl Service {
         let contacts = self.count_contacts_of(&org_caps).await;
         let data: Vec<Value> = rows
             .iter()
-            .map(|(id, email, created_at, plan, enabled, _)| {
-                let state = Plan::parse(plan).map_or(PlanState::FREE, |plan| PlanState {
-                    plan,
-                    enabled: *enabled,
-                });
+            .map(|(id, email, created_at, plan, enabled, exp, expired, _)| {
+                let state = state_of(plan, *enabled, *exp, *expired);
                 let companies: Vec<Value> = owned
                     .iter()
                     .filter(|(uid, _, _)| uid == id)
@@ -481,6 +494,8 @@ impl Service {
                     "plan": state.plan.as_str(),
                     "enabled": state.enabled,
                     "effective_plan": state.effective().as_str(),
+                    "plan_expires_at": state.expires_at,
+                    "expired": state.expired,
                     "created_at": created_at,
                     "company_count": companies.len(),
                     "contacts_total": contacts_total,
@@ -518,73 +533,236 @@ impl Service {
         }
     }
 
-    /// Đổi gói / bật tắt cho một người dùng. Người dùng phải tồn tại (404). Ghi nhật ký sau khi đã lưu: lỗi nhật ký chỉ ghi log.
+    /// Đổi gói / bật tắt / hạn cho một người dùng. Người dùng phải tồn tại (404). Việc đổi và nhật ký cùng MỘT giao dịch (không có nhật
+    /// ký thì không đổi).
     pub async fn change_plan(&self, admin: &str, ch: &PlanChange) -> Result<Value, HttpError> {
         ch.validate()?;
-        let (before, after) = {
-            let mut tx = self.db.platform().begin().await.map_err(|e| internal("platform", e))?;
-            let exists: Option<i32> = sqlx::query_scalar(
-                "SELECT id FROM users WHERE lower(btrim(email)) = lower(btrim($1)) AND deleted_at IS NULL",
-            )
-            .bind(&ch.email)
-            .fetch_optional(&mut *tx)
+        let mut tx = self.db.platform().begin().await.map_err(|e| internal("platform", e))?;
+        let exists: Option<i32> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE lower(btrim(email)) = lower(btrim($1)) AND deleted_at IS NULL",
+        )
+        .bind(&ch.email)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| internal("tìm người dùng", e))?;
+        if exists.is_none() {
+            return Err(HttpError::not_found("Không tìm thấy người dùng này"));
+        }
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(format!("user-plan:{}", plans::norm_email(&ch.email)))
+            .execute(&mut *tx)
             .await
-            .map_err(|e| internal("tìm người dùng", e))?;
-            if exists.is_none() {
-                return Err(HttpError::not_found("Không tìm thấy người dùng này"));
-            }
-            sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-                .bind(format!("user-plan:{}", ch.email))
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| internal("khoá", e))?;
-            let before = plans::plan_of_email(&mut tx, &ch.email)
-                .await
-                .map_err(|e| internal("đọc gói", e))?;
-            let after = PlanState {
-                plan: ch.plan.unwrap_or(before.plan),
-                enabled: ch.enabled.unwrap_or(before.enabled),
-            };
-            plans::set_plan(&mut tx, &ch.email, after.plan, after.enabled, admin)
+            .map_err(|e| internal("khoá", e))?;
+        let before = plans::plan_of_email(&mut tx, &ch.email)
+            .await
+            .map_err(|e| internal("đọc gói", e))?;
+        if ch.plan.is_some() || ch.enabled.is_some() {
+            let (plan, enabled) = (ch.plan.unwrap_or(before.plan), ch.enabled.unwrap_or(before.enabled));
+            plans::set_plan(&mut tx, &ch.email, plan, enabled, admin)
                 .await
                 .map_err(|e| internal("ghi gói", e))?;
-            tx.commit().await.map_err(|e| internal("commit", e))?;
-            (before, after)
-        };
-        // Nhật ký: ghi phụ, không làm hỏng việc chính.
-        if let Err(e) = self.audit(admin, &ch.email, before, after).await {
-            tracing::error!("[platform-admin] ghi nhật ký đổi gói {} lỗi: {e}", ch.email);
+            plans::record_audit(
+                &mut tx,
+                AuditEntry {
+                    action: "user_plan",
+                    admin,
+                    target_email: Some(&ch.email),
+                    old_plan: Some(before.plan.as_str()),
+                    new_plan: Some(plan.as_str()),
+                    old_enabled: Some(before.enabled),
+                    new_enabled: Some(enabled),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| internal("ghi nhật ký", e))?;
         }
+        if let Some(exp) = ch.expires_at {
+            plans::set_expiry(&mut tx, &ch.email, exp, admin)
+                .await
+                .map_err(|e| internal("ghi hạn", e))?;
+            plans::record_audit(
+                &mut tx,
+                AuditEntry {
+                    action: "user_expiry",
+                    admin,
+                    target_email: Some(&ch.email),
+                    detail: Some(json!({ "old": before.expires_at, "new": exp })),
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| internal("ghi nhật ký", e))?;
+        }
+        let after = plans::plan_of_email(&mut tx, &ch.email)
+            .await
+            .map_err(|e| internal("đọc gói", e))?;
+        tx.commit().await.map_err(|e| internal("commit", e))?;
         Ok(json!({
             "email": ch.email,
             "plan": after.plan.as_str(),
             "enabled": after.enabled,
             "effective_plan": after.effective().as_str(),
-            "previous": { "plan": before.plan.as_str(), "enabled": before.enabled },
+            "plan_expires_at": after.expires_at,
+            "expired": after.expired,
+            "previous": { "plan": before.plan.as_str(), "enabled": before.enabled, "plan_expires_at": before.expires_at },
         }))
     }
 
-    async fn audit(&self, admin: &str, target: &str, before: PlanState, after: PlanState) -> Result<(), sqlx::Error> {
-        let mut c = self
-            .db
-            .platform()
-            .acquire()
-            .await
-            .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
-        sqlx::query(
-            "INSERT INTO platform_admin_audit (admin_email, target_email, old_plan, new_plan, old_enabled, new_enabled)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+    // ------------------------------------------------------------------------------------------------ công ty
+
+    /// Danh sách công ty (tìm theo tên, phân trang): trạng thái, chủ, gói thực tế + nguồn, người dùng x/y, số khách. Mỗi công ty được
+    /// đọc bằng chính [`plans::org_plan`] (cùng luật với mọi nơi kiểm hạn mức), trong MỘT giao dịch platform đặt `app.org_id` cục bộ.
+    pub async fn list_orgs(&self, q: &UsersQuery) -> Result<Value, HttpError> {
+        let pattern = q.q.as_deref().map(like_pattern);
+        let mut tx = self.db.platform().begin().await.map_err(|e| internal("platform", e))?;
+        let rows: Vec<(i64, String, String, chrono::DateTime<chrono::Utc>, i64)> = sqlx::query_as(
+            "SELECT o.id, o.name, o.status, o.created_at, count(*) OVER () FROM orgs o
+              WHERE ($1::text IS NULL OR lower(o.name) LIKE $1 ESCAPE '\\')
+              ORDER BY o.id LIMIT $2 OFFSET $3",
         )
-        .bind(admin)
-        .bind(target)
-        .bind(before.plan.as_str())
-        .bind(after.plan.as_str())
-        .bind(before.enabled)
-        .bind(after.enabled)
-        .execute(&mut *c)
-        .await?;
-        Ok(())
+        .bind(pattern.as_deref())
+        .bind(q.per_page)
+        .bind((q.page - 1) * q.per_page)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| internal("danh sách công ty", e))?;
+        let total = rows.first().map_or(0, |r| r.4);
+        let mut data = Vec::with_capacity(rows.len());
+        for (id, name, status, created_at, _) in rows {
+            let snap = org_snapshot(&mut tx, id)
+                .await
+                .map_err(|e| internal("gói công ty", e))?;
+            data.push(json!({
+                "org_id": id, "name": name, "status": status, "created_at": created_at,
+                "owner_email": snap.owner_email,
+                "plan": snap.plan, "plan_label": snap.label, "source": snap.source,
+                "override": snap.override_raw,
+                "owner_plan": snap.owner_plan, "plan_expires_at": snap.expires_at, "expired": snap.expired,
+                "users": snap.users, "max_users": snap.max_users,
+                "contacts": snap.contacts, "max_contacts": snap.max_contacts,
+            }));
+        }
+        tx.rollback().await.map_err(|e| internal("kết thúc", e))?;
+        Ok(json!({ "data": data, "total": total, "page": q.page, "per_page": q.per_page }))
     }
+
+    /// Đặt / xoá ghi đè gói của một công ty (`settings.org_plan`). Việc đổi và nhật ký cùng MỘT giao dịch. Công ty phải tồn tại (404).
+    pub async fn change_org_plan(&self, admin: &str, ch: &OrgPlanChange) -> Result<Value, HttpError> {
+        let mut tx = self.db.platform().begin().await.map_err(|e| internal("platform", e))?;
+        let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM orgs WHERE id = $1 FOR UPDATE")
+            .bind(ch.org_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| internal("tìm công ty", e))?;
+        if exists.is_none() {
+            return Err(HttpError::not_found("Không tìm thấy công ty này"));
+        }
+        use_org(&mut tx, ch.org_id)
+            .await
+            .map_err(|e| internal("chọn công ty", e))?;
+        let old: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'org_plan'")
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| internal("đọc ghi đè", e))?;
+        match ch.plan {
+            Some(p) => {
+                sqlx::query(
+                    "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', $1, now())
+                 ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+                )
+                .bind(p)
+                .execute(&mut *tx)
+                .await
+            }
+            None => {
+                sqlx::query("DELETE FROM settings WHERE key = 'org_plan'")
+                    .execute(&mut *tx)
+                    .await
+            }
+        }
+        .map_err(|e| internal("ghi ghi đè", e))?;
+        plans::record_audit(
+            &mut tx,
+            AuditEntry {
+                action: "org_plan",
+                admin,
+                target_org_id: Some(ch.org_id),
+                detail: Some(json!({ "old": old, "new": ch.plan })),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(|e| internal("ghi nhật ký", e))?;
+        let snap = org_snapshot(&mut tx, ch.org_id)
+            .await
+            .map_err(|e| internal("gói công ty", e))?;
+        tx.commit().await.map_err(|e| internal("commit", e))?;
+        Ok(json!({
+            "org_id": ch.org_id, "override": snap.override_raw, "plan": snap.plan, "plan_label": snap.label,
+            "source": snap.source, "previous_override": old,
+        }))
+    }
+}
+
+/// Đặt `app.org_id` cục bộ trong giao dịch platform để đọc/ghi bảng của công ty đó.
+async fn use_org(tx: &mut sqlx::PgConnection, org_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT set_config('app.org_id', $1, true)")
+        .bind(org_id.to_string())
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+struct OrgSnapshot {
+    owner_email: Option<String>,
+    plan: &'static str,
+    label: &'static str,
+    source: &'static str,
+    override_raw: Option<String>,
+    owner_plan: &'static str,
+    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    expired: bool,
+    users: i64,
+    max_users: Option<i64>,
+    contacts: Option<i64>,
+    max_contacts: Option<i64>,
+}
+
+/// Gói thực tế + mức dùng của một công ty (đặt `app.org_id` rồi dùng đúng hàm của mọi nơi kiểm hạn mức). Hạn mức theo GÓI THỰC TẾ
+/// (không xét công tắc giới hạn: trang admin luôn thấy gói thật).
+async fn org_snapshot(tx: &mut sqlx::PgConnection, org_id: i64) -> Result<OrgSnapshot, sqlx::Error> {
+    use_org(tx, org_id).await?;
+    let op = plans::org_plan(tx).await?;
+    let override_raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'org_plan'")
+        .fetch_optional(&mut *tx)
+        .await?;
+    let limits = op.tier.limits();
+    let active = trinity_rbac::membership::active_count(tx).await?;
+    let pending: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*)::bigint FROM org_invitations i WHERE i.org_id = trinity_org_id() AND {}",
+        mod_auth::USABLE_INVITATION_SQL
+    )))
+    .fetch_one(&mut *tx)
+    .await?;
+    let contacts = match limits.contacts_per_company {
+        Some(cap) => Some(plans::count_contacts_capped(tx, cap + 1).await?),
+        None => None,
+    };
+    Ok(OrgSnapshot {
+        owner_email: op.owner_email.clone(),
+        plan: op.tier.as_str(),
+        label: op.tier.label(),
+        source: op.source.as_str(),
+        override_raw: override_raw.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
+        owner_plan: op.owner.plan.as_str(),
+        expires_at: op.expires_at(),
+        expired: op.source == plans::PlanSource::Owner && op.owner.expired,
+        users: active + pending,
+        max_users: limits.users_per_company,
+        contacts,
+        max_contacts: limits.contacts_per_company,
+    })
 }
 
 #[cfg(test)]

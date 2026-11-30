@@ -16,7 +16,7 @@ use trinity_http::edge::client_ip::{ClientIpResolver, resolve_client_ip};
 use trinity_http::router::{Access, AccessDeps, ApiRouter, RouteSpec};
 use trinity_kernel::error::{AppError, HttpError};
 
-use crate::dto::{OtpRequest, OtpVerify, PasswordLogin, PlanChange, UsersQuery};
+use crate::dto::{OrgPlanChange, OtpRequest, OtpVerify, PasswordLogin, PlanChange, UsersQuery};
 use crate::service::{NONCE_COOKIE, REQUEST_MESSAGE, SESSION_TTL_SECS, Service, UNAUTHORIZED};
 
 pub const BASE: &str = "/api/v1/platform-admin";
@@ -30,7 +30,7 @@ pub struct Ctx {
 
 type S = State<Arc<Ctx>>;
 
-/// Bảng route của module (8 dòng), so với `routes.json` bởi `trinity check-routes`.
+/// Bảng route của module (10 dòng), so với `routes.json` bởi `trinity check-routes`.
 pub fn specs() -> Vec<RouteSpec> {
     vec![
         RouteSpec::new(Method::POST, "/api/v1/platform-admin/otp/request", Access::Public).status_ok(200),
@@ -41,6 +41,8 @@ pub fn specs() -> Vec<RouteSpec> {
         RouteSpec::new(Method::GET, "/api/v1/platform-admin/me", Access::Public).status_ok(200),
         RouteSpec::new(Method::GET, "/api/v1/platform-admin/users", Access::Public).status_ok(200),
         RouteSpec::new(Method::PATCH, "/api/v1/platform-admin/users/plan", Access::Public).status_ok(200),
+        RouteSpec::new(Method::GET, "/api/v1/platform-admin/orgs", Access::Public).status_ok(200),
+        RouteSpec::new(Method::PATCH, "/api/v1/platform-admin/orgs/plan", Access::Public).status_ok(200),
     ]
 }
 
@@ -244,6 +246,34 @@ async fn change_plan(State(c): S, req: Request) -> Response {
     }
 }
 
+async fn orgs(State(c): S, Query(pairs): Query<Vec<(String, String)>>, req: Request) -> Response {
+    let _admin = admin!(c, req);
+    let q = match UsersQuery::parse(&pairs) {
+        Ok(q) => q,
+        Err(e) => return fail(e),
+    };
+    match c.svc.list_orgs(&q).await {
+        Ok(v) => no_store(Json(v).into_response()),
+        Err(e) => fail(e),
+    }
+}
+
+async fn change_org_plan(State(c): S, req: Request) -> Response {
+    let admin = admin!(c, req);
+    let body = match read_body_strict(req).await {
+        Ok(b) => b,
+        Err(r) => return r,
+    };
+    let dto = match OrgPlanChange::parse(&body) {
+        Ok(d) => d,
+        Err(e) => return fail(e),
+    };
+    match c.svc.change_org_plan(&admin, &dto).await {
+        Ok(v) => no_store(Json(v).into_response()),
+        Err(e) => fail(e),
+    }
+}
+
 /// Router của module (state `Arc<Ctx>`).
 pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<Ctx>> {
     let s = specs();
@@ -265,6 +295,11 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<Ctx>> {
         .route(spec(&Method::GET, "/api/v1/platform-admin/me"), me)
         .route(spec(&Method::GET, "/api/v1/platform-admin/users"), users)
         .route(spec(&Method::PATCH, "/api/v1/platform-admin/users/plan"), change_plan)
+        .route(spec(&Method::GET, "/api/v1/platform-admin/orgs"), orgs)
+        .route(
+            spec(&Method::PATCH, "/api/v1/platform-admin/orgs/plan"),
+            change_org_plan,
+        )
 }
 
 #[cfg(test)]

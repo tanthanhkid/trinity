@@ -6,8 +6,9 @@
 //! | `pro` | 3 | 5000 |
 //! | `enterprise` | không giới hạn | không giới hạn |
 //!
-//! Gói nằm ở bảng `user_plans` (khoá = email viết thường). Không có dòng = `free`; `enabled = false` = rơi về `free`. Gói của một
-//! tổ chức là gói của CHỦ SỞ HỮU của nó (`org_members.role = 'owner'`). Mọi module cần kiểm hạn mức gọi các hàm ở đây
+//! Gói nằm ở bảng `user_plans` (khoá = email viết thường). Không có dòng = `free`; `enabled = false` hoặc `plan_expires_at` đã qua
+//! = rơi về `free`. Gói THỰC TẾ của một tổ chức ([`org_plan`]) là ghi đè `settings.org_plan` (nếu có và khác `mac_dinh`) hoặc gói
+//! của CHỦ SỞ HỮU của nó (`org_members.role = 'owner'`). Bảng hạn mức duy nhất là [`Plan::limits`] (docs/chinh-sach-goi.md §2). Mọi module cần kiểm hạn mức gọi các hàm ở đây
 //! ([`check_can_create_org`], [`contact_limit_hit`]) để thông điệp và cách đếm chỉ có một chỗ.
 //!
 //! Hạn mức kiểm bằng `COUNT` trước khi ghi, không khoá bảng: hai request cùng lúc sát trần có thể vượt vài bản ghi (với công ty
@@ -15,6 +16,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
+use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use trinity_kernel::error::{AppError, HttpError};
 
@@ -63,11 +65,35 @@ pub enum Plan {
     Enterprise,
 }
 
-/// Hạn mức của một gói; `None` = không giới hạn.
+/// Hạn mức kênh gửi ra ngoài theo công ty (tin hàng loạt, người nhận, bài đăng, trả lời bình luận tự động).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelLimits {
+    pub bulk_messages_per_day: u32,
+    pub recipients_per_campaign: u32,
+    pub posts_per_day: u32,
+    pub auto_comment_replies_per_hour: u32,
+}
+
+/// Hạn mức của một gói; `None` = không giới hạn. Đây là bảng gói DUY NHẤT của mã nguồn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub companies: Option<i64>,
     pub contacts_per_company: Option<i64>,
+    /// Người dùng mỗi công ty, tính cả lời mời đang chờ.
+    pub users_per_company: Option<i64>,
+    pub channel: ChannelLimits,
+}
+
+/// Tính năng gắn gói: gói Free không có (cấu hình và dữ liệu giữ nguyên, nâng gói là bật lại).
+pub const FREE_LOCKED_FEATURES: [&str; 4] = ["ai_briefing", "lead_scoring", "stale_reminders", "online_store"];
+
+const fn channel(a: u32, b: u32, c: u32, d: u32) -> ChannelLimits {
+    ChannelLimits {
+        bulk_messages_per_day: a,
+        recipients_per_campaign: b,
+        posts_per_day: c,
+        auto_comment_replies_per_hour: d,
+    }
 }
 
 impl Plan {
@@ -104,36 +130,109 @@ impl Plan {
             Self::Free => Limits {
                 companies: Some(1),
                 contacts_per_company: Some(50),
+                users_per_company: Some(3),
+                channel: channel(50, 50, 3, 20),
             },
             Self::Pro => Limits {
                 companies: Some(3),
                 contacts_per_company: Some(5000),
+                users_per_company: Some(30),
+                channel: channel(1000, 1000, 40, 200),
             },
             Self::Enterprise => Limits {
                 companies: None,
                 contacts_per_company: None,
+                users_per_company: None,
+                channel: channel(5000, 2000, 200, 1000),
             },
         }
     }
+
+    /// Gói có tính năng gắn gói `key` không (khoá không gắn gói ⇒ luôn có).
+    pub fn has_feature(self, key: &str) -> bool {
+        self != Self::Free || !FREE_LOCKED_FEATURES.contains(&key)
+    }
 }
 
-/// Gói ghi trong `user_plans` kèm cờ bật/tắt.
+/// Gói thực tế đã quyết (một bậc [`Plan`] hoặc `custom` = hợp đồng riêng, hạn mức như Enterprise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tier {
+    pub plan: Plan,
+    pub custom: bool,
+}
+
+impl Tier {
+    pub const FREE: Self = Self {
+        plan: Plan::Free,
+        custom: false,
+    };
+    pub const ENTERPRISE: Self = Self {
+        plan: Plan::Enterprise,
+        custom: false,
+    };
+
+    pub fn as_str(self) -> &'static str {
+        if self.custom { "custom" } else { self.plan.as_str() }
+    }
+
+    pub fn label(self) -> &'static str {
+        if self.custom { "Tuỳ biến" } else { self.plan.label() }
+    }
+
+    pub fn limits(self) -> Limits {
+        self.plan.limits()
+    }
+}
+
+/// Ghi đè gói theo công ty (`settings.org_plan`) đọc ra: `None` = không ghi đè (thiếu, rỗng, `mac_dinh` hoặc rác). Chấp nhận `free` /
+/// `pro` / `enterprise` / `custom`; khoá gói bán cũ được quy về bậc gần nhất (kết nối, trợ lý giám đốc ⇒ Free; kinh doanh ⇒ Pro;
+/// vận hành ⇒ Enterprise).
+pub fn parse_override(raw: &str) -> Option<Tier> {
+    let plan = |plan| Some(Tier { plan, custom: false });
+    match raw.trim() {
+        "free" | "ket_noi" | "tro_ly_giam_doc" => plan(Plan::Free),
+        "pro" | "tro_ly_kinh_doanh" => plan(Plan::Pro),
+        "enterprise" | "tro_ly_van_hanh" => plan(Plan::Enterprise),
+        "custom" => Some(Tier {
+            plan: Plan::Enterprise,
+            custom: true,
+        }),
+        _ => None,
+    }
+}
+
+/// Gói ghi trong `user_plans` kèm cờ bật/tắt và hạn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlanState {
     pub plan: Plan,
     pub enabled: bool,
+    /// `None` = không hạn.
+    pub expires_at: Option<DateTime<Utc>>,
+    /// `expires_at` đã qua (do DB tính bằng `now()`).
+    pub expired: bool,
 }
 
 impl PlanState {
     /// Người chưa có dòng: gói Free, đang bật.
-    pub const FREE: Self = Self {
-        plan: Plan::Free,
-        enabled: true,
-    };
+    pub const FREE: Self = Self::new(Plan::Free, true);
 
-    /// Gói thực sự áp dụng: tắt ⇒ rơi về Free.
+    pub const fn new(plan: Plan, enabled: bool) -> Self {
+        Self {
+            plan,
+            enabled,
+            expires_at: None,
+            expired: false,
+        }
+    }
+
+    /// Gói còn hiệu lực: đang bật và chưa hết hạn.
+    pub fn active(self) -> bool {
+        self.enabled && !self.expired
+    }
+
+    /// Gói thực sự áp dụng: tắt hoặc hết hạn ⇒ rơi về Free.
     pub fn effective(self) -> Plan {
-        if self.enabled { self.plan } else { Plan::Free }
+        if self.active() { self.plan } else { Plan::Free }
     }
 
     /// Gói dùng để TÍNH hạn mức: công tắc [`limits_enabled`] tắt ⇒ mọi người như Enterprise.
@@ -143,6 +242,11 @@ impl PlanState {
         } else {
             Plan::Enterprise
         }
+    }
+
+    /// Gói đã đặt nhưng không còn hiệu lực (để báo "đang tính như Free").
+    pub fn lapsed(self) -> bool {
+        !self.active() && self.plan != Plan::Free
     }
 }
 
@@ -176,7 +280,7 @@ impl PlanLimit {
     pub fn message(&self) -> String {
         let name = self.plan.label();
         let off = if self.disabled {
-            " (gói của chủ sở hữu đang tắt nên tính như Free)"
+            " (gói của chủ sở hữu đang tắt hoặc đã hết hạn nên tính như Free)"
         } else {
             ""
         };
@@ -215,32 +319,170 @@ pub fn norm_email(email: &str) -> String {
 /// Biểu thức SQL chuẩn hoá email thành khoá gói: `lower(btrim(x))`. Dùng thống nhất ở mọi truy vấn, chỉ mục và migration.
 pub const EMAIL_KEY_SQL: &str = "lower(btrim($1))";
 
+type PlanRow = (String, bool, Option<DateTime<Utc>>, bool);
+/// Chủ sở hữu kèm dòng gói (có thể thiếu): email, gói, bật, hạn, đã hết hạn.
+type OwnerRow = (
+    String,
+    Option<String>,
+    Option<bool>,
+    Option<DateTime<Utc>>,
+    Option<bool>,
+);
+
+const PLAN_COLS: &str =
+    "p.plan, p.enabled, p.plan_expires_at, (p.plan_expires_at IS NOT NULL AND p.plan_expires_at <= now())";
+
+fn state_of_row(row: Option<PlanRow>) -> PlanState {
+    row.and_then(|(p, enabled, expires_at, expired)| {
+        Plan::parse(&p).map(|plan| PlanState {
+            plan,
+            enabled,
+            expires_at,
+            expired,
+        })
+    })
+    .unwrap_or(PlanState::FREE)
+}
+
 /// Gói của một email (không có dòng ⇒ [`PlanState::FREE`]). Một câu SQL, chạy được trên kết nối tổ chức (chỉ thấy người cùng
 /// tổ chức) lẫn kết nối platform (thấy tất cả).
 pub async fn plan_of_email(conn: &mut PgConnection, email: &str) -> Result<PlanState, sqlx::Error> {
-    let row: Option<(String, bool)> =
-        sqlx::query_as("SELECT plan, enabled FROM user_plans WHERE email = lower(btrim($1))")
-            .bind(email)
-            .fetch_optional(&mut *conn)
-            .await?;
-    Ok(row
-        .and_then(|(p, enabled)| Plan::parse(&p).map(|plan| PlanState { plan, enabled }))
-        .unwrap_or(PlanState::FREE))
+    let row: Option<PlanRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {PLAN_COLS} FROM user_plans p WHERE p.email = lower(btrim($1))"
+    )))
+    .bind(email)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(state_of_row(row))
 }
 
-/// Gói của chủ sở hữu tổ chức của phiên (`app.org_id`). Tổ chức không có chủ ⇒ Free.
-pub async fn org_plan(conn: &mut PgConnection) -> Result<PlanState, sqlx::Error> {
-    let row: Option<(String, bool)> = sqlx::query_as(
-        "SELECT p.plan, p.enabled FROM org_members m
+/// Gói của chủ sở hữu tổ chức của phiên (`app.org_id`) và email của họ. Tổ chức không có chủ ⇒ Free, không email.
+pub async fn owner_plan(conn: &mut PgConnection) -> Result<(Option<String>, PlanState), sqlx::Error> {
+    let row: Option<OwnerRow> = sqlx::query_as(
+        "SELECT u.email, p.plan, p.enabled, p.plan_expires_at,
+                (p.plan_expires_at IS NOT NULL AND p.plan_expires_at <= now())
+           FROM org_members m
            JOIN users u ON u.id = m.user_id
-           JOIN user_plans p ON p.email = lower(btrim(u.email))
-          WHERE m.org_id = trinity_org_id() AND m.role = 'owner'",
+           LEFT JOIN user_plans p ON p.email = lower(btrim(u.email))
+          WHERE m.org_id = trinity_org_id() AND m.role = 'owner'
+          ORDER BY m.joined_at LIMIT 1",
     )
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(row
-        .and_then(|(p, enabled)| Plan::parse(&p).map(|plan| PlanState { plan, enabled }))
-        .unwrap_or(PlanState::FREE))
+    Ok(match row {
+        None => (None, PlanState::FREE),
+        Some((email, plan, enabled, expires_at, expired)) => {
+            let state = plan
+                .as_deref()
+                .and_then(Plan::parse)
+                .map_or(PlanState::FREE, |plan| PlanState {
+                    plan,
+                    enabled: enabled.unwrap_or(true),
+                    expires_at,
+                    expired: expired.unwrap_or(false),
+                });
+            (Some(email), state)
+        }
+    })
+}
+
+/// Gói thực tế đến từ đâu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanSource {
+    /// Gói của chủ sở hữu công ty.
+    Owner,
+    /// Ghi đè theo công ty (`settings.org_plan`), kể cả công ty 1 không có dòng (`custom`).
+    Override,
+}
+
+impl PlanSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Override => "override",
+        }
+    }
+}
+
+/// Gói thực tế của một công ty (docs/chinh-sach-goi.md §1, §3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrgPlan {
+    /// Gói theo dòng gói/ghi đè, CHƯA xét công tắc [`limits_enabled`] (xem [`OrgPlan::for_limits`]).
+    pub tier: Tier,
+    pub source: PlanSource,
+    pub owner_email: Option<String>,
+    /// Gói ghi của chủ (kể cả khi bị ghi đè hoặc hết hạn), để báo cho chủ/quản trị.
+    pub owner: PlanState,
+}
+
+impl OrgPlan {
+    /// Gói dùng để TÍNH hạn mức người dùng/tính năng/kênh: công tắc [`limits_enabled`] tắt ⇒ Enterprise.
+    pub fn for_limits(&self) -> Tier {
+        if limits_enabled() { self.tier } else { Tier::ENTERPRISE }
+    }
+
+    /// Hạn của gói áp dụng (chỉ có khi theo gói chủ).
+    pub fn expires_at(&self) -> Option<DateTime<Utc>> {
+        (self.source == PlanSource::Owner)
+            .then_some(self.owner.expires_at)
+            .flatten()
+    }
+
+    /// Số người dùng tối đa mỗi công ty (`None` = không giới hạn). MỘT hàm duy nhất cho mọi chỗ kiểm chỗ.
+    pub fn max_users(&self) -> Option<i64> {
+        self.for_limits().limits().users_per_company
+    }
+
+    /// Gói có tính năng gắn gói `key` không.
+    pub fn has_feature(&self, key: &str) -> bool {
+        self.for_limits().plan.has_feature(key)
+    }
+
+    /// Gói của chủ đã đặt nhưng không còn hiệu lực (chỉ khi theo gói chủ).
+    pub fn lapsed(&self) -> bool {
+        self.source == PlanSource::Owner && self.owner.lapsed()
+    }
+}
+
+/// Gói thực tế của tổ chức của phiên: ghi đè `org_plan` (nếu có và khác `mac_dinh`) hoặc gói của chủ sở hữu. Tổ chức 1 không có
+/// dòng ghi đè giữ `custom` như trước. Chạy trên kết nối tổ chức.
+pub async fn org_plan(conn: &mut PgConnection) -> Result<OrgPlan, sqlx::Error> {
+    let (org_id, raw): (Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT trinity_org_id(), (SELECT value FROM settings WHERE key = 'org_plan')")
+            .fetch_one(&mut *conn)
+            .await?;
+    let (owner_email, owner) = owner_plan(conn).await?;
+    let ov = match raw.as_deref().and_then(parse_override) {
+        Some(t) => Some(t),
+        None if org_id == Some(1) && raw.as_deref().map(str::trim).is_none_or(|r| r.is_empty()) => Some(Tier {
+            plan: Plan::Enterprise,
+            custom: true,
+        }),
+        None => None,
+    };
+    Ok(match ov {
+        Some(tier) => OrgPlan {
+            tier,
+            source: PlanSource::Override,
+            owner_email,
+            owner,
+        },
+        None => OrgPlan {
+            tier: Tier {
+                plan: owner.effective(),
+                custom: false,
+            },
+            source: PlanSource::Owner,
+            owner_email,
+            owner,
+        },
+    })
+}
+
+/// Số người dùng tối đa của tổ chức của phiên (`None` = không giới hạn): MỘT hàm cho mọi chỗ kiểm chỗ (tạo người, mở khoá, mời, nhận lời mời,
+/// danh sách thành viên). Công tắc [`limits_enabled`] tắt ⇒ `None`.
+pub async fn org_max_users(conn: &mut PgConnection) -> Result<Option<i64>, sqlx::Error> {
+    Ok(org_plan(conn).await?.max_users())
 }
 
 /// Số khách hàng còn hiệu lực của tổ chức của phiên (khách đã xoá mềm không tính).
@@ -271,8 +513,8 @@ pub async fn contact_limit_hit_adding(conn: &mut PgConnection, add: i64) -> Resu
     if !limits_enabled() || add <= 0 {
         return Ok(None);
     }
-    let state = org_plan(conn).await?;
-    let plan = state.for_limits();
+    let op = org_plan(conn).await?;
+    let plan = op.for_limits().plan;
     let Some(limit) = plan.limits().contacts_per_company else {
         return Ok(None);
     };
@@ -282,7 +524,7 @@ pub async fn contact_limit_hit_adding(conn: &mut PgConnection, add: i64) -> Resu
         kind: LimitKind::Contacts,
         plan,
         limit,
-        disabled: !state.enabled && state.plan != Plan::Free,
+        disabled: op.lapsed(),
     }))
 }
 
@@ -356,7 +598,7 @@ pub async fn org_limit_hit(conn: &mut PgConnection, user_id: Option<i32>) -> Res
         kind: LimitKind::Companies,
         plan,
         limit,
-        disabled: !state.enabled && state.plan != Plan::Free,
+        disabled: state.lapsed(),
     }))
 }
 
@@ -385,7 +627,7 @@ impl Plan {
     }
 }
 
-/// Ghi gói của một email (tạo hoặc đổi). Kết nối platform. Trả gói TRƯỚC khi đổi (`None` = chưa có dòng).
+/// Ghi gói của một email (tạo hoặc đổi), KHÔNG đụng hạn (`plan_expires_at`). Kết nối platform. Trả gói TRƯỚC khi đổi (`None` = chưa có dòng).
 pub async fn set_plan(
     conn: &mut PgConnection,
     email: &str,
@@ -393,11 +635,7 @@ pub async fn set_plan(
     enabled: bool,
     updated_by: &str,
 ) -> Result<Option<PlanState>, sqlx::Error> {
-    let before: Option<(String, bool)> =
-        sqlx::query_as("SELECT plan, enabled FROM user_plans WHERE email = lower(btrim($1)) FOR UPDATE")
-            .bind(email)
-            .fetch_optional(&mut *conn)
-            .await?;
+    let before = lock_plan_row(conn, email).await?;
     sqlx::query(
         "INSERT INTO user_plans (email, plan, enabled, updated_by) VALUES (lower(btrim($1)), $2, $3, $4)
          ON CONFLICT (email) DO UPDATE SET plan = EXCLUDED.plan, enabled = EXCLUDED.enabled,
@@ -409,35 +647,96 @@ pub async fn set_plan(
     .bind(updated_by)
     .execute(&mut *conn)
     .await?;
-    Ok(before.and_then(|(p, e)| Plan::parse(&p).map(|plan| PlanState { plan, enabled: e })))
+    Ok(before)
 }
 
-/// Ghi một dòng nhật ký đổi gói (`platform_admin_audit`). Kết nối platform; `admin` là người/hệ thống gây ra thay đổi.
-pub async fn record_audit(
+async fn lock_plan_row(conn: &mut PgConnection, email: &str) -> Result<Option<PlanState>, sqlx::Error> {
+    let row: Option<PlanRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {PLAN_COLS} FROM user_plans p WHERE p.email = lower(btrim($1)) FOR UPDATE"
+    )))
+    .bind(email)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(|r| state_of_row(Some(r))))
+}
+
+/// Đặt (`Some`) hoặc xoá (`None`) hạn gói của một email. Người chưa có dòng được tạo dòng Free trước. Kết nối platform. Trả gói
+/// SAU khi đổi.
+pub async fn set_expiry(
     conn: &mut PgConnection,
-    admin: &str,
-    target_email: &str,
-    before: Option<PlanState>,
-    after: PlanState,
-) -> Result<(), sqlx::Error> {
+    email: &str,
+    expires_at: Option<DateTime<Utc>>,
+    updated_by: &str,
+) -> Result<PlanState, sqlx::Error> {
     sqlx::query(
-        "INSERT INTO platform_admin_audit (admin_email, target_email, old_plan, new_plan, old_enabled, new_enabled)
-         VALUES ($1, lower(btrim($2)), $3, $4, $5, $6)",
+        "INSERT INTO user_plans (email, plan, enabled, plan_expires_at, updated_by) VALUES (lower(btrim($1)), 'free', true, $2, $3)
+         ON CONFLICT (email) DO UPDATE SET plan_expires_at = EXCLUDED.plan_expires_at, updated_at = now(),
+                                           updated_by = EXCLUDED.updated_by",
     )
-    .bind(admin)
-    .bind(target_email)
-    .bind(before.map(|b| b.plan.as_str()))
-    .bind(after.plan.as_str())
-    .bind(before.map(|b| b.enabled))
-    .bind(after.enabled)
+    .bind(email)
+    .bind(expires_at)
+    .bind(updated_by)
+    .execute(&mut *conn)
+    .await?;
+    plan_of_email(conn, email).await
+}
+
+/// Ghi một dòng nhật ký của quản trị nền tảng (`platform_admin_audit`). Kết nối platform; `admin` là người/hệ thống gây ra thay đổi.
+/// `action`: `user_plan` (đổi gói/bật tắt), `user_expiry` (đặt/xoá hạn), `org_plan` (ghi đè gói công ty), `email_change`. `detail` là
+/// JSON tự do cho chi tiết không nằm trong các cột gói.
+#[derive(Debug, Clone, Default)]
+pub struct AuditEntry<'a> {
+    pub action: &'a str,
+    pub admin: &'a str,
+    pub target_email: Option<&'a str>,
+    pub target_org_id: Option<i64>,
+    pub old_plan: Option<&'a str>,
+    pub new_plan: Option<&'a str>,
+    pub old_enabled: Option<bool>,
+    pub new_enabled: Option<bool>,
+    pub detail: Option<serde_json::Value>,
+}
+
+pub async fn record_audit(conn: &mut PgConnection, e: AuditEntry<'_>) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO platform_admin_audit
+            (action, admin_email, target_email, target_org_id, old_plan, new_plan, old_enabled, new_enabled, detail)
+         VALUES ($1, $2, lower(btrim($3)), $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(e.action)
+    .bind(e.admin)
+    .bind(e.target_email)
+    .bind(e.target_org_id)
+    .bind(e.old_plan)
+    .bind(e.new_plan)
+    .bind(e.old_enabled)
+    .bind(e.new_enabled)
+    .bind(e.detail)
     .execute(&mut *conn)
     .await?;
     Ok(())
 }
 
-/// Người dùng ĐỔI EMAIL ⇒ gói đi theo người (khoá `user_plans` là email): ghi gói hiện có của email cũ (không dòng ⇒ Free) vào
-/// email mới, bỏ dòng email cũ nếu không còn tài khoản nào dùng nó, ghi nhật ký. Gọi SAU câu `UPDATE users SET email`, CÙNG giao dịch
-/// platform. Gói của người dùng thắng dòng sẵn có của email mới (không ai thừa hưởng gói đặt sẵn cho một email chưa dùng).
+/// Ghi nguyên một dòng gói (gói, bật/tắt, hạn) cho một email.
+async fn put_state(conn: &mut PgConnection, email: &str, s: PlanState, by: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO user_plans (email, plan, enabled, plan_expires_at, updated_by) VALUES (lower(btrim($1)), $2, $3, $4, $5)
+         ON CONFLICT (email) DO UPDATE SET plan = EXCLUDED.plan, enabled = EXCLUDED.enabled,
+                plan_expires_at = EXCLUDED.plan_expires_at, updated_at = now(), updated_by = EXCLUDED.updated_by",
+    )
+    .bind(email)
+    .bind(s.plan.as_str())
+    .bind(s.enabled)
+    .bind(s.expires_at)
+    .bind(by)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Người dùng ĐỔI EMAIL ⇒ gói đi theo người (khoá `user_plans` là email): so gói hiện có của email cũ (không dòng ⇒ Free) với dòng
+/// sẵn có của email mới và GIỮ GÓI CAO HƠN (so gói đang hiệu lực; bằng nhau thì theo người dùng), bỏ dòng email cũ nếu không còn
+/// tài khoản nào dùng nó, ghi nhật ký. Gọi SAU câu `UPDATE users SET email`, CÙNG giao dịch platform.
 pub async fn move_plan_on_email_change(
     conn: &mut PgConnection,
     old_email: &str,
@@ -445,7 +744,14 @@ pub async fn move_plan_on_email_change(
     changed_by: &str,
 ) -> Result<(), sqlx::Error> {
     let mine = plan_of_email(conn, old_email).await?;
-    let prior = set_plan(conn, new_email, mine.plan, mine.enabled, changed_by).await?;
+    let prior = lock_plan_row(conn, new_email).await?;
+    let (kept, from_prior) = match prior {
+        Some(p) if p.effective().rank() > mine.effective().rank() => (p, true),
+        _ => (mine, false),
+    };
+    if !from_prior {
+        put_state(conn, new_email, mine, changed_by).await?;
+    }
     sqlx::query(
         "DELETE FROM user_plans WHERE email = lower(btrim($1)) AND email <> lower(btrim($2))
             AND NOT EXISTS (SELECT 1 FROM users u WHERE lower(btrim(u.email)) = lower(btrim($1)))",
@@ -454,12 +760,24 @@ pub async fn move_plan_on_email_change(
     .bind(new_email)
     .execute(&mut *conn)
     .await?;
+    let before = prior.unwrap_or(PlanState::FREE);
     record_audit(
         conn,
-        &format!("{changed_by}: {} -> {}", norm_email(old_email), norm_email(new_email)),
-        new_email,
-        prior.or(Some(PlanState::FREE)),
-        mine,
+        AuditEntry {
+            action: "email_change",
+            admin: &format!("{changed_by}: {} -> {}", norm_email(old_email), norm_email(new_email)),
+            target_email: Some(new_email),
+            old_plan: Some(before.plan.as_str()),
+            new_plan: Some(kept.plan.as_str()),
+            old_enabled: Some(before.enabled),
+            new_enabled: Some(kept.enabled),
+            detail: Some(serde_json::json!({
+                "kept": if from_prior { "dong_cua_email_moi" } else { "goi_cua_nguoi_dung" },
+                "user_plan": mine.plan.as_str(),
+                "preset_plan": prior.map(|p| p.plan.as_str()),
+            })),
+            ..Default::default()
+        },
     )
     .await
 }
@@ -499,44 +817,64 @@ mod tests {
 
     #[test]
     fn han_muc_tung_goi() {
+        let f = Plan::Free.limits();
         assert_eq!(
-            Plan::Free.limits(),
-            Limits {
-                companies: Some(1),
-                contacts_per_company: Some(50)
-            }
+            (f.companies, f.contacts_per_company, f.users_per_company),
+            (Some(1), Some(50), Some(3))
         );
+        assert_eq!(f.channel, channel(50, 50, 3, 20));
+        let p = Plan::Pro.limits();
         assert_eq!(
-            Plan::Pro.limits(),
-            Limits {
-                companies: Some(3),
-                contacts_per_company: Some(5000)
-            }
+            (p.companies, p.contacts_per_company, p.users_per_company),
+            (Some(3), Some(5000), Some(30))
         );
+        assert_eq!(p.channel, channel(1000, 1000, 40, 200));
+        let e = Plan::Enterprise.limits();
         assert_eq!(
-            Plan::Enterprise.limits(),
-            Limits {
-                companies: None,
-                contacts_per_company: None
-            }
+            (e.companies, e.contacts_per_company, e.users_per_company),
+            (None, None, None)
         );
+        assert_eq!(e.channel, channel(5000, 2000, 200, 1000));
+    }
+
+    #[test]
+    fn tinh_nang_gan_goi() {
+        for k in FREE_LOCKED_FEATURES {
+            assert!(!Plan::Free.has_feature(k), "{k}");
+            assert!(Plan::Pro.has_feature(k) && Plan::Enterprise.has_feature(k));
+        }
+        assert!(Plan::Free.has_feature("zalo_oa") && Plan::Free.has_feature("facebook_page"));
+    }
+
+    #[test]
+    fn ghi_de_doc_dung() {
+        assert_eq!(parse_override("mac_dinh"), None);
+        assert_eq!(parse_override(""), None);
+        assert_eq!(
+            parse_override(" pro "),
+            Some(Tier {
+                plan: Plan::Pro,
+                custom: false
+            })
+        );
+        assert_eq!(parse_override("ket_noi").map(|t| t.plan), Some(Plan::Free));
+        let c = parse_override("custom").unwrap();
+        assert!(c.custom && c.plan == Plan::Enterprise && c.as_str() == "custom");
+    }
+
+    #[test]
+    fn het_han_roi_ve_free() {
+        let mut s = PlanState::new(Plan::Pro, true);
+        s.expired = true;
+        assert_eq!(s.effective(), Plan::Free);
+        assert!(s.lapsed());
     }
 
     #[test]
     fn tat_goi_roi_ve_free() {
-        let s = PlanState {
-            plan: Plan::Enterprise,
-            enabled: false,
-        };
+        let s = PlanState::new(Plan::Enterprise, false);
         assert_eq!(s.effective(), Plan::Free);
-        assert_eq!(
-            PlanState {
-                plan: Plan::Pro,
-                enabled: true
-            }
-            .effective(),
-            Plan::Pro
-        );
+        assert_eq!(PlanState::new(Plan::Pro, true).effective(), Plan::Pro);
     }
 
     #[test]

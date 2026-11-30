@@ -137,7 +137,7 @@ Tất cả dưới `/api/v1`. Mỗi route có tool AI tương ứng trừ route 
 | `GET /orgs` | Thành viên | Tổ chức của tôi, kèm vai trò, dùng gần nhất trước; `current_org_id` |
 | `POST /orgs` | Thành viên | `{ name }`: tạo tổ chức mới (tôi là Chủ sở hữu, gói đăng ký mặc định, tối đa 20 tổ chức làm chủ); trả token mới như đăng nhập |
 | `POST /orgs/:id/switch` | Thành viên | Cấp token mới cho tổ chức `:id` (phải đang là thành viên; không thì 404) |
-| `GET /org` | Thành viên | Tổ chức hiện tại: tên, logo, gói, số thành viên, Chủ sở hữu, vai trò của tôi |
+| `GET /org` | Thành viên | Tổ chức hiện tại: tên, logo, gói thực tế (`service_plan`), số thành viên, Chủ sở hữu, vai trò của tôi |
 | `PATCH /org` | Quản trị | `{ name?, logo_url? }` |
 | `DELETE /org` | Chủ sở hữu | `{ confirm_name }` đúng tên tổ chức: xoá mềm (`status = 'deleted'`), mọi token của tổ chức hết dùng ngay, dữ liệu giữ |
 | `GET /org/members` | Thành viên | Tên, email, vai trò, trạng thái, nhóm, ngày tham gia, lần dùng gần nhất; `max_users` của gói |

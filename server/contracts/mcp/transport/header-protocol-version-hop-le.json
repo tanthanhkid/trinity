@@ -9827,7 +9827,7 @@
         {
           "name": "get_service_plan",
           "title": "Gói dịch vụ / Service plan",
-          "description": "Gói dịch vụ của công ty đang dùng (gói của chủ sở hữu): gói đăng ký (free/pro/enterprise), gói đang áp dụng, hạn mức số công ty và số khách hàng mỗi công ty, kèm số khách hàng đã dùng (tối đa trần + 1). limits_enabled=false nghĩa là bản cài không giới hạn gói. Chỉ đọc; không đổi được gói qua MCP. / The current company's service plan (the owner's plan): plan, effective plan, company and per-company contact limits and contact usage. Read-only.",
+          "description": "Gói dịch vụ THỰC TẾ của công ty đang dùng (theo gói của chủ sở hữu hoặc ghi đè riêng của công ty): gói (free/pro/enterprise/custom), nguồn (owner/override), chủ gói, hạn gói, hạn mức số công ty, số khách hàng và số người dùng mỗi công ty, mức đã dùng (khách tối đa trần + 1) và các tính năng gắn gói còn thiếu. limits_enabled=false nghĩa là bản cài không giới hạn gói. Chỉ đọc; không đổi được gói qua MCP. / The current company's effective service plan (the owner's plan or a per-company override): plan, source, owner, expiry, company/contact/user limits and usage, and missing plan-gated features. Read-only.",
           "inputSchema": {
             "$schema": "http://json-schema.org/draft-07/schema#",
             "type": "object",

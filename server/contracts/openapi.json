@@ -17965,6 +17965,12 @@
                   },
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "expires_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "Hạn của gói (RFC 3339); null = xoá hạn (không hạn). Quá hạn ⇒ tính Free"
                   }
                 },
                 "required": [
@@ -17986,7 +17992,109 @@
             "description": "Không có người dùng này"
           }
         },
-        "summary": "Đổi gói và/hoặc bật tắt gói của một người dùng (Công khai, cần cookie phiên admin)",
+        "summary": "Đổi gói, bật tắt và/hoặc đặt/xoá hạn gói của một người dùng (Công khai, cần cookie phiên admin)",
+        "tags": [
+          "Platform admin"
+        ]
+      }
+    },
+    "/api/v1/platform-admin/orgs": {
+      "get": {
+        "operationId": "PlatformAdminController_listOrgs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "description": "Tìm theo tên công ty (chứa chuỗi, không phân biệt hoa thường)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "minimum": 1,
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Công ty kèm gói thực tế (nguồn owner/override), chủ, người dùng x/y, số khách"
+          },
+          "401": {
+            "description": "Thiếu phiên admin"
+          }
+        },
+        "summary": "Danh sách công ty và gói thực tế (Công khai, cần cookie phiên admin)",
+        "tags": [
+          "Platform admin"
+        ]
+      }
+    },
+    "/api/v1/platform-admin/orgs/plan": {
+      "patch": {
+        "operationId": "PlatformAdminController_changeOrgPlan",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "org_id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "plan": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [
+                      "free",
+                      "pro",
+                      "enterprise",
+                      "custom",
+                      "mac_dinh"
+                    ],
+                    "description": "null = xoá ghi đè (theo gói của chủ sở hữu)"
+                  }
+                },
+                "required": [
+                  "org_id",
+                  "plan"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Gói thực tế sau khi đổi; ghi nhật ký"
+          },
+          "401": {
+            "description": "Thiếu phiên admin"
+          },
+          "404": {
+            "description": "Không có công ty này"
+          }
+        },
+        "summary": "Đặt/xoá ghi đè gói của một công ty (Công khai, cần cookie phiên admin)",
         "tags": [
           "Platform admin"
         ]

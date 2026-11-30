@@ -461,11 +461,11 @@ async fn quan_tri_to_chuc_a_khong_dung_duoc_loi_moi_cua_to_chuc_b() {
 #[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
 async fn han_muc_goi_giu_cho_theo_loi_moi_cho() {
     let e = setup_env(true).await;
-    // Gói `ket_noi` tối đa 10 người: chủ + 9 lời mời đầy chỗ, lời mời thứ 10 báo lỗi riêng email đó.
+    // Gói Free tối đa 3 người: chủ + 2 lời mời đầy chỗ, lời mời thứ 3 báo lỗi riêng email đó.
     tsql(
         &e.db,
         e.a,
-        "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'ket_noi', now())
+        "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'free', now())
                       ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
     )
     .await;
@@ -475,9 +475,9 @@ async fn han_muc_goi_giu_cho_theo_loi_moi_cho() {
         .create_invitations(&e.owner(e.a), &emails, OrgRole::Member)
         .await
         .unwrap();
-    assert_eq!(r["invited"].as_array().unwrap().len(), 9, "{r}");
-    assert_eq!(r["errors"][0]["email"], "cho-9@example.com");
-    assert!(r["errors"][0]["error"].as_str().unwrap().contains("tối đa 10 người"));
+    assert_eq!(r["invited"].as_array().unwrap().len(), 2, "{r}");
+    assert_eq!(r["errors"][0]["email"], "cho-2@example.com");
+    assert!(r["errors"][0]["error"].as_str().unwrap().contains("tối đa 3 người"));
 }
 
 #[tokio::test]
@@ -707,4 +707,50 @@ async fn khoa_api_to_chuc_da_roi_nhung_con_to_chuc_khac_bao_khong_thuoc_to_chuc_
         err_msg(&err),
         (401, "Tài khoản này không thuộc tổ chức của khoá API".to_owned())
     );
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn moi_lai_nguoi_dang_bi_khoa_bi_chan_409_va_loi_moi_cu_khong_mo_khoa() {
+    let e = setup_env(true).await;
+    // Người đang bị khoá trong công ty A.
+    tsql(
+        &e.db,
+        e.a,
+        "INSERT INTO users (email, password_hash, full_name, updated_at) VALUES ('khoa@example.com', '', 'Khoá', now())",
+    )
+    .await;
+    tsql(
+        &e.db,
+        e.a,
+        "UPDATE org_members SET status = 'locked' WHERE user_id = (SELECT id FROM users WHERE email = 'khoa@example.com')",
+    )
+    .await;
+    let r = e
+        .svc
+        .create_invitations(&e.owner(e.a), &["khoa@example.com".to_owned()], OrgRole::Member)
+        .await
+        .unwrap();
+    assert_eq!(r["invited"].as_array().unwrap().len(), 0, "{r}");
+    assert_eq!(
+        r["errors"][0]["error"],
+        "Người này đang bị khoá trong công ty — hãy mở khoá thay vì mời lại."
+    );
+    let err = e
+        .svc
+        .create_invitation(&e.owner(e.a), "khoa@example.com", OrgRole::Member)
+        .await
+        .unwrap_err();
+    assert_eq!(err.error().status(), 409);
+    // Người đã bị XOÁ (không phải khoá) vẫn mời lại được.
+    tsql(
+        &e.db,
+        e.a,
+        "UPDATE org_members SET status = 'active', removed_at = now() WHERE user_id = (SELECT id FROM users WHERE email = 'khoa@example.com')",
+    )
+    .await;
+    e.svc
+        .create_invitation(&e.owner(e.a), "khoa@example.com", OrgRole::Member)
+        .await
+        .unwrap();
 }

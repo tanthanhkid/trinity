@@ -128,11 +128,11 @@ async fn set_plan(app: &App, email: &str, plan: Plan) {
 
 #[tokio::test]
 #[ignore = "cần Postgres: xem đầu tệp"]
-async fn doi_email_thi_goi_dich_vu_di_theo_nguoi_va_co_nhat_ky() {
+async fn doi_email_trung_dong_goi_dat_san_thi_giu_goi_cao_hon_va_co_nhat_ky() {
     let app = app().await;
     let m = add_member(&app, app.a, "cu@plan.test").await;
     set_plan(&app, "cu@plan.test", Plan::Pro).await;
-    // Có sẵn dòng gói đặt tay cho email đích (Enterprise): người dùng mang gói CỦA MÌNH (Pro), không thừa hưởng gói của email đích.
+    // Có sẵn dòng gói đặt tay cho email đích (Enterprise, cao hơn Pro của người dùng): giữ gói CAO HƠN (Enterprise).
     set_plan(&app, "moi@plan.test", Plan::Enterprise).await;
     let (s, body) = call(
         &app,
@@ -150,12 +150,12 @@ async fn doi_email_thi_goi_dich_vu_di_theo_nguoi_va_co_nhat_ky() {
         .unwrap();
     assert_eq!(
         rows,
-        vec![("moi@plan.test".to_owned(), "pro".to_owned())],
-        "gói đi theo email mới, dòng cũ mất"
+        vec![("moi@plan.test".to_owned(), "enterprise".to_owned())],
+        "giữ gói cao hơn trong hai dòng, dòng email cũ mất"
     );
     // Nhật ký: ai đổi, email nào, từ gói nào sang gói nào.
-    let (admin, target, old, new): (String, String, Option<String>, String) = sqlx::query_as(
-        "SELECT admin_email, target_email, old_plan, new_plan FROM platform_admin_audit ORDER BY id DESC LIMIT 1",
+    let (admin, target, old, new, action): (String, String, Option<String>, String, String) = sqlx::query_as(
+        "SELECT admin_email, target_email, old_plan, new_plan, action FROM platform_admin_audit ORDER BY id DESC LIMIT 1",
     )
     .fetch_one(&mut c)
     .await
@@ -166,13 +166,34 @@ async fn doi_email_thi_goi_dich_vu_di_theo_nguoi_va_co_nhat_ky() {
     );
     assert_eq!(
         (target.as_str(), old.as_deref(), new.as_str()),
-        ("moi@plan.test", Some("enterprise"), "pro")
+        ("moi@plan.test", Some("enterprise"), "enterprise")
     );
-    // Người dùng vẫn là Pro theo email mới.
+    assert_eq!(action, "email_change");
     let mut p = app.db.platform().acquire().await.unwrap();
     assert_eq!(
         plans::plan_of_email(&mut p, "moi@plan.test").await.unwrap().plan,
-        Plan::Pro
+        Plan::Enterprise
+    );
+    drop(p);
+    drop(c);
+
+    // Ngược lại: người dùng Enterprise, dòng đặt sẵn Pro ⇒ vẫn Enterprise (gói của người dùng, kèm hạn của họ).
+    let m2 = add_member(&app, app.a, "cu2@plan.test").await;
+    set_plan(&app, "cu2@plan.test", Plan::Enterprise).await;
+    set_plan(&app, "moi2@plan.test", Plan::Pro).await;
+    let (s, body) = call(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/users/{m2}"),
+        (app.owner_a, app.a),
+        json!({ "email": "moi2@plan.test" }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let mut p = app.db.platform().acquire().await.unwrap();
+    assert_eq!(
+        plans::plan_of_email(&mut p, "moi2@plan.test").await.unwrap().plan,
+        Plan::Enterprise
     );
 }
 

@@ -905,3 +905,275 @@ async fn mat_khau_sai_qua_so_lan_thi_429_va_chan_dung_mat_khau_dung() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn dat_xoa_han_goi_nguoi_dung_co_nhat_ky() {
+    let app = app(ADMIN).await;
+    provision_company(
+        &app.db,
+        &app.platform,
+        &ProvisionInput {
+            company_name: "Cty han".into(),
+            admin_email: "han@plan.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let tok = login(&app).await;
+    let path = "/api/v1/platform-admin/users/plan";
+    let patch = |body: Value| {
+        let tok = tok.clone();
+        let app = &app;
+        async move { call(app, Method::PATCH, path, Some(&tok), Some(body)).await }
+    };
+    // Đặt hạn ở tương lai cho gói Pro.
+    let (s, v, _) =
+        patch(json!({ "email": "han@plan.test", "plan": "pro", "expires_at": "2099-12-31T23:59:59+07:00" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["effective_plan"].as_str(), v["expired"].as_bool()),
+        (Some("pro"), Some(false))
+    );
+    assert_eq!(v["plan_expires_at"], "2099-12-31T16:59:59Z");
+    // Hạn đã qua ⇒ tính Free (dữ liệu giữ: plan vẫn là pro).
+    let (s, v, _) = patch(json!({ "email": "han@plan.test", "expires_at": "2020-01-01T00:00:00Z" })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["plan"].as_str(), v["effective_plan"].as_str(), v["expired"].as_bool()),
+        (Some("pro"), Some("free"), Some(true))
+    );
+    let (_, list, _) = call(
+        &app,
+        Method::GET,
+        "/api/v1/platform-admin/users?q=han",
+        Some(&tok),
+        None,
+    )
+    .await;
+    let u = &list["data"][0];
+    assert_eq!(
+        (u["effective_plan"].as_str(), u["expired"].as_bool()),
+        (Some("free"), Some(true)),
+        "{u}"
+    );
+    // Xoá hạn ⇒ trở lại ngay.
+    let (s, v, _) = patch(json!({ "email": "han@plan.test", "expires_at": null })).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["effective_plan"].as_str(), v["plan_expires_at"].is_null()),
+        (Some("pro"), true)
+    );
+    // Nhật ký: hai lần đổi hạn ghi `user_expiry`, một lần đổi gói ghi `user_plan`.
+    let mut c = app.t.owner().await;
+    let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+        "SELECT action, target_email FROM platform_admin_audit WHERE target_email = 'han@plan.test' ORDER BY id",
+    )
+    .fetch_all(&mut c)
+    .await
+    .unwrap();
+    let actions: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(actions, ["user_plan", "user_expiry", "user_expiry", "user_expiry"]);
+    // DTO sai ⇒ 400.
+    for body in [
+        json!({ "email": "han@plan.test", "expires_at": "hom-qua" }),
+        json!({ "email": "han@plan.test", "expires_at": 5 }),
+    ] {
+        assert_eq!(patch(body).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn trang_cong_ty_goi_thuc_te_dat_xoa_ghi_de_co_nhat_ky() {
+    let app = app(ADMIN).await;
+    trinity_db::plans::set_limits_enabled(true);
+    let r = provision_company(
+        &app.db,
+        &app.platform,
+        &ProvisionInput {
+            company_name: "Công ty Ghi đè".into(),
+            admin_email: "gd@plan.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let org = r.company.id();
+    // Lời mời đang chờ của công ty KHÁC không được tính vào người dùng của công ty này.
+    let other = provision_company(
+        &app.db,
+        &app.platform,
+        &ProvisionInput {
+            company_name: "Cty khác".into(),
+            admin_email: "khac@plan.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ".into(),
+        },
+    )
+    .await
+    .unwrap();
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO org_invitations (org_id, email, token_hash, expires_at, invited_by, role)
+             VALUES ({}, 'cho@x.test', 'h-khac', now() + interval '1 day', {}, 'member')",
+            other.company.id(),
+            other.admin_user_id
+        ),
+    )
+    .await;
+    let tok = login(&app).await;
+    let orgs = |q: &'static str| {
+        let tok = tok.clone();
+        let app = &app;
+        async move {
+            call(
+                app,
+                Method::GET,
+                &format!("/api/v1/platform-admin/orgs{q}"),
+                Some(&tok),
+                None,
+            )
+            .await
+        }
+    };
+    // Không có phiên ⇒ 401.
+    assert_eq!(
+        call(&app, Method::GET, "/api/v1/platform-admin/orgs", None, None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let find = |v: &Value| {
+        v["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["org_id"] == org)
+            .unwrap()
+            .clone()
+    };
+    let (s, v, _) = orgs("").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let o = find(&v);
+    assert_eq!(o["name"], "Công ty Ghi đè");
+    assert_eq!(o["status"], "active");
+    assert_eq!(o["owner_email"], "gd@plan.test");
+    // Chưa ghi đè ⇒ theo gói chủ (Free): người dùng 1/3, nguồn owner.
+    assert_eq!(
+        (
+            o["plan"].as_str(),
+            o["source"].as_str(),
+            o["users"].as_i64(),
+            o["max_users"].as_i64()
+        ),
+        (Some("free"), Some("owner"), Some(1), Some(3)),
+        "{o}"
+    );
+    // Tìm theo tên.
+    assert_eq!(orgs("?q=ghi%20%C4%91%C3%A8").await.1["total"], 1);
+    // Đặt ghi đè Pro: gói thực tế Pro, nguồn override, hạn mức 30 người.
+    let path = "/api/v1/platform-admin/orgs/plan";
+    let (s, v, _) = call(
+        &app,
+        Method::PATCH,
+        path,
+        Some(&tok),
+        Some(json!({ "org_id": org, "plan": "pro" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["plan"].as_str(), v["source"].as_str()),
+        (Some("pro"), Some("override"))
+    );
+    let o = find(&orgs("").await.1);
+    assert_eq!(
+        (o["plan"].as_str(), o["source"].as_str(), o["max_users"].as_i64()),
+        (Some("pro"), Some("override"), Some(30))
+    );
+    // `mac_dinh` = không ghi đè.
+    let (s, v, _) = call(
+        &app,
+        Method::PATCH,
+        path,
+        Some(&tok),
+        Some(json!({ "org_id": org, "plan": "mac_dinh" })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["source"], "owner");
+    // Xoá ghi đè (null) ⇒ dòng settings biến mất, theo gói chủ.
+    call(
+        &app,
+        Method::PATCH,
+        path,
+        Some(&tok),
+        Some(json!({ "org_id": org, "plan": "enterprise" })),
+    )
+    .await;
+    let (s, v, _) = call(
+        &app,
+        Method::PATCH,
+        path,
+        Some(&tok),
+        Some(json!({ "org_id": org, "plan": null })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        (v["plan"].as_str(), v["source"].as_str(), v["override"].is_null()),
+        (Some("free"), Some("owner"), true)
+    );
+    // Công ty 1 không có dòng ⇒ custom (như cũ): hạn mức như Enterprise, nguồn override.
+    let (_, v, _) = orgs("?per_page=100").await;
+    let o1 = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["org_id"] == 1)
+        .expect("công ty 1");
+    assert_eq!(
+        (o1["plan"].as_str(), o1["source"].as_str()),
+        (Some("custom"), Some("override")),
+        "{o1}"
+    );
+    assert!(o1["max_users"].is_null());
+    // Công ty không có ⇒ 404; DTO sai ⇒ 400.
+    assert_eq!(
+        call(
+            &app,
+            Method::PATCH,
+            path,
+            Some(&tok),
+            Some(json!({ "org_id": 99999, "plan": "pro" }))
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    for body in [
+        json!({ "org_id": org }),
+        json!({ "org_id": 0, "plan": "pro" }),
+        json!({ "org_id": org, "plan": "vang" }),
+        json!({ "org_id": org, "plan": 3 }),
+        json!({ "org_id": org, "plan": "pro", "them": 1 }),
+    ] {
+        let (s, _, _) = call(&app, Method::PATCH, path, Some(&tok), Some(body.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    }
+    // Nhật ký: bốn lần đổi ghi đè (pro, mac_dinh, enterprise, xoá), mỗi lần có công ty + giá trị cũ/mới.
+    let mut c = app.t.owner().await;
+    let rows: Vec<(i64, serde_json::Value)> =
+        sqlx::query_as("SELECT target_org_id, detail FROM platform_admin_audit WHERE action = 'org_plan' ORDER BY id")
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|r| r.0 == i64::from(org)));
+    assert_eq!(rows[3].1, json!({ "old": "enterprise", "new": null }));
+}

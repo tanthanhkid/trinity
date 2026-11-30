@@ -1,7 +1,9 @@
 # Gói dịch vụ và trang quản trị nền tảng
 
-Trinity giới hạn số công ty và số khách hàng theo **gói của từng người dùng** (tính theo email), và có một trang quản trị
-nền tảng để người vận hành đổi gói. Gói này khác cột `orgs.plan` (gói tính năng của tổ chức, xem [multi-tenant.md](multi-tenant.md)).
+Luật chuẩn nằm ở [chinh-sach-goi.md](chinh-sach-goi.md); tài liệu này mô tả cách mã thực hiện. Trinity chỉ có **một khái niệm gói
+cho khách hàng**: gói của người chủ (`user_plans`, theo email). Mọi hạn mức của một công ty (khách hàng, số người dùng, tính năng
+gắn gói, hạn mức kênh) suy ra từ **gói thực tế** của công ty đó: ghi đè theo công ty nếu có, không thì gói của chủ sở hữu. Có một
+trang quản trị nền tảng để người vận hành đổi gói, đặt hạn gói và ghi đè gói theo công ty.
 
 ## Bật giới hạn: `PLAN_LIMITS_ENABLED`
 
@@ -13,26 +15,62 @@ thể chuẩn bị gói trước rồi mới bật).
 
 ## Gói và hạn mức
 
-| Gói | Số công ty người đó làm chủ | Số khách hàng mỗi công ty |
-|---|---|---|
-| `free` | 1 | 50 |
-| `pro` | 3 | 5.000 |
-| `enterprise` | không giới hạn (xem ghi chú) | không giới hạn |
+Bảng gói duy nhất trong mã: `trinity_db::plans::Plan::limits` (và `FREE_LOCKED_FEATURES`).
+
+| | Free | Pro | Enterprise |
+|---|---|---|---|
+| Số công ty được làm chủ | 1 | 3 | không giới hạn (xem ghi chú) |
+| Khách hàng mỗi công ty | 50 | 5.000 | không giới hạn |
+| Người dùng mỗi công ty (kể cả lời mời đang chờ) | 3 | 30 | không giới hạn |
+| Tính năng gắn gói (`ai_briefing`, `lead_scoring`, `stale_reminders`, `online_store`) | không có | có | có |
+| Kênh Facebook / Zalo OA | có | có | có |
+| Tin gửi hàng loạt / ngày | 50 | 1.000 | 5.000 |
+| Người nhận tối đa / chiến dịch | 50 | 1.000 | 2.000 |
+| Bài đăng / hẹn giờ mỗi ngày | 3 | 40 | 200 |
+| Trả lời bình luận tự động / giờ | 20 | 200 | 1.000 |
 
 Ghi chú: mọi người dùng, kể cả Enterprise, vẫn chịu trần cứng 20 công ty làm chủ của API tạo công ty (`MAX_OWNED_ORGS`).
 
+### Gói thực tế của một công ty
+
+`trinity_db::plans::org_plan` (chạy trên kết nối tổ chức) là chỗ DUY NHẤT quyết định; cổng tính năng (`GET/PUT /settings/org-features`),
+`GET /settings/usage`, `GET /org`, hạn mức khách, chỗ người dùng, hạn mức kênh (`mod-channel-guard`, cache ≤ 30 giây) và báo cáo kênh
+đều gọi nó.
+
+1. **Ghi đè theo công ty** (`settings.org_plan`, chỉ quản trị nền tảng đặt): `free`, `pro`, `enterprise` hoặc `custom` (hợp đồng riêng,
+   hạn mức như Enterprise). `mac_dinh`, rỗng hoặc giá trị lạ = **không ghi đè**. Khoá gói bán cũ được quy về bậc gần nhất
+   (`ket_noi`, `tro_ly_giam_doc` ⇒ Free; `tro_ly_kinh_doanh` ⇒ Pro; `tro_ly_van_hanh` ⇒ Enterprise). **Công ty 1 không có dòng ⇒
+   `custom`** (như trước).
+2. Không ghi đè ⇒ gói của chủ sở hữu, theo bảng trạng thái: gói đã đặt khi `enabled = true` và chưa hết hạn; `enabled = false`,
+   `plan_expires_at` đã qua hoặc không có dòng ⇒ Free (dữ liệu giữ; gia hạn là trở lại ngay).
+3. `PLAN_LIMITS_ENABLED=false` ⇒ mọi công ty tính như Enterprise (người dùng, tính năng không giới hạn; kênh áp mức Enterprise).
+
+Số người dùng tối đa lấy từ MỘT hàm: `trinity_db::plans::org_max_users` (`OrgPlan::max_users`); tạo người, mở khoá, mời, nhận lời mời và
+danh sách thành viên đều dùng nó.
+
+### Hạ gói và vượt hạn mức
+
+Hạ gói không bao giờ xoá dữ liệu hay đá người ra; chỉ chặn TẠO THÊM / BẬT THÊM: công ty đang có vẫn dùng bình thường; khách vượt
+trần: giữ hết, chặn tạo/khôi phục; người dùng vượt: không ai bị gỡ, chặn mời mới và mở khoá, thẻ gói báo «đang vượt X/Y»; tính năng
+gắn gói: tắt (403, cấu hình giữ nguyên, nâng gói là bật lại); hạn mức kênh áp ngay.
+
 Quy tắc:
 
-- Bảng `user_plans(email, plan, enabled, ...)`, khoá chính là **email chuẩn hoá**. Không có dòng ⇒ coi là `free`.
+- Bảng `user_plans(email, plan, enabled, plan_expires_at, ...)`, khoá chính là **email chuẩn hoá**. Không có dòng ⇒ coi là `free`.
+  `plan_expires_at` trống = không hạn; quá hạn ⇒ tính Free. Còn ≤ 7 ngày thì thẻ gói ở Cài đặt › Tổ chức cảnh báo. Chưa có thanh toán
+  tự động: gia hạn do quản trị nền tảng làm tay (migration `0040_goi_het_han_va_ghi_de`, không đổi gói của ai đang có).
 - **Một cách chuẩn hoá email duy nhất: `lower(btrim(email))`**, do chính SQL tính ở mọi chỗ (tra gói, ghi gói, JOIN `users`→`user_plans`,
   chính sách RLS, backfill migration/khởi động, chỉ mục `users_lower_email_idx`, tìm ở trang admin). Rust không tự chuẩn hoá rồi bind
   mà truyền email thô cho SQL (`plans::EMAIL_KEY_SQL`), nên hai phía không thể lệch nhau kể cả ký tự ngoài ASCII hay khoảng trắng thừa.
-- **Đổi email tài khoản ⇒ gói đi theo người** (`PATCH /users/:id` có `email`, `plans::move_plan_on_email_change`): `UPDATE users`, dời
-  dòng gói sang email mới (người dùng mang gói CỦA MÌNH, không thừa hưởng dòng gói đặt sẵn cho email mới), bỏ dòng cũ nếu không còn
-  tài khoản nào dùng, ghi `platform_admin_audit` (`admin_email = "email-change:user#<id>: <cũ> -> <mới>"`), tất cả trong một giao dịch.
-- **Hạn mức của công ty tính theo gói của chủ sở hữu** (người có vai trò `owner` trong `org_members`). Thành viên và quản trị viên
-  không có gói riêng ảnh hưởng tới công ty.
-- `enabled = false` ⇒ gói bị tắt, áp hạn mức của `free` (dữ liệu hiện có không bị xoá; chỉ chặn tạo thêm).
+- **Đổi email tài khoản ⇒ gói đi theo người** (`PATCH /users/:id` có `email`, `plans::move_plan_on_email_change`): `UPDATE users`, so
+  gói của người dùng với dòng đặt sẵn cho email mới và **giữ gói CAO hơn** (so gói đang hiệu lực; bằng nhau thì theo người dùng), bỏ
+  dòng cũ nếu không còn tài khoản nào dùng, ghi `platform_admin_audit` (`action = "email_change"`, `admin_email = "email-change:user#<id>:
+  <cũ> -> <mới>"`), tất cả trong một giao dịch.
+- **Mặc định hạn mức của công ty theo gói của chủ sở hữu** (người có vai trò `owner` trong `org_members`), trừ khi công ty có ghi đè.
+  Thành viên và quản trị viên không có gói riêng ảnh hưởng tới công ty.
+- `enabled = false` hoặc hết hạn ⇒ áp hạn mức của `free` (dữ liệu hiện có không bị xoá; chỉ chặn tạo thêm).
+- **Mời lại người đang bị khoá** ⇒ 409 «Người này đang bị khoá trong công ty — hãy mở khoá thay vì mời lại.» (cả lúc mời lẫn lúc nhận
+  lời mời cũ); người đã bị xoá vẫn mời lại được.
 - Migration `0039_goi_dich_vu` cho mọi người dùng **đã có** lúc chạy migration gói `enterprise` (không ai bị tụt hạn mức). Người
   đăng ký sau đó được ghi dòng `free` ngay khi tạo tài khoản.
 - Người **lọt khe chuyển giao** (tạo bởi bản cũ sau lúc migration backfill, trước lúc bản mới thay thế, nên không có dòng gói): mỗi
@@ -96,9 +134,13 @@ Không chặn: dữ liệu mẫu lúc thiết lập (`mod-setup`, 3 khách mẫu
 
 ## Giao diện web
 
-- **Cài đặt › Tổ chức** hiện gói, số khách đã dùng (ví dụ 37 / 50, thanh tiến độ), số công ty tối đa và thông báo khi đủ trần.
-  Dữ liệu lấy từ trường `service_plan` của `GET /api/v1/org`. `usage.contacts` chỉ có số khi giới hạn đang bật VÀ gói có trần khách
-  (đếm dừng ở trần + 1, không quét cả bảng); tắt giới hạn hoặc gói Enterprise ⇒ `null` (không đếm), thẻ ghi «không giới hạn».
+- **Cài đặt › Tổ chức** có MỘT thẻ gói duy nhất: tên gói thực tế, chủ gói (hoặc «gói riêng theo thoả thuận»), hạn dùng (cảnh báo khi
+  còn ≤ 7 ngày, báo rõ khi đã hết hạn), khách x/y, người dùng x/y (báo «đang vượt» sau khi hạ gói), số công ty tối đa và các tính
+  năng gắn gói chưa có. Dữ liệu lấy từ `service_plan` của `GET /api/v1/org`: `plan` (`free|pro|enterprise|custom`), `label`, `source`
+  (`owner|override`), `owner_email`, `expires_at`, `expired`, `limits.{companies,contacts_per_company,users_per_company}`,
+  `usage.{contacts,users}`, `missing_features`. Cột `orgs.plan` không còn được đọc. `usage.*` chỉ có số khi giới hạn đang bật VÀ gói có
+  trần (khách đếm dừng ở trần + 1, không quét cả bảng); tắt giới hạn hoặc gói không giới hạn ⇒ `null`, thẻ ghi «không giới hạn».
+  Cài đặt › Tính năng không còn thẻ gói riêng, chỉ trỏ sang Tổ chức.
 - Khi tạo khách/công ty bị chặn, màn hình hiện câu tiếng Việt của máy chủ (mã `plan_limit_*` để giao diện nhận diện).
 
 ## Trang quản trị nền tảng
@@ -148,8 +190,11 @@ với email trong danh sách), nên thời gian đáp không cho dò được em
 - Danh sách người dùng: email, gói, bật/tắt, số công ty làm chủ, số khách của từng công ty (đếm gom MỘT lần bằng hàm SQL
   `platform_contact_counts`, chỉ gọi được từ kết nối platform, không N+1), ngày tạo; tìm theo email (khớp một
   phần, không phân biệt hoa thường); phân trang (mặc định 25, tối đa 100 mỗi trang).
-- Đổi gói và/hoặc bật/tắt gói của một người dùng. Mỗi lần đổi ghi một dòng vào `platform_admin_audit` (ai đổi, đổi ai, từ gì sang
-  gì, lúc nào). Ghi nhật ký lỗi chỉ cảnh báo trong log, không làm hỏng thao tác đổi gói.
+- Đổi gói, bật/tắt gói và **đặt/xoá hạn gói** của một người dùng. Mỗi lần đổi ghi một dòng vào `platform_admin_audit` (`action` =
+  `user_plan` hoặc `user_expiry`; ai đổi, đổi ai, từ gì sang gì, lúc nào), CÙNG giao dịch với việc đổi (không có nhật ký thì không đổi).
+- **Tab Công ty**: danh sách công ty (tên, trạng thái, chủ sở hữu, gói thực tế và nguồn, người dùng x/y, khách, ngày tạo; tìm theo
+  tên, phân trang) và **đặt/xoá ghi đè gói theo công ty** (`free|pro|enterprise|custom`; `mac_dinh` = theo gói chủ; `null` = xoá dòng).
+  Nhật ký `action = "org_plan"` kèm `target_org_id` và giá trị cũ/mới trong `detail`.
 
 Không có công cụ AI (MCP) cho phần admin, và không có tool MCP đổi gói. Có đúng một tool đọc `get_service_plan` (mọi thành viên): gói dịch vụ, hạn mức
 và mức dùng khách của công ty hiện tại (cùng dữ liệu `service_plan` của `GET /org`).
@@ -167,11 +212,13 @@ Tất cả khai `public` trong bảng route (tự kiểm cookie admin ở handle
 | POST | `/api/v1/platform-admin/logout` | Xoá phiên |
 | GET | `/api/v1/platform-admin/me` | Email của phiên |
 | GET | `/api/v1/platform-admin/users?q=&page=&per_page=` | Danh sách người dùng |
-| PATCH | `/api/v1/platform-admin/users/plan` | Thân `{ "email", "plan"?, "enabled"? }` (cần ít nhất một trong `plan`, `enabled`) |
+| PATCH | `/api/v1/platform-admin/users/plan` | Thân `{ "email", "plan"?, "enabled"?, "expires_at"? }` (cần ít nhất một; `expires_at` là RFC 3339, `null` = xoá hạn) |
+| GET | `/api/v1/platform-admin/orgs?q=&page=&per_page=` | Danh sách công ty kèm gói thực tế |
+| PATCH | `/api/v1/platform-admin/orgs/plan` | Thân `{ "org_id", "plan" }` (`plan`: `free|pro|enterprise|custom|mac_dinh`, hoặc `null` để xoá ghi đè) |
 
 ### Bảng dữ liệu
 
-`user_plans`, `plan_rollout` (mốc ghi NGAY trong migration 0039 bằng `now()` lúc migrate, không phụ thuộc máy chủ khởi động thành công; backfill khởi động chỉ ghi `enterprise` cho người có `created_at` TRƯỚC mốc; mọi đường tạo người dùng mới gồm đăng ký, thêm người dùng, nhận lời mời bằng mật khẩu/mã/Google gọi `ensure_free`), `platform_admin_otps`, `platform_admin_sessions`, `platform_admin_audit`.
+`user_plans`, `plan_rollout` (mốc ghi NGAY trong migration 0039 bằng `now()` lúc migrate, không phụ thuộc máy chủ khởi động thành công; backfill khởi động chỉ ghi `enterprise` cho người có `created_at` TRƯỚC mốc; mọi đường tạo người dùng mới gồm đăng ký, thêm người dùng, nhận lời mời bằng mật khẩu/mã/Google gọi `ensure_free`), `platform_admin_otps`, `platform_admin_sessions`, `platform_admin_audit` (có `action`, `target_org_id`, `detail`).
 Các bảng admin và `plan_rollout` chỉ truy cập được từ kết nối platform (RLS `trinity_platform()`). `user_plans` cho tổ chức đọc gói của chính các thành viên của mình, chỉ platform được ghi.
 
 ### Đăng nhập bằng mật khẩu
@@ -195,5 +242,6 @@ read -rs PW && htpasswd -bnBC 10 "" "$PW" | tr -d ':\n' | sed 's/^\$2y/$2b/'; un
 
 1. Đặt `PLATFORM_ADMIN_EMAILS` và SMTP (và `PLAN_LIMITS_ENABLED=true` nếu muốn áp giới hạn) trong môi trường chạy, khởi động lại.
 2. Vào `/platform-admin`, đăng nhập bằng mã nhận qua email (hoặc bằng mật khẩu nếu đã đặt `PLATFORM_ADMIN_PASSWORD_HASHES`).
-3. Tìm người dùng theo email, chọn gói trong danh sách (đổi có hiệu lực ngay cho mọi công ty người đó làm chủ).
-4. Gói tắt (bỏ chọn «Bật») ⇒ người đó rơi về hạn mức Free mà không mất dữ liệu.
+3. Tìm người dùng theo email, chọn gói trong danh sách (đổi có hiệu lực ngay cho mọi công ty người đó làm chủ; hạn kênh trễ tối đa 30 giây).
+4. Gói tắt (bỏ chọn «Bật») hoặc quá hạn ⇒ người đó rơi về hạn mức Free mà không mất dữ liệu. Gia hạn: đặt lại ngày ở cột «Hạn gói».
+5. Hợp đồng riêng cho một công ty: tab «Công ty», chọn «Ghi đè gói»; «Xoá ghi đè» trả công ty về gói của chủ.

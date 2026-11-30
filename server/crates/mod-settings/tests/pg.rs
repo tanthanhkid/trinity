@@ -2,7 +2,7 @@
 //! `settings`, `setting_options`, `audit_logs`, `users` bị TRUNCATE:
 //! `TEST_DATABASE_URL=postgresql://<user>@localhost:5432/trinity_<tên> cargo test -p mod-settings --test pg -- --ignored --test-threads=1`
 
-use mod_settings::features::{self, PLAN_SETTING_KEY};
+use mod_settings::features::{self, PLAN_SETTING_KEY, PlanKey};
 use mod_settings::general;
 use mod_settings::options;
 use mod_settings::{
@@ -11,13 +11,19 @@ use mod_settings::{
 };
 use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
+use trinity_db::plans::{self, Plan, Tier};
 use trinity_kernel::error::AppError;
-use trinity_rbac::plan::PlanKey;
+
+fn pk(s: &str) -> PlanKey {
+    PlanKey::parse(s).unwrap()
+}
 
 const SINGLE: Ctx = Ctx { company_id: None };
 const COMPANY_2: Ctx = Ctx { company_id: Some(2) };
 
 async fn setup() -> PgConnection {
+    // Giới hạn gói mặc định TẮT: các ca ở đây kiểm hành vi KHI BẬT.
+    plans::set_limits_enabled(true);
     let mut c =
         trinity_db::testing::connect_org1(&std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL"))
             .await
@@ -281,8 +287,12 @@ async fn tinh_nang_goi_va_muc_dung() {
         (1, 'a@x.vn', 'x', 'A', 'active', now(), NULL), (2, 'b@x.vn', 'x', 'B', 'active', now(), now()), (3, 'c@x.vn', 'x', 'C', 'locked', now(), NULL), (4, 'd@x.vn', 'x', 'D', 'active', now(), NULL)").await;
     // Khoá trong tổ chức nằm ở `org_members.status` (trigger đã thêm mọi người dùng mới làm thành viên).
     exec(&mut c, "UPDATE org_members SET status = 'locked' WHERE user_id = 3; UPDATE org_members SET removed_at = now() WHERE user_id = 2").await;
-    // Bản một công ty: gói mặc định `custom` (không giới hạn); chưa lưu gì ⇒ bật hết trừ `online_store`.
-    assert_eq!(features::get_plan(&mut c, SINGLE).await, PlanKey::Custom);
+    // Công ty 1 không có dòng `org_plan`: `custom` (không giới hạn); chưa lưu gì ⇒ bật hết trừ `online_store`.
+    let custom = Tier {
+        plan: Plan::Enterprise,
+        custom: true,
+    };
+    assert_eq!(features::get_plan(&mut c, SINGLE).await, custom);
     let f = features::get(&mut c, SINGLE).await.unwrap();
     let json = js(&f);
     assert!(
@@ -290,8 +300,14 @@ async fn tinh_nang_goi_va_muc_dung() {
         "{json}"
     );
     assert!(json.contains(r#""online_store":false"#));
-    // Công ty 2 chưa có dòng gói ⇒ gói đăng ký mặc định.
-    assert_eq!(features::get_plan(&mut c, COMPANY_2).await, PlanKey::MacDinh);
+    // `mac_dinh` = không ghi đè ⇒ theo gói của chủ sở hữu (không dòng `user_plans` ⇒ Free).
+    exec(
+        &mut c,
+        "INSERT INTO settings (key, value, updated_at) VALUES ('org_plan', 'mac_dinh', now())",
+    )
+    .await;
+    assert_eq!(features::get_plan(&mut c, COMPANY_2).await, Tier::FREE);
+    exec(&mut c, "DELETE FROM settings WHERE key = 'org_plan'").await;
 
     // Cập nhật một phần giữ nguyên khoá vắng; khoá đã gỡ nhận rồi bỏ qua; lưu đúng thứ tự khoá.
     let upd = validate_org_features(&json!({"kanban": false, "payments": true, "google_sheets": false})).unwrap();
@@ -323,36 +339,35 @@ async fn tinh_nang_goi_va_muc_dung() {
     let again = js(&features::get(&mut c, SINGLE).await.unwrap());
     assert!(again.contains(r#""kanban":false"#) && again.contains(r#""pos":false"#));
 
-    // Gói `ket_noi` không có cờ theo gói: bật ⇒ 400, và đọc luôn bị hạ về tắt.
-    features::set_plan(&mut c, SINGLE, PlanKey::KetNoi, Some(3), "api", Some("10.0.0.1"))
+    // Gói Free không có cờ theo gói: bật ⇒ 400, và đọc luôn bị hạ về tắt.
+    features::set_plan(&mut c, SINGLE, pk("free"), Some(3), "api", Some("10.0.0.1"))
         .await
         .unwrap();
     expect_err(
         features::update(
             &mut c,
             SINGLE,
-            &validate_org_features(&json!({"zalo_oa": true})).unwrap(),
+            &validate_org_features(&json!({"ai_briefing": true})).unwrap(),
             3,
         )
         .await,
         400,
-        "Gói \\\"Kết nối\\\" không có tính năng này. Nâng gói để bật.",
+        "Gói \\\"Free\\\" không có tính năng này. Nâng gói để bật.",
     );
     let gated = js(&features::get(&mut c, SINGLE).await.unwrap());
-    for k in [
-        "ai_briefing",
-        "zalo_oa",
-        "lead_scoring",
-        "stale_reminders",
-        "facebook_page",
-    ] {
+    for k in ["ai_briefing", "lead_scoring", "stale_reminders", "online_store"] {
         assert!(gated.contains(&format!("\"{k}\":false")), "{k} {gated}");
     }
+    // Facebook / Zalo OA không gắn gói: Free vẫn có.
+    assert!(
+        gated.contains("\"zalo_oa\":true") && gated.contains("\"facebook_page\":true"),
+        "{gated}"
+    );
     // Tắt một cờ theo gói thì vẫn được (chỉ BẬT mới bị chặn).
     features::update(
         &mut c,
         SINGLE,
-        &validate_org_features(&json!({"zalo_oa": false})).unwrap(),
+        &validate_org_features(&json!({"ai_briefing": false})).unwrap(),
         3,
     )
     .await
@@ -370,7 +385,7 @@ async fn tinh_nang_goi_va_muc_dung() {
             "SELECT metadata::text FROM audit_logs WHERE resource = 'org_plan'"
         )
         .await,
-        r#"{"to": "ket_noi", "from": "custom", "source": "api"}"#
+        r#"{"to": "free", "from": "mac_dinh", "source": "api"}"#
     );
     assert_eq!(
         scalar(&mut c, "SELECT ip_address FROM audit_logs WHERE resource = 'org_plan'").await,
@@ -390,24 +405,24 @@ async fn tinh_nang_goi_va_muc_dung() {
             &format!("SELECT value FROM settings WHERE key = '{PLAN_SETTING_KEY}'")
         )
         .await,
-        "ket_noi"
+        "free"
     );
 
     // Mức dùng: chỉ người đang hoạt động, chưa xoá mềm (người dùng 1 đến 4 đã tạo ở đầu ca).
     let usage = features::usage_summary(&mut c, SINGLE).await.unwrap();
     assert_eq!(
         (usage.plan, usage.plan_label, usage.max_users, usage.active_users),
-        ("ket_noi", "Kết nối", Some(10), 2)
+        ("free", "Free", Some(3), 2)
     );
     let body = js(&usage);
     assert!(
         body.starts_with(
-            r#"{"plan":"ket_noi","plan_label":"Kết nối","max_users":10,"active_users":2,"features":{"dashboard":"#
+            r#"{"plan":"free","plan_label":"Free","max_users":3,"active_users":2,"features":{"dashboard":"#
         ),
         "{body}"
     );
     assert!(!body.contains("price"), "bản Node không có giá gói trong phản hồi");
-    features::set_plan(&mut c, SINGLE, PlanKey::Custom, Some(3), "api", None)
+    features::set_plan(&mut c, SINGLE, pk("custom"), Some(3), "api", None)
         .await
         .unwrap();
     assert_eq!(
@@ -456,20 +471,22 @@ async fn doi_goi_chi_voi_token_va_khoa_hop_le() {
     assert!(!verify_plan_token(None, Some("abc")));
     assert!(!verify_plan_token(Some(""), Some("")));
     // Thân PUT /settings/plan.
-    assert_eq!(
-        validate_plan_body(&json!({"plan": "tro_ly_kinh_doanh"})).unwrap(),
-        PlanKey::TroLyKinhDoanh
-    );
+    assert_eq!(validate_plan_body(&json!({"plan": "pro"})).unwrap(), pk("pro"));
     for bad in [
         json!({}),
         json!({"plan": "vang"}),
         json!({"plan": 5}),
         json!(null),
-        json!({"plan": " ket_noi"}),
+        json!({"plan": " free"}),
+        json!({"plan": "ket_noi"}),
     ] {
         let e = validate_plan_body(&bad).unwrap_err();
         assert_eq!(e.status(), 400);
-        assert!(serde_json::to_string(&e.body()).unwrap().contains("Gói không hợp lệ. Chọn một trong: mac_dinh, ket_noi, tro_ly_giam_doc, tro_ly_kinh_doanh, tro_ly_van_hanh, custom"));
+        assert!(
+            serde_json::to_string(&e.body())
+                .unwrap()
+                .contains("Gói không hợp lệ. Chọn một trong: mac_dinh, free, pro, enterprise, custom")
+        );
     }
     assert_eq!(mod_settings::features::plan_token_denied().status(), 403);
 }
@@ -502,7 +519,7 @@ async fn ghi_that_bai_khi_doc_loi_va_giao_dich_doi_goi() {
     );
     exec(&mut c, "ALTER TABLE settings RENAME TO settings_tam").await;
     let read = features::get(&mut c, SINGLE).await.unwrap();
-    let plan_err = features::set_plan(&mut c, SINGLE, PlanKey::KetNoi, Some(3), "api", None).await;
+    let plan_err = features::set_plan(&mut c, SINGLE, pk("free"), Some(3), "api", None).await;
     exec(&mut c, "ALTER TABLE settings_tam RENAME TO settings").await;
     assert!(
         js(&read).contains(r#""kanban":true"#),
@@ -512,26 +529,26 @@ async fn ghi_that_bai_khi_doc_loi_va_giao_dich_doi_goi() {
     assert_eq!(scalar(&mut c, "SELECT count(*)::text FROM audit_logs").await, "0");
 
     // Đổi gói trong MỘT giao dịch: nhật ký lỗi (người dùng 999 không có) ⇒ dòng `org_plan` cũng không đổi.
-    let err = features::set_plan(&mut c, SINGLE, PlanKey::KetNoi, Some(999), "api", None).await;
+    let err = features::set_plan(&mut c, SINGLE, pk("free"), Some(999), "api", None).await;
     assert!(err.is_err());
     assert_eq!(
         scalar(&mut c, "SELECT count(*)::text FROM settings WHERE key = 'org_plan'").await,
         "0"
     );
-    let ok = features::set_plan(&mut c, SINGLE, PlanKey::KetNoi, Some(3), "api", None)
+    let ok = features::set_plan(&mut c, SINGLE, pk("free"), Some(3), "api", None)
         .await
         .unwrap();
-    assert_eq!((ok.from, ok.to), (PlanKey::Custom, PlanKey::KetNoi));
+    assert_eq!((ok.from.as_str(), ok.to), ("mac_dinh", pk("free")));
     assert_eq!(scalar(&mut c, "SELECT count(*)::text FROM audit_logs").await, "1");
     // Người gọi đã ở trong giao dịch: rollback bên ngoài huỷ cả hai (savepoint lồng).
     let mut tx = c.begin().await.unwrap();
-    features::set_plan(&mut tx, SINGLE, PlanKey::MacDinh, Some(3), "api", None)
+    features::set_plan(&mut tx, SINGLE, pk("mac_dinh"), Some(3), "api", None)
         .await
         .unwrap();
     tx.rollback().await.unwrap();
     assert_eq!(
         scalar(&mut c, "SELECT value FROM settings WHERE key = 'org_plan'").await,
-        "ket_noi"
+        "free"
     );
     assert_eq!(scalar(&mut c, "SELECT count(*)::text FROM audit_logs").await, "1");
 }
@@ -566,18 +583,18 @@ async fn null_dat_lai_mac_dinh_group_rong_khong_loc_sort_order_ngoai_khoang() {
     );
     assert!(js(&features::get(&mut c, SINGLE).await.unwrap()).contains(r#""kanban":true"#));
     // Khoá do gói quyết định vẫn bị ép tắt dù `null`.
-    features::set_plan(&mut c, SINGLE, PlanKey::KetNoi, None, "cli", None)
+    features::set_plan(&mut c, SINGLE, pk("free"), None, "cli", None)
         .await
         .unwrap();
     let forced = features::update(
         &mut c,
         SINGLE,
-        &validate_org_features(&json!({"zalo_oa": null})).unwrap(),
+        &validate_org_features(&json!({"ai_briefing": null})).unwrap(),
         3,
     )
     .await
     .unwrap();
-    assert!(js(&forced.features).contains(r#""zalo_oa":false"#));
+    assert!(js(&forced.features).contains(r#""ai_briefing":false"#));
 
     // `?group=` (rỗng) không lọc, như `if (query.group)` của Node.
     exec(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('a_b', 'x', 'X', now()), ('c_d', 'y', 'Y', now())").await;

@@ -1,6 +1,6 @@
 [package]
 name = "mod-platform-admin"
-description = "Trang admin nền tảng: đăng nhập OTP qua email, danh sách người dùng, đổi gói dịch vụ (docs/goi-dich-vu.md)."
+description = "Trang admin nền tảng: đăng nhập OTP qua email hoặc email + mật khẩu, danh sách người dùng, đổi gói dịch vụ (docs/goi-dich-vu.md)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true }
+bcrypt = { workspace = true }
 chrono = { workspace = true }
 mod-auth = { workspace = true }
 serde_json = { workspace = true }

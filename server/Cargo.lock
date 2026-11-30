@@ -2604,6 +2604,7 @@ name = "mod-platform-admin"
 version = "0.3.0"
 dependencies = [
  "axum",
+ "bcrypt",
  "chrono",
  "mod-auth",
  "serde_json",

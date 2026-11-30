@@ -110,6 +110,7 @@ Không chặn: dữ liệu mẫu lúc thiết lập (`mod-setup`, 3 khách mẫu
 | Biến môi trường | Ý nghĩa |
 |---|---|
 | `PLATFORM_ADMIN_EMAILS` | Danh sách email được vào trang admin, cách nhau bằng dấu phẩy, không phân biệt hoa thường. Trống ⇒ không ai đăng nhập được. Có phần tử không phải email ⇒ `trinity serve` và `trinity check-config` báo lỗi và không khởi động. **Không ghi email thật vào repo**: đặt trong môi trường chạy. |
+| `PLATFORM_ADMIN_PASSWORD_HASHES` | **Tuỳ chọn**: bật thêm đăng nhập bằng email + mật khẩu (dùng khi chưa gửi được thư OTP, ví dụ SES còn sandbox). Dạng `email:bcrypt_hash`, nhiều mục cách nhau bằng dấu phẩy, tách ở dấu `:` **đầu tiên**. Email phải nằm trong `PLATFORM_ADMIN_EMAILS`, nếu không `trinity serve` / `trinity check-config` báo lỗi và không khởi động. Trống ⇒ tắt hẳn cách này (trang chỉ còn OTP). Chỉ chứa băm, không chứa mật khẩu; **không ghi băm thật vào repo**. Cách tạo băm ở mục «Đăng nhập bằng mật khẩu». |
 | `SMTP_HOST`, `MAIL_FROM` (và các biến SMTP còn lại) | Bắt buộc để gửi mã OTP; xem [dang-nhap-khong-mat-khau.md](dang-nhap-khong-mat-khau.md). Chưa cấu hình SMTP thì không gửi được mã và ghi cảnh báo. |
 | `APP_PUBLIC_URL` | Bắt đầu bằng `https://` ⇒ cookie phiên admin có cờ `Secure`. |
 
@@ -173,9 +174,26 @@ Tất cả khai `public` trong bảng route (tự kiểm cookie admin ở handle
 `user_plans`, `plan_rollout` (mốc ghi NGAY trong migration 0039 bằng `now()` lúc migrate, không phụ thuộc máy chủ khởi động thành công; backfill khởi động chỉ ghi `enterprise` cho người có `created_at` TRƯỚC mốc; mọi đường tạo người dùng mới gồm đăng ký, thêm người dùng, nhận lời mời bằng mật khẩu/mã/Google gọi `ensure_free`), `platform_admin_otps`, `platform_admin_sessions`, `platform_admin_audit`.
 Các bảng admin và `plan_rollout` chỉ truy cập được từ kết nối platform (RLS `trinity_platform()`). `user_plans` cho tổ chức đọc gói của chính các thành viên của mình, chỉ platform được ghi.
 
+### Đăng nhập bằng mật khẩu
+
+Khi `PLATFORM_ADMIN_PASSWORD_HASHES` có ít nhất một mục, trang `/platform-admin` hiện sẵn form email + mật khẩu (vẫn có nút «Dùng mã gửi qua email»; OTP hoạt động như cũ).
+
+- `GET /api/v1/platform-admin/methods` ⇒ `{"otp": true, "password": true|false}` (web dùng để quyết định hiện form; không nêu email nào có mật khẩu).
+- `POST /api/v1/platform-admin/password/login` với `{"email", "password"}`: so bcrypt; đúng ⇒ cùng phiên và cùng cookie `trinity_pa` (8 giờ) như OTP. Email lạ, email không có băm, mật khẩu sai ⇒ cùng một 401 («Email hoặc mật khẩu không đúng.»); email không có băm vẫn tốn một lần so bcrypt giả để thời gian đáp không lộ ra.
+- Giới hạn: mỗi IP 30 lần/giờ, mỗi cặp email+IP 8 lần/giờ, quá ⇒ 429 (kể cả khi nhập đúng). Lần sai chỉ tính vào IP của người thử nên không khoá được admin từ IP khác. Luồng OTP không dùng Turnstile nên luồng này cũng không.
+- Gỡ email khỏi `PLATFORM_ADMIN_EMAILS` là mất quyền ngay (cả phiên đang mở lẫn đăng nhập mật khẩu).
+
+Tạo băm (nhập mật khẩu ẩn, không để lại trong lịch sử lệnh; mật khẩu tối đa 72 byte):
+
+```sh
+read -rs PW && htpasswd -bnBC 10 "" "$PW" | tr -d ':\n' | sed 's/^\$2y/$2b/'; unset PW
+```
+
+Đặt vào môi trường chạy dạng `PLATFORM_ADMIN_PASSWORD_HASHES=admin@ví-dụ.com:$2b$10$...` (nhiều người: nối bằng dấu phẩy). Băm có ký tự `$`: trong `docker-compose.yml` nhân đôi thành `$$`, trong tệp `.env` nạp bằng `systemd EnvironmentFile` thì để nguyên. Khởi động lại dịch vụ để nhận biến.
+
 ## Vận hành
 
 1. Đặt `PLATFORM_ADMIN_EMAILS` và SMTP (và `PLAN_LIMITS_ENABLED=true` nếu muốn áp giới hạn) trong môi trường chạy, khởi động lại.
-2. Vào `/platform-admin`, đăng nhập bằng mã nhận qua email.
+2. Vào `/platform-admin`, đăng nhập bằng mã nhận qua email (hoặc bằng mật khẩu nếu đã đặt `PLATFORM_ADMIN_PASSWORD_HASHES`).
 3. Tìm người dùng theo email, chọn gói trong danh sách (đổi có hiệu lực ngay cho mọi công ty người đó làm chủ).
 4. Gói tắt (bỏ chọn «Bật») ⇒ người đó rơi về hạn mức Free mà không mất dữ liệu.

@@ -36,6 +36,7 @@ const USERS = {
 
 let calls: Call[]
 let loggedIn: boolean
+let passwordOn = false
 
 function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })
@@ -44,6 +45,7 @@ function json(status: number, body: unknown) {
 beforeEach(() => {
   calls = []
   loggedIn = false
+  passwordOn = false
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -51,6 +53,12 @@ beforeEach(() => {
       const body = init?.body ? JSON.parse(String(init.body)) : undefined
       calls.push({ method, url, body })
       if (url.endsWith("/me")) return loggedIn ? json(200, { email: "quan-tri@example.test" }) : json(401, { message: "Cần đăng nhập quản trị nền tảng" })
+      if (url.endsWith("/methods")) return passwordOn ? json(200, { otp: true, password: true }) : json(404, {})
+      if (url.endsWith("/password/login")) {
+        if (body.password !== "mat-khau-thu") return json(401, { message: "Email hoặc mật khẩu không đúng." })
+        loggedIn = true
+        return json(200, { email: body.email })
+      }
       if (url.endsWith("/otp/request")) return json(200, { message: "Nếu email này thuộc danh sách quản trị, mã đăng nhập đã được gửi tới hộp thư." })
       if (url.endsWith("/otp/verify")) {
         if (body.code !== "12345678") return json(401, { message: "Mã không đúng hoặc đã hết hạn. Hãy gửi mã mới." })
@@ -109,6 +117,28 @@ describe("/platform-admin", () => {
     fireEvent.click(screen.getByRole("button", { name: "Đăng xuất" }))
     expect(await screen.findByLabelText("Email quản trị")).toBeInTheDocument()
     expect(within(document.body).queryByText("an@example.test")).toBeNull()
+  })
+
+  it("máy chủ bật mật khẩu: form email + mật khẩu hiện sẵn, sai báo lỗi chung, đúng vào danh sách, vẫn chuyển được sang mã email", async () => {
+    passwordOn = true
+    render(<PlatformAdminScreen />)
+    fireEvent.change(await screen.findByLabelText("Mật khẩu"), { target: { value: "sai" } })
+    fireEvent.change(screen.getByLabelText("Email quản trị"), { target: { value: "quan-tri@example.test" } })
+    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Email hoặc mật khẩu không đúng")
+    fireEvent.click(screen.getByRole("button", { name: "Dùng mã gửi qua email" }))
+    expect(await screen.findByRole("button", { name: "Gửi mã" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Dùng mật khẩu" }))
+    fireEvent.change(await screen.findByLabelText("Mật khẩu"), { target: { value: "mat-khau-thu" } })
+    fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }))
+    expect(await screen.findByText("an@example.test")).toBeInTheDocument()
+  })
+
+  it("máy chủ tắt mật khẩu: không có ô mật khẩu", async () => {
+    render(<PlatformAdminScreen />)
+    await screen.findByLabelText("Email quản trị")
+    expect(screen.queryByLabelText("Mật khẩu")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dùng mật khẩu" })).toBeNull()
   })
 
   it("không có chữ kỹ thuật trên màn đăng nhập", async () => {

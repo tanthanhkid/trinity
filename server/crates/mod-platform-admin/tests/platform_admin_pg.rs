@@ -1003,6 +1003,29 @@ async fn trang_cong_ty_goi_thuc_te_dat_xoa_ghi_de_co_nhat_ky() {
     .await
     .unwrap();
     let org = r.company.id();
+    // Lời mời đang chờ của công ty KHÁC không được tính vào người dùng của công ty này.
+    let other = provision_company(
+        &app.db,
+        &app.platform,
+        &ProvisionInput {
+            company_name: "Cty khác".into(),
+            admin_email: "khac@plan.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ".into(),
+        },
+    )
+    .await
+    .unwrap();
+    sql(
+        &app,
+        &format!(
+            "INSERT INTO org_invitations (org_id, email, token_hash, expires_at, invited_by, role)
+             VALUES ({}, 'cho@x.test', 'h-khac', now() + interval '1 day', {}, 'member')",
+            other.company.id(),
+            other.admin_user_id
+        ),
+    )
+    .await;
     let tok = login(&app).await;
     let orgs = |q: &'static str| {
         let tok = tok.clone();

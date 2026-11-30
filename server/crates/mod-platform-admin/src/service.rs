@@ -740,7 +740,7 @@ async fn org_snapshot(tx: &mut sqlx::PgConnection, org_id: i64) -> Result<OrgSna
     let limits = op.tier.limits();
     let active = trinity_rbac::membership::active_count(tx).await?;
     let pending: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*)::bigint FROM org_invitations i WHERE {}",
+        "SELECT count(*)::bigint FROM org_invitations i WHERE i.org_id = trinity_org_id() AND {}",
         mod_auth::USABLE_INVITATION_SQL
     )))
     .fetch_one(&mut *tx)

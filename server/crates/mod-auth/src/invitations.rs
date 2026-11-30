@@ -23,13 +23,14 @@ use trinity_db::provision::{ProvisionError, ProvisionInput, provision_company};
 use trinity_db::{CompanyRef, TenantTx};
 use trinity_kernel::error::HttpError;
 use trinity_mail::template::invitation_mail;
-use trinity_rbac::catalog;
 
 use crate::{AuthFail, AuthService, LoginReason, Res, internal, login::mask_email};
 
 pub const INVITE_TTL_DAYS: i64 = 7;
 /// Khoá advisory "đếm chỗ trống rồi thêm người" (khoá đôi: loại khoá + id tổ chức).
 pub const USER_SLOT_LOCK: i32 = 726_354_004;
+/// 409 khi mời lại (hoặc nhận lời mời của) người đang bị khoá trong công ty: mở khoá thay vì mời lại (docs/chinh-sach-goi.md §5).
+pub const LOCKED_MEMBER_MESSAGE: &str = "Người này đang bị khoá trong công ty — hãy mở khoá thay vì mời lại.";
 pub const INVITATION_GONE_MESSAGE: &str =
     "Lời mời không còn hiệu lực (đã dùng, đã bị huỷ hoặc hết hạn). Hãy nhờ quản trị tổ chức gửi link mới.";
 /// Số email tối đa mỗi lượt mời.
@@ -173,24 +174,16 @@ pub async fn lock_user_slots(conn: &mut PgConnection, company: CompanyRef) -> Re
     Ok(())
 }
 
-/// Gói đang áp cho tổ chức.
-fn plan_max_users(raw: Option<&str>, company: CompanyRef) -> Option<i64> {
-    let cat = catalog();
-    let key = cat.resolve_plan_for_company(raw.map(str::trim), Some(company.id()));
-    cat.plan(key).and_then(|p| p.max_users)
-}
-
 /// Chặn thêm người khi `thành viên đang hoạt động + lời mời đang chờ` đã đạt `maxUsers` của gói (`custom` = không giới hạn).
 /// PHẢI gọi trong giao dịch và TRƯỚC khi ghi người mới (lấy khoá advisory đến hết giao dịch).
 pub async fn assert_user_slot_available(conn: &mut PgConnection, company: CompanyRef) -> Res<()> {
     lock_user_slots(conn, company)
         .await
         .map_err(|e| fail_sql("khoá chỗ", e))?;
-    let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'org_plan'")
-        .fetch_optional(&mut *conn)
+    let Some(max) = trinity_db::plans::org_max_users(conn)
         .await
-        .map_err(|e| fail_sql("gói", e))?;
-    let Some(max) = plan_max_users(raw.as_deref(), company) else {
+        .map_err(|e| fail_sql("gói", e))?
+    else {
         return Ok(());
     };
     let active = trinity_rbac::membership::active_count(conn)
@@ -418,7 +411,7 @@ impl AuthService {
     async fn invite_one(&self, tx: &mut TenantTx, actor: &Actor, email: &str, role: OrgRole) -> Res<(Value, String)> {
         let company = actor.company;
         let now = db_now(tx).await?;
-        // Đã là thành viên đang hoạt động ⇒ không mời nữa. (Đã bị xoá/khoá ⇒ mời lại được: nhận lời mời thì hoạt động lại.)
+        // Đã là thành viên đang hoạt động ⇒ không mời nữa. (Đã bị xoá ⇒ mời lại được: nhận lời mời thì hoạt động lại. Đang bị khoá ⇒ 409, mở khoá thay vì mời lại.)
         let member: Option<(Option<DateTime<Utc>>, String)> = sqlx::query_as(
             "SELECT m.removed_at, m.status FROM org_members m JOIN users u ON u.id = m.user_id
               WHERE m.org_id = trinity_org_id() AND lower(u.email) = lower($1)",
@@ -429,6 +422,9 @@ impl AuthService {
         .map_err(|e| fail_sql("thành viên theo email", e))?;
         if matches!(member, Some((None, ref st)) if st == "active") {
             return Err(conflict("Email này đã là thành viên của tổ chức"));
+        }
+        if matches!(member, Some((None, ref st)) if st != "active") {
+            return Err(conflict(LOCKED_MEMBER_MESSAGE));
         }
         // Mời lại cùng email = thay lời mời cũ (link cũ chết) TRƯỚC khi đếm chỗ (không thì email đó tính hai chỗ).
         sqlx::query(
@@ -1006,6 +1002,10 @@ impl AuthService {
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(|e| fail_sql("thành viên", e))?;
+                // Người đang bị khoá không tự mở khoá bằng lời mời cũ: quản trị phải mở khoá.
+                if matches!(&current, Some((_, None, st)) if st != "active") {
+                    return Err(conflict(LOCKED_MEMBER_MESSAGE));
+                }
                 let already_active = matches!(&current, Some((_, None, st)) if st == "active");
                 if !already_active {
                     assert_user_slot_available(&mut tx, company).await?;
@@ -1193,16 +1193,6 @@ mod tests {
             invitation_status(Some(past), Some(past), future, now),
             InvitationStatus::Accepted
         );
-    }
-
-    #[test]
-    fn goi_giai_duoc_nhu_ban_ts() {
-        let me = CompanyRef::new(2).unwrap();
-        assert_eq!(plan_max_users(None, CompanyRef::DEFAULT), None);
-        assert_eq!(plan_max_users(None, me), Some(10));
-        assert_eq!(plan_max_users(Some("rác"), me), Some(10));
-        assert_eq!(plan_max_users(Some(" tro_ly_kinh_doanh "), me), Some(30));
-        assert_eq!(plan_max_users(Some("custom"), me), None);
     }
 
     #[test]

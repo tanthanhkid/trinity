@@ -29,33 +29,63 @@ fn clean_name(raw: &str) -> Result<String, HttpError> {
     Ok(name.to_owned())
 }
 
-/// Gói dịch vụ của tổ chức (gói của chủ sở hữu) kèm hạn mức và mức dùng khách hàng (docs/goi-dich-vu.md). `null` ở hạn mức =
-/// không giới hạn. Khác với `plan` (gói tính năng của tổ chức).
+/// Gói THỰC TẾ của tổ chức (ghi đè theo công ty hoặc gói của chủ sở hữu, docs/chinh-sach-goi.md §1, §3) kèm hạn mức và mức dùng.
+/// `null` ở hạn mức = không giới hạn. Công tắc `PLAN_LIMITS_ENABLED` tắt (bản tự cài): không giới hạn gì, web ẩn thẻ gói.
 async fn service_plan_json(c: &mut sqlx::PgConnection) -> Res<Value> {
-    let state = trinity_db::plans::org_plan(c)
-        .await
-        .map_err(|e| internal("gói dịch vụ", e))?;
-    // Công tắc `PLAN_LIMITS_ENABLED` tắt (bản tự cài): không giới hạn gì, web ẩn thẻ gói.
-    let effective = state.for_limits();
-    let limits = effective.limits();
+    use trinity_db::plans;
+    let op = plans::org_plan(c).await.map_err(|e| internal("gói dịch vụ", e))?;
+    let enabled = plans::limits_enabled();
+    let tier = op.for_limits();
+    let limits = tier.limits();
     // Chỉ đếm khi có trần khách: tắt giới hạn hoặc gói không giới hạn ⇒ `usage.contacts = null` (khỏi quét bảng khách); còn lại đếm
     // dừng ở trần + 1 nên công ty hàng nghìn khách vẫn nhanh (mức dùng hiển thị tối đa trần + 1).
     let contacts = match limits.contacts_per_company {
-        Some(cap) if trinity_db::plans::limits_enabled() => Some(
-            trinity_db::plans::count_contacts_capped(c, cap + 1)
+        Some(cap) if enabled => Some(
+            plans::count_contacts_capped(c, cap + 1)
                 .await
                 .map_err(|e| internal("đếm khách hàng", e))?,
         ),
         _ => None,
     };
+    // Người dùng x/y: người đang hoạt động + lời mời đang chờ (đúng cách `assert_user_slot_available` đếm).
+    let users = match limits.users_per_company {
+        Some(_) if enabled => {
+            let active = trinity_rbac::membership::active_count(c)
+                .await
+                .map_err(|e| internal("đếm thành viên", e))?;
+            let pending: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*)::bigint FROM org_invitations i WHERE {}",
+                crate::invitations::USABLE_INVITATION_SQL
+            )))
+            .fetch_one(&mut *c)
+            .await
+            .map_err(|e| internal("đếm lời mời", e))?;
+            Some(active + pending)
+        }
+        _ => None,
+    };
+    let missing: Vec<Value> = trinity_rbac::plan::PLAN_GATED_FEATURES
+        .iter()
+        .filter(|k| !tier.plan.has_feature(k))
+        .map(|k| json!({ "key": k, "label": trinity_rbac::plan::feature_label(k).unwrap_or(k) }))
+        .collect();
+    let expires_at = if enabled { op.expires_at() } else { None };
     Ok(json!({
-        "limits_enabled": trinity_db::plans::limits_enabled(),
-        "plan": state.plan.as_str(),
-        "enabled": state.enabled,
-        "effective_plan": effective.as_str(),
-        "label": effective.label(),
-        "limits": { "companies": limits.companies, "contacts_per_company": limits.contacts_per_company },
-        "usage": { "contacts": contacts },
+        "limits_enabled": enabled,
+        "plan": tier.as_str(),
+        "label": tier.label(),
+        "source": op.source.as_str(),
+        "owner_email": op.owner_email,
+        "owner_plan": op.owner.plan.as_str(),
+        "expires_at": expires_at,
+        "expired": enabled && op.lapsed() && op.owner.expired,
+        "limits": {
+            "companies": limits.companies,
+            "contacts_per_company": limits.contacts_per_company,
+            "users_per_company": limits.users_per_company,
+        },
+        "usage": { "contacts": contacts, "users": users },
+        "missing_features": if enabled { missing } else { Vec::new() },
     }))
 }
 
@@ -71,12 +101,12 @@ impl AuthService {
     /// `GET /org` (mọi thành viên): tổ chức hiện tại kèm vai trò của tôi và số thành viên.
     pub async fn current_org(&self, company: CompanyRef, role: OrgRole) -> Res<Value> {
         let mut c = self.conn(company).await?;
-        let row: Option<(String, Option<String>, Option<String>)> =
-            sqlx::query_as("SELECT name, logo_url, plan FROM orgs WHERE id = trinity_org_id()")
+        let row: Option<(String, Option<String>)> =
+            sqlx::query_as("SELECT name, logo_url FROM orgs WHERE id = trinity_org_id()")
                 .fetch_optional(&mut *c)
                 .await
                 .map_err(|e| internal("tổ chức", e))?;
-        let (name, logo_url, plan) = row.ok_or_else(|| HttpError::not_found("Không tìm thấy tổ chức"))?;
+        let (name, logo_url) = row.ok_or_else(|| HttpError::not_found("Không tìm thấy tổ chức"))?;
         let members = trinity_rbac::membership::active_count(&mut c)
             .await
             .map_err(|e| internal("đếm thành viên", e))?;
@@ -88,7 +118,7 @@ impl AuthService {
             "id": company.id(),
             "name": name,
             "logo_url": logo_url,
-            "plan": plan,
+            "plan": service_plan["plan"].clone(),
             "service_plan": service_plan,
             "member_count": members,
             "owner_user_id": owner,

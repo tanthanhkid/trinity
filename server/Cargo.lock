@@ -2617,6 +2617,7 @@ dependencies = [
  "trinity-http",
  "trinity-kernel",
  "trinity-mail",
+ "trinity-rbac",
 ]
 
 [[package]]

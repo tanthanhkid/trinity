@@ -1,5 +1,6 @@
 //! DTO của API admin nền tảng. Mỗi DTO có `parse` + `validate()`: khoá lạ ⇒ 400, kiểu sai hoặc `null` ở trường bắt buộc ⇒ 400.
 
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use trinity_db::plans::Plan;
 use trinity_kernel::error::HttpError;
@@ -126,18 +127,20 @@ impl PasswordLogin {
     }
 }
 
-/// `PATCH /users/plan`: đổi gói và/hoặc bật/tắt.
+/// `PATCH /users/plan`: đổi gói, bật/tắt và/hoặc đặt/xoá hạn gói.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanChange {
     pub email: String,
     pub plan: Option<Plan>,
     pub enabled: Option<bool>,
+    /// `None` = không đụng hạn; `Some(None)` = xoá hạn (không hạn); `Some(Some(t))` = đặt hạn.
+    pub expires_at: Option<Option<DateTime<Utc>>>,
 }
 
 impl PlanChange {
     pub fn parse(v: &Value) -> Result<Self, HttpError> {
         let m = obj(v)?;
-        only_keys(m, &["email", "plan", "enabled"])?;
+        only_keys(m, &["email", "plan", "enabled", "expires_at"])?;
         let plan = match m.get("plan") {
             None => None,
             Some(Value::String(p)) => {
@@ -152,10 +155,25 @@ impl PlanChange {
             Some(Value::Null) => return Err(HttpError::bad_request("enabled không được null")),
             Some(_) => return Err(HttpError::bad_request("enabled phải là true hoặc false")),
         };
+        let expires_at = match m.get("expires_at") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(t)) => Some(Some(
+                DateTime::parse_from_rfc3339(t)
+                    .map_err(|_| {
+                        HttpError::bad_request(
+                            "expires_at phải là thời điểm RFC 3339 (vd 2026-12-31T23:59:59+07:00) hoặc null",
+                        )
+                    })?
+                    .with_timezone(&Utc),
+            )),
+            Some(_) => return Err(HttpError::bad_request("expires_at phải là chuỗi thời điểm hoặc null")),
+        };
         let s = Self {
             email: email_of(m)?,
             plan,
             enabled,
+            expires_at,
         };
         s.validate()?;
         Ok(s)
@@ -165,10 +183,48 @@ impl PlanChange {
         if !looks_like_email(&self.email) {
             return Err(HttpError::bad_request("email không hợp lệ"));
         }
-        if self.plan.is_none() && self.enabled.is_none() {
-            return Err(HttpError::bad_request("Cần plan hoặc enabled"));
+        if self.plan.is_none() && self.enabled.is_none() && self.expires_at.is_none() {
+            return Err(HttpError::bad_request("Cần plan, enabled hoặc expires_at"));
         }
         Ok(())
+    }
+}
+
+/// Giá trị ghi đè gói công ty hợp lệ của `PATCH /orgs/plan` (`mac_dinh` = theo gói chủ, kể cả công ty 1).
+pub const ORG_PLAN_VALUES: [&str; 5] = ["free", "pro", "enterprise", "custom", "mac_dinh"];
+
+/// `PATCH /orgs/plan`: đặt (`plan` là chuỗi) hoặc xoá (`plan` là `null`) ghi đè gói của một công ty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrgPlanChange {
+    pub org_id: i64,
+    /// `None` = xoá ghi đè.
+    pub plan: Option<&'static str>,
+}
+
+impl OrgPlanChange {
+    pub fn parse(v: &Value) -> Result<Self, HttpError> {
+        let m = obj(v)?;
+        only_keys(m, &["org_id", "plan"])?;
+        let org_id = m
+            .get("org_id")
+            .and_then(Value::as_i64)
+            .filter(|n| *n >= 1)
+            .ok_or_else(|| HttpError::bad_request("org_id phải là số nguyên dương"))?;
+        let plan = match m.get("plan") {
+            None => return Err(HttpError::bad_request("Cần plan (chuỗi, hoặc null để xoá ghi đè)")),
+            Some(Value::Null) => None,
+            Some(Value::String(p)) => Some(
+                ORG_PLAN_VALUES
+                    .iter()
+                    .find(|k| **k == p.as_str())
+                    .copied()
+                    .ok_or_else(|| {
+                        HttpError::bad_request("plan phải là free, pro, enterprise, custom hoặc mac_dinh")
+                    })?,
+            ),
+            Some(_) => return Err(HttpError::bad_request("plan phải là chuỗi hoặc null")),
+        };
+        Ok(Self { org_id, plan })
     }
 }
 

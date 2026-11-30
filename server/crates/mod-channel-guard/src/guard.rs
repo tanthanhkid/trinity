@@ -20,11 +20,12 @@ use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
+use trinity_db::plans::{self, Plan, Tier};
 use trinity_db::platform::Platform;
 use trinity_db::sync::{self, SyncEvent};
 use trinity_db::{CompanyRef, Db};
 use trinity_kernel::error::AppError;
-use trinity_rbac::plan::{ChannelLimits, PlanKey, plan_from_setting};
+use trinity_rbac::plan::ChannelLimits;
 
 use crate::error::{BlockCode, ChannelBlocked, GuardError, PendingEvent};
 use crate::graph::{GraphOutcome, is_app_level_limit, is_block_outcome};
@@ -32,7 +33,6 @@ use crate::window::{
     GraphGuardConfig, GraphVerdict, GraphWindowEvent, HOUR_MS, day_bucket, evaluate_graph_window, hour_bucket,
 };
 
-const PLAN_SETTING_KEY: &str = "org_plan";
 const VN_OFFSET_MS: i64 = 7 * HOUR_MS;
 const PLAN_TTL_MS: u128 = 30_000;
 const PAUSE_TTL_MS: u128 = 5_000;
@@ -203,7 +203,7 @@ struct State {
     /// Cửa sổ lời gọi Graph theo công ty.
     windows: HashMap<i32, Vec<GraphWindowEvent>>,
     pause_cache: HashMap<i32, (Option<AutoPause>, Instant)>,
-    plan_cache: HashMap<i32, (PlanKey, Instant)>,
+    plan_cache: HashMap<i32, (Tier, Instant)>,
     logged: HashSet<String>,
     /// Trước mốc này (ms), gửi tự động của MỌI công ty lùi lại.
     app_backoff_until: i64,
@@ -281,28 +281,32 @@ impl ChannelGuard {
 
     // ───────────────────────── hạn mức & chặn
 
-    /// Gói của công ty (cache 30 giây). Vắng/rác: công ty ≥ 2 = gói đăng ký mặc định, còn lại `custom`.
-    pub async fn plan(&self, company: CompanyRef) -> PlanKey {
+    /// Gói thực tế của công ty (cache 30 giây; nâng gói có hiệu lực trong ≤ 30 giây). Công tắc giới hạn tắt ⇒ Enterprise (kênh vẫn áp
+    /// mức Enterprise). Lỗi đọc: công ty ≥ 2 tính Free (chặt), công ty 1 `custom`.
+    pub async fn plan(&self, company: CompanyRef) -> Tier {
         let id = company.id();
         if let Some((v, t)) = self.st().plan_cache.get(&id)
             && t.elapsed().as_millis() < PLAN_TTL_MS
         {
             return *v;
         }
-        let raw = async {
+        let read = async {
             let mut c = self.conn(company).await?;
-            sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = $1")
-                .bind(PLAN_SETTING_KEY)
-                .fetch_optional(&mut *c)
-                .await
-                .map_err(internal)
+            plans::org_plan(&mut c).await.map_err(internal)
         }
         .await;
-        let v = match raw {
-            Ok(r) => plan_from_setting(r.as_deref(), Some(id)),
+        let v = match read {
+            Ok(op) => op.for_limits(),
             Err(e) => {
                 tracing::warn!("Không đọc được gói để tính hạn mức kênh: {e}");
-                plan_from_setting(None, Some(id))
+                if id == 1 {
+                    Tier {
+                        plan: Plan::Enterprise,
+                        custom: true,
+                    }
+                } else {
+                    Tier::FREE
+                }
             }
         };
         self.st().plan_cache.insert(id, (v, Instant::now()));
@@ -310,7 +314,7 @@ impl ChannelGuard {
     }
 
     pub async fn limits(&self, company: CompanyRef) -> ChannelLimits {
-        self.plan(company).await.def().channel_limits
+        self.plan(company).await.limits().channel
     }
 
     /// Lý do đang chặn gửi (`None` = được gửi). `Auto` xét thêm tạm dừng tự động.
@@ -846,7 +850,7 @@ impl ChannelGuard {
 
     pub async fn status(&self, company: CompanyRef) -> Result<ChannelGuardStatus, AppError> {
         let plan = self.plan(company).await;
-        let limits = plan.def().channel_limits;
+        let limits = plan.limits().channel;
         if !self.enforced() {
             return Ok(ChannelGuardStatus {
                 enforced: false,

@@ -2,11 +2,14 @@
 //! bản Rust của `packages/rbac/src/org-features.ts`, `services/crm/src/usage/org-feature.guard.ts` và
 //! `packages/rbac-nest/src/plan-limits.ts` (K25). Hàm thuần: đọc `settings` (`org_features`, `org_plan`) và đếm
 //! người nằm ở tầng gọi. Bảng khoá, nhãn, gói nhúng ở đây được kiểm với bản TS bằng bảng ca dùng chung
-//! `server/contracts/cases/plan.json` (test `tests/plan_cases.rs`), nên lệch nhãn hay hạn mức là test đỏ.
+//! `server/contracts/cases/plan.json` (test `tests/plan_cases.rs`), nên lệch nhãn là test đỏ. Bảng gói (hạn mức, tính năng gắn
+//! gói, hạn mức kênh) KHÔNG nằm ở đây mà ở MỘT chỗ: `trinity_db::plans::Plan::limits` (docs/chinh-sach-goi.md §2).
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
+pub use trinity_db::plans::ChannelLimits;
+use trinity_db::plans::{FREE_LOCKED_FEATURES, Tier};
 
 /// `(khoá, nhãn, nhóm)` theo thứ tự của `ORG_FEATURES`.
 pub const ORG_FEATURES: [(&str, &str, &str); 16] = [
@@ -31,14 +34,8 @@ pub const ORG_FEATURES: [(&str, &str, &str); 16] = [
 /// Khoá mới cần bật tay: khoá vắng = TẮT (`DEFAULT_OFF_FEATURES`).
 pub const DEFAULT_OFF_FEATURES: [&str; 1] = ["online_store"];
 
-/// Cờ do gói quyết định (`PLAN_GATED_FEATURES`).
-pub const PLAN_GATED_FEATURES: [&str; 5] = [
-    "ai_briefing",
-    "zalo_oa",
-    "lead_scoring",
-    "stale_reminders",
-    "facebook_page",
-];
+/// Cờ do gói quyết định: gói Free không có (`trinity_db::plans::FREE_LOCKED_FEATURES`).
+pub const PLAN_GATED_FEATURES: [&str; 4] = FREE_LOCKED_FEATURES;
 
 /// Khoá công tắc của tính năng đã gỡ: nhận rồi bỏ qua.
 pub const RETIRED_ORG_FEATURE_KEYS: [&str; 6] = [
@@ -132,159 +129,11 @@ pub fn resolve_org_features(raw: &Value, defaults: Option<&OrgFeatures>) -> OrgF
     )
 }
 
-/// Hạn mức kênh gửi ra ngoài theo công ty (`ChannelLimits`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChannelLimits {
-    pub bulk_messages_per_day: u32,
-    pub recipients_per_campaign: u32,
-    pub posts_per_day: u32,
-    pub auto_comment_replies_per_hour: u32,
-}
-
-/// Khoá gói bán.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PlanKey {
-    MacDinh,
-    KetNoi,
-    TroLyGiamDoc,
-    TroLyKinhDoanh,
-    TroLyVanHanh,
-    Custom,
-}
-
-pub const PLAN_KEYS: [PlanKey; 6] = [
-    PlanKey::MacDinh,
-    PlanKey::KetNoi,
-    PlanKey::TroLyGiamDoc,
-    PlanKey::TroLyKinhDoanh,
-    PlanKey::TroLyVanHanh,
-    PlanKey::Custom,
-];
-
-/// Một gói (`PlanDefinition`).
-#[derive(Debug, Clone, Copy)]
-pub struct PlanDef {
-    pub label: &'static str,
-    pub features: &'static [&'static str],
-    /// `None` = không giới hạn.
-    pub max_users: Option<u32>,
-    pub channel_limits: ChannelLimits,
-}
-
-const fn limits(a: u32, b: u32, c: u32, d: u32) -> ChannelLimits {
-    ChannelLimits {
-        bulk_messages_per_day: a,
-        recipients_per_campaign: b,
-        posts_per_day: c,
-        auto_comment_replies_per_hour: d,
-    }
-}
-
-impl PlanKey {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::MacDinh => "mac_dinh",
-            Self::KetNoi => "ket_noi",
-            Self::TroLyGiamDoc => "tro_ly_giam_doc",
-            Self::TroLyKinhDoanh => "tro_ly_kinh_doanh",
-            Self::TroLyVanHanh => "tro_ly_van_hanh",
-            Self::Custom => "custom",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        PLAN_KEYS.into_iter().find(|p| p.as_str() == s)
-    }
-
-    pub fn def(self) -> PlanDef {
-        match self {
-            Self::MacDinh => PlanDef {
-                label: "Mặc định",
-                features: &PLAN_GATED_FEATURES,
-                max_users: Some(10),
-                channel_limits: limits(200, 200, 10, 60),
-            },
-            Self::KetNoi => PlanDef {
-                label: "Kết nối",
-                features: &[],
-                max_users: Some(10),
-                channel_limits: limits(200, 200, 10, 60),
-            },
-            Self::TroLyGiamDoc => PlanDef {
-                label: "Trợ lý Giám đốc",
-                features: &["ai_briefing"],
-                max_users: Some(10),
-                channel_limits: limits(300, 300, 15, 60),
-            },
-            Self::TroLyKinhDoanh => PlanDef {
-                label: "Trợ lý Kinh doanh",
-                features: &[
-                    "ai_briefing",
-                    "zalo_oa",
-                    "lead_scoring",
-                    "stale_reminders",
-                    "facebook_page",
-                ],
-                max_users: Some(30),
-                channel_limits: limits(1000, 1000, 40, 200),
-            },
-            Self::TroLyVanHanh => PlanDef {
-                label: "Trợ lý Vận hành",
-                features: &[
-                    "ai_briefing",
-                    "zalo_oa",
-                    "lead_scoring",
-                    "stale_reminders",
-                    "facebook_page",
-                ],
-                max_users: Some(60),
-                channel_limits: limits(3000, 2000, 100, 500),
-            },
-            Self::Custom => PlanDef {
-                label: "Tuỳ biến",
-                features: &PLAN_GATED_FEATURES,
-                max_users: None,
-                channel_limits: limits(5000, 2000, 200, 1000),
-            },
-        }
-    }
-}
-
-/// Gói của bản cài một công ty và của công ty 1 (không ràng buộc).
-pub const DEFAULT_PLAN: PlanKey = PlanKey::Custom;
-/// Gói của công ty mới đăng ký (chế độ nhiều công ty).
-pub const DEFAULT_SIGNUP_PLAN: PlanKey = PlanKey::MacDinh;
-
-/// `resolvePlanForCompany`: `company_id` = số công ty ở chế độ nhiều công ty, `None` = bản cài một công ty. Dòng gói
-/// hợp lệ thì theo dòng đó; thiếu/rác: công ty >= 2 ⇒ gói đăng ký mặc định, còn lại `custom`. Không cắt khoảng trắng
-/// (như TS); đọc từ `settings` thì dùng [`plan_from_setting`].
-pub fn resolve_plan_for_company(raw: Option<&str>, company_id: Option<i32>) -> PlanKey {
-    if let Some(p) = raw.and_then(PlanKey::parse) {
-        return p;
-    }
-    match company_id {
-        Some(c) if c != 1 => DEFAULT_SIGNUP_PLAN,
-        _ => DEFAULT_PLAN,
-    }
-}
-
-/// `planFromSetting` (`packages/rbac-nest/src/plan-limits.ts`): giá trị dòng `org_plan` được `trim()` kiểu JS rồi giải
-/// như [`resolve_plan_for_company`].
-pub fn plan_from_setting(raw: Option<&str>, company_id: Option<i32>) -> PlanKey {
-    resolve_plan_for_company(raw.map(js_trim), company_id)
-}
-
-/// `String.prototype.trim` của JS: `White_Space` Unicode trừ U+0085 (NEL), cộng U+FEFF.
-fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
-}
-
-/// `applyPlanToFeatures`: cờ hiệu lực = (gói có cờ đó) VÀ (không bị admin tắt tay). Gói chỉ hạ cờ theo gói.
-pub fn apply_plan_to_features(features: &OrgFeatures, plan: PlanKey) -> OrgFeatures {
-    let allowed = plan.def().features;
+/// `applyPlanToFeatures`: cờ hiệu lực = (gói có cờ đó) VÀ (không bị admin tắt tay). Gói chỉ hạ cờ theo gói; cấu hình đã lưu giữ nguyên.
+pub fn apply_plan_to_features(features: &OrgFeatures, tier: Tier) -> OrgFeatures {
     let mut out = features.clone();
     for k in PLAN_GATED_FEATURES {
-        if !allowed.contains(&k) {
+        if !tier.plan.has_feature(k) {
             out.0.insert(k, false);
         }
     }
@@ -310,24 +159,24 @@ pub fn require_org_feature(features: &OrgFeatures, key: OrgFeatureKey) -> Result
     Err(FeatureDisabled { key: key.0, label })
 }
 
-/// Câu báo khi hết chỗ (`userLimitMessage`); dùng chung cho tạo người dùng, mở khoá, tạo/nhận lời mời.
-pub fn user_limit_message(max: u32) -> String {
+/// Câu báo khi hết chỗ; dùng chung cho tạo người dùng, mở khoá, tạo/nhận lời mời.
+pub fn user_limit_message(max: i64) -> String {
     format!("Gói hiện tại tối đa {max} người, liên hệ để nâng gói.")
 }
 
-/// 409 khi đạt `maxUsers`.
+/// 409 khi đạt hạn mức người dùng.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{}", user_limit_message(*max))]
 pub struct UserLimitReached {
-    pub max: u32,
+    pub max: i64,
 }
 
-/// `assertUserSlotAvailable` phần quyết định: còn chỗ khi `đang hoạt động + lời mời đang chờ < maxUsers`
-/// (gói không giới hạn luôn còn chỗ). Tầng gọi phải đếm trong cùng giao dịch, sau khi lấy khoá advisory
-/// ([`USER_SLOT_LOCK`]), và trước khi ghi người mới.
-pub fn check_user_slot(plan: PlanKey, active: u32, pending: u32) -> Result<(), UserLimitReached> {
-    match plan.def().max_users {
-        Some(max) if u64::from(active) + u64::from(pending) >= u64::from(max) => Err(UserLimitReached { max }),
+/// Phần quyết định của việc kiểm chỗ: còn chỗ khi `đang hoạt động + lời mời đang chờ < max` (`None` = không giới hạn). Tầng gọi
+/// đếm trong cùng giao dịch, sau khi lấy khoá advisory ([`USER_SLOT_LOCK`]), và trước khi ghi người mới. `max` lấy từ
+/// `trinity_db::plans::OrgPlan::max_users`.
+pub fn check_user_slot(max: Option<i64>, active: i64, pending: i64) -> Result<(), UserLimitReached> {
+    match max {
+        Some(max) if active + pending >= max => Err(UserLimitReached { max }),
         _ => Ok(()),
     }
 }
@@ -340,17 +189,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plan_from_setting_cat_khoang_trang_kieu_js() {
-        assert_eq!(plan_from_setting(Some(" ket_noi\n"), Some(2)), PlanKey::KetNoi);
+    fn goi_free_tat_tinh_nang_gan_goi_nhung_giu_cau_hinh() {
+        let all = resolve_org_features(&serde_json::json!({"ai_briefing": true, "online_store": true}), None);
+        let free = apply_plan_to_features(&all, Tier::FREE);
+        for k in PLAN_GATED_FEATURES {
+            assert_eq!(free.get(k), Some(false), "{k}");
+        }
+        assert_eq!(free.get("zalo_oa"), Some(true));
+        assert_eq!(free.get("facebook_page"), Some(true));
+        assert_eq!(apply_plan_to_features(&all, Tier::ENTERPRISE), all);
+    }
+
+    #[test]
+    fn kiem_cho_nguoi() {
+        assert!(check_user_slot(None, 999, 999).is_ok());
+        assert!(check_user_slot(Some(3), 2, 0).is_ok());
+        assert_eq!(check_user_slot(Some(3), 2, 1), Err(UserLimitReached { max: 3 }));
         assert_eq!(
-            plan_from_setting(Some("\u{feff}custom\u{a0}"), Some(2)),
-            PlanKey::Custom
+            check_user_slot(Some(3), 3, 0).unwrap_err().to_string(),
+            "Gói hiện tại tối đa 3 người, liên hệ để nâng gói."
         );
-        // NEL không bị `trim()` của JS cắt ⇒ không phải khoá hợp lệ.
-        assert_eq!(plan_from_setting(Some("\u{85}ket_noi"), Some(2)), DEFAULT_SIGNUP_PLAN);
-        // `resolve_plan_for_company` không cắt (như TS).
-        assert_eq!(resolve_plan_for_company(Some(" ket_noi"), Some(2)), DEFAULT_SIGNUP_PLAN);
-        assert_eq!(resolve_plan_for_company(Some("ket_noi"), None), PlanKey::KetNoi);
     }
 
     #[test]

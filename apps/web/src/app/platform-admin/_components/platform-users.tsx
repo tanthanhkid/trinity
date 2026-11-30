@@ -54,14 +54,23 @@ export function PlatformUsers({ onSessionLost }: { onSessionLost: () => void }) 
     void load()
   }, [load])
 
-  async function change(u: PlatformUser, change: { plan?: PlanId; enabled?: boolean }) {
+  async function change(u: PlatformUser, change: { plan?: PlanId; enabled?: boolean; expires_at?: string | null }) {
     setSaving(u.email)
     setError(null)
     try {
       const r = await platformAdminApi.changePlan(u.email, change)
       setData((d) =>
         d
-          ? { ...d, data: d.data.map((x) => (x.email === u.email ? { ...x, plan: r.plan, enabled: r.enabled, effective_plan: r.effective_plan } : x)) }
+          ? { ...d, data: d.data.map((x) => (x.email === u.email
+                  ? {
+                      ...x,
+                      plan: r.plan,
+                      enabled: r.enabled,
+                      effective_plan: r.effective_plan,
+                      plan_expires_at: r.plan_expires_at ?? null,
+                      expired: r.expired ?? false,
+                    }
+                  : x)) }
           : d,
       )
     } catch (e) {
@@ -100,12 +109,13 @@ export function PlatformUsers({ onSessionLost }: { onSessionLost: () => void }) 
         </p>
       )}
       <div className="overflow-x-auto rounded-[var(--radius)] border bg-card">
-        <table className="w-full min-w-[720px] text-sm">
+        <table className="w-full min-w-[900px] text-sm">
           <thead className="bg-muted/50 text-left text-xs uppercase text-muted-foreground">
             <tr>
               <th className="px-3 py-2">Email</th>
               <th className="px-3 py-2">Gói</th>
               <th className="px-3 py-2">Bật</th>
+              <th className="px-3 py-2">Hạn gói</th>
               <th className="px-3 py-2">Công ty</th>
               <th className="px-3 py-2">Khách hàng mỗi công ty</th>
               <th className="px-3 py-2">Ngày tạo</th>
@@ -142,6 +152,32 @@ export function PlatformUsers({ onSessionLost }: { onSessionLost: () => void }) 
                     {!u.enabled && u.plan !== "free" && <span className="text-xs text-destructive">về Free</span>}
                   </label>
                 </td>
+                <td className="px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="date"
+                      aria-label={`Hạn gói của ${u.email}`}
+                      className="h-9 rounded-md border bg-background px-2"
+                      value={u.plan_expires_at ? u.plan_expires_at.slice(0, 10) : ""}
+                      disabled={saving === u.email}
+                      onChange={(e) =>
+                        e.target.value && void change(u, { expires_at: new Date(`${e.target.value}T23:59:59`).toISOString() })
+                      }
+                    />
+                    {u.plan_expires_at && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Xoá hạn gói của ${u.email}`}
+                        disabled={saving === u.email}
+                        onClick={() => void change(u, { expires_at: null })}
+                      >
+                        Xoá hạn
+                      </Button>
+                    )}
+                    {u.expired && <span className="text-xs text-destructive">đã hết hạn, tính Free</span>}
+                  </div>
+                </td>
                 <td className="px-3 py-2">{u.company_count}</td>
                 <td className="px-3 py-2">
                   {u.companies.length === 0
@@ -157,7 +193,7 @@ export function PlatformUsers({ onSessionLost }: { onSessionLost: () => void }) 
             ))}
             {data && data.data.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">
+                <td colSpan={7} className="px-3 py-8 text-center text-muted-foreground">
                   Không có người dùng nào khớp.
                 </td>
               </tr>

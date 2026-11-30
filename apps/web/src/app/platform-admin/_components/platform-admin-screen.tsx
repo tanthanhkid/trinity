@@ -7,12 +7,16 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { platformAdminApi, PlatformAdminError } from "@/lib/platform-admin-api"
 import { PlatformLogin } from "./platform-login"
+import { PlatformOrgs } from "./platform-orgs"
 import { PlatformUsers } from "./platform-users"
 
 type Phase = { kind: "checking" } | { kind: "login" } | { kind: "in"; email: string }
 
+type Tab = "users" | "orgs"
+
 export function PlatformAdminScreen() {
   const [phase, setPhase] = useState<Phase>({ kind: "checking" })
+  const [tab, setTab] = useState<Tab>("users")
 
   useEffect(() => {
     let live = true
@@ -55,7 +59,30 @@ export function PlatformAdminScreen() {
           Đăng xuất
         </Button>
       </header>
-      <PlatformUsers onSessionLost={() => setPhase({ kind: "login" })} />
+      <div role="tablist" aria-label="Quản trị nền tảng" className="flex gap-2 border-b">
+        {(
+          [
+            ["users", "Người dùng"],
+            ["orgs", "Công ty"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === key ? "border-primary text-foreground" : "border-transparent text-muted-foreground"}`}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "users" ? (
+        <PlatformUsers onSessionLost={() => setPhase({ kind: "login" })} />
+      ) : (
+        <PlatformOrgs onSessionLost={() => setPhase({ kind: "login" })} />
+      )}
     </main>
   )
 }

@@ -3,13 +3,13 @@
 //! Không còn ma trận quyền: mỗi người có đúng một vai trò trong mỗi tổ chức (`org_members.role` ∈ owner/admin/member, xem
 //! [`OrgRole`]); route khai mức vai trò tối thiểu (`trinity_http::router::Access`). Mọi người trong tổ chức thấy toàn bộ dữ
 //! liệu của tổ chức; SĐT chỉ bị che khi trả cho AI ([`mask_phone`], tầng MCP). Crate này còn giữ catalog gói/tính năng từ
-//! `server/contracts/rbac.json` ([`catalog`], [`plan`]) và các truy vấn thành viên dùng chung ([`membership`]).
+//! `server/contracts/rbac.json` ([`catalog`]) và bảng tính năng ([`plan`]) và các truy vấn thành viên dùng chung ([`membership`]).
 
 pub mod catalog;
 pub mod membership;
 pub mod plan;
 
-pub use catalog::{Catalog, PlanDef, catalog};
+pub use catalog::{Catalog, catalog};
 pub use trinity_auth::OrgRole;
 
 /// Giữ 3 số cuối, che toàn bộ đầu số: `0900000168` ⇒ `***168`. Chuỗi rỗng và `None` giữ nguyên. Dùng cho dữ liệu trả AI và

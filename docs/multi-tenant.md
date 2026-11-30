@@ -23,7 +23,7 @@ Global tables (one row for the whole install):
 
 | Table | Content | RLS |
 |---|---|---|
-| `orgs` | id, name, logo_url, plan, features, status (`active`/`suspended`), channel lock (`channels_locked`, reason, time) | yes: an org connection sees its own row, a platform connection all |
+| `orgs` | id, name, logo_url, plan (legacy column, no longer read: the effective plan comes from `user_plans` / `settings.org_plan`), features, status (`active`/`suspended`), channel lock (`channels_locked`, reason, time) | yes: an org connection sees its own row, a platform connection all |
 | `org_members` | (org_id, user_id) primary key, role `owner`/`admin`/`member`, status (`active`/`locked`), removed_at, team_id, joined_at, last_used_at; exactly one owner per org (partial unique index), the owner is always active | yes: own org / platform |
 | `org_invitations` | org_id, email, role (`admin`/`member`), token_hash, invited_by, expires_at, accepted_at, revoked_at | yes: own org / platform |
 | `org_routes` | (kind, external_id) → org_id: Facebook Page, Zalo OA, open OAuth `state`, store slug | yes: own org / platform |
@@ -185,19 +185,19 @@ mailed to it). An account that already belongs to another org becomes a member o
 ## Channel abuse protection
 
 Every org shares one Meta app (and Zalo / Google apps). An org that spams can get the whole app restricted, so outbound
-channels are limited per org — every org, org 1 included (an org without a plan row uses `custom`, the widest limits).
+channels are limited per org — every org, org 1 included.
 
-**Plan limits** (`PLANS[..].channelLimits` in `packages/rbac/src/org-features.ts`, counted per org in `channel_usage`,
-atomically):
+**Plan limits** (one table in code: `trinity_db::plans::Plan::limits`, counted per org in `channel_usage`, atomically). The plan
+that applies to an org is its *effective plan*: the per-org override (`settings.org_plan`, set by the platform admin) if there is
+one, otherwise the owner's plan (`user_plans`, see [goi-dich-vu.md](goi-dich-vu.md) and [chinh-sach-goi.md](chinh-sach-goi.md)).
+`mac_dinh` or a missing row means "no override"; org 1 with no row keeps `custom` (limits of Enterprise). With
+`PLAN_LIMITS_ENABLED=false` channels still use the Enterprise row. The plan is cached for at most 30 seconds.
 
 | Plan | Bulk messages / day | Recipients / campaign | Posts / day | Auto comment replies / hour |
 |---|---|---|---|---|
-| `mac_dinh` (plan of a newly signed-up org) | 200 | 200 | 10 | 60 |
-| `ket_noi` | 200 | 200 | 10 | 60 |
-| `tro_ly_giam_doc` | 300 | 300 | 15 | 60 |
-| `tro_ly_kinh_doanh` | 1000 | 1000 | 40 | 200 |
-| `tro_ly_van_hanh` | 3000 | 2000 | 100 | 500 |
-| `custom` (org 1 when no plan is set; wide, still capped) | 5000 | 2000 | 200 | 1000 |
+| `free` | 50 | 50 | 3 | 20 |
+| `pro` | 1000 | 1000 | 40 | 200 |
+| `enterprise`, `custom` (still capped) | 5000 | 2000 | 200 | 1000 |
 
 "Bulk messages" = Messenger broadcast recipients and Zalo ZNS sends; "posts" = post targets created or scheduled (one per
 channel); days are Vietnam days. Over a limit the action is refused with a plain Vietnamese message (HTTP 429, code

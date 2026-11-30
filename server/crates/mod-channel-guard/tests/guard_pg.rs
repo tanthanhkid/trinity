@@ -126,6 +126,8 @@ impl Env {
 }
 
 async fn env() -> Env {
+    // Giới hạn gói mặc định TẮT (bản tự cài): các ca ở tệp này kiểm hành vi KHI BẬT.
+    trinity_db::plans::set_limits_enabled(true);
     let t = TestDb::new().await;
     let db = Db::connect_lazy(&t.cfg()).unwrap();
     let platform = Platform::new(&db);
@@ -174,31 +176,26 @@ async fn hanmuc_khoa_tamdung_va_http() {
     let meta = OutboundScope::Meta;
 
     // ───── hạn mức theo gói: đếm theo từng công ty
-    e.set_plan(a, "ket_noi").await; // 200 tin/ngày
-    e.set_plan(b, "ket_noi").await;
+    e.set_plan(a, "free").await; // 50 tin/ngày
+    e.set_plan(b, "free").await;
     let g1 = e.guard();
-    g1.reserve(a, QuotaKind::BulkMessage, 200, meta).await.unwrap();
+    g1.reserve(a, QuotaKind::BulkMessage, 50, meta).await.unwrap();
     let (code, msg) = blocked(g1.reserve(a, QuotaKind::BulkMessage, 1, meta).await);
     assert_eq!(code, BlockCode::ChannelQuota);
     assert!(msg.contains("hết hạn mức tin gửi hàng loạt"), "{msg}");
-    assert!(
-        g1.reserve(b, QuotaKind::BulkMessage, 150, meta)
-            .await
-            .unwrap()
-            .is_some()
-    );
+    assert!(g1.reserve(b, QuotaKind::BulkMessage, 40, meta).await.unwrap().is_some());
     let (sa, sb) = (g1.status(a).await.unwrap(), g1.status(b).await.unwrap());
-    assert_eq!((sa.usage.bulk_messages_today, sb.usage.bulk_messages_today), (200, 150));
-    assert_eq!(sa.plan, "ket_noi");
+    assert_eq!((sa.usage.bulk_messages_today, sb.usage.bulk_messages_today), (50, 40));
+    assert_eq!(sa.plan, "free");
     assert!(sa.warnings.join(" ").contains("hết hạn mức tin gửi hàng loạt"));
     // Lần vượt thành sự kiện của A, không lộ sang B.
     assert!(sa.recent_events.iter().any(|ev| ev.kind == "limit_exceeded"));
     assert!(!sb.recent_events.iter().any(|ev| ev.kind == "limit_exceeded"));
     let v = serde_json::from_str::<serde_json::Value>(&serde_json::to_string(&sa).unwrap()).unwrap();
-    assert_eq!(v["limits"]["bulkMessagesPerDay"], 200);
-    assert_eq!(v["limits"]["autoCommentRepliesPerHour"], 60);
+    assert_eq!(v["limits"]["bulkMessagesPerDay"], 50);
+    assert_eq!(v["limits"]["autoCommentRepliesPerHour"], 20);
 
-    // Nguyên tử: 40 lời giữ chỗ song song, B còn 50 ⇒ đúng 25 lượt (mỗi lượt 2) qua.
+    // Nguyên tử: 40 lời giữ chỗ song song, B còn 10 ⇒ đúng 5 lượt (mỗi lượt 2) qua.
     let mut set = Vec::new();
     for _ in 0..40 {
         let g = g1.clone();
@@ -212,23 +209,19 @@ async fn hanmuc_khoa_tamdung_va_http() {
             passed += 1;
         }
     }
-    assert_eq!(passed, 25);
-    assert_eq!(g1.status(b).await.unwrap().usage.bulk_messages_today, 200);
+    assert_eq!(passed, 5);
+    assert_eq!(g1.status(b).await.unwrap().usage.bulk_messages_today, 50);
 
     // Người nhận/chiến dịch; bài đăng/ngày; trả lời bình luận/giờ.
-    assert!(
-        blocked(g1.assert_recipients(b, 201).await)
-            .1
-            .contains("tối đa 200 người")
-    );
-    g1.assert_recipients(b, 200).await.unwrap();
-    g1.reserve(b, QuotaKind::Post, 10, meta).await.unwrap();
+    assert!(blocked(g1.assert_recipients(b, 51).await).1.contains("tối đa 50 người"));
+    g1.assert_recipients(b, 50).await.unwrap();
+    g1.reserve(b, QuotaKind::Post, 3, meta).await.unwrap();
     assert!(
         blocked(g1.reserve(b, QuotaKind::Post, 1, meta).await)
             .1
             .contains("bài đăng")
     );
-    g1.reserve(b, QuotaKind::CommentReply, 60, meta).await.unwrap();
+    g1.reserve(b, QuotaKind::CommentReply, 20, meta).await.unwrap();
     assert_eq!(
         blocked(g1.reserve(b, QuotaKind::CommentReply, 1, meta).await).0,
         BlockCode::ChannelQuota
@@ -236,7 +229,7 @@ async fn hanmuc_khoa_tamdung_va_http() {
     // Xin một lần vượt cả trần: câu riêng, không ghi limit_exceeded mới.
     let before = e.events(a, "limit_exceeded").await;
     assert!(
-        blocked(g1.reserve(a, QuotaKind::Post, 11, meta).await)
+        blocked(g1.reserve(a, QuotaKind::Post, 4, meta).await)
             .1
             .contains("Một lần chỉ được")
     );
@@ -247,7 +240,7 @@ async fn hanmuc_khoa_tamdung_va_http() {
     let g2 = e.guard();
     assert_eq!(g2.limits(a).await.bulk_messages_per_day, 5000);
     assert!(g2.assert_recipients(a, 2001).await.is_err());
-    // Công ty ≥ 2 thiếu dòng org_plan ⇒ gói đăng ký mặc định (không rơi về custom).
+    // Công ty ≥ 2 thiếu dòng org_plan ⇒ theo gói của chủ sở hữu (Free), không rơi về custom.
     {
         let mut c = e.t.conn_for(b).await;
         exec(&mut c, "DELETE FROM settings WHERE key = 'org_plan'").await;
@@ -256,7 +249,7 @@ async fn hanmuc_khoa_tamdung_va_http() {
     assert!(lim.bulk_messages_per_day < 5000, "{lim:?}");
 
     // ───── khoá kênh của chủ nền tảng
-    e.set_plan(b, "ket_noi").await;
+    e.set_plan(b, "free").await;
     assert!(!e.platform.channel_lock(a.id()).await.unwrap().locked);
     assert!(
         e.platform
@@ -497,7 +490,7 @@ async fn hanmuc_khoa_tamdung_va_http() {
         assert!(g9.reserve(a, QuotaKind::BulkMessage, 0, meta).await.unwrap().is_none());
     }
     // Hết hạn mức TRONG giao dịch: sự kiện không ghi trong giao dịch, chỉ ghi sau `record_blocked`.
-    e.set_plan(b, "ket_noi").await;
+    e.set_plan(b, "free").await;
     let g10 = e.guard();
     // B đang tạm dừng tự động nhưng `Post` chỉ chịu khoá kênh.
     let ctx_b = g10.prepare_reserve(b, QuotaKind::Post, meta).await.unwrap().unwrap();
@@ -505,7 +498,7 @@ async fn hanmuc_khoa_tamdung_va_http() {
     let mut err = {
         let t = e.db.tenant(b).await.unwrap();
         let mut tx = t.begin().await.unwrap();
-        let r = g10.reserve_in(&mut tx, &ctx_b, 1).await; // B đã dùng hết 10 bài
+        let r = g10.reserve_in(&mut tx, &ctx_b, 1).await; // B đã dùng hết 3 bài
         tx.rollback().await.unwrap();
         r.unwrap_err()
     };

@@ -23,6 +23,9 @@ export interface PlatformUser {
   plan: PlanId
   enabled: boolean
   effective_plan: PlanId
+  /** Hạn gói (ISO); `null` = không hạn. Quá hạn ⇒ tính Free. */
+  plan_expires_at?: string | null
+  expired?: boolean
   created_at: string
   company_count: number
   contacts_total: number
@@ -41,7 +44,57 @@ export interface PlanChangeResult {
   plan: PlanId
   enabled: boolean
   effective_plan: PlanId
-  previous: { plan: PlanId; enabled: boolean }
+  plan_expires_at?: string | null
+  expired?: boolean
+  previous: { plan: PlanId; enabled: boolean; plan_expires_at?: string | null }
+}
+
+/** Gói thực tế của công ty: `custom` = hợp đồng riêng. */
+export type OrgPlanId = PlanId | "custom"
+/** Giá trị ghi đè gói công ty; `mac_dinh` = không ghi đè (theo gói của chủ, kể cả công ty 1). */
+export type OrgOverrideId = PlanId | "custom" | "mac_dinh"
+export const ORG_OVERRIDE_LABELS: Record<OrgOverrideId, string> = {
+  free: "Free",
+  pro: "Pro",
+  enterprise: "Enterprise",
+  custom: "Tuỳ biến",
+  mac_dinh: "Theo gói của chủ",
+}
+
+export interface PlatformOrg {
+  org_id: number
+  name: string
+  status: string
+  created_at: string
+  owner_email: string | null
+  plan: OrgPlanId
+  plan_label: string
+  source: "owner" | "override"
+  /** Giá trị ghi đè đang lưu (có thể là khoá cũ); `null` = không có dòng. */
+  override: string | null
+  owner_plan: PlanId
+  plan_expires_at: string | null
+  expired: boolean
+  /** Người dùng đang hoạt động + lời mời đang chờ. */
+  users: number
+  max_users: number | null
+  contacts: number | null
+  max_contacts: number | null
+}
+
+export interface PlatformOrgsPage {
+  data: PlatformOrg[]
+  total: number
+  page: number
+  per_page: number
+}
+
+export interface OrgPlanChangeResult {
+  org_id: number
+  override: string | null
+  plan: OrgPlanId
+  plan_label: string
+  source: "owner" | "override"
 }
 
 export class PlatformAdminError extends Error {
@@ -100,6 +153,18 @@ export const platformAdminApi = {
     const s = qs.toString()
     return call<PlatformUsersPage>("GET", `/users${s ? `?${s}` : ""}`)
   },
-  changePlan: (email: string, change: { plan?: PlanId; enabled?: boolean }) =>
+  /** `expires_at`: ISO để đặt hạn, `null` để xoá hạn, vắng = không đụng. */
+  changePlan: (email: string, change: { plan?: PlanId; enabled?: boolean; expires_at?: string | null }) =>
     call<PlanChangeResult>("PATCH", "/users/plan", { email, ...change }),
+  orgs: (p: { q?: string; page?: number; perPage?: number }) => {
+    const qs = new URLSearchParams()
+    if (p.q) qs.set("q", p.q)
+    if (p.page) qs.set("page", String(p.page))
+    if (p.perPage) qs.set("per_page", String(p.perPage))
+    const s = qs.toString()
+    return call<PlatformOrgsPage>("GET", `/orgs${s ? `?${s}` : ""}`)
+  },
+  /** `plan: null` = xoá ghi đè. */
+  changeOrgPlan: (orgId: number, plan: OrgOverrideId | null) =>
+    call<OrgPlanChangeResult>("PATCH", "/orgs/plan", { org_id: orgId, plan }),
 }

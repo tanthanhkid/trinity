@@ -34,6 +34,50 @@ const USERS = {
   per_page: 25,
 }
 
+const ORGS = {
+  data: [
+    {
+      org_id: 5,
+      name: "Cty An",
+      status: "active",
+      created_at: "2026-11-01T00:00:00Z",
+      owner_email: "an@example.test",
+      plan: "free",
+      plan_label: "Free",
+      source: "owner",
+      override: null,
+      owner_plan: "free",
+      plan_expires_at: null,
+      expired: false,
+      users: 2,
+      max_users: 3,
+      contacts: 7,
+      max_contacts: 50,
+    },
+    {
+      org_id: 6,
+      name: "Cty Bình",
+      status: "active",
+      created_at: "2026-11-02T00:00:00Z",
+      owner_email: "binh@example.test",
+      plan: "pro",
+      plan_label: "Pro",
+      source: "override",
+      override: "pro",
+      owner_plan: "free",
+      plan_expires_at: null,
+      expired: false,
+      users: 4,
+      max_users: 30,
+      contacts: 10,
+      max_contacts: 5000,
+    },
+  ],
+  total: 2,
+  page: 1,
+  per_page: 25,
+}
+
 let calls: Call[]
 let loggedIn: boolean
 let passwordOn = false
@@ -65,7 +109,9 @@ beforeEach(() => {
         loggedIn = true
         return json(200, { email: body.email })
       }
-      if (url.includes("/users/plan")) return json(200, { email: body.email, plan: body.plan ?? "free", enabled: body.enabled ?? true, effective_plan: body.plan ?? "free", previous: { plan: "free", enabled: true } })
+      if (url.includes("/orgs/plan")) return json(200, { org_id: body.org_id, override: body.plan, plan: body.plan ?? "free", plan_label: "x", source: body.plan ? "override" : "owner" })
+      if (url.includes("/orgs")) return json(200, ORGS)
+      if (url.includes("/users/plan")) return json(200, { email: body.email, plan: body.plan ?? "free", enabled: body.enabled ?? true, effective_plan: body.plan ?? "free", plan_expires_at: body.expires_at ?? null, expired: false, previous: { plan: "free", enabled: true } })
       if (url.includes("/users")) return json(200, USERS)
       if (url.endsWith("/logout")) {
         loggedIn = false
@@ -117,6 +163,47 @@ describe("/platform-admin", () => {
     fireEvent.click(screen.getByRole("button", { name: "Đăng xuất" }))
     expect(await screen.findByLabelText("Email quản trị")).toBeInTheDocument()
     expect(within(document.body).queryByText("an@example.test")).toBeNull()
+  })
+
+  it("đặt và xoá hạn gói của người dùng", async () => {
+    loggedIn = true
+    render(<PlatformAdminScreen />)
+    await screen.findByText("an@example.test")
+    fireEvent.change(screen.getByLabelText("Hạn gói của an@example.test"), { target: { value: "2027-03-31" } })
+    await waitFor(() => {
+      const c = calls.find((x) => x.method === "PATCH" && (x.body as { expires_at?: string }).expires_at)
+      expect(c?.body).toMatchObject({ email: "an@example.test" })
+      expect(new Date((c!.body as { expires_at: string }).expires_at).getFullYear()).toBe(2027)
+    })
+    // Nút xoá hạn hiện khi đã có hạn.
+    fireEvent.click(await screen.findByRole("button", { name: "Xoá hạn gói của an@example.test" }).catch(() => screen.getByLabelText("Xoá hạn gói của an@example.test")))
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && JSON.stringify(c.body) === JSON.stringify({ email: "an@example.test", expires_at: null }))).toBe(true))
+  })
+
+  it("tab Công ty: gói thực tế, người dùng x/y, đặt và xoá ghi đè", async () => {
+    loggedIn = true
+    render(<PlatformAdminScreen />)
+    await screen.findByText("an@example.test")
+    fireEvent.click(screen.getByRole("tab", { name: "Công ty" }))
+    expect(await screen.findByText("Cty Bình")).toBeInTheDocument()
+    const rows = screen.getAllByTestId("org-row")
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText("2 / 3")).toBeInTheDocument()
+    expect(within(rows[0]).getByText("theo gói của chủ")).toBeInTheDocument()
+    expect(within(rows[1]).getByText("ghi đè theo công ty")).toBeInTheDocument()
+    expect(within(rows[1]).getByText("4 / 30")).toBeInTheDocument()
+    expect(screen.getByText("2 công ty")).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText("Ghi đè gói của Cty An"), { target: { value: "enterprise" } })
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && JSON.stringify(c.body) === JSON.stringify({ org_id: 5, plan: "enterprise" }))).toBe(true))
+    fireEvent.click(screen.getByLabelText("Xoá ghi đè gói của Cty Bình"))
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && JSON.stringify(c.body) === JSON.stringify({ org_id: 6, plan: null }))).toBe(true))
+    // Chỉ công ty đã có ghi đè mới có nút xoá.
+    expect(screen.queryByLabelText("Xoá ghi đè gói của Cty An")).toBeNull()
+
+    fireEvent.change(screen.getByLabelText("Tìm theo tên công ty"), { target: { value: "bình" } })
+    fireEvent.click(screen.getByRole("button", { name: "Tìm" }))
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/orgs?") && c.url.includes("q="))).toBe(true))
   })
 
   it("máy chủ bật mật khẩu: form email + mật khẩu hiện sẵn, sai báo lỗi chung, đúng vào danh sách, vẫn chuyển được sang mã email", async () => {

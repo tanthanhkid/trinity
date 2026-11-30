@@ -23,10 +23,6 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
-// Khối "gói & mức dùng" tự gọi API qua useQuery — test này chỉ kiểm công tắc tính năng nên mock khối đó.
-vi.mock("@/app/(dashboard)/settings/_components/settings-plan-usage", () => ({
-  SettingsPlanUsage: () => null,
-}))
 vi.mock("@/app/(dashboard)/settings/_components/settings-channel-limits", () => ({
   SettingsChannelLimits: () => null,
 }))

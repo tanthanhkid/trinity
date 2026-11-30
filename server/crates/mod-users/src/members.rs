@@ -48,11 +48,7 @@ pub async fn list(ctx: &Ctx, actor: &Actor) -> R<Value> {
     .await
     .map_err(db)?;
     let owner = owner_of(&mut conn).await?;
-    let plan: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'org_plan'")
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(db)?;
-    let max_users = crate::guards::max_users(plan.as_deref(), actor.company);
+    let max_users = trinity_db::plans::org_max_users(&mut conn).await.map_err(db)?;
     let members: Vec<Value> = rows
         .iter()
         .map(|r| {

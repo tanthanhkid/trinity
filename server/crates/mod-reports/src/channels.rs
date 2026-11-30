@@ -5,9 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
-use trinity_rbac::plan::{
-    OrgFeatures, PlanKey, apply_plan_to_features, blank_system_features, plan_from_setting, resolve_org_features,
-};
+use trinity_rbac::plan::{OrgFeatures, apply_plan_to_features, blank_system_features, resolve_org_features};
 
 use crate::period::{VnRange, today_range};
 use crate::{Actor, Ctx, R, db, now};
@@ -24,18 +22,21 @@ fn rank(kind: &str) -> usize {
 /// `OrgFeaturesService.get`: tính năng của tổ chức (đã tính gói). Lỗi đọc từng phần như bản TS: không đọc được gói ⇒ gói
 /// `custom`; không đọc được `setup_status` ⇒ coi như đã dựng; không đọc được hoặc không parse được `org_features` ⇒ mặc định
 /// bật hết (bỏ qua cả gói).
-pub async fn load_features(conn: &mut PgConnection, company_id: i32) -> OrgFeatures {
+pub async fn load_features(conn: &mut PgConnection, _company_id: i32) -> OrgFeatures {
     async fn setting(conn: &mut PgConnection, k: &str) -> Result<Option<String>, sqlx::Error> {
         sqlx::query_scalar("SELECT value FROM settings WHERE key = $1")
             .bind(k)
             .fetch_optional(&mut *conn)
             .await
     }
-    let plan: PlanKey = match setting(conn, "org_plan").await {
-        Ok(raw) => plan_from_setting(raw.as_deref(), Some(company_id)),
+    let plan = match trinity_db::plans::org_plan(conn).await {
+        Ok(op) => op.for_limits(),
         Err(e) => {
             tracing::error!("getPlan failed: {e}");
-            PlanKey::Custom
+            trinity_db::plans::Tier {
+                plan: trinity_db::plans::Plan::Enterprise,
+                custom: true,
+            }
         }
     };
     let stored = match setting(conn, "org_features").await {

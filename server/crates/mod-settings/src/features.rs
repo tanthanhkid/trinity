@@ -4,18 +4,18 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{Connection, PgConnection};
 use subtle::ConstantTimeEq;
+use trinity_db::plans::{self, Plan, Tier};
 use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::vi::trim_js;
 use trinity_rbac::plan::{
-    ORG_FEATURES, OrgFeatures, PLAN_GATED_FEATURES, PLAN_KEYS, PlanKey, apply_plan_to_features, blank_system_features,
-    plan_from_setting, resolve_org_features,
+    ORG_FEATURES, OrgFeatures, PLAN_GATED_FEATURES, apply_plan_to_features, blank_system_features, resolve_org_features,
 };
 
 use crate::validate::OrgFeaturesInput;
 use crate::{Ctx, Ordered, db, read_setting, write_setting};
 
 const KEY_FEATURES: &str = "org_features";
-/// Gói dịch vụ của tổ chức (`PLAN_SETTING_KEY`).
+/// Ghi đè gói theo công ty (`PLAN_SETTING_KEY`): `mac_dinh` = không ghi đè (theo gói của chủ sở hữu).
 pub const PLAN_SETTING_KEY: &str = "org_plan";
 const KEY_SETUP: &str = "setup_status";
 
@@ -66,17 +66,17 @@ async fn try_stored(conn: &mut PgConnection) -> Result<Value, AppError> {
         .unwrap_or(Value::Null))
 }
 
-/// Gói hiện tại, lỗi DB ⇒ `Err` (dùng khi ghi). Dòng vắng hoặc rác ⇒ gói mặc định của công ty.
-async fn try_plan(conn: &mut PgConnection, ctx: Ctx) -> Result<PlanKey, AppError> {
-    Ok(plan_from_setting(
-        read_setting(conn, PLAN_SETTING_KEY).await?.as_deref(),
-        ctx.company_id,
-    ))
+/// Gói thực tế của công ty (ghi đè hoặc gói chủ, đã xét công tắc giới hạn), lỗi DB ⇒ `Err` (dùng khi ghi).
+async fn try_plan(conn: &mut PgConnection, _ctx: Ctx) -> Result<Tier, AppError> {
+    Ok(plans::org_plan(conn).await.map_err(db)?.for_limits())
 }
 
 /// Gói hiện tại cho đường ĐỌC: lỗi đọc ⇒ `custom` (fail-open như `getPlan` của Node).
-pub async fn get_plan(conn: &mut PgConnection, ctx: Ctx) -> PlanKey {
-    try_plan(conn, ctx).await.unwrap_or(PlanKey::Custom)
+pub async fn get_plan(conn: &mut PgConnection, ctx: Ctx) -> Tier {
+    try_plan(conn, ctx).await.unwrap_or(Tier {
+        plan: Plan::Enterprise,
+        custom: true,
+    })
 }
 
 /// `GET /settings/org-features`: đủ khoá, đã áp gói. Lỗi đọc ⇒ bật hết (fail-open); ghi không bao giờ đi đường này.
@@ -114,12 +114,11 @@ pub async fn update(
     user_id: i32,
 ) -> Result<Updated, AppError> {
     let plan = try_plan(conn, ctx).await.map_err(|_| update_failed())?;
-    let def = plan.def();
     for key in PLAN_GATED_FEATURES {
-        if dto.get(key) == Some(true) && !def.features.contains(&key) {
+        if dto.get(key) == Some(true) && !plan.plan.has_feature(key) {
             return Err(HttpError::bad_request(format!(
                 "Gói \"{}\" không có tính năng này. Nâng gói để bật.",
-                def.label
+                plan.label()
             ))
             .into());
         }
@@ -161,7 +160,7 @@ pub async fn update(
         applied
             .iter()
             .map(|(k, v)| {
-                let forced_off = PLAN_GATED_FEATURES.contains(&k) && !def.features.contains(&k);
+                let forced_off = PLAN_GATED_FEATURES.contains(&k) && !plan.plan.has_feature(k);
                 (
                     k,
                     if nulls.contains(&k) && !forced_off {
@@ -176,27 +175,47 @@ pub async fn update(
     Ok(Updated { features, changed })
 }
 
-/// Kết quả [`set_plan`]: tầng serve dùng để gọi `trackProductEvent('plan_changed', user, { plan })`; router `api.rs` gọi.
+/// Khoá ghi đè gói theo công ty của `PUT /settings/plan` (docs/chinh-sach-goi.md §1): `mac_dinh` = bỏ ghi đè.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlanKey(&'static str);
+
+impl PlanKey {
+    pub const KEYS: [&'static str; 5] = ["mac_dinh", "free", "pro", "enterprise", "custom"];
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::KEYS.iter().find(|k| **k == s).map(|k| Self(k))
+    }
+
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+/// Kết quả [`set_plan`]: tầng serve dùng để gọi `trackProductEvent('plan_changed', user, { plan })`; router `api.rs` gọi.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanChange {
-    pub from: PlanKey,
+    pub from: String,
     pub to: PlanKey,
 }
 
-/// `PUT /settings/plan` phần ghi: đổi gói và ghi `audit_logs` trong MỘT giao dịch (không có nhật ký thì không đổi). Mở giao dịch
-/// ngay trong hàm (là savepoint nếu người gọi đã ở trong giao dịch). Lỗi đọc gói ⇒ lỗi, không giả định `custom`.
+/// `PUT /settings/plan` phần ghi: đặt ghi đè gói của công ty và ghi `audit_logs` trong MỘT giao dịch (không có nhật ký thì không đổi).
+/// Mở giao dịch ngay trong hàm (là savepoint nếu người gọi đã ở trong giao dịch).
 pub async fn set_plan(
     conn: &mut PgConnection,
-    ctx: Ctx,
+    _ctx: Ctx,
     plan: PlanKey,
     user_id: Option<i32>,
     source: &str,
     ip: Option<&str>,
 ) -> Result<PlanChange, AppError> {
     let mut tx = conn.begin().await.map_err(db)?;
-    let from = try_plan(&mut tx, ctx).await?;
+    let from = read_setting(&mut tx, PLAN_SETTING_KEY)
+        .await?
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "mac_dinh".to_owned());
     write_setting(&mut tx, PLAN_SETTING_KEY, plan.as_str(), user_id).await?;
-    let meta = json!({"from": from.as_str(), "to": plan.as_str(), "source": source});
+    let meta = json!({"from": from, "to": plan.as_str(), "source": source});
     sqlx::query("INSERT INTO audit_logs (user_id, action, resource, ip_address, metadata) VALUES ($1, 'update', 'org_plan', $2, $3::text::jsonb)")
         .bind(user_id)
         .bind(ip)
@@ -206,8 +225,7 @@ pub async fn set_plan(
         .map_err(db)?;
     tx.commit().await.map_err(db)?;
     tracing::info!(
-        "Org plan {} -> {} ({source}, user {})",
-        from.as_str(),
+        "Org plan {from} -> {} ({source}, user {})",
         plan.as_str(),
         user_id.map_or("-".to_owned(), |u| u.to_string())
     );
@@ -220,20 +238,20 @@ pub struct Usage {
     pub plan: &'static str,
     pub plan_label: &'static str,
     /// `null` = không giới hạn.
-    pub max_users: Option<u32>,
+    pub max_users: Option<i64>,
     pub active_users: i64,
     pub features: Ordered,
 }
 
 pub async fn usage_summary(conn: &mut PgConnection, ctx: Ctx) -> Result<Usage, AppError> {
-    let plan = get_plan(conn, ctx).await;
-    let def = plan.def();
+    let op = plans::org_plan(conn).await.map_err(db)?;
+    let tier = op.for_limits();
     let active_users: i64 = trinity_rbac::membership::active_count(conn).await.map_err(db)?;
     let features = get(conn, ctx).await?;
     Ok(Usage {
-        plan: plan.as_str(),
-        plan_label: def.label,
-        max_users: def.max_users,
+        plan: tier.as_str(),
+        plan_label: tier.label(),
+        max_users: op.max_users(),
         active_users,
         features,
     })
@@ -242,7 +260,9 @@ pub async fn usage_summary(conn: &mut PgConnection, ctx: Ctx) -> Result<Usage, A
 /// `isPlanKey` + câu 400 của `PUT /settings/plan`.
 pub fn parse_plan(v: Option<&Value>) -> Result<PlanKey, HttpError> {
     v.and_then(Value::as_str).and_then(PlanKey::parse).ok_or_else(|| {
-        let keys: Vec<&str> = PLAN_KEYS.iter().map(|k| k.as_str()).collect();
-        HttpError::bad_request(format!("Gói không hợp lệ. Chọn một trong: {}", keys.join(", ")))
+        HttpError::bad_request(format!(
+            "Gói không hợp lệ. Chọn một trong: {}",
+            PlanKey::KEYS.join(", ")
+        ))
     })
 }

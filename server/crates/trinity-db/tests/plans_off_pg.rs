@@ -68,3 +68,32 @@ async fn tat_cong_tac_thi_kiem_han_muc_khach_tra_som_khong_hoi_db() {
     plans::assert_contact_capacity(&mut tx).await.unwrap();
     assert!(plans::has_contact_capacity(&mut tx, "test").await.unwrap());
 }
+
+/// Công tắc tắt: người dùng và tính năng không giới hạn (như Enterprise), hạn mức kênh áp mức Enterprise, dù chủ chỉ Free.
+#[tokio::test]
+#[ignore = "cần Postgres: xem đầu tệp"]
+async fn tat_cong_tac_thi_goi_thuc_te_la_enterprise_nguoi_dung_tinh_nang_khong_gioi_han() {
+    plans::set_limits_enabled(false);
+    let t = TestDatabase::new("plan_off_eff").await;
+    let db = t.db(6);
+    let platform = Platform::new(&db);
+    let r = provision_company(
+        &db,
+        &platform,
+        &ProvisionInput {
+            company_name: "A".into(),
+            admin_email: "chu@off2.test".into(),
+            admin_password: "mat-khau-thu-123".into(),
+            admin_name: "Chủ".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut c = t.org_conn(r.company).await;
+    let p = plans::org_plan(&mut c).await.unwrap();
+    assert_eq!(p.tier.as_str(), "free", "gói đã đặt vẫn là Free");
+    assert_eq!(p.for_limits().as_str(), "enterprise");
+    assert_eq!((p.max_users(), p.has_feature("lead_scoring")), (None, true));
+    assert_eq!(p.for_limits().limits().channel.bulk_messages_per_day, 5000);
+    assert_eq!(plans::org_max_users(&mut c).await.unwrap(), None);
+}

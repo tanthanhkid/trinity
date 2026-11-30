@@ -105,6 +105,27 @@ describe('Login Page', () => {
     })
   })
 
+  it('hiện đúng câu máy chủ khi không còn là thành viên công ty nào (không nói "bị khoá")', async () => {
+    const msg = 'Bạn không còn là thành viên công ty nào. Nhờ quản trị công ty mời lại.'
+    mockLogin.mockRejectedValue({ response: { status: 401, data: { message: msg } } })
+
+    const LoginPage = (await import('@/app/login/page')).default
+    render(<LoginPage />)
+
+    fireEvent.change(await screen.findByPlaceholderText(/email@congty\.vn/i), {
+      target: { value: 'da-roi@example.com' },
+    })
+    fireEvent.change(screen.getByPlaceholderText(/nhập mật khẩu/i), {
+      target: { value: 'dung-mat-khau' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /đăng nhập/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(msg)).toBeTruthy()
+    })
+    expect(screen.queryByText(/bị khoá/)).toBeNull()
+  })
+
   it('should redirect to dashboard on successful login', async () => {
     mockLogin.mockResolvedValue({
       user: { id: 'u1', name: 'Test', email: 'admin@example.com', teamId: null },

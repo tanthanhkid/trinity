@@ -625,3 +625,86 @@ async fn xoa_to_chuc_lam_moi_roi_vao_to_chuc_khac_khong_phai_dang_nhap_lai() {
     }
     assert_eq!(e.svc.refresh(&refresh_b).await.unwrap_err().error().status(), 401);
 }
+
+const NOT_MEMBER_MSG: &str = "Bạn không còn là thành viên công ty nào. Nhờ quản trị công ty mời lại.";
+
+impl Env {
+    /// Đăng nhập bằng mật khẩu của chủ B (mỗi lần một IP khác).
+    async fn login_b(&self, password: &str) -> Result<Value, mod_auth::AuthFail> {
+        let ip = self.ip();
+        self.svc.login(&self.email_b, password, Some(&ip), true).await
+    }
+
+    /// Chủ sở hữu luôn active (ràng buộc CSDL): hạ về member rồi mới đổi trạng thái, như luồng thật (chuyển quyền chủ trước).
+    async fn set_member(&self, c: CompanyRef, user: i32, set: &str) {
+        tsql(
+            &self.db,
+            c,
+            &format!(
+                "UPDATE org_members SET role = 'member', {set} WHERE org_id = trinity_org_id() AND user_id = {user}"
+            ),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn roi_to_chuc_duy_nhat_dang_nhap_bao_khong_con_la_thanh_vien_khong_bao_khoa() {
+    let e = setup_env(false).await;
+    assert_eq!(org_of(&e.login_b("password-b-123").await.unwrap()), i64::from(e.b.id()));
+    e.set_member(e.b, e.owner_b, "removed_at = now()").await;
+    // Sai mật khẩu: vẫn câu chung, không lộ tình trạng thành viên.
+    let bad = e.login_b("sai-mat-khau").await.unwrap_err();
+    assert_eq!(err_msg(&bad), (401, "Email hoặc mật khẩu không đúng".to_owned()));
+    // Đúng mật khẩu: nói rõ không còn là thành viên.
+    let gone = e.login_b("password-b-123").await.unwrap_err();
+    assert_eq!(err_msg(&gone), (401, NOT_MEMBER_MSG.to_owned()));
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn roi_mot_trong_hai_to_chuc_dang_nhap_vao_to_chuc_con_lai() {
+    let e = setup_env(true).await;
+    let token = e
+        .invite(&e.owner(e.a), &e.email_b.to_uppercase(), OrgRole::Member)
+        .await;
+    e.accept(&token, InviteProof::User(e.owner_b), "").await.unwrap();
+    // Rời B (tổ chức của chính họ) ⇒ vào thẳng A.
+    e.set_member(e.b, e.owner_b, "removed_at = now()").await;
+    let out = e.login_b("password-b-123").await.unwrap();
+    assert_eq!(org_of(&out), i64::from(e.a.id()));
+    assert_eq!(out["org"]["role"], "member");
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn bi_quan_tri_khoa_van_bao_bi_khoa() {
+    let e = setup_env(false).await;
+    e.set_member(e.b, e.owner_b, "status = 'locked'").await;
+    let locked = e.login_b("password-b-123").await.unwrap_err();
+    assert_eq!(err_msg(&locked), (401, "Tài khoản đã bị khoá".to_owned()));
+    let bad = e.login_b("sai-mat-khau").await.unwrap_err();
+    assert_eq!(err_msg(&bad), (401, "Email hoặc mật khẩu không đúng".to_owned()));
+}
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn khoa_api_to_chuc_da_roi_nhung_con_to_chuc_khac_bao_khong_thuoc_to_chuc_cua_khoa() {
+    let e = setup_env(true).await;
+    let token = e
+        .invite(&e.owner(e.a), &e.email_b.to_uppercase(), OrgRole::Member)
+        .await;
+    e.accept(&token, InviteProof::User(e.owner_b), "").await.unwrap();
+    e.set_member(e.b, e.owner_b, "removed_at = now()").await;
+    let ip = e.ip();
+    let err = e
+        .svc
+        .login_third_party(e.b, &e.email_b, "password-b-123", Some(&ip), e.owner_b, true)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err_msg(&err),
+        (401, "Tài khoản này không thuộc tổ chức của khoá API".to_owned())
+    );
+}

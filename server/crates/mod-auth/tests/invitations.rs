@@ -687,3 +687,24 @@ async fn bi_quan_tri_khoa_van_bao_bi_khoa() {
     let bad = e.login_b("sai-mat-khau").await.unwrap_err();
     assert_eq!(err_msg(&bad), (401, "Email hoặc mật khẩu không đúng".to_owned()));
 }
+
+#[tokio::test]
+#[ignore = "cần Postgres (TEST_DATABASE_URL), nhiều tổ chức"]
+async fn khoa_api_to_chuc_da_roi_nhung_con_to_chuc_khac_bao_khong_thuoc_to_chuc_cua_khoa() {
+    let e = setup_env(true).await;
+    let token = e
+        .invite(&e.owner(e.a), &e.email_b.to_uppercase(), OrgRole::Member)
+        .await;
+    e.accept(&token, InviteProof::User(e.owner_b), "").await.unwrap();
+    e.set_member(e.b, e.owner_b, "removed_at = now()").await;
+    let ip = e.ip();
+    let err = e
+        .svc
+        .login_third_party(e.b, &e.email_b, "password-b-123", Some(&ip), e.owner_b, true)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err_msg(&err),
+        (401, "Tài khoản này không thuộc tổ chức của khoá API".to_owned())
+    );
+}

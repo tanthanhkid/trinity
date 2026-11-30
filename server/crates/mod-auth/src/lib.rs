@@ -204,6 +204,7 @@ impl LoginReason {
 }
 
 const MSG_LOCKED: &str = "Tài khoản đã bị khoá";
+const MSG_NOT_IN_THIS_ORG: &str = "Tài khoản này không thuộc tổ chức của khoá API";
 const MSG_NOT_MEMBER: &str = "Bạn không còn là thành viên công ty nào. Nhờ quản trị công ty mời lại.";
 
 pub struct AuthService {
@@ -525,8 +526,18 @@ impl AuthService {
             .has_locked_membership(user.id)
             .await
             .map_err(|e| internal("tổ chức của tôi", e))?;
-        Ok(if locked_elsewhere {
-            (LoginReason::AccountLocked, MSG_LOCKED)
+        if locked_elsewhere {
+            return Ok((LoginReason::AccountLocked, MSG_LOCKED));
+        }
+        // Tổ chức đang xét cố định (khoá API) mà người dùng vẫn hoạt động ở tổ chức khác: không nói "không còn công ty nào".
+        let active_elsewhere = self
+            .platform
+            .default_org_for_user(user.id)
+            .await
+            .map_err(|e| internal("tổ chức của tôi", e))?
+            .is_some();
+        Ok(if active_elsewhere {
+            (LoginReason::NotMember, MSG_NOT_IN_THIS_ORG)
         } else {
             (LoginReason::NotMember, MSG_NOT_MEMBER)
         })

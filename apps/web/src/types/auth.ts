@@ -46,6 +46,10 @@ export interface AuthMe {
   permissions?: Grants
   /** Company of the user (`/auth/me`). */
   company?: Company
+  /** Đăng nhập đúng nhưng không còn công ty hoạt động nào: phiên «chưa có công ty» (không có `org`, không gọi được API công ty). */
+  noOrg?: boolean
+  /** Tên công ty đang khoá tài khoản (chỉ khi `noOrg`): để nói đúng "bị quản trị công ty X tạm khoá". */
+  lockedOrg?: string | null
 }
 
 export interface OrgSummary {

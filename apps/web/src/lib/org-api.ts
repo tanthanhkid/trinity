@@ -1,7 +1,8 @@
 import type { OrgRole } from "@trinity/rbac"
-import apiClient, { freezeApiForNavigation } from "./api-client"
+import apiClient, { freezeApiForNavigation, refreshTokens } from "./api-client"
+import { landingPath } from "./landing"
 import { toLoginResult, type LoginResponseRaw, type LoginResult } from "./auth-api"
-import { setAccessToken, setRefreshToken } from "./token-storage"
+import { getRefreshToken, setAccessToken, setRefreshToken } from "./token-storage"
 import { wipeLocalCaches } from "./local-cache"
 import { queryClient } from "./query-client"
 import { useAuthStore } from "@/store/auth"
@@ -164,7 +165,7 @@ export function maskEmail(email: string): string {
  * Thứ tự quan trọng (lỗi 401 thoáng qua sau khi nhận lời mời/đổi tổ chức): chặn request của trang cũ TRƯỚC, rồi ghi token mới
  * một lần (không `clearTokens()` giữa chừng làm tab khác và request đang bay thấy "không có token"), rồi mới điều hướng.
  */
-export function enterOrgSession(res: LoginResult, to = "/dashboard") {
+export function enterOrgSession(res: LoginResult, to?: string) {
   freezeApiForNavigation()
   void queryClient.cancelQueries()
   queryClient.clear()
@@ -172,7 +173,25 @@ export function enterOrgSession(res: LoginResult, to = "/dashboard") {
   setRefreshToken(res.tokens.refreshToken)
   wipeLocalCaches({ notify: false })
   useAuthStore.getState().setAuth(res, res.tokens)
-  if (typeof window !== "undefined") window.location.assign(to)
+  // Phiên «chưa có công ty» luôn vào màn riêng của nó, bất kể `to`.
+  if (typeof window !== "undefined") window.location.assign(res.noOrg ? landingPath(res) : (to ?? "/dashboard"))
+}
+
+/**
+ * Sau khi rời / bị xoá khỏi công ty cuối cùng (hoặc xoá công ty duy nhất): token công ty đã chết, nhưng tài khoản vẫn đăng nhập
+ * được. Đổi refresh token lấy phiên «chưa có công ty» và vào màn đó thay vì đăng xuất. Không đổi được ⇒ `false` (caller đăng xuất).
+ */
+export async function enterNoOrgSession(): Promise<boolean> {
+  const token = getRefreshToken()
+  if (!token) return false
+  try {
+    const data = (await refreshTokens(token)) as unknown as LoginResponseRaw
+    if (!data?.access_token) return false
+    enterOrgSession(toLoginResult(data))
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**

@@ -13,6 +13,9 @@ function turnstileHeaders(token?: string) {
 export interface LoginResponseRaw extends AuthMe {
   access_token: string
   refresh_token: string
+  /** `true` ⇒ phiên «chưa có công ty» (xem `AuthMe.noOrg`). */
+  no_org?: boolean
+  locked_org?: string | null
 }
 
 export interface LoginResult extends AuthMe {
@@ -30,8 +33,56 @@ export function toLoginResult(data: LoginResponseRaw): LoginResult {
     isAdmin: data.isAdmin,
     isOwner: data.isOwner,
     company: data.company,
+    noOrg: data.no_org === true,
+    lockedOrg: data.locked_org ?? null,
     tokens: { accessToken: data.access_token, refreshToken: data.refresh_token },
   }
+}
+
+// ── Màn «Chưa có công ty» (`/auth/no-org/*`, token riêng) ──────────────────────
+
+export interface NoOrgInvitation {
+  id: number
+  org_id: number
+  org_name: string
+  role_name: string
+  invited_by_name: string | null
+  expires_at: string
+}
+
+export interface NoOrgOverview {
+  user: { id: number; email: string; full_name: string; avatar_url: string | null }
+  plan: { plan: string; label: string; company_limit: number | null; owned_companies: number }
+  can_create: boolean
+  /** Số công ty còn được tạo theo gói (đã tính trần 20). */
+  companies_left: number
+  /** Tên công ty đang khoá tài khoản (nếu có). */
+  locked_org: string | null
+  invitations: NoOrgInvitation[]
+}
+
+export async function getNoOrgOverview(): Promise<NoOrgOverview> {
+  return (await apiClient.get<NoOrgOverview>('/auth/no-org/me')).data
+}
+
+/** Tạo công ty đầu tiên từ màn «Chưa có công ty» ⇒ phiên công ty bình thường. */
+export async function createFirstOrg(name: string): Promise<LoginResult> {
+  return toLoginResult((await apiClient.post<LoginResponseRaw>('/auth/no-org/orgs', { name })).data)
+}
+
+/** Nhận một lời mời đang chờ (theo id) ⇒ phiên công ty bình thường. */
+export async function acceptPendingInvitation(id: number): Promise<LoginResult> {
+  return toLoginResult((await apiClient.post<LoginResponseRaw>(`/auth/no-org/invitations/${id}/accept`)).data)
+}
+
+export async function logoutNoOrg(clearAuth: () => void): Promise<void> {
+  try {
+    await apiClient.post('/auth/no-org/logout')
+  } catch {
+    // Máy chủ không tới được: phiên này không có trạng thái phía máy chủ, bỏ token là đủ.
+  }
+  clearTokens()
+  clearAuth()
 }
 
 export async function login(email: string, password: string, turnstileToken?: string): Promise<LoginResult> {

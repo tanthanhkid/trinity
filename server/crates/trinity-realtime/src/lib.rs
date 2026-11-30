@@ -231,7 +231,7 @@ impl Verifier {
 fn authenticate(auth: &serde_json::Value, secret: &str, security: Option<&Security>) -> Option<(i64, i64)> {
     let token = auth.get("token")?.as_str().filter(|t| !t.is_empty())?;
     let claims = trinity_auth::jwt::verify(token, secret).ok()?;
-    if claims.is_refresh() {
+    if !claims.is_plain_access() {
         return None;
     }
     // Tổ chức của token (`org_id`, token cũ `cid`) phải là số nguyên > 0, ngược lại tổ chức 1.

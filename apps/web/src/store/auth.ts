@@ -19,6 +19,10 @@ interface AuthState {
   isAdmin: boolean
   isOwner: boolean
   company: Company | null
+  /** Phiên «chưa có công ty»: đăng nhập đúng nhưng không còn công ty hoạt động nào. */
+  noOrg: boolean
+  /** Tên công ty đang khoá tài khoản (chỉ có nghĩa khi `noOrg`). */
+  lockedOrg: string | null
   accessToken: string | null
   refreshToken: string | null
   _hasHydrated: boolean
@@ -65,11 +69,31 @@ export const useAuthStore = create<AuthState>()(
       isAdmin: false,
       isOwner: false,
       company: null,
+      noOrg: false,
+      lockedOrg: null,
       accessToken: null,
       refreshToken: null,
       _hasHydrated: false,
       setAuth: (auth: AuthMe, tokens: AuthTokens) =>
         set((prev) => {
+          if (auth.noOrg) {
+            // Không có công ty: dọn sạch dấu vết công ty cũ (vai trò, quyền, tổ chức) để không giao diện nào tưởng còn quyền.
+            return {
+              company: null,
+              user: auth.user,
+              role: null,
+              org: null,
+              orgs: [],
+              roles: [],
+              permissions: EMPTY_GRANTS,
+              isAdmin: false,
+              isOwner: false,
+              noOrg: true,
+              lockedOrg: auth.lockedOrg ?? prev.lockedOrg,
+              accessToken: tokens.accessToken,
+              refreshToken: tokens.refreshToken,
+            }
+          }
           const role = auth.role ?? auth.org?.role ?? null
           const flags = role ? roleFlags(role) : null
           return {
@@ -85,6 +109,8 @@ export const useAuthStore = create<AuthState>()(
             permissions: role ? grantsForRole(role) : (auth.permissions ?? prev.permissions),
             isAdmin: flags?.is_admin ?? auth.isAdmin ?? prev.isAdmin,
             isOwner: flags?.is_owner ?? auth.isOwner ?? false,
+            noOrg: false,
+            lockedOrg: null,
             accessToken: tokens.accessToken,
             refreshToken: tokens.refreshToken,
           }
@@ -100,6 +126,8 @@ export const useAuthStore = create<AuthState>()(
           isAdmin: false,
           isOwner: false,
           company: null,
+          noOrg: false,
+          lockedOrg: null,
           accessToken: null,
           refreshToken: null,
         })

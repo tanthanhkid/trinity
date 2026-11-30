@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { CircleAlert, Loader2 } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
+import { landingPath } from "@/lib/landing"
 import { redeemEmailLink, redeemLoginTicket, type LoginResult } from "@/lib/auth-api"
 import { resetLogoutState } from "@/lib/api-client"
 import { serverSentence } from "@/lib/error-messages"
@@ -50,7 +51,7 @@ export function SessionHandoff({ kind }: { kind: "email" | "ticket" }) {
         setAccessToken(res.tokens.accessToken)
         setRefreshToken(res.tokens.refreshToken)
         setAuth(res, res.tokens)
-        router.replace(next ?? "/dashboard")
+        router.replace(landingPath(res, next))
       })
       .catch((err: unknown) => {
         setError(

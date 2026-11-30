@@ -517,19 +517,13 @@ impl AuthService {
                     .unwrap_or(CompanyRef::DEFAULT),
                 None => self.company_of_email(&claims.email).await?,
             };
-            let mut c = self.conn(company).await?;
-            let by_identity: Option<i32> =
-                sqlx::query_scalar("SELECT user_id FROM user_identities WHERE provider = 'google' AND subject = $1")
-                    .bind(&claims.sub)
-                    .fetch_optional(&mut *c)
-                    .await
-                    .map_err(|e| internal("danh tính Google", e))?;
-            drop(c);
+            // Danh tính ở bảng toàn cục: người không còn công ty nào vẫn nhận ra được (không qua kết nối công ty/RLS).
+            let by_identity = linked;
             let user = match by_identity {
-                Some(id) => self.find_by_id(company, id).await?,
-                None => match self.find_by_email(company, &claims.email).await? {
+                Some(id) => self.find_for_login_by_id(company, id).await?,
+                None => match self.find_for_login(company, &claims.email).await? {
                     Some(u) => {
-                        let mut c = self.conn(company).await?;
+                        let mut c = self.db.platform().acquire().await.map_err(|e| internal("platform", e))?;
                         // Tài khoản đã liên kết MỘT Google khác: không lặng lẽ cho vào bằng Google này (từ chối + nhật ký).
                         let other: Option<String> = sqlx::query_scalar(
                             "SELECT subject FROM user_identities WHERE user_id = $1 AND provider = 'google'",
@@ -581,7 +575,7 @@ impl AuthService {
             };
             let user_id = user.id;
             let value = self.complete_login(company, user, ip, "google").await?;
-            let mut c = self.conn(company).await?;
+            let mut c = self.db.platform().acquire().await.map_err(|e| internal("platform", e))?;
             let _ = sqlx::query(
                 "UPDATE user_identities SET last_login_at = now(), email = $3 WHERE user_id = $1 AND provider = 'google' AND subject = $2",
             )

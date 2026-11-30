@@ -948,6 +948,92 @@ impl AuthService {
         self.complete_login(company, user, ip, "google").await.map(Some)
     }
 
+    /// Lời mời đang chờ gửi tới `email` (mọi công ty còn hoạt động), mới nhất trước: cho màn «Chưa có công ty». Không lộ token.
+    pub(crate) async fn pending_invitations_for(&self, email: &str) -> Res<Vec<Value>> {
+        let mut c = self
+            .db
+            .platform()
+            .acquire()
+            .await
+            .map_err(|e| internal("platform", e))?;
+        type Row = (i32, i64, String, String, DateTime<Utc>, Option<String>);
+        let rows: Vec<Row> = sqlx::query_as(AssertSqlSafe(format!(
+            "SELECT i.id, i.org_id, o.name, i.role, i.expires_at, u.full_name
+               FROM org_invitations i
+               JOIN orgs o ON o.id = i.org_id AND o.status = 'active'
+               LEFT JOIN users u ON u.id = i.invited_by
+              WHERE lower(i.email) = lower($1) AND {USABLE_INVITATION_SQL}
+              ORDER BY i.created_at DESC, i.id DESC"
+        )))
+        .bind(email)
+        .fetch_all(&mut *c)
+        .await
+        .map_err(|e| fail_sql("lời mời theo email", e))?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, org_id, org_name, role, expires_at, inviter)| {
+                json!({
+                    "id": id,
+                    "org_id": org_id,
+                    "org_name": org_name,
+                    "role_name": parse_invite_role(&role).unwrap_or(OrgRole::Member).label(),
+                    "invited_by_name": inviter,
+                    "expires_at": iso(expires_at),
+                })
+            })
+            .collect())
+    }
+
+    /// Nhận lời mời theo id cho người dùng ĐÃ đăng nhập (màn «Chưa có công ty»): lời mời phải gửi đúng email tài khoản và còn
+    /// hiệu lực. Cùng đường nhận như token/mã (`accept_tx`: chỗ của gói, một lần dùng), xong thì cấp token công ty như đăng nhập.
+    pub async fn accept_pending_invitation(&self, user_id: i32, invitation_id: i32, ip: Option<&str>) -> Res<Value> {
+        let Some(mine) = self.account_email(user_id).await? else {
+            return Err(gone());
+        };
+        let mine = Self::norm_email(&mine);
+        let org: Option<i64> = {
+            let mut c = self
+                .db
+                .platform()
+                .acquire()
+                .await
+                .map_err(|e| internal("platform", e))?;
+            sqlx::query_scalar("SELECT org_id FROM org_invitations WHERE id = $1 AND lower(email) = $2")
+                .bind(invitation_id)
+                .bind(&mine)
+                .fetch_optional(&mut *c)
+                .await
+                .map_err(|e| fail_sql("lời mời", e))?
+        };
+        let Some(org) = org else { return Err(gone()) };
+        let Some(company) = self
+            .platform
+            .active_company(org)
+            .await
+            .map_err(|e| internal("tổ chức của lời mời", e))?
+        else {
+            return Err(gone());
+        };
+        let inv: Option<InvRow> = {
+            let mut c = self.conn(company).await?;
+            sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT {INV_COLS} FROM org_invitations i WHERE i.id = $1 AND lower(i.email) = $2 AND {USABLE_INVITATION_SQL}"
+            )))
+            .bind(invitation_id)
+            .bind(&mine)
+            .fetch_optional(&mut *c)
+            .await
+            .map_err(|e| fail_sql("lời mời", e))?
+        };
+        let Some(inv) = inv else { return Err(gone()) };
+        let uid = self.accept_tx(company, &inv, Some(user_id), "", "", None).await?;
+        let user = self
+            .find_by_id(company, uid)
+            .await?
+            .ok_or_else(|| HttpError::nest(500, Some("Chưa nhận được lời mời, vui lòng thử lại".into())))?;
+        self.complete_login(company, user, ip, "invite_session").await
+    }
+
     async fn accept_tx(
         &self,
         company: CompanyRef,

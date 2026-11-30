@@ -35,13 +35,26 @@ nạp lại ở Tổng quan của tổ chức đó), *Tạo tổ chức mới* (
 
 **Rời hoặc xoá tổ chức mà còn tổ chức khác.** Web xin sẵn phiên của tổ chức kế (`POST /orgs/:id/switch`, tổ chức dùng gần nhất) *trước*
 khi gọi `POST /org/members/leave` hoặc `DELETE /org`, vì token của tổ chức cũ chết ngay sau lệnh; xong thì vào thẳng tổ chức đó,
-không phải đăng nhập lại. Không còn tổ chức nào mới về trang đăng nhập.
+không phải đăng nhập lại. Không còn tổ chức nào thì web đổi refresh token lấy phiên «chưa có công ty» (xem dưới) và vào màn
+`/chua-co-cong-ty`, không đăng xuất.
+
+**Chưa có công ty (không bao giờ bị kẹt ngoài).** Đăng nhập ĐÚNG (mật khẩu, mã email, Google) mà không còn công ty hoạt động nào
+(đã rời, bị xoá, bị khoá, công ty bị xoá) thì vẫn thành công: phản hồi có `no_org: true`, `locked_org` (tên công ty đang khoá, nếu
+có) và cặp token RIÊNG (`type` = `no_org` / `no_org_refresh`, không có công ty; refresh 24 giờ). Guard thường từ chối loại token này
+(và realtime), nên nó không gọi được API công ty nào; chỉ các route `GET /auth/no-org/me` (hồ sơ tối thiểu, gói thực tế, số công ty
+còn tạo được, lời mời đang chờ), `POST /auth/no-org/orgs` (tạo công ty, kiểm hạn mức gói như `POST /orgs`, trần 20),
+`POST /auth/no-org/invitations/:id/accept` (nhận lời mời gửi tới đúng email mình), `POST /auth/no-org/logout` và
+`POST /invite/:token/accept` nhận nó. Tạo công ty / nhận lời mời xong ⇒ cấp token công ty bình thường. Sai mật khẩu và email lạ vẫn
+cùng một câu; chỉ SAU khi xác thực đúng phản hồi mới khác. Mã email vẫn được gửi cho tài khoản tồn tại dù không còn công ty.
+Bị khoá ở công ty X mà còn công ty khác ⇒ vào công ty đó; không còn ⇒ màn «Chưa có công ty» kèm câu "đang bị quản trị công ty X
+tạm khoá". `POST /auth/refresh` với token của công ty mà người đó không còn là thành viên hoạt động (rời, bị xoá, bị khoá) cũng trả
+phiên công ty khác hoặc phiên «chưa có công ty» thay vì 401 (phiên đã đăng xuất hoặc cấp trước lần đổi mật khẩu vẫn chết).
 
 **Tổ chức bị xoá khi bạn đang dùng.** Các thành viên khác đang mở tổ chức đó: request kế tiếp 401, web gọi `POST /auth/refresh`;
 nếu tổ chức của token đã xoá mà người đó còn là thành viên hoạt động của tổ chức khác, máy chủ cấp phiên cho tổ chức dùng gần nhất
 của họ (phản hồi như đăng nhập, thêm `org_switched: true`) và web nạp lại Tổng quan. Chỉ áp cho tổ chức **đã xoá**: bị xoá/khoá khỏi
-một tổ chức còn sống thì vẫn 401 ở tổ chức đó, không rơi sang tổ chức khác; phiên đã đăng xuất hoặc cấp trước lần đổi mật khẩu
-cũng không dùng để rơi sang tổ chức khác.
+một tổ chức còn sống thì request kế tiếp vẫn 401 ở tổ chức đó, nhưng lần làm mới sau đó xử lý như đoạn «Chưa có công ty»; phiên
+đã đăng xuất hoặc cấp trước lần đổi mật khẩu thì không dùng để rơi sang tổ chức khác.
 
 **Dữ liệu tổ chức luôn lấy tươi.** Truy vấn `['org', …]`/`['orgs']` (thông tin tổ chức, thành viên, lời mời, danh sách tổ chức) không
 vào cache IndexedDB (`query-persist.ts`), nên nạp lại trang sau khi đổi vai trò/chuyển quyền chủ không hiện vai trò cũ. Mọi thao tác

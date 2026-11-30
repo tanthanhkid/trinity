@@ -28,6 +28,11 @@ pub const RUST_ONLY_ROUTES: &[&str] = &[
     "GET /api/v1/auth/google/callback",
     "POST /api/v1/auth/ticket",
     "POST /api/v1/auth/invitations/send-code",
+    // Trạng thái «chưa có công ty» (docs/chinh-sach-goi.md §5): token riêng, tự xác thực trong handler.
+    "GET /api/v1/auth/no-org/me",
+    "POST /api/v1/auth/no-org/orgs",
+    "POST /api/v1/auth/no-org/invitations/:id/accept",
+    "POST /api/v1/auth/no-org/logout",
 ];
 
 /// Route chỉ có ở Rust và cần đăng nhập (`access: member`/`admin`): tải video theo phần của đăng bài (X15a, `mod-social`).

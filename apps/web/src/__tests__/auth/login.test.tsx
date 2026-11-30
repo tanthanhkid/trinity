@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 
 const mockLogin = vi.fn()
+const mockPush = vi.fn()
 
 // Máy chủ chỉ bật mật khẩu (không SMTP, không Google) ⇒ form mật khẩu là màn chính như trước #675.
 vi.mock('@/lib/auth-api', () => ({
@@ -44,7 +45,7 @@ vi.mock('@/lib/api-client', () => ({
 }))
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({ push: mockPush, replace: vi.fn() }),
 }))
 
 // WEB-4: Login page integration tests
@@ -105,9 +106,13 @@ describe('Login Page', () => {
     })
   })
 
-  it('hiện đúng câu máy chủ khi không còn là thành viên công ty nào (không nói "bị khoá")', async () => {
-    const msg = 'Bạn không còn là thành viên công ty nào. Nhờ quản trị công ty mời lại.'
-    mockLogin.mockRejectedValue({ response: { status: 401, data: { message: msg } } })
+  it('đúng mật khẩu nhưng không còn công ty nào ⇒ vào màn «Chưa có công ty», không báo lỗi', async () => {
+    mockLogin.mockResolvedValue({
+      user: { id: 7, email: 'da-roi@example.com', full_name: 'Đã Rời', avatar_url: null },
+      noOrg: true,
+      lockedOrg: null,
+      tokens: { accessToken: 'at-no-org', refreshToken: 'rt-no-org' },
+    })
 
     const LoginPage = (await import('@/app/login/page')).default
     render(<LoginPage />)
@@ -121,9 +126,10 @@ describe('Login Page', () => {
     fireEvent.click(screen.getByRole('button', { name: /đăng nhập/i }))
 
     await waitFor(() => {
-      expect(screen.getByText(msg)).toBeTruthy()
+      expect(mockPush).toHaveBeenCalledWith('/chua-co-cong-ty')
     })
-    expect(screen.queryByText(/bị khoá/)).toBeNull()
+    expect(mockSetAuth).toHaveBeenCalled()
+    expect(screen.queryByText(/bị khoá|không còn là thành viên/)).toBeNull()
   })
 
   it('should redirect to dashboard on successful login', async () => {
@@ -146,6 +152,7 @@ describe('Login Page', () => {
     await waitFor(() => {
       expect(mockSetAuth).toHaveBeenCalled()
     })
+    expect(mockPush).toHaveBeenCalledWith('/dashboard')
   })
 
   it('should show loading state while submitting', async () => {

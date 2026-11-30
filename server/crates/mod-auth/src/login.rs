@@ -544,9 +544,11 @@ impl AuthService {
         let norm = Self::norm_email(email);
         self.limit_start(ip, ip_trusted, &norm)?;
         let company = self.company_of_email(&norm).await?;
-        let user = self.find_by_email(company, &norm).await?;
+        let user = self.find_for_login(company, &norm).await?;
         match user {
-            Some(u) if u.status == "active" => {
+            // Có tài khoản ⇒ gửi mã, kể cả khi không còn công ty nào hoặc đang bị khoá ở một công ty (đăng nhập vẫn vào được
+            // màn «chưa có công ty»).
+            Some(u) => {
                 let with_link = self.login.opts.public_url.is_some();
                 match self
                     .create_challenge(company, &norm, "login", None, with_link, ip, user_agent, false)
@@ -573,9 +575,8 @@ impl AuthService {
                     ),
                 }
             }
-            // Email lạ hoặc tài khoản khoá: không gửi gì, nhưng làm cùng các câu DB (khoá + đếm) rồi lùi ⇒ phản hồi y hệt,
-            // thời gian tương đương.
-            _ => {
+            // Email lạ: không gửi gì, nhưng làm cùng các câu DB (khoá + đếm) rồi lùi ⇒ phản hồi y hệt, thời gian tương đương.
+            None => {
                 self.create_challenge(company, &norm, "login", None, false, ip, user_agent, true)
                     .await?;
             }
@@ -700,7 +701,7 @@ impl AuthService {
         if !self.consume_alone(company, id).await? {
             return Err(bad(INVALID_CODE));
         }
-        let user = self.find_by_email(company, &norm).await?;
+        let user = self.find_for_login(company, &norm).await?;
         let Some(user) = user else {
             self.log_login_via(
                 company,
@@ -779,7 +780,7 @@ impl AuthService {
             return Err(bad(INVALID_LINK));
         }
         tx.commit().await.map_err(|e| internal("commit", e))?;
-        let Some(user) = self.find_by_email(company, &row.email).await? else {
+        let Some(user) = self.find_for_login(company, &row.email).await? else {
             return Err(bad(INVALID_LINK));
         };
         self.complete_login(company, user, ip, "email_link").await
@@ -794,23 +795,20 @@ impl AuthService {
         method: &str,
     ) -> Res<Value> {
         if user.status != "active" {
-            // Đã rời/bị xoá khỏi tổ chức này nhưng còn là thành viên hoạt động ở tổ chức khác ⇒ vào tổ chức đó.
-            if user.status == "removed"
-                && let Some(next) = self
-                    .platform
-                    .default_org_for_user(user.id)
-                    .await
-                    .map_err(|e| internal("tổ chức của tôi", e))?
+            // Đã rời / bị xoá / bị khoá ở tổ chức này nhưng còn là thành viên hoạt động ở tổ chức khác ⇒ vào tổ chức đó.
+            if let Some(next) = self
+                .platform
+                .default_org_for_user(user.id)
+                .await
+                .map_err(|e| internal("tổ chức của tôi", e))?
                 && next != company
                 && let Some(u) = self.find_by_id(next, user.id).await?
                 && u.status == "active"
             {
                 return Box::pin(self.complete_login(next, u, ip, method)).await;
             }
-            let (reason, text) = self.inactive_denial(&user).await?;
-            self.log_login_via(company, Some(user.id), &user.email, false, ip, reason, method)
-                .await;
-            return Err(HttpError::unauthorized(text).into());
+            // Không còn công ty nào hoạt động: đăng nhập thành công vào trạng thái «chưa có công ty».
+            return self.login_without_org(&user, ip, method).await;
         }
         self.log_login_via(company, Some(user.id), &user.email, true, ip, LoginReason::Ok, method)
             .await;

@@ -63,6 +63,13 @@ pub struct AuthUser {
     pub role: OrgRole,
 }
 
+/// Tài khoản đã xác thực bằng token «chưa có công ty» (không có công ty, không có vai trò).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoOrgUser {
+    pub user_id: i32,
+    pub email: String,
+}
+
 /// `Authorization: Bearer <token>` như `extractTokenFromHeader` (tách theo dấu cách, loại phải đúng `Bearer`); token
 /// rỗng coi như không có.
 pub fn bearer_token(header: Option<&str>) -> Option<&str> {
@@ -115,7 +122,8 @@ impl Authenticator {
     pub async fn authenticate(&self, authorization: Option<&str>) -> Result<AuthUser, AuthError> {
         let token = bearer_token(authorization).ok_or(AuthError::MissingToken)?;
         let claims = jwt::verify(token, &self.jwt_secret).map_err(|_| AuthError::InvalidToken)?;
-        if claims.is_refresh() {
+        // Chỉ access token thường (không `type`): refresh và token «chưa có công ty» không vào được API công ty.
+        if !claims.is_plain_access() {
             return Err(AuthError::InvalidToken);
         }
         let platform = self.security.platform();
@@ -154,6 +162,38 @@ impl Authenticator {
                 }
             }
         }
+    }
+
+    /// Xác thực access token «chưa có công ty» (tài khoản đăng nhập đúng nhưng không còn công ty hoạt động). Token này CHỈ dùng
+    /// cho các route tự gọi hàm này; guard thường ([`Self::authenticate`]) luôn từ chối nó. Kiểm: chữ ký/hạn, loại token, tài
+    /// khoản còn tồn tại, và token không cấp trước lần đổi mật khẩu gần nhất.
+    pub async fn authenticate_no_org(&self, authorization: Option<&str>) -> Result<NoOrgUser, AuthError> {
+        let token = bearer_token(authorization).ok_or(AuthError::MissingToken)?;
+        let claims = jwt::verify(token, &self.jwt_secret).map_err(|_| AuthError::InvalidToken)?;
+        if !claims.is_no_org_access() {
+            return Err(AuthError::InvalidToken);
+        }
+        let user = i32::try_from(claims.sub).map_err(|_| AuthError::InvalidToken)?;
+        let mut conn = self
+            .security
+            .db()
+            .platform()
+            .acquire()
+            .await
+            .map_err(|_| AuthError::InvalidToken)?;
+        let row: Option<(String, Option<DateTime<Utc>>)> =
+            sqlx::query_as("SELECT email, tokens_valid_after FROM users WHERE id = $1")
+                .bind(user)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(|_| AuthError::InvalidToken)?;
+        let Some((email, after)) = row else {
+            return Err(AuthError::AccountMissing);
+        };
+        if after.is_some_and(|a| claims.iat.unwrap_or(0.0).floor() < a.timestamp() as f64) {
+            return Err(AuthError::Blacklisted);
+        }
+        Ok(NoOrgUser { user_id: user, email })
     }
 
     async fn account_status(&self, company: CompanyRef, user: i32) -> Result<Option<AccountRow>, trinity_db::DbError> {

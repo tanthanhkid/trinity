@@ -350,11 +350,11 @@ async fn dang_nhap_loi_va_gioi_han_toc_do() {
         msg(&l("nodeuser@example.com", "sai").await.unwrap_err()),
         "Email hoặc mật khẩu không đúng"
     );
-    assert_eq!(
-        msg(&l("khoa@example.com", PASS).await.unwrap_err()),
-        "Tài khoản đã bị khoá"
-    );
-    for (reason, n) in [("email_not_found", 1), ("bad_password", 1), ("account_locked", 1)] {
+    // Bị quản trị khoá ở công ty duy nhất: đăng nhập đúng thì vào màn «chưa có công ty», kèm tên công ty đang khoá.
+    let locked = l("khoa@example.com", PASS).await.unwrap();
+    assert_eq!(locked["no_org"], true);
+    assert_eq!(locked["locked_org"], "Công ty mặc định");
+    for (reason, n) in [("email_not_found", 1), ("bad_password", 1), ("account_locked", 0)] {
         assert_eq!(scalar::<i64>(&format!("SELECT count(*) FROM audit_logs WHERE metadata->>'email' LIKE '%@example.com' AND action = 'login' AND metadata->>'reason' = '{reason}' AND metadata->>'success' = 'false'")).await, n, "{reason}");
     }
     // Trần 10 lần sai theo IP + email (đã sai 0 lần với email này cho tới giờ): sai thêm 10 lần rồi bị 429.

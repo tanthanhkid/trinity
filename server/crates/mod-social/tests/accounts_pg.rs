@@ -361,7 +361,8 @@ async fn callback_co_page_trung_cong_ty_khac() {
             .fetch_one(&mut c)
             .await
             .unwrap();
-    assert_eq!(route, 1);
+    // Chỉ nối kênh đăng bài: định tuyến webhook (hộp thư) vẫn ở công ty cũ.
+    assert_eq!(route, i64::from(other));
     let aud: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT count(*) FROM audit_logs WHERE org_id = {other} AND action = 'transfer_out'"
     )))
@@ -375,10 +376,10 @@ async fn callback_co_page_trung_cong_ty_khac() {
     assert!(loc.contains("social=connected&network=facebook&count=2"), "{loc}");
     assert!(!loc.contains("notice="), "{loc}");
 
-    // Là quản trị ở công ty kia (Page quay về công ty kia trước): câu nêu tên công ty.
+    // Là quản trị ở công ty kia (kênh của công ty kia chạy lại trước): câu nêu tên công ty.
     exec(
         &mut c,
-        &format!("UPDATE org_routes SET org_id = {other} WHERE kind = 'facebook_page' AND external_id = 'm53aa'"),
+        &format!("UPDATE social_accounts SET status = 'active', last_error = NULL WHERE org_id = {other} AND external_id = 'm53aa'"),
     )
     .await;
     exec(

@@ -798,6 +798,41 @@ async fn ket_noi_fanpage_chuyen_page_tu_cong_ty_khac() {
         .unwrap();
     assert_eq!(n, 1);
 
+    // Vòng về: công ty cũ nối lại thì lấy lại Page, cả hộp thư lẫn kênh đăng bài (kênh bị lấy đi không bị coi là «người dùng tự gỡ»).
+    let last: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT last_error FROM social_accounts WHERE org_id = {other} AND external_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert_eq!(last.as_deref(), Some("transferred_out"));
+    let c_other = CompanyRef::new(i64::from(other)).unwrap();
+    let ctx_o = Ctx {
+        db: &e.db,
+        env: &e.env,
+        graph: &e.graph,
+        platform: &e.platform,
+        company: c_other,
+    };
+    let state_o = sign_state("bi-mat-jwt", actor, Some(other), NOW);
+    let r = pages::handle_callback(&ctx_o, "CODE", &state_o, NOW).await.unwrap();
+    assert!(r.moved.iter().any(|m| m.contains("«Quán A»")), "{r:?}");
+    assert_eq!(route_org(&mut o, "m46a").await, Some(other));
+    let (st, tok): (String, String) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT status, access_token_enc FROM social_accounts WHERE org_id = {other} AND external_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert!(st == "active" && !tok.is_empty(), "{st}");
+    let live: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT is_active AND token_enc <> '' FROM facebook_pages WHERE org_id = {other} AND page_id = 'm46a'"
+    )))
+    .fetch_one(&mut o)
+    .await
+    .unwrap();
+    assert!(live);
+
     cleanup_orgs(&mut o).await;
     let mut c = e.db.tenant(company).await.unwrap().acquire().await.unwrap();
     exec(

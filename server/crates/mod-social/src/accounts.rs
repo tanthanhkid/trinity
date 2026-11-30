@@ -243,8 +243,8 @@ async fn upsert_account(
          ON CONFLICT (org_id, network, external_id) DO UPDATE SET name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url, \
          access_token_enc = EXCLUDED.access_token_enc, refresh_token_enc = EXCLUDED.refresh_token_enc, \
          token_expires_at = EXCLUDED.token_expires_at, scopes = EXCLUDED.scopes, connected_by = EXCLUDED.connected_by, \
-         status = CASE WHEN social_accounts.status = 'disabled' THEN social_accounts.status ELSE 'active' END, \
-         last_error = CASE WHEN social_accounts.status = 'disabled' THEN social_accounts.last_error ELSE NULL END, updated_at = now()",
+         status = CASE WHEN social_accounts.status = 'disabled' AND social_accounts.last_error IS DISTINCT FROM 'transferred_out' THEN social_accounts.status ELSE 'active' END, \
+         last_error = CASE WHEN social_accounts.status = 'disabled' AND social_accounts.last_error IS DISTINCT FROM 'transferred_out' THEN social_accounts.last_error ELSE NULL END, updated_at = now()",
     )
     .bind(network)
     .bind(&a.external_id)
@@ -327,7 +327,8 @@ pub async fn handle_callback_detail(
         let mut conn = acquire(ctx).await?;
         let mut tx = sqlx::Acquire::begin(&mut *conn).await.map_err(db)?;
         if network == "facebook"
-            && let Some(m) = take_over_page(&mut tx, &a.external_id, &a.name, ctx.company.id(), st.user_id).await?
+            && let Some(m) =
+                take_over_page(&mut tx, &a.external_id, &a.name, ctx.company.id(), st.user_id, false).await?
         {
             out.moved.push(m.message_for_new_owner(&a.name));
         }

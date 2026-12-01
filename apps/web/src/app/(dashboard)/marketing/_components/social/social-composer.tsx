@@ -294,7 +294,8 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
 
   // Chỉ chọn được kênh đã nối. Chưa có kênh: Quản trị được dẫn tới Kết nối, Thành viên được nhắn nhờ Quản trị nối
   // (wizard bắt đầu truyền `onGoChannels` để mở bước nối kênh ngay trong wizard).
-  if (!isLoading && active.length === 0) {
+  // Đang làm mới ngầm mà bản cache rỗng ⇒ chưa kết luận «chưa có kênh» (kênh có thể vừa được nối).
+  if (!isLoading && !(accountsQ.isFetching && active.length === 0) && active.length === 0) {
     if (!onGoChannels) return <NeedChannel channel="Fanpage để đăng bài" href="/connections?muc=facebook" what="soạn và đăng bài" />
     return <NoChannelState onGoChannels={onGoChannels} />
   }

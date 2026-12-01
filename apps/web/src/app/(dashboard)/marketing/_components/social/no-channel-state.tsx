@@ -19,6 +19,7 @@ export function NoChannelState({ onGoChannels }: { onGoChannels: () => void }) {
   if (pagesQ.isError) {
     return <ErrorState title="Không kiểm tra được Page Facebook" error={pagesQ.error} onRetry={() => void pagesQ.refetch()} retrying={pagesQ.isFetching} />
   }
+  if (pagesQ.isLoading) return <div className="p-6 text-sm text-ax-ink-3" role="status">Đang kiểm tra kênh…</div>
   const noPost = pagesWithoutPosting(pagesQ.data)
   if (noPost.length > 0) {
     const names = noPost.map((p) => p.name).join(", ")

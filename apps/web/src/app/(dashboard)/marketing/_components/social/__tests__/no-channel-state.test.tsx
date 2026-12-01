@@ -29,3 +29,11 @@ describe("NoChannelState", () => {
     expect(pagesWithoutPosting(rows as never).map((p) => p.id)).toEqual([1])
   })
 })
+
+describe("NoChannelState đang tải", () => {
+  it("chưa có dữ liệu Page ⇒ không kết luận chưa liên kết", () => {
+    st.q = { data: undefined, isError: false, isLoading: true }
+    render(<NoChannelState onGoChannels={vi.fn()} />)
+    expect(screen.queryByText("Chưa có kênh nào được liên kết")).toBeNull()
+  })
+})

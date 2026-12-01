@@ -36,6 +36,7 @@ import { EMPTY_UTM_CHOICE, defaultCampaign, firstLinkWithUtm, utmPayload, withUt
 import { composerStateFrom, type ComposerState } from "./social-draft-state"
 import { RecurrenceFields } from "./social-recurrence"
 import { NeedChannel } from "../need-channel"
+import { NoChannelState } from "./no-channel-state"
 import { emptyRecurrence, recurrenceError, recurrenceSchedule } from "./social-recurrence-rules"
 import { todayVn } from "@/lib/format"
 import { STATUS_LABEL } from "@/components/ui/status-tag"
@@ -295,14 +296,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   // (wizard bắt đầu truyền `onGoChannels` để mở bước nối kênh ngay trong wizard).
   if (!isLoading && active.length === 0) {
     if (!onGoChannels) return <NeedChannel channel="Fanpage để đăng bài" href="/connections?muc=facebook" what="soạn và đăng bài" />
-    return (
-      <EmptyState
-        variant="ax"
-        title="Chưa có kênh nào được liên kết"
-        message="Liên kết Fanpage Facebook trước, rồi quay lại soạn bài."
-        action={<Button variant="ax-primary" size="ax" onClick={onGoChannels}>Đến mục Kênh</Button>}
-      />
-    )
+    return <NoChannelState onGoChannels={onGoChannels} />
   }
 
   const tooLong = chosen.some((a) => {

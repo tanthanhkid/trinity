@@ -36,6 +36,7 @@ export function FacebookReturnHandler() {
       pushOAuthResult(out)
     }
     void qc.invalidateQueries({ queryKey: FB_KEYS.pages })
+    void qc.invalidateQueries({ queryKey: ["social", "accounts"] })
     void qc.invalidateQueries({ queryKey: ["setup", "wizard"] })
     router.replace(back)
     // eslint-disable-next-line react-hooks/exhaustive-deps

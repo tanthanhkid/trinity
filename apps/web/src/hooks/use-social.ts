@@ -308,6 +308,9 @@ export function useSocialAccounts(enabled = true, includeRemoved = false) {
     queryFn: async () => (await apiClient.get<{ data: SocialAccount[] }>("/social/accounts")).data.data,
     select: (rows) => (includeRemoved ? rows : rows.filter((a) => !a.removed)),
     enabled,
+    // Kênh có thể vừa được nối ở màn/tab khác (Facebook quay về, bước nối kênh trong wizard): luôn lấy tươi khi mở màn dùng kênh,
+    // không tin bản cache (staleTime 60s hoặc bản IndexedDB) còn rỗng.
+    refetchOnMount: "always",
   })
 }
 

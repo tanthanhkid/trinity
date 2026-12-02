@@ -83,4 +83,26 @@ describe("ô soạn điện thoại: toàn màn «✕ Bài mới · Tiếp»", (
     render(<SocialComposer onCreated={vi.fn()} onGoChannels={vi.fn()} />)
     expect(screen.getAllByText("Cần liên kết lại ở mục Kênh").length).toBeGreaterThan(0)
   })
+
+  it("khoá Fanpage, bài trống: ✕ đóng ngay (kênh tự chọn không tính là đã soạn)", () => {
+    const onClose = vi.fn()
+    render(<SocialComposer onCreated={vi.fn()} onClose={onClose} lockAccountId={3} fullscreen />)
+    fireEvent.click(screen.getByRole("button", { name: "Đóng, không đăng" }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText("Bỏ bài đang soạn?")).toBeNull()
+  })
+
+  it("chỉ màn soạn riêng (fullscreen) mới phủ toàn màn dưới 1024px", () => {
+    const { container, unmount } = render(<SocialComposer onCreated={vi.fn()} onClose={vi.fn()} fullscreen />)
+    expect((container.firstElementChild as HTMLElement).className).toContain("max-lg:fixed")
+    unmount()
+    const embedded = render(<SocialComposer onCreated={vi.fn()} onGoChannels={vi.fn()} />)
+    expect((embedded.container.firstElementChild as HTMLElement).className).not.toContain("max-lg:fixed")
+  })
+
+  it("nhúng không có onClose (wizard bắt đầu): không hiện ✕ chết — màn cha giữ nút Bỏ qua/Quay lại", () => {
+    render(<SocialComposer onCreated={vi.fn()} onGoChannels={vi.fn()} />)
+    expect(screen.queryByRole("button", { name: "Đóng, không đăng" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Tiếp" })).toBeTruthy()
+  })
 })

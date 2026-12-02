@@ -80,7 +80,22 @@ function Counter({ text, limit }: { text: string; limit: number }) {
 }
 
 /** Soạn một lần, chọn kênh, sửa nội dung riêng từng kênh, đăng ngay. */
-export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, draft, onClose, lockAccountId }: { onCreated: (kind?: "recurring") => void; onGoChannels?: () => void; onGoCalendar?: () => void; preset?: { at: string; n: number }; draft?: SocialDraft; onClose?: () => void; /** Bài mới lên đúng một kênh (Fanpage đang chọn): ẩn ô chọn kênh. */ lockAccountId?: number }) {
+export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, draft, onClose, lockAccountId, fullscreen = false }: {
+  onCreated: (kind?: "recurring") => void
+  onGoChannels?: () => void
+  onGoCalendar?: () => void
+  preset?: { at: string; n: number }
+  draft?: SocialDraft
+  /** Có thì hiện nút ✕ (điện thoại). Không có ⇒ không hiện ✕ — màn chứa ô soạn tự lo lối ra. */
+  onClose?: () => void
+  /** Bài mới lên đúng một kênh (Fanpage đang chọn): ẩn ô chọn kênh. */
+  lockAccountId?: number
+  /**
+   * Dưới 1024px phủ TOÀN MÀN (lớp fixed). Chỉ màn soạn riêng (`/marketing/noi-dung/soan`, có `onClose`) bật; ô soạn nhúng
+   * trong màn khác (wizard bắt đầu…) nằm trong dòng chảy trang — phủ toàn màn ở đó che mất nút Bỏ qua/Quay lại của màn cha.
+   */
+  fullscreen?: boolean
+}) {
   const offline = useOffline()
   const accountsQ = useSocialAccounts()
   const { data: accounts = [], isLoading } = accountsQ
@@ -344,7 +359,8 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
     bodyRef.current?.scrollTo?.({ top: 0 })
   }
   const nextHint = triedNext ? (empty ? "Chưa có nội dung" : chosen.length === 0 ? "Chọn ít nhất một kênh" : null) : null
-  const hasWork = Boolean(typed) || uploads.length > 0 || selected.length > 0 || Object.values(captions).some((c) => c.trim()) || Object.values(fbFirst).some((c) => c.trim())
+  // Kênh tự khoá theo Fanpage đang chọn không tính là «đã soạn» (không thì ✕ trên bài trống vẫn hỏi «Bỏ bài?»).
+  const hasWork = Boolean(typed) || uploads.length > 0 || (selected.length > 0 && !lockedAccount) || Object.values(captions).some((c) => c.trim()) || Object.values(fbFirst).some((c) => c.trim())
   const requestClose = () => {
     if (hasWork) setCloseAsk(true)
     else onClose?.()
@@ -366,14 +382,18 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   const edit = step === "edit"
 
   return (
-    <div className="flex flex-col gap-4 max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:gap-0 max-lg:[background:var(--ax-grad-page-mobile)]">
+    <div className={cn("flex flex-col gap-4 max-lg:gap-0", fullscreen && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:[background:var(--ax-grad-page-mobile)]")} data-fullscreen={fullscreen || undefined}>
       {/* Điện thoại: màn soạn TOÀN MÀN, hai bước «✕ Bài mới · Tiếp» → «‹ Sửa · Xem lại và đăng» (từ 1024px không hiện). */}
       <div className="flex shrink-0 items-center justify-between border-b border-ax-divider bg-ax-surface px-2 pt-[calc(8px+env(safe-area-inset-top))] pb-1 lg:hidden" data-testid="social-mobile-head">
         {edit ? (
           <>
-            <button type="button" aria-label="Đóng, không đăng" onClick={requestClose} className="flex size-11 cursor-pointer items-center justify-center rounded-full text-ax-ink-2 outline-none focus-visible:shadow-[var(--ax-focus-ring)]">
-              <X className="size-[22px]" strokeWidth={1.75} aria-hidden />
-            </button>
+            {onClose ? (
+              <button type="button" aria-label="Đóng, không đăng" onClick={requestClose} className="flex size-11 cursor-pointer items-center justify-center rounded-full text-ax-ink-2 outline-none focus-visible:shadow-[var(--ax-focus-ring)]">
+                <X className="size-[22px]" strokeWidth={1.75} aria-hidden />
+              </button>
+            ) : (
+              <span aria-hidden className="size-11" />
+            )}
             <h2 className="ax-text-subhead text-ax-ink">Bài mới</h2>
             <Button type="button" variant="ax-ghost" size="ax" onClick={tryNext} className="font-bold text-ax-primary-ink">Tiếp</Button>
           </>

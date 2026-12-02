@@ -256,9 +256,11 @@ export function ComposePage() {
       key={draft?.id ?? `new-${at ?? ""}`}
       draft={draft}
       preset={at ? { at, n: 1 } : undefined}
-      onCreated={(kind) => router.push(kind === "recurring" ? MK.calendar : MK.posts)}
-      onGoCalendar={() => router.push(MK.calendar)}
-      onClose={() => router.push(MK.posts)}
+      fullscreen
+      // Rời màn soạn bằng `replace`: Back của trình duyệt sau đó về màn trước màn soạn, không mở lại ô soạn (kẹt vòng).
+      onCreated={(kind) => router.replace(kind === "recurring" ? MK.calendar : MK.posts)}
+      onGoCalendar={() => router.replace(MK.calendar)}
+      onClose={() => router.replace(MK.calendar)}
     />
   )
 }

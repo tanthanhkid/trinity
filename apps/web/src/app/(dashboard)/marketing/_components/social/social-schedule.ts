@@ -71,10 +71,10 @@ export const shortDay = (ymd: string) => `${WEEKDAY_SHORT[weekday(ymd)]} ${ddmm(
 const byWhen = (a: SocialPost, b: SocialPost) => postWhen(a).localeCompare(postWhen(b))
 
 /**
- * Danh sách theo ngày (giờ Việt Nam): Hôm nay · Ngày mai · Tuần này (5 ngày kế tiếp). Bài đã huỷ không hiện. Nhóm trống
+ * Danh sách theo ngày (giờ Việt Nam): Hôm nay · Ngày mai · Tuần này (5 ngày kế tiếp). Bài đã huỷ (trên Page này) không hiện. Nhóm trống
  * vẫn trả về để màn quyết định ẩn.
  */
-export function groupUpcoming(posts: readonly SocialPost[], today: string): DaySection[] {
+export function groupUpcoming(posts: readonly SocialPost[], today: string, scope: AccountScope = null): DaySection[] {
   const tomorrow = addDays(today, 1)
   const weekEnd = addDays(today, 6)
   const out: DaySection[] = [
@@ -83,7 +83,7 @@ export function groupUpcoming(posts: readonly SocialPost[], today: string): DayS
     { key: "week", title: "Tuần này", posts: [] },
   ]
   for (const p of [...posts].sort(byWhen)) {
-    if (p.status === "cancelled") continue
+    if (p.status === "cancelled" || rowStatus(p, scope) === "cancelled") continue
     const d = dayOf(postWhen(p), "datetime")
     if (!d) continue
     if (d === today) out[0].posts.push(p)
@@ -120,8 +120,8 @@ export function countByDay(posts: readonly SocialPost[], scope: AccountScope): M
 }
 
 /** Bài (chưa huỷ) trong một ngày, theo giờ. */
-export function postsOnDay(posts: readonly SocialPost[], day: string): SocialPost[] {
-  return posts.filter((p) => p.status !== "cancelled" && dayOf(postWhen(p), "datetime") === day).sort(byWhen)
+export function postsOnDay(posts: readonly SocialPost[], day: string, scope: AccountScope = null): SocialPost[] {
+  return posts.filter((p) => p.status !== "cancelled" && rowStatus(p, scope) !== "cancelled" && dayOf(postWhen(p), "datetime") === day).sort(byWhen)
 }
 
 /** Dòng đầu của bài (bỏ dòng trống) — hiện một dòng trong danh sách. */

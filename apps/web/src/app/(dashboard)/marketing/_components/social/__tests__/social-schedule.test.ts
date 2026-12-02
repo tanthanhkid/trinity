@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { SocialAccount, SocialPost, SocialTarget } from "@/hooks/use-social"
 import {
-  accountsForPage, countByDay, failedBefore, firstLine, groupUpcoming, longDay, postsInScope, rowStatus, shortDay,
+  accountsForPage, countByDay, failedBefore, firstLine, groupUpcoming, longDay, postsInScope, postsOnDay, rowStatus, shortDay,
 } from "../social-schedule"
 
 const target = (account_id: number, status: SocialTarget["status"]): SocialTarget => ({
@@ -55,6 +55,13 @@ describe("lịch đăng theo Fanpage", () => {
     expect(g[0].title).toBe("Hôm nay · Thứ Tư 02/12")
     expect(g[1].posts.map((p) => p.id)).toEqual([tomorrow.id])
     expect(g[2].posts.map((p) => p.id)).toEqual([week.id])
+  })
+
+  it("bài đã huỷ trên Page này không hiện dù bài chung còn chạy ở Page khác", () => {
+    const p = post("2026-12-02T03:00:00Z", [target(1, "cancelled"), target(2, "queued")])
+    expect(groupUpcoming([p], "2026-12-02", new Set([1]))[0].posts).toEqual([])
+    expect(groupUpcoming([p], "2026-12-02", new Set([2]))[0].posts).toHaveLength(1)
+    expect(postsOnDay([p], "2026-12-02", new Set([1]))).toEqual([])
   })
 
   it("bài lỗi trước hôm nay để thử lại; đếm bài theo ngày cho lịch tháng", () => {

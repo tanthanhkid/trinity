@@ -12,7 +12,7 @@ import { Segmented } from "@/components/fb/segmented"
 import { addDays, addMonths, dayOf, monthGrid, monthTitle, rangeFilter, timeOf, WEEKDAY_LABELS } from "@/lib/custom-objects/calendar"
 import { todayVn } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { CALENDAR_MAX_POSTS, useSocialPostsRange, type SocialPost } from "@/hooks/use-social"
+import { CALENDAR_MAX_POSTS, RANGE_MAX_PAGES, useSocialPostsRangeAll, type SocialPost } from "@/hooks/use-social"
 import { defaultSlot } from "./social-calendar"
 import {
   countByDay, failedBefore, firstLine, groupUpcoming, longDay, postWhen, postsInScope, postsOnDay, rowStatus, shortDay,
@@ -123,17 +123,17 @@ export function SocialPageSchedule({
 }
 
 function CapNote({ more }: { more: boolean }) {
-  return more ? <p className="text-[13px] text-ax-warn">Khoảng này có hơn {CALENDAR_MAX_POSTS} bài — chỉ hiện {CALENDAR_MAX_POSTS} bài mới nhất.</p> : null
+  return more ? <p className="text-[13px] text-ax-warn">Khoảng này có hơn {CALENDAR_MAX_POSTS * RANGE_MAX_PAGES} bài — chỉ hiện {CALENDAR_MAX_POSTS * RANGE_MAX_PAGES} bài mới nhất.</p> : null
 }
 
 function DayList({ today, scope, canPost, onOpen, onCreate, onMonth }: { today: string; scope: AccountScope; canPost: boolean; onOpen: (p: SocialPost) => void; onCreate: (at?: string) => void; onMonth: () => void }) {
   // 7 ngày trước (bài lỗi cần thử lại) tới hết «Tuần này».
   const range = rangeFilter("datetime", { from: addDays(today, -7), to: addDays(today, 6) })
-  const q = useSocialPostsRange(range.from, range.to)
+  const q = useSocialPostsRangeAll(range.from, range.to)
   if (q.isLoading) return <LoadingBlock count={4} label="Đang tải lịch đăng…" />
   if (q.isError && !q.data) return <ErrorState compact title="Không tải được lịch đăng" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />
   const posts = postsInScope(q.data?.data ?? [], scope)
-  const groups = groupUpcoming(posts, today).filter((g) => g.posts.length > 0)
+  const groups = groupUpcoming(posts, today, scope).filter((g) => g.posts.length > 0)
   const failed = failedBefore(posts, today, scope)
   const todayN = groups.find((g) => g.key === "today")?.posts.length ?? 0
   const weekN = groups.reduce((n, g) => n + g.posts.length, 0)
@@ -161,21 +161,27 @@ function DayList({ today, scope, canPost, onOpen, onCreate, onMonth }: { today: 
 function MonthView({ today, scope, canPost, onOpen, onCreate }: { today: string; scope: AccountScope; canPost: boolean; onOpen: (p: SocialPost) => void; onCreate: (at?: string) => void }) {
   const [anchor, setAnchor] = useState(today)
   const [picked, setPicked] = useState(today)
+  /** Đổi tháng ⇒ chọn hôm nay nếu thuộc tháng mới, không thì ngày 1. */
+  const goMonth = (n: number) => {
+    const a = addMonths(anchor, n)
+    setAnchor(a)
+    setPicked(a.slice(0, 7) === today.slice(0, 7) ? today : `${a.slice(0, 7)}-01`)
+  }
   const grid = monthGrid(anchor)
   const days = grid.flat()
   const range = rangeFilter("datetime", { from: days[0], to: days[days.length - 1] })
-  const q = useSocialPostsRange(range.from, range.to)
+  const q = useSocialPostsRangeAll(range.from, range.to)
   const posts = postsInScope(q.data?.data ?? [], scope)
   const counts = countByDay(posts, scope)
-  const dayPosts = postsOnDay(posts, picked)
+  const dayPosts = postsOnDay(posts, picked, scope)
   const month = anchor.slice(0, 7)
   return (
     <section aria-labelledby="ld-thang" className="space-y-4">
       <div className="flex items-center gap-2">
-        <Button type="button" variant="ax-ghost" size="ax-icon" aria-label="Tháng trước" onClick={() => setAnchor((a) => addMonths(a, -1))}><ChevronLeft className="size-4" /></Button>
+        <Button type="button" variant="ax-ghost" size="ax-icon" aria-label="Tháng trước" onClick={() => goMonth(-1)}><ChevronLeft className="size-4" /></Button>
         <h2 id="ld-thang" className="ax-text-subhead flex-1 text-ax-ink">{monthTitle(anchor)}{q.isFetching && <Loader2 className="ml-2 inline size-4 animate-spin" aria-label="Đang tải" />}</h2>
         {month !== today.slice(0, 7) && <Button type="button" variant="ax-ghost" size="ax" onClick={() => { setAnchor(today); setPicked(today) }}>Hôm nay</Button>}
-        <Button type="button" variant="ax-ghost" size="ax-icon" aria-label="Tháng sau" onClick={() => setAnchor((a) => addMonths(a, 1))}><ChevronRight className="size-4" /></Button>
+        <Button type="button" variant="ax-ghost" size="ax-icon" aria-label="Tháng sau" onClick={() => goMonth(1)}><ChevronRight className="size-4" /></Button>
       </div>
       {q.isError && <ErrorState compact title="Không tải được lịch đăng" error={q.error} onRetry={() => void q.refetch()} retrying={q.isFetching} />}
       <CapNote more={Boolean(q.data?.next_cursor)} />

@@ -97,7 +97,7 @@ export function MarketingShell({ children }: { children: ReactNode }) {
         </div>
         <PageTabs tabs={visibleTabs(section, features, can)} className="mt-3" />
         <div className="min-w-0 space-y-4">{children}</div>
-        {section.key === "lich-dang" && canPost && path !== MK.compose && (
+        {section.key === "lich-dang" && canPost && path !== MK.compose && path !== MK.calendar && (
           <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "fixed right-4 bottom-[calc(var(--fb-fab-bottom,1rem)+env(safe-area-inset-bottom))] z-40 h-14 rounded-2xl px-5 text-base shadow-lg lg:hidden")}>
             <Plus className="size-4" aria-hidden />Tạo bài
           </Link>

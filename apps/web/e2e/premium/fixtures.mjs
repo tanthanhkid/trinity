@@ -161,8 +161,8 @@ const cardsPage = (cards) => ({ cards, next_cursor: null, has_more: false })
 
 // ─── Đăng đa kênh ─────────────────────────────────────────────
 const SOCIAL_ACCOUNTS = [
-  { id: 1, network: "facebook", name: "Trinity Coffee", avatar_url: null, status: "active", last_error: null, inbox: "on" },
-  { id: 2, network: "facebook", name: "Trinity Coffee Q3", avatar_url: null, status: "reauth", last_error: "Quyền truy cập Fanpage đã hết hạn, cần kết nối lại." },
+  { id: 1, network: "facebook", external_id: "1000001", name: "Trinity Coffee", avatar_url: null, status: "active", last_error: null, inbox: "on" },
+  { id: 2, network: "facebook", external_id: "1000002", name: "Trinity Coffee Q3", avatar_url: null, status: "reauth", last_error: "Quyền truy cập Fanpage đã hết hạn, cần kết nối lại." },
 ]
 const target = (id, acc, status, extra = {}) => ({
   id, account_id: acc.id, account_name: acc.name, network: acc.network, caption: null, status, attempts: status === "queued" ? 0 : 1,

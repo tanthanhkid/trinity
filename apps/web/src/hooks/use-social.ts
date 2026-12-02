@@ -355,6 +355,34 @@ export function useSocialPostsRange(from: string, to: string) {
   })
 }
 
+/** Trần số trang khi lấy đủ một khoảng (100 bài/trang). */
+export const RANGE_MAX_PAGES = 10
+
+/**
+ * Mọi bài trong một khoảng (đi tiếp `next_cursor`, tối đa `RANGE_MAX_PAGES` trang) — dùng khi lọc theo Fanpage ở web
+ * (máy chủ chưa lọc theo kênh), để giới hạn 100 bài của cả tổ chức không làm Page đang chọn thiếu bài.
+ * `next_cursor` khác null = còn bài chưa lấy (quá trần).
+ */
+export function useSocialPostsRangeAll(from: string, to: string) {
+  return useQuery({
+    queryKey: [...KEY, "posts", "range-all", from, to],
+    queryFn: async () => {
+      const data: SocialPost[] = []
+      let cursor: number | null = null
+      for (let i = 0; i < RANGE_MAX_PAGES; i++) {
+        const page: { data: SocialPost[]; next_cursor: number | null } = (
+          await apiClient.get<{ data: SocialPost[]; next_cursor: number | null }>("/social/posts", { params: { from, to, limit: CALENDAR_MAX_POSTS, ...(cursor ? { cursor } : {}) } })
+        ).data
+        data.push(...page.data)
+        cursor = page.next_cursor
+        if (!cursor) break
+      }
+      return { data, next_cursor: cursor }
+    },
+    refetchInterval: (q) => (q.state.data?.data.some((p) => p.status === "publishing") ? 5_000 : false),
+  })
+}
+
 /** Thống kê bài đã đăng trong `days` ngày gần nhất. */
 export function useSocialStats(days: number) {
   return useQuery({

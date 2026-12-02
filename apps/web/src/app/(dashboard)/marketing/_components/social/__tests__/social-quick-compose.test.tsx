@@ -76,4 +76,13 @@ describe("ngăn Tạo bài: luôn đăng lên Fanpage đang chọn", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: /Lên lịch/ })))
     expect(m.publishDraft.mock.calls[0][0].scheduled_at).toBe(new Date(AT).toISOString())
   })
+
+  it("chưa chọn ngày giờ ⇒ Lưu nháp không lưu giờ gợi ý", () => {
+    render(<SocialQuickCompose open onOpenChange={vi.fn()} account={page} accounts={[page]} onOpenFull={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText("Nội dung"), { target: { value: "Bánh mới ra lò" } })
+    fireEvent.click(screen.getByRole("button", { name: /Lưu nháp/ }))
+    const body = m.saveDraft.mock.calls[0][0].body
+    expect(body.scheduled_at).toBeNull()
+    expect(body.ui.scheduleOn).toBe(false)
+  })
 })

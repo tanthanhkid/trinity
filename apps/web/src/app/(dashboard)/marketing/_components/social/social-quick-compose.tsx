@@ -79,17 +79,30 @@ export function SocialQuickCompose({
   const [discardAsk, setDiscardAsk] = useState(false)
   const textRef = useRef<HTMLTextAreaElement>(null)
 
-  // Mở từ một ngày trên lịch ⇒ điền giờ hẹn của ngày đó.
+  /** Người dùng đã chọn ngày/giờ (hoặc mở từ một ngày trên lịch) — chỉ khi đó nháp mới lưu giờ hẹn. */
+  const [timeTouched, setTimeTouched] = useState(false)
+  const hasWorkRef = useRef(false)
+  // Mở từ một ngày trên lịch ⇒ điền giờ hẹn của ngày đó. Mở trống và chưa soạn gì ⇒ giờ gợi ý tính lại theo lúc mở.
   useEffect(() => {
-    if (open && at) setScheduleAt(at)
+    if (!open) return
+    if (at) {
+      setScheduleAt(at)
+      setTimeTouched(true)
+    } else if (!hasWorkRef.current) {
+      setScheduleAt(defaultSlot(todayVn()))
+      setTimeTouched(false)
+    }
   }, [open, at])
 
   // Bài mới trống: điền sẵn chữ ký mặc định một lần khi danh sách mẫu về (như màn soạn đầy đủ).
   const snippetsQ = useSocialSnippets()
   const [prefill, setPrefill] = useState<string | null>(null)
   const [refill, setRefill] = useState(0)
+  /** Mỗi bài mới điền chữ ký đúng một lần (đặt lại khi đăng xong / bỏ bài). */
+  const prefilled = useRef(false)
   useEffect(() => {
-    if (!snippetsQ.isSuccess) return
+    if (prefilled.current || !snippetsQ.isSuccess) return
+    prefilled.current = true
     const pre = signaturePrefill(snippetsQ.data)
     if (!pre) return
     setContent((c) => (c === "" ? pre : c))
@@ -105,6 +118,9 @@ export function SocialQuickCompose({
   const schedErr = scheduleError(scheduleAt)
   const busy = create.isPending || saveDraft.isPending || publishDraft.isPending
   const hasWork = Boolean(typed) || uploads.length > 0 || Boolean(first.trim())
+  useEffect(() => {
+    hasWorkRef.current = hasWork
+  }, [hasWork])
 
   const addFiles = (files: FileList | null) => {
     for (const file of Array.from(files ?? [])) {
@@ -132,12 +148,16 @@ export function SocialQuickCompose({
     setFirst("")
     setUploads([])
     setScheduleAt(defaultSlot(todayVn()))
+    setTimeTouched(false)
     setPrefill(null)
+    prefilled.current = false
     setRefill((n) => n + 1)
   }
 
   /** Trạng thái ô soạn lưu vào nháp — màn soạn đầy đủ mở lại đúng như vậy. */
   const draftBody = (mode: "draft" | "now" | "schedule" = "draft") => {
+    // Nháp chỉ giữ giờ hẹn khi người dùng đã chọn giờ (giờ gợi ý sẵn không tính); «Lên lịch» luôn có giờ.
+    const keepTime = mode === "schedule" || (mode === "draft" && timeTouched)
     const ui: ComposerState = {
       ...EMPTY_COMPOSER_STATE,
       content,
@@ -145,12 +165,12 @@ export function SocialQuickCompose({
       captions: {},
       openCaption: {},
       fbFirst: target && first.trim() ? { [target.id]: first } : {},
-      scheduleOn: mode !== "now" && Boolean(scheduleAt),
+      scheduleOn: keepTime && Boolean(scheduleAt),
       scheduleAt,
       uploads: uploads.flatMap((u) => (u.item ? [{ name: u.name, item: u.item, libId: u.libId }] : [])),
     }
     // «Đăng ngay» qua nháp: giờ của nháp phải trống, không thì máy chủ đăng theo giờ đã lưu.
-    const when = mode !== "now" && scheduleAt && !schedErr ? new Date(scheduleAt).toISOString() : null
+    const when = keepTime && scheduleAt && !schedErr ? new Date(scheduleAt).toISOString() : null
     return {
       content,
       media: uploads.flatMap((u) => (u.item ? [{ key: u.item.key, name: u.name }] : [])),
@@ -265,11 +285,11 @@ export function SocialQuickCompose({
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
                   <label htmlFor="qc-date" className="mb-1.5 block text-[13px] font-semibold text-ax-ink-2">Ngày</label>
-                  <Input id="qc-date" type="date" variant="ax" value={scheduleAt.slice(0, 10)} onChange={(e) => setScheduleAt(e.target.value ? `${e.target.value}T${scheduleAt.slice(11, 16) || "09:00"}` : "")} aria-invalid={Boolean(schedErr) || undefined} className="w-full" />
+                  <Input id="qc-date" type="date" variant="ax" value={scheduleAt.slice(0, 10)} onChange={(e) => { setTimeTouched(true); setScheduleAt(e.target.value ? `${e.target.value}T${scheduleAt.slice(11, 16) || "09:00"}` : "") }} aria-invalid={Boolean(schedErr) || undefined} className="w-full" />
                 </div>
                 <div>
                   <label htmlFor="qc-time" className="mb-1.5 block text-[13px] font-semibold text-ax-ink-2">Giờ</label>
-                  <Input id="qc-time" type="time" variant="ax" value={scheduleAt.slice(11, 16)} onChange={(e) => setScheduleAt(e.target.value ? `${scheduleAt.slice(0, 10) || todayVn()}T${e.target.value}` : scheduleAt.slice(0, 10))} aria-invalid={Boolean(schedErr) || undefined} className="w-full" />
+                  <Input id="qc-time" type="time" variant="ax" value={scheduleAt.slice(11, 16)} onChange={(e) => { setTimeTouched(true); setScheduleAt(e.target.value ? `${scheduleAt.slice(0, 10) || todayVn()}T${e.target.value}` : scheduleAt.slice(0, 10)) }} aria-invalid={Boolean(schedErr) || undefined} className="w-full" />
                 </div>
               </div>
               <p className={cn("-mt-2 text-[13px]", schedErr ? "text-[var(--ax-danger-ink)]" : "text-ax-ink-2")}>

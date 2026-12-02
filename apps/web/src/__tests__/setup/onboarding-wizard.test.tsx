@@ -22,9 +22,11 @@ vi.mock("@/lib/auth-api", () => ({ logout: vi.fn() }))
 const fbStatus = { data: { configured: true, secret_key_configured: true } as Record<string, unknown> | undefined }
 const fbConnect = vi.fn()
 const goToFacebookDialog = vi.fn()
+const fbPages = { data: [] as Array<Record<string, unknown>> }
 vi.mock("@/app/(dashboard)/settings/_components/integrations/use-facebook", () => ({
   useFacebookStatus: () => fbStatus,
   useFacebookPageMutations: () => ({ connect: { mutate: fbConnect, isPending: false } }),
+  useFacebookPages: () => fbPages,
   goToFacebookDialog: (u: string) => goToFacebookDialog(u),
 }))
 vi.mock("@/app/(dashboard)/marketing/_components/social/social-channels", () => ({ SocialChannels: () => null }))
@@ -208,7 +210,30 @@ describe("OnboardingWizard", () => {
   describe("bước Kết nối Facebook (channels)", () => {
     const atChannels = () => view([step("industry", true), step("modules", true), step("data", true), { ...step("channels"), can_skip: true }, step("post")], "channels", false, "education_center")
 
-    beforeEach(() => { fbConnect.mockReset(); goToFacebookDialog.mockReset(); fbStatus.data = { configured: true, secret_key_configured: true } })
+    beforeEach(() => { fbConnect.mockReset(); goToFacebookDialog.mockReset(); fbStatus.data = { configured: true, secret_key_configured: true }; fbPages.data = [] })
+
+    it("chỉ Facebook: tiêu đề «Nối Facebook và chọn Fanpage», không có kênh khác", () => {
+      render(<OnboardingWizard wizard={atChannels()} />)
+      expect(screen.getByTestId("wizard-step-title").textContent).toBe("Nối Facebook và chọn Fanpage")
+      expect(screen.queryByTestId("wizard-fb-pages")).toBeNull()
+    })
+
+    it("Page đã nối ⇒ liệt kê và kiểm từng việc theo dữ liệu thật; Page mất quyền ghi rõ", () => {
+      fbStatus.data = { configured: true, secret_key_configured: true, comment_automation: true }
+      fbPages.data = [
+        { id: 1, name: "Page A", token_status: "active", subscribed: true, posting: "on", disconnected: false },
+        { id: 2, name: "Page B", token_status: "invalid", subscribed: true, posting: null, disconnected: false },
+        { id: 3, name: "Page C", token_status: "active", subscribed: false, posting: null, disconnected: true },
+      ]
+      perms.add("integrations.webhooks")
+      render(<OnboardingWizard wizard={atChannels()} />)
+      const box = screen.getByTestId("wizard-fb-pages")
+      expect(box.textContent).toMatch(/Page A/)
+      expect(box.textContent).toMatch(/Page B.*Mất quyền/)
+      expect(box.textContent).not.toMatch(/Page C/)
+      expect(box.textContent).toMatch(/Nhận bình luận — đã bật/)
+      perms.delete("integrations.webhooks")
+    })
 
     it("có nút Kết nối Facebook: bấm xin URL rồi chuyển sang hộp thoại Facebook", () => {
       fbConnect.mockImplementationOnce((_v: unknown, o: { onSuccess: (u: string) => void }) => o.onSuccess("https://www.facebook.com/dialog"))

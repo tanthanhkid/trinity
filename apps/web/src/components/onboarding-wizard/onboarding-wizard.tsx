@@ -122,7 +122,7 @@ export function OnboardingWizard({ wizard: initial }: { wizard: WizardView }) {
             <PartyPopper className="mx-auto size-10 text-primary" aria-hidden />
             <h1 className="text-2xl font-semibold">Xong rồi! Trinity đã sẵn sàng</h1>
             <p className="text-sm text-muted-foreground">
-              Menu và danh sách đã dựng theo công ty bạn. Dữ liệu mẫu sẽ tự mất khi bạn thêm khách hoặc dòng dữ liệu thật đầu tiên. Muốn dùng thêm trợ lý AI thì nối ở Cài đặt › Kết nối &amp; AI, không bắt buộc.
+              Menu và danh sách đã dựng theo công ty bạn. Dữ liệu mẫu sẽ tự mất khi bạn thêm khách hoặc dòng dữ liệu thật đầu tiên. Muốn dùng thêm trợ lý AI thì nối ở Kết nối › Cài đặt nâng cao, không bắt buộc.
             </p>
             <Button type="button" size="lg" onClick={enterApp} data-testid="wizard-enter">
               Vào Trinity <ArrowRight aria-hidden />

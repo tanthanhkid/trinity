@@ -87,35 +87,39 @@ const SettingsBriefings = dynamic(
 export const ALL_TABS = [
   { value: "profile", label: "Hồ sơ cá nhân", icon: User, description: "Thông tin tài khoản, mật khẩu" },
   { value: "org", label: "Tổ chức", icon: Building2, description: "Tên, logo; chuyển chủ sở hữu hoặc xoá tổ chức (Chủ sở hữu)" },
-  { value: "members", label: "Thành viên", icon: Users, description: "Danh sách thành viên, lời mời, vai trò (Chủ sở hữu, Quản trị viên, Thành viên)" },
+  { value: "members", label: "Thành viên & vai trò", icon: Users, description: "Danh sách thành viên, lời mời, vai trò (Chủ sở hữu, Quản trị viên, Thành viên)" },
   { value: "customer-lists", label: "Danh mục khách hàng", icon: Tag, description: "Nguồn khách, giai đoạn và trạng thái chăm sóc: tự đặt theo cách công ty bạn làm việc", access: "admin" as const, feature: "contacts" as OrgFeatureKey },
   { value: "sales-assistant", label: "Trợ lý bán hàng", icon: Sparkles, description: "Quy tắc chấm điểm khách tiềm năng và ngưỡng nhắc việc treo", access: "admin" as const, feature: "contacts" as OrgFeatureKey },
   { value: "api-keys", label: "Khoá API bên thứ 3", icon: KeyRound, description: "Cấp khoá cho landing page / đối tác tạo khách hàng", access: "admin" as const },
-  { value: "features", label: "Tính năng", icon: ToggleRight, description: "Bật/tắt từng chức năng (menu, báo cáo...) và cấu trúc đối tượng tuỳ biến cho cả tổ chức", access: "admin" as const },
+  { value: "features", label: "Phân hệ khác", icon: ToggleRight, description: "Bật/tắt Công việc, Sản phẩm, Bán tại quầy, Bảng tin… Tắt thì ẩn khỏi menu, dữ liệu giữ nguyên", access: "admin" as const },
   { value: "briefings", label: "Bản tin sáng/chiều", icon: Newspaper, description: "Bản tin số liệu tự động gửi trong app; trợ lý AI của bạn có thể viết thay", access: "admin" as const, feature: "ai_briefing" as OrgFeatureKey },
   { value: "notifications", label: "Thông báo", icon: Bell, description: "Cài đặt thông báo" },
 ] as const
 
 type TabValue = (typeof ALL_TABS)[number]["value"]
 
-// Nhóm các tab theo chủ đề để sidebar dọc gọn gàng
+// Nhóm các tab theo chủ đề (thiết kế «Tương tác Facebook»: Cửa hàng · Gửi tin · Khác); «Phân hệ khác» = công tắc tính năng.
 // Exported để test khoá việc 1 tab bị gỡ khỏi nav mà không cần render component client.
 export const TAB_GROUPS = [
   {
-    label: "Tính năng & Hệ thống",
-    tabs: ["features", "api-keys", "briefings"],
+    label: "Cửa hàng",
+    tabs: ["org", "members"],
+  },
+  {
+    label: "Gửi tin & thông báo",
+    tabs: ["notifications", "briefings"],
   },
   {
     label: "Khách hàng",
     tabs: ["customer-lists", "sales-assistant"],
   },
   {
-    label: "Tổ chức",
-    tabs: ["org", "members"],
+    label: "Khác",
+    tabs: ["features", "api-keys"],
   },
   {
     label: "Cá nhân",
-    tabs: ["profile", "notifications"],
+    tabs: ["profile"],
   },
 ] as const
 

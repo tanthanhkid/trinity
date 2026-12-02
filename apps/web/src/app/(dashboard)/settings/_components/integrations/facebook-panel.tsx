@@ -30,7 +30,7 @@ export function facebookReady(s: FbStatus) {
   return s.configured && s.verify_token_set && s.secret_key_configured
 }
 
-function SetupHelp({ s, admin }: { s: FbStatus; admin: boolean }) {
+export function SetupHelp({ s, admin }: { s: FbStatus; admin: boolean }) {
   if (facebookReady(s)) return null
   // Khách (không phải quản trị) không cần thấy tên biến môi trường hay cách khai ứng dụng Meta.
   if (!admin) {
@@ -64,28 +64,17 @@ function SetupHelp({ s, admin }: { s: FbStatus; admin: boolean }) {
   )
 }
 
-/** Kết nối › Fanpage Facebook: kết nối Page, cấu hình nhận khách, nút mở Hộp thư; công cụ marketing nằm ở Marketing. */
-export function FacebookPanel() {
+/**
+ * Quay về từ hộp thoại Facebook (`?facebook=connected|cancelled|error…`) ⇒ báo kết quả; link cũ `?tab=` của công cụ marketing
+ * ⇒ chuyển sang Marketing. Dùng ở cả danh sách Fanpage và màn cài đặt từng Page. Trả `true` khi đang chuyển hướng link cũ.
+ */
+export function useFacebookReturn(): boolean {
   const params = useSearchParams()
-  const { can } = usePermissions()
-  const me = useAuthStore((s) => s.user)
-  const isAdmin = useAuthStore((s) => s.isAdmin)
-  const status = useFacebookStatus(true)
-  const pages = useFacebookPages(true)
-  const m = useFacebookPageMutations()
-  const canTransfer = can("contacts.transfer")
-  const roster = useAssignableUsers(canTransfer)
-  const sources = useContactSourceOptions(true)
   const router = useRouter()
-  const wide = useIsWide()
-  const [selId, setSelId] = useState<number | null>(null)
-  // Công cụ marketing (bình luận tự động, link/QR, kịch bản, gửi hàng loạt) đã về Marketing: link cũ `?tab=…` chuyển sang đó.
   const legacy = legacyFacebookHref(new URLSearchParams(params.toString()))
   useEffect(() => {
     if (legacy) router.replace(legacy)
   }, [legacy, router])
-  const assignees: SimpleOption[] = canTransfer ? (roster.data ?? []) : me ? [{ id: me.id, label: me.full_name }] : []
-
   const result = params.get("facebook")
   const reason = params.get("reason")
   useEffect(() => {
@@ -104,6 +93,27 @@ export function FacebookPanel() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result])
+  return !!legacy
+}
+
+/**
+ * Kết nối › Fanpage › cài đặt nhận khách của từng Page (công tắc, người nhận khách, nguồn khách, kiểm tra lại, ngắt).
+ * Danh sách Fanpage (trạng thái, quyền, nối lại, gỡ) ở `connections/_components/facebook-pages.tsx`.
+ */
+export function FacebookPanel({ initialPageId }: { initialPageId?: number } = {}) {
+  const { can } = usePermissions()
+  const me = useAuthStore((s) => s.user)
+  const isAdmin = useAuthStore((s) => s.isAdmin)
+  const status = useFacebookStatus(true)
+  const pages = useFacebookPages(true)
+  const m = useFacebookPageMutations()
+  const canTransfer = can("contacts.transfer")
+  const roster = useAssignableUsers(canTransfer)
+  const sources = useContactSourceOptions(true)
+  const wide = useIsWide()
+  const [selId, setSelId] = useState<number | null>(initialPageId ?? null)
+  const legacy = useFacebookReturn()
+  const assignees: SimpleOption[] = canTransfer ? (roster.data ?? []) : me ? [{ id: me.id, label: me.full_name }] : []
 
   function connect() {
     m.connect.mutate(undefined, { onSuccess: goToFacebookDialog, onError: (e) => toast.error(apiErrorMessage(e, "Không mở được hộp thoại Facebook")) })
@@ -131,12 +141,12 @@ export function FacebookPanel() {
       {!mobilePages && (
         <header className="space-y-3">
           <div className="flex items-center gap-2 text-[13px] text-ax-ink-2">
-            <Link href="/connections" className="hover:underline">Kết nối</Link><span aria-hidden>/</span><span>Kênh khách</span><span aria-hidden>/</span><span className="text-ax-ink">Fanpage Facebook</span>
+            <Link href="/connections" className="hover:underline">Kết nối Facebook</Link><span aria-hidden>/</span><span className="text-ax-ink">Cài đặt nhận khách</span>
           </div>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h1 className="ax-text-title">Fanpage Facebook</h1>
-              <p className="mt-1 text-sm text-ax-ink-2">Tin nhắn Messenger và Lead Ads của từng Page về thành khách trong Trinity.</p>
+              <h1 className="ax-text-title">Cài đặt nhận khách</h1>
+              <p className="mt-1 text-sm text-ax-ink-2">Bật/tắt nhận tin, người nhận khách đầu tiên và nguồn khách của từng Fanpage.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               {openInbox}

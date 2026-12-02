@@ -17,9 +17,8 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import apiClient, { getApiErrorMessage } from "@/lib/api-client"
-import { goToFacebookDialog, useFacebookPageMutations, useFacebookStatus } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
+import { goToFacebookDialog, useFacebookPageMutations, useFacebookPages, useFacebookStatus } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 import { useSettingsOptions } from "@/hooks/use-settings-options"
-import { SocialChannels } from "@/app/(dashboard)/marketing/_components/social/social-channels"
 import { SocialComposer } from "@/app/(dashboard)/marketing/_components/social/social-composer"
 import { cn } from "@/lib/utils"
 import { usePermissions } from "@/lib/rbac"
@@ -72,7 +71,7 @@ function StepModules({ industry, features, onChange, built }: { industry: Indust
     <div className="space-y-4" data-testid="step-modules">
       {preset && (
         <p className="rounded-lg bg-muted p-3 text-sm">
-          <b>{preset.label}.</b> Đã chọn sẵn các phân hệ hay dùng. Bạn thêm hoặc bớt tuỳ ý; sau này đổi lại ở Cài đặt › Tính năng.
+          <b>{preset.label}.</b> Đã chọn sẵn các phân hệ hay dùng. Bạn thêm hoặc bớt tuỳ ý; sau này đổi lại ở Cài đặt › Phân hệ khác.
           {preset.template ? " Khi dựng, Trinity tạo luôn các danh sách của ngành này." : ""}{" "}
           Nếu công ty chưa có dữ liệu, Trinity thêm vài dòng mẫu để bạn xem thử; dữ liệu mẫu tự mất khi bạn thêm khách hoặc dòng dữ liệu thật đầu tiên.
         </p>
@@ -193,7 +192,7 @@ function FacebookConnect() {
   }
   return (
     <div className="space-y-2 rounded-xl border bg-background p-4" data-testid="wizard-facebook">
-      <p className="text-sm">Bấm nút dưới, đăng nhập Facebook và chọn các Page bạn quản lý. Trinity tự nối Page và bật nhận tin nhắn, bạn không phải làm thêm gì.</p>
+      <p className="text-sm">Bấm nút dưới, đăng nhập Facebook và chọn các Fanpage bạn quản lý. Trinity tự nối Fanpage và bật nhận tin nhắn, bình luận; bạn không phải làm thêm gì.</p>
       <Button type="button" onClick={go} disabled={!ready || connect.isPending} className="max-sm:h-11" data-testid="wizard-facebook-connect">
         {connect.isPending && <Loader2 className="animate-spin" aria-hidden />} Kết nối Facebook
       </Button>
@@ -203,12 +202,43 @@ function FacebookConnect() {
   )
 }
 
+/** «Trinity đang kiểm từng Fanpage»: Page đã nối và từng việc đã chạy được (chỉ trường API thật). */
+function ConnectedPages() {
+  const { can } = usePermissions()
+  const status = useFacebookStatus(true)
+  const pages = useFacebookPages(can("integrations.webhooks"))
+  const live = (pages.data ?? []).filter((p) => !p.disconnected)
+  if (live.length === 0) return null
+  const comments = status.data?.comment_automation === true
+  const bad = (p: (typeof live)[number]) => p.token_status === "invalid" || p.token_status === "expired"
+  const row = (ok: boolean, label: string, text: string) => (
+    <li className="flex items-start gap-2 text-sm">
+      <span aria-hidden className={cn("mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full text-[11px] font-bold", ok ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" : "bg-muted text-muted-foreground")}>{ok ? "✓" : "–"}</span>
+      <span><b>{label}</b> — {text}</span>
+    </li>
+  )
+  return (
+    <div className="space-y-3 rounded-xl border bg-background p-4" aria-live="polite" data-testid="wizard-fb-pages">
+      <h3 className="text-sm font-semibold">Fanpage đã nối</h3>
+      {live.map((p) => (
+        <div key={p.id} className="space-y-1.5">
+          <p className="text-sm font-medium">{p.name}{bad(p) && <span className="ml-2 text-red-600">Mất quyền — bấm «Kết nối Facebook» để nối lại</span>}</p>
+          <ul className="space-y-1">
+            {row(!bad(p) && p.subscribed, "Nhận tin nhắn", !bad(p) && p.subscribed ? "đã bật" : "chưa bật")}
+            {row(!bad(p) && p.subscribed && comments, "Nhận bình luận", !bad(p) && p.subscribed && comments ? "đã bật" : "chưa bật")}
+            {row(!bad(p) && p.posting === "on", "Đăng bài", p.posting === "on" ? "đã có quyền" : "chưa cấp (không bắt buộc)")}
+          </ul>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function StepChannels() {
   return (
     <div className="space-y-4">
       <FacebookConnect />
-      <p className="text-sm">Cũng có thể bấm <b>Liên kết</b> ở các kênh khác dưới đây, đăng nhập và đồng ý trên trang của kênh đó. Xong sẽ quay lại đây, kênh hiện <b>Hoạt động</b>.</p>
-      <SocialChannels />
+      <ConnectedPages />
     </div>
   )
 }
@@ -238,8 +268,8 @@ export const STEP_TEXT: Record<WizardStepKey, { title: string; why: string }> = 
     why: "Đưa một khách thật vào để bắt đầu theo dõi.",
   },
   channels: {
-    title: "Kết nối Fanpage",
-    why: "Nối kênh của công ty để đăng bài từ Trinity và để khách nhắn Fanpage tự thành khách hàng.",
+    title: "Nối Facebook và chọn Fanpage",
+    why: "Tin nhắn và bình luận của các Fanpage này về chung một hộp thư; khách nhắn Fanpage tự thành khách hàng.",
   },
   post: {
     title: "Đăng bài đầu tiên",

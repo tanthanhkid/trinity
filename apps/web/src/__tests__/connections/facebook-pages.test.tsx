@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { useAuthStore } from "@/store/auth"
+
+/** Kết nối Facebook (thiết kế «Chỉ Facebook»): danh sách Fanpage, trạng thái, quyền, nối lại, cách sửa, gỡ có Hoàn tác, agent. */
+const mockGet = vi.fn()
+const mockPost = vi.fn()
+const mockDelete = vi.fn()
+vi.mock("@/lib/api-client", () => ({
+  default: {
+    get: (...a: unknown[]) => mockGet(...a),
+    post: (...a: unknown[]) => mockPost(...a),
+    patch: vi.fn(),
+    delete: (...a: unknown[]) => mockDelete(...a),
+  },
+}))
+const undo = vi.hoisted(() => ({ last: null as null | (() => void) }))
+vi.mock("@/components/ui/undo-toast", () => ({
+  UNDO_TOAST_DURATION: 5000,
+  showUndoToast: (_m: unknown, o: { onUndo?: () => void }) => { undo.last = o.onUndo ?? null; return 1 },
+}))
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn(), custom: vi.fn(), dismiss: vi.fn() } }))
+const nav = vi.hoisted(() => ({ search: new URLSearchParams(""), push: vi.fn(), replace: vi.fn() }))
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => nav.search,
+  useRouter: () => ({ push: nav.push, replace: nav.replace }),
+  usePathname: () => "/connections",
+}))
+
+import { FacebookPages } from "@/app/(dashboard)/connections/_components/facebook-pages"
+import { useAgentStore } from "@/components/fb/screen-agent"
+
+const INITIAL = useAuthStore.getState()
+const STATUS = {
+  configured: true, app_id_set: true, app_secret_set: true, base_url_set: true, verify_token_set: true, secret_key_configured: true,
+  graph_version: "v25.0", webhook_url: null, oauth_redirect_uri: null, scopes: [], comment_automation: true,
+}
+const page = (over: Record<string, unknown>) => ({
+  id: 1, page_id: "111", name: "Page Ổn", token_status: "active", token_checked_at: null, token_expires_at: null, data_access_expires_at: null,
+  subscribed: true, default_assignee_id: 5, contact_source_id: 3, is_active: true, created_at: "2026-10-07T01:00:00.000Z", posting: "on", disconnected: false, ...over,
+})
+const OK = page({})
+const LOST = page({ id: 2, page_id: "222", name: "Page Mất", token_status: "invalid" })
+
+function setup(pages: unknown[] = [OK, LOST]) {
+  mockGet.mockImplementation(async (url: string) => {
+    if (url === "/facebook/status") return { data: STATUS }
+    if (url === "/facebook/pages") return { data: { data: pages } }
+    throw new Error(`unexpected GET ${url}`)
+  })
+}
+function renderPages(advancedVisible = true) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(<QueryClientProvider client={qc}><FacebookPages advancedVisible={advancedVisible} /></QueryClientProvider>)
+}
+
+beforeEach(() => {
+  mockGet.mockReset(); mockPost.mockReset(); mockDelete.mockReset(); nav.search = new URLSearchParams(""); undo.last = null
+  useAuthStore.setState({ permissions: { "integrations.webhooks": true } as never, user: { id: 5, email: "me@x", full_name: "Tôi", avatar_url: null, manager_id: null } })
+})
+afterEach(() => { useAuthStore.setState(INITIAL, true); vi.useRealTimers() })
+
+describe("<FacebookPages>", () => {
+  it("tài khoản + danh sách: Page mất quyền lên đầu, có Nối lại; Page ổn có Gỡ Fanpage và quyền đã cấp", async () => {
+    setup()
+    renderPages()
+    expect(await screen.findByText("Page Mất")).toBeTruthy()
+    expect(screen.getByTestId("fb-acc-summary").textContent).toBe("Đang nối 2 Fanpage · 1 cần nối lại")
+    const rows = screen.getAllByTestId(/^fb-row-/)
+    expect(rows[0].getAttribute("data-testid")).toBe("fb-row-2")
+    expect(screen.getByTestId("fb-status-2").textContent).toBe("Mất quyền")
+    expect(screen.getByTestId("fb-status-1").textContent).toBe("Đang nối")
+    expect(rows[0].textContent).toMatch(/Nối lại/)
+    expect(rows[1].textContent).toMatch(/Gỡ Fanpage/)
+    expect(screen.getByLabelText("Quyền đã cấp cho Page Ổn").textContent).toBe("MessengerBình luậnĐăng bài")
+    expect(screen.getByLabelText("Quyền đã cấp cho Page Mất").textContent).toMatch(/Messenger — mất quyền/)
+    expect(screen.getByRole("link", { name: "Cài đặt nhận khách của Page Ổn" }).getAttribute("href")).toBe("/connections?muc=facebook&page=1")
+    expect(screen.getByTestId("fb-advanced-link").getAttribute("href")).toBe("/connections?muc=nang-cao")
+    expect(document.body.textContent).not.toMatch(/Zalo|MCP/)
+  })
+
+  it("Chọn thêm Fanpage / Nối lại: xin URL đăng nhập Facebook", async () => {
+    setup()
+    mockPost.mockResolvedValue({ data: { url: "https://www.facebook.com/dialog" } })
+    const assign = vi.fn()
+    Object.defineProperty(window, "location", { value: { ...window.location, set href(v: string) { assign(v) }, pathname: "/connections", search: "" }, configurable: true })
+    renderPages()
+    const btn = await screen.findByRole("button", { name: /Chọn thêm Fanpage/ }) as HTMLButtonElement
+    await waitFor(() => expect(btn.disabled).toBe(false))
+    fireEvent.click(btn)
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/connect-url"))
+  })
+
+  it("Cách sửa: mở ra mới soạn tin nhờ quản trị Page (POST admin-guide), có nút Sao chép tin", async () => {
+    setup()
+    mockPost.mockResolvedValue({ data: { page_id: "222", page_name: "Page Mất", recipient: null, steps: [], permissions: [], manage_url: null, text: "Nhờ anh nối lại Page Mất", sent: false } })
+    renderPages()
+    await screen.findByText("Page Mất")
+    expect(mockPost).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText("Cách sửa"))
+    expect((await screen.findByTestId("fb-admin-guide-text")).textContent).toBe("Nhờ anh nối lại Page Mất")
+    expect(mockPost).toHaveBeenCalledWith("/facebook/pages/2/admin-guide", {})
+    expect(screen.getByRole("button", { name: /Sao chép tin/ })).toBeTruthy()
+  })
+
+  it("Gỡ Fanpage: ẩn ngay, Hoàn tác trong thời gian chờ thì KHÔNG gọi DELETE", async () => {
+    setup()
+    renderPages()
+    await screen.findByText("Page Ổn")
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByRole("button", { name: "Gỡ Fanpage" }))
+    expect(screen.queryByText("Page Ổn")).toBeNull()
+    act(() => undo.last?.())
+    expect(screen.getByText("Page Ổn")).toBeTruthy()
+    act(() => { vi.advanceTimersByTime(10_000) })
+    expect(mockDelete).not.toHaveBeenCalled()
+  })
+
+  it("Gỡ Fanpage: không hoàn tác ⇒ hết thời gian mới gọi DELETE (giữ dữ liệu cũ phía máy chủ)", async () => {
+    setup()
+    mockDelete.mockResolvedValue({})
+    renderPages()
+    await screen.findByText("Page Ổn")
+    vi.useFakeTimers()
+    fireEvent.click(screen.getByRole("button", { name: "Gỡ Fanpage" }))
+    expect(mockDelete).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(6_000) })
+    expect(mockDelete).toHaveBeenCalledWith("/facebook/pages/1")
+  })
+
+  it("Agent Kết nối: Làm ngay = kiểm lại, soạn hướng dẫn, chọn thêm Fanpage; không có công cụ gỡ", async () => {
+    setup()
+    renderPages()
+    await screen.findByText("Page Mất")
+    const def = useAgentStore.getState().def
+    expect(def?.name).toBe("Kết nối")
+    expect(def?.actions.map((a) => a.label)).toEqual(["Kiểm tra lại kết nối các Fanpage", "Soạn hướng dẫn nhờ quản trị Fanpage nối lại", "Chọn thêm Fanpage"])
+    mockPost.mockResolvedValue({ data: { ...OK, token_status: "active" } })
+    act(() => def?.actions[0].onClick?.())
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/pages/1/check"))
+    expect(mockPost).toHaveBeenCalledWith("/facebook/pages/2/check")
+  })
+
+  it("chưa nối Page nào ⇒ trạng thái trống; người không có mục nâng cao thì không có link", async () => {
+    setup([])
+    renderPages(false)
+    expect(await screen.findByText("Chưa nối Fanpage nào", { selector: "h3, h2, p, div" })).toBeTruthy()
+    expect(screen.queryByTestId("fb-advanced-link")).toBeNull()
+  })
+})

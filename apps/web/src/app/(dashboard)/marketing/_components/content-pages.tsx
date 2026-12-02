@@ -239,25 +239,33 @@ export function PostsPage() {
   )
 }
 
-/**
- * Rời màn soạn: mục trước trong lịch sử là một màn của app (không phải màn soạn) ⇒ `back()` — về đúng chỗ vừa bấm «Tạo bài»,
- * không đẻ thêm mục lịch sử. Không biết (mở thẳng link, trình duyệt chưa có Navigation API) ⇒ `replace(fallback)`: Back sau đó
- * vẫn không mở lại ô soạn.
- */
-function leaveCompose(router: ReturnType<typeof useRouter>, fallback: string) {
+/** Đường dẫn (không dấu / cuối) của mục lịch sử ngay trước, nếu cùng nguồn và trình duyệt có Navigation API. */
+function previousAppPath(): string | null {
   try {
     const nav = (window as unknown as { navigation?: { currentEntry?: { index: number } | null; entries?: () => { url: string | null }[] } }).navigation
     const i = nav?.currentEntry?.index ?? -1
     const prev = i > 0 ? nav?.entries?.()[i - 1]?.url : null
-    if (prev) {
-      const u = new URL(prev)
-      if (u.origin === window.location.origin && u.pathname.replace(/\/+$/, "") !== MK.compose) return router.back()
-    }
+    if (!prev) return null
+    const u = new URL(prev)
+    return u.origin === window.location.origin ? u.pathname.replace(/\/+$/, "") : null
   } catch {
-    /* rơi xuống replace */
+    return null
   }
+}
+
+/**
+ * Rời màn soạn, không bao giờ `push` (Back sau đó không mở lại ô soạn). Mục trước là màn được phép quay về (`backTo`)
+ * ⇒ `back()` — về đúng chỗ vừa bấm «Tạo bài», không đẻ thêm mục lịch sử. Còn lại (đăng nhập, OAuth, mở thẳng link,
+ * trình duyệt chưa có Navigation API) ⇒ `replace(fallback)`.
+ */
+function leaveCompose(router: ReturnType<typeof useRouter>, fallback: string, backTo: (path: string) => boolean) {
+  const prev = previousAppPath()
+  if (prev && prev !== MK.compose && backTo(prev)) return router.back()
   router.replace(fallback)
 }
+
+/** Màn Lịch đăng bài / Marketing đã mở màn soạn (Lịch, Bài đã đăng, Nháp, trang chủ Marketing…). */
+const isMarketingScreen = (p: string) => p === "/marketing" || p.startsWith("/marketing/")
 
 /** Soạn bài; `?draft=` mở một nháp, `?at=` điền sẵn giờ hẹn (từ lịch). */
 export function ComposePage() {
@@ -279,8 +287,8 @@ export function ComposePage() {
       fullscreen
       // Rời màn soạn không bao giờ `push`: Back của trình duyệt sau đó không mở lại ô soạn (kẹt vòng).
       onCreated={(kind) => router.replace(kind === "recurring" ? MK.calendar : MK.posts)}
-      onGoCalendar={() => leaveCompose(router, MK.calendar)}
-      onClose={() => leaveCompose(router, MK.calendar)}
+      onGoCalendar={() => leaveCompose(router, MK.calendar, (p) => p === MK.calendar)}
+      onClose={() => leaveCompose(router, MK.calendar, isMarketingScreen)}
     />
   )
 }

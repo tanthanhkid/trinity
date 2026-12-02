@@ -145,6 +145,12 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   const [closeAsk, setCloseAsk] = useState(false)
   /** Vùng cuộn của màn soạn toàn màn (điện thoại) — về đầu khi đổi bước. */
   const bodyRef = useRef<HTMLDivElement>(null)
+  const headRef = useRef<HTMLDivElement>(null)
+  /** Đổi bước (điện thoại): toàn màn ⇒ cuộn thân ô soạn lên đầu; nhúng trong trang ⇒ đưa thanh «Bài mới · Tiếp» vào khung nhìn. */
+  const toStepTop = () => {
+    if (fullscreen) bodyRef.current?.scrollTo?.({ top: 0 })
+    else headRef.current?.scrollIntoView?.({ block: "start" })
+  }
   const nextQ = useQueueNext(1, useQueue || (slotsQ.data?.length ?? 0) > 0)
   const nextSlot = nextQ.data?.[0]
   /** "Lặp lại": tạo lịch lặp (không tạo bài ngay); máy chủ tự hẹn từng bài kế tiếp. */
@@ -332,7 +338,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   const typed = prefillValue.current !== null && content === prefillValue.current ? "" : content.trim()
   const empty = !typed && media.length === 0
   // Nháp được thiếu mọi thứ — chỉ cần có gì đó để lưu, không bị chặn bởi lỗi kiểm tra.
-  const canSaveDraft = !saveDraft.isPending && !uploading && (Boolean(typed) || uploads.some((u) => u.item) || (selected.length > 0 && !lockedAccount))
+  const canSaveDraft = !saveDraft.isPending && !uploading && (Boolean(typed) || uploads.some((u) => u.item) || (selected.length > 0 && !lockedAccount) || Object.values(captions).some((c) => c.trim()) || Object.values(fbFirst).some((c) => c.trim()))
   const schedErr = mode === "schedule" ? scheduleError(scheduleAt) : null
   const recurErr = mode === "recurring" ? recurrenceError(recur) : null
   const queueBlock = mode === "queue" && (noSlots || (nextQ.isSuccess && !nextSlot))
@@ -356,7 +362,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
     setTriedNext(true)
     if (empty || chosen.length === 0) return
     setStep("review")
-    bodyRef.current?.scrollTo?.({ top: 0 })
+    toStepTop()
   }
   const nextHint = triedNext ? (empty ? "Chưa có nội dung" : chosen.length === 0 ? "Chọn ít nhất một kênh" : null) : null
   // Kênh tự khoá theo Fanpage đang chọn không tính là «đã soạn» (không thì ✕ trên bài trống vẫn hỏi «Bỏ bài?»).
@@ -384,7 +390,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   return (
     <div className={cn("flex flex-col gap-4 max-lg:gap-0", fullscreen && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:[background:var(--ax-grad-page-mobile)]")} data-fullscreen={fullscreen || undefined}>
       {/* Điện thoại: màn soạn TOÀN MÀN, hai bước «✕ Bài mới · Tiếp» → «‹ Sửa · Xem lại và đăng» (từ 1024px không hiện). */}
-      <div className={cn("flex shrink-0 items-center justify-between border-b border-ax-divider bg-ax-surface px-2 pb-1 lg:hidden", fullscreen ? "pt-[calc(8px+env(safe-area-inset-top))]" : "pt-2")} data-testid="social-mobile-head">
+      <div ref={headRef} className={cn("flex shrink-0 items-center justify-between border-b border-ax-divider bg-ax-surface px-2 pb-1 lg:hidden", fullscreen ? "pt-[calc(8px+env(safe-area-inset-top))]" : "pt-2")} data-testid="social-mobile-head">
         {edit ? (
           <>
             {onClose ? (
@@ -399,7 +405,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
           </>
         ) : (
           <>
-            <Button type="button" variant="ax-ghost" size="ax" onClick={() => { setStep("edit"); bodyRef.current?.scrollTo?.({ top: 0 }) }} aria-label="Quay lại sửa bài" className="-ml-1 text-ax-primary">
+            <Button type="button" variant="ax-ghost" size="ax" onClick={() => { setStep("edit"); toStepTop() }} aria-label="Quay lại sửa bài" className="-ml-1 text-ax-primary">
               <ChevronLeft className="size-5" aria-hidden /> Sửa
             </Button>
             <h2 className="ax-text-subhead text-ax-ink">Xem lại và đăng</h2>

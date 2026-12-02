@@ -105,4 +105,11 @@ describe("ô soạn điện thoại: toàn màn «✕ Bài mới · Tiếp»", (
     expect(screen.queryByRole("button", { name: "Đóng, không đăng" })).toBeNull()
     expect(screen.getByRole("button", { name: "Tiếp" })).toBeTruthy()
   })
+
+  it("khoá Fanpage, chỉ gõ bình luận đầu tiên: ✕ hỏi và «Lưu nháp rồi đóng» bấm được", () => {
+    render(<SocialComposer onCreated={vi.fn()} onClose={vi.fn()} lockAccountId={3} fullscreen />)
+    fireEvent.change(screen.getByLabelText(/Bình luận đầu tiên/), { target: { value: "Link mua hàng" } })
+    fireEvent.click(screen.getByRole("button", { name: "Đóng, không đăng" }))
+    expect((screen.getByRole("button", { name: "Lưu nháp rồi đóng" }) as HTMLButtonElement).disabled).toBe(false)
+  })
 })

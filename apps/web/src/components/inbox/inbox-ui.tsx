@@ -110,6 +110,7 @@ export function ConversationItem({
   channel,
   avatarUrl,
   dot,
+  meta,
   onClick,
 }: {
   name: string
@@ -121,6 +122,8 @@ export function ConversationItem({
   avatarUrl?: string | null
   /** Chấm trạng thái bên phải: "open" = còn trả lời được, "closed" = hết cửa sổ trả lời. */
   dot?: { tone: "open" | "closed"; label: string }
+  /** Dòng dưới cùng thay cho nhãn kênh (Hộp thư chỉ Facebook: nhắc sắp hết 24 giờ, hoặc `null` = không có dòng). */
+  meta?: ReactNode
   onClick: () => void
 }) {
   return (
@@ -154,7 +157,7 @@ export function ConversationItem({
             />
           ) : null}
         </span>
-        <span className="text-[12px] text-ax-ink-3">{CHANNEL_LABEL[channel]}</span>
+        {meta === undefined ? <span className="text-[12px] text-ax-ink-3">{CHANNEL_LABEL[channel]}</span> : meta}
       </span>
     </button>
   )
@@ -460,6 +463,16 @@ export function InboxEmpty({ icon, title, children }: { icon?: ReactNode; title?
       </div>
     </div>
   )
+}
+
+/** Giờ hiện tại, cập nhật mỗi phút (đồng hồ 24 giờ trên ô soạn / danh sách). */
+export function useMinuteNow(): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000)
+    return () => clearInterval(t)
+  }, [])
+  return now
 }
 
 /** Khách nhắn sau tin cuối của mình ⇒ đang chờ mình trả lời. */

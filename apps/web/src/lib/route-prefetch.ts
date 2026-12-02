@@ -1,5 +1,19 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { EMPTY_FILTER, INTERACTION_STATS_KEY, fetchInteractionStats, fetchInteractions, interactionListKey } from './inbox-queries'
+import { EMPTY_FB_INBOX_FILTER, facebookInboxKey, fetchFacebookInbox, type InteractionPage } from './inbox-queries'
+import { fanpageStorageKey, pickCurrentFanpage, readStoredFanpage } from '@/hooks/use-current-fanpage'
+import type { FacebookPageView } from '@/app/(dashboard)/settings/_components/integrations/use-facebook'
+import { useAuthStore } from '@/store/auth'
+
+/**
+ * Page đang chọn ở thanh bên, tính từ danh sách Page đã có trong bộ nhớ đệm (thanh bên đã tải) + lựa chọn đã lưu.
+ * Chưa có danh sách (vd thành viên không xem được Page) ⇒ null, giống màn Hộp thư.
+ */
+function currentPageId(qc: QueryClient): string | null {
+  const pages = qc.getQueryData<FacebookPageView[]>(['facebook', 'pages']) // = FB_KEYS.pages
+  if (!pages) return null
+  const { org, user } = useAuthStore.getState()
+  return pickCurrentFanpage(pages, readStoredFanpage(fanpageStorageKey(org?.id, user?.id)))?.page_id ?? null
+}
 
 /**
  * Nạp trước DỮ LIỆU của màn kế khi rê chuột / focus vào mục menu (cùng lúc `router.prefetch` nạp trước mã), để lúc bấm
@@ -16,10 +30,19 @@ export function prefetchRouteData(qc: QueryClient, href: string): void {
   if (Date.now() - last < WARM_STALE_MS) return
   switch (path) {
     case '/inbox':
+    {
       warmed.set(path, Date.now())
-      void qc.prefetchQuery({ queryKey: INTERACTION_STATS_KEY, queryFn: fetchInteractionStats, staleTime: WARM_STALE_MS })
-      void qc.prefetchQuery({ queryKey: interactionListKey(EMPTY_FILTER), queryFn: () => fetchInteractions(EMPTY_FILTER), staleTime: WARM_STALE_MS })
+      // Cùng khoá + hàm nạp với danh sách mặc định của Hộp thư (Page đang chọn, không lọc).
+      const f = { ...EMPTY_FB_INBOX_FILTER, pageId: currentPageId(qc) }
+      void qc.prefetchInfiniteQuery({
+        queryKey: facebookInboxKey(f),
+        queryFn: ({ pageParam }) => fetchFacebookInbox(f, pageParam),
+        initialPageParam: null as string | null,
+        getNextPageParam: (last: InteractionPage) => last.next_before ?? undefined,
+        staleTime: WARM_STALE_MS,
+      })
       return
+    }
     default:
       return
   }

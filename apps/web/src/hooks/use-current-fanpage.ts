@@ -24,6 +24,11 @@ export function fanpageStorageKey(orgId: string | number | null | undefined, use
   return `${KEY_PREFIX}:${orgId ?? "-"}:${userId ?? "-"}`
 }
 
+/** Page đã lưu theo khoá (cũng dùng khi nạp trước dữ liệu Hộp thư lúc rê menu). */
+export function readStoredFanpage(key: string): string | null {
+  return readStored(key)
+}
+
 function readStored(key: string): string | null {
   try {
     return window.localStorage.getItem(key) ?? memory.get(key) ?? null
@@ -88,5 +93,9 @@ export function useCurrentFanpage() {
     current,
     setCurrent,
     isLoading: enabled && query.isLoading,
+    /** Danh sách Page đã tải xong (không lỗi) — chỉ khi đó «chưa nối Page nào» mới là thật. */
+    isSuccess: enabled && query.isSuccess,
+    isError: enabled && query.isError,
+    error: enabled ? query.error : null,
   }
 }

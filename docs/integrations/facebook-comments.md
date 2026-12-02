@@ -23,7 +23,7 @@ while the webhook pointed elsewhere, or while the Page was switched off, can sti
 ## Reply window: 24 hours, up to 7 days for staff
 - Within 24 hours of the customer's last message: a normal reply (`messaging_type = RESPONSE`).
 - 24 hours to 7 days: only a person can reply (inbox, or `reply_to_customer` after the user approves the text). The message is sent with
-  `messaging_type = MESSAGE_TAG`, `tag = HUMAN_AGENT`. The inbox shows "Trả lời trong 7 ngày (nhân viên)". Flows, broadcasts and comment
+  `messaging_type = MESSAGE_TAG`, `tag = HUMAN_AGENT`. The inbox reply box shows «Trả lời tay · còn …». Flows, broadcasts and comment
   rules are automatic and keep the 24-hour limit.
 - After 7 days the reply box is locked until the customer writes again.
 - The HUMAN_AGENT tag needs the **Human Agent** permission approved by Meta (App Review). Until then Facebook refuses these messages and
@@ -82,13 +82,21 @@ A new comment, Messenger message or Zalo OA message creates a bell notification 
 assignee, and the organisation's Admins and Owner. Every comment notifies; messages notify at most once per conversation every
 3 minutes. The link opens the conversation (comments open the Interactions screen). Comment notifications include what the rule did ("Luật … đã trả lời").
 
-## Interactions screen (Tương tác)
-`/inbox?kenh=tuong-tac`, the first tab of the inbox whenever a chat channel is on. One timeline of Fanpage comments, Messenger
-conversations and Zalo OA threads with:
-- counters: messages today, comments today, handled by rules today, unanswered in the last 7 days;
-- filters: channel, type, Page, rule ran / no rule, unanswered, date range, search — all kept in the URL (`loai`, `nguon`, `luat`, `chua_tra_loi`, `tu`, `den`, `q`; the open item is `tt`), so refresh/Back keep them;
-- per item: status (staff replied, rule replied, answered, unanswered), the rule result, a link to the post, and a reply box in place.
+## Inbox screen (Hộp thư)
+`/inbox` shows Facebook only: one list of Messenger conversations and Fanpage comments for the Page picked in the sidebar
+(`page_id` of `GET /interactions`; members who cannot list Pages see every Page). Zalo OA threads are no longer a tab: the old
+Zalo inbox opens from `/inbox?kenh=zalo` (also `?hoi_thoai=zalo-<id>`, `?tt=zalo-thread:<id>`) or a small «Hộp thư Zalo» link
+when the organisation has Zalo OA on.
+- filters: Tất cả / Tin nhắn / Bình luận + Chưa trả lời, and search — kept in the URL (`loai` = `tin-nhan` | `binh-luan`, `cho=1`
+  (old `chua_tra_loi=1` still read), `q`);
+- the open Messenger conversation is `hoi_thoai=<id>` (old `facebook-<id>` / `tt=fb-conv:<id>` still open it); the open comment is
+  `tt=fb-comment:<id>` (comment thread, public reply / private reply, link to the post, «Nhắn tiếp trong Messenger»);
+- the reply box shows the reply window: time left in the 24 hours, «Trả lời tay» with time left to 7 days, or locked with the reason;
+  the list flags conversations with less than 2 hours left;
+- paging goes backwards with `before`, which is inclusive on the server (rows sharing the cursor time repeat; the screen dedupes by
+  `key`); the cursor also covers sources whose rows were filtered out after the query (e.g. «Chưa trả lời»).
 
-API: `GET /interactions`, `GET /interactions/stats`, `GET /interactions/comments/:id/thread`. Every member sees them (as the inbox), subject to
+API: `GET /interactions` (message rows also carry `unread_count`, `last_inbound_at`), `GET /interactions/stats`,
+`GET /interactions/comments/:id/thread` (with `author`: name, contact, post link). Every member sees them (as the inbox), subject to
 the Facebook Page / Zalo OA features. AI tool: `list_interactions` (read; dates given as `YYYY-MM-DD` mean whole days in
 Vietnam time).

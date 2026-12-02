@@ -75,6 +75,7 @@ describe("FacebookCustomerSide — hồ sơ khách Messenger sửa tại chỗ",
     await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/contacts/42", { stage_id: 2 }))
     await waitFor(() => expect(undoToast).toHaveBeenCalled())
     expect(screen.getByText("Hội thoại Messenger")).toBeTruthy()
+    // Chưa biết Fanpage đang chọn ⇒ ghi tên Page để biết đang trả lời bằng Page nào.
     expect(screen.getByText("Trinity Software")).toBeTruthy()
     expect(screen.getByRole("link", { name: "Hồ sơ đầy đủ" }).getAttribute("href")).toBe("/contacts/42")
   })

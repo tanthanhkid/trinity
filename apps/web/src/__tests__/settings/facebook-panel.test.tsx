@@ -27,7 +27,7 @@ vi.mock("next/navigation", () => ({
 
 import { FacebookPanel } from "@/app/(dashboard)/settings/_components/integrations/facebook-panel"
 import { facebookResultMessage } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
-import { FacebookInbox } from "@/app/(dashboard)/settings/_components/integrations/facebook-inbox"
+import { FacebookHopThu } from "@/app/(dashboard)/inbox/_components/facebook-hop-thu"
 
 const INITIAL = useAuthStore.getState()
 const STATUS = {
@@ -55,6 +55,9 @@ function setup(opts: { status?: unknown; pages?: unknown[]; conversations?: unkn
         { id: "2", direction: "out", text: "Dạ 5 triệu ạ", sent_at: "2026-10-07T01:05:00.000Z", sent_by_user_id: 5 },
       ] } }
     }
+    if (url === "/interactions") {
+      return { data: { data: [{ key: "fb-conv:7", channel: "facebook", type: "message", page_id: "111", channel_name: "Trinity Software", at: "2026-10-07T01:00:00.000Z", customer_name: "Khách A", contact_id: null, text: "Giá gói A?", post_url: null, rule_name: null, auto_result: null, hidden: false, status: "unanswered", ref: { conversation_id: 7 } }], next_before: null } }
+    }
     if (url === "/settings/options") return { data: { data: [{ id: 3, label: "Facebook" }] } }
     if (url === "/contacts/assignable-sales") return { data: [{ id: 5, full_name: "Tôi", email: "a@x" }] }
     throw new Error(`unexpected GET ${url}`)
@@ -65,10 +68,10 @@ function renderPanel() {
   return render(<QueryClientProvider client={qc}><FacebookPanel /></QueryClientProvider>)
 }
 
-/** Hộp thư Messenger nằm ở menu Hộp thư (/inbox); Cài đặt chỉ còn link sang đó. */
+/** Hộp thư Messenger nằm ở menu Hộp thư (/inbox); Cài đặt chỉ còn link sang đó. Đây là luồng reviewer Meta: mở hội thoại, trả lời 24h, 24h–7 ngày trả lời tay, quá 7 ngày khoá. */
 function renderInbox() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}><FacebookInbox /></QueryClientProvider>)
+  return render(<QueryClientProvider client={qc}><FacebookHopThu /></QueryClientProvider>)
 }
 
 beforeEach(() => {
@@ -153,7 +156,11 @@ describe("<FacebookPanel>", () => {
     await waitFor(() => expect(screen.getByText("Dạ 5 triệu ạ")).toBeTruthy())
     fireEvent.change(screen.getByLabelText("Nội dung trả lời"), { target: { value: "Dạ vâng" } })
     fireEvent.click(screen.getByRole("button", { name: "Gửi" }))
+    const listCalls = () => mockGet.mock.calls.filter(([u]) => u === "/interactions").length
+    const before = listCalls()
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/conversations/7/messages", { text: "Dạ vâng" }))
+    // Danh sách Hộp thư làm mới ngay sau khi gửi (không chờ lượt tự làm mới).
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(before))
   })
 
   it("Quản lý Fanpage: không có tab Hộp thư; nút «Mở Hộp thư» sang tab Facebook của Hộp thư", () => {
@@ -192,7 +199,9 @@ describe("<FacebookPanel>", () => {
     setup({ canReply: true, replyMode: "human_agent" })
     renderInbox()
     fireEvent.click(await screen.findByRole("button", { name: /Khách A/ }))
-    await waitFor(() => expect(screen.getAllByText("Trả lời trong 7 ngày (nhân viên)").length).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.getByTestId("reply-window").getAttribute("data-state")).toBe("human_agent"))
+    expect(screen.getByText(/^Trả lời tay · còn/)).toBeTruthy()
+    expect(screen.getByText(/chỉ nhân viên trả lời trực tiếp, trong 7 ngày/)).toBeTruthy()
     expect(screen.getByLabelText("Nội dung trả lời")).toBeTruthy()
   })
 
@@ -201,6 +210,7 @@ describe("<FacebookPanel>", () => {
     renderInbox()
     fireEvent.click(await screen.findByRole("button", { name: /Khách A/ }))
     await waitFor(() => expect(screen.getByText(/quá 7 ngày kể từ/)).toBeTruthy())
+    expect(screen.getByTestId("reply-locked")).toBeTruthy()
     expect(screen.queryByLabelText("Nội dung trả lời")).toBeNull()
   })
 })

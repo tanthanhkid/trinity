@@ -31,8 +31,11 @@ export interface FbInboxControl {
   onType: (t: FbInboxType) => void
   unanswered: boolean
   onUnanswered: (on: boolean) => void
+  /** Chữ trong ô tìm (gõ mượt). */
   q: string
   onQ: (q: string) => void
+  /** Chữ tìm đã chờ gõ xong (gửi máy chủ); không truyền ⇒ dùng `q`. */
+  search?: string
   openConversation: number | null
   openComment: string | null
   onOpenConversation: (id: number | null) => void
@@ -81,7 +84,8 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
   const now = useMinuteNow()
   const fanpage = useCurrentFanpage()
   const pageId = fanpage.current?.page_id ?? null
-  const filter: FacebookInboxFilter = { pageId, type: ctl.type, unanswered: ctl.unanswered, q: ctl.q }
+  const search = ctl.search ?? ctl.q
+  const filter: FacebookInboxFilter = { pageId, type: ctl.type, unanswered: ctl.unanswered, q: search }
   const list = useInfiniteQuery({
     queryKey: facebookInboxKey(filter),
     queryFn: ({ pageParam }) => fetchFacebookInbox(filter, pageParam),
@@ -113,7 +117,9 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
 
   const fbOff = convs.isError && isChannelOff(convs.error)
   const noPages = fanpage.enabled && !fanpage.isLoading && fanpage.pages.length === 0
-  const filtered = ctl.type !== "" || ctl.unanswered || ctl.q.trim() !== ""
+  const filtered = ctl.type !== "" || ctl.unanswered || search.trim() !== ""
+  // Chờ biết Page đang chọn: truy vấn đang tắt cũng là «đang tải», không nháy trạng thái trống.
+  const loading = fanpage.isLoading || list.isPending
 
   const pick = (r: Interaction) => {
     if (r.type === "message" && r.ref.conversation_id) ctl.onOpenConversation(r.ref.conversation_id)
@@ -140,12 +146,12 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="fb-inbox-list">
-        {list.isLoading && <div className="flex justify-center py-6"><Loader2 className="size-4 animate-spin" aria-label="Đang tải" /></div>}
-        {list.isError && rows.length === 0 && !fbOff && (
+        {loading && <div className="flex justify-center py-6"><Loader2 className="size-4 animate-spin" aria-label="Đang tải" /></div>}
+        {!loading && list.isError && rows.length === 0 && !fbOff && (
           <ErrorState compact className="px-2 py-4" title="Không tải được hộp thư" error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         )}
-        {!list.isLoading && !list.isError && rows.length === 0 && (
-          noPages ? (
+        {!loading && (!list.isError || fbOff) && rows.length === 0 && (
+          noPages && !fbOff ? (
             <InboxEmpty icon={<Inbox aria-hidden />} title="Chưa nối Fanpage nào">
               Nối Fanpage để tin nhắn Messenger và bình luận của khách về đây.{" "}
               <Link href="/connections?muc=facebook" className={cn(buttonVariants({ variant: "ax-secondary", size: "ax" }), "mt-3")}>Kết nối Fanpage</Link>
@@ -154,7 +160,7 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
             <InboxEmpty icon={<Inbox aria-hidden />}>
               {fbOff
                 ? "Kênh Fanpage Facebook chưa bật cho tổ chức. Khi quản trị bật và kết nối Fanpage, hội thoại sẽ hiện ở đây."
-                : ctl.unanswered && !ctl.q.trim()
+                : ctl.unanswered && !search.trim()
                   ? "Không còn hội thoại nào chờ trả lời."
                   : filtered
                     ? "Không có hội thoại nào khớp."
@@ -207,7 +213,7 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
         openComment ? (
           <CommentThread key={openComment.key} i={openComment} onBack={back} onOpenConversation={(id) => ctl.onOpenConversation(id)} />
         ) : openConvId !== null ? (
-          <FacebookThread key={openConvId} id={openConvId} onBack={back} />
+          <FacebookThread key={openConvId} id={openConvId} onBack={back} currentPageId={pageId} />
         ) : (
           <InboxEmpty icon={<Inbox aria-hidden />} title="Chưa mở hội thoại">Chọn một hội thoại bên trái để xem tin và trả lời khách.</InboxEmpty>
         )
@@ -216,7 +222,7 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
         openComment ? (
           <CommentCustomerSide i={openComment} />
         ) : selectedConv ? (
-          <FacebookCustomerSide c={selectedConv} />
+          <FacebookCustomerSide c={selectedConv} currentPageId={pageId} />
         ) : (
           <SideSection title="Khách hàng"><p className="text-sm text-ax-ink-2">Chọn một hội thoại để xem thông tin khách.</p></SideSection>
         )

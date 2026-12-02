@@ -97,6 +97,8 @@ describe("inboxChannels / tab", () => {
     expect(conversationIdFromUrl("zalo-9", null)).toBeNull()
     expect(conversationIdFromUrl(null, "fb-comment:9")).toBeNull()
     expect(conversationIdFromUrl("0", null)).toBeNull()
+    // ?kenh=zalo: số trần là hội thoại Zalo, không mở nhầm Messenger cùng số.
+    expect(conversationIdFromUrl("7", null, "zalo")).toBeNull()
   })
 })
 
@@ -221,6 +223,22 @@ describe("<InboxScreen>", () => {
     wrap()
     expect(await screen.findByText("Zalo 1")).toBeTruthy()
     expect(screen.queryByRole("tablist")).toBeNull()
+  })
+
+  it("link cũ ?hoi_thoai=zalo-1 (tab Tất cả): chuyển sang ?kenh=zalo&hoi_thoai=1 để chọn / đóng không nhảy sang Messenger", async () => {
+    grant({ "contacts.update": "own" })
+    nav.search = new URLSearchParams("kenh=tat-ca&hoi_thoai=zalo-1")
+    wrap()
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=zalo&hoi_thoai=1", { scroll: false }))
+  })
+
+  it("ô tìm: gõ không gọi máy chủ từng phím — chỉ chữ đã ghi lên URL (sau 300ms) mới vào tham số q", async () => {
+    grant({ "contacts.update": "own" })
+    wrap()
+    await screen.findByText("Messenger 9")
+    fireEvent.change(screen.getByLabelText("Tìm hội thoại"), { target: { value: "lan" } })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(interactionsCalls().some((p) => p?.q)).toBe(false)
   })
 
   it("Zalo OA tắt (403) ở link cũ: báo kênh chưa bật thay vì 'Không tải được danh sách hội thoại'", async () => {

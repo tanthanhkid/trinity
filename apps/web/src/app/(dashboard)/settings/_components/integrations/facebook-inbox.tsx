@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { Clock, Lock } from "lucide-react"
 import { toast } from "sonner"
 import { formatDateTimeVn } from "@/lib/format"
@@ -11,6 +12,11 @@ import { messengerReplyLabel, useFacebookMessages, useFacebookReply, type Facebo
 import { apiErrorMessage } from "./webhook-types"
 import { CustomerProfile, ProfileChips, ProfileSheet, threadMobileSub, useLinkedContact } from "@/components/inbox/customer-profile"
 import { usePermissions } from "@/lib/rbac"
+
+/** Hội thoại không thuộc Fanpage đang chọn (hoặc chưa biết Page đang chọn) ⇒ phải ghi tên Page để biết đang nói bằng Page nào. */
+const otherPage = (c: Pick<FacebookConversation, "page_id">, currentPageId?: string | null) => !currentPageId || c.page_id !== currentPageId
+const messengerSub = (c: FacebookConversation, currentPageId?: string | null) =>
+  otherPage(c, currentPageId) && c.page_name ? `Messenger · ${c.page_name}` : "Messenger"
 
 /** Tên hiển thị của khách Messenger (chưa có tên ⇒ 6 số cuối PSID). */
 export const facebookCustomerName = (c: FacebookConversation) => c.customer_name || `Khách ${c.psid.slice(-6)}`
@@ -32,7 +38,13 @@ function ReplyWindowLine({ note }: { note: ReplyWindowNote }) {
 }
 
 /** Luồng tin + ô trả lời của một hội thoại Messenger (màn Hộp thư `/inbox`). */
-export function FacebookThread({ id, onBack }: { id: number; onBack: () => void }) {
+export function FacebookThread({ id, onBack, currentPageId }: {
+  id: number
+  onBack: () => void
+  /** Fanpage đang chọn ở thanh bên: hội thoại cùng Page thì không ghi tên Page; khác Page / chưa chọn được ⇒ ghi rõ. */
+  currentPageId?: string | null
+}) {
+  const qc = useQueryClient()
   const q = useFacebookMessages(id)
   const reply = useFacebookReply(id)
   const [text, setText] = useState("")
@@ -56,14 +68,20 @@ export function FacebookThread({ id, onBack }: { id: number; onBack: () => void 
   function send() {
     const t = text.trim()
     if (!t) return
-    reply.mutate(t, { onSuccess: () => setText(""), onError: (e) => toast.error(apiErrorMessage(e, "Không gửi được tin nhắn")) })
+    reply.mutate(t, {
+      onSuccess: () => {
+        setText("")
+        // Danh sách Hộp thư (bình luận + tin nhắn) nằm dưới khoá `interactions`: làm mới ngay để «Chưa trả lời» bỏ hội thoại vừa trả lời.
+        void qc.invalidateQueries({ queryKey: ["interactions"] })
+      },
+      onError: (e) => toast.error(apiErrorMessage(e, "Không gửi được tin nhắn")) })
   }
 
   return (
     <>
       <ThreadHeader
         name={name}
-        sub={conv ? "Messenger" : ""}
+        sub={conv ? messengerSub(conv, currentPageId) : ""}
         mobileSub={conv ? threadMobileSub("Messenger", c) : undefined}
         channel="facebook"
         onBack={onBack}
@@ -73,7 +91,7 @@ export function FacebookThread({ id, onBack }: { id: number; onBack: () => void 
       {conv ? (
         <ProfileSheet open={sheet} onOpenChange={setSheet}>
           <CustomerProfile contactId={contactId} fallbackName={name} channelLabel="Messenger" variant="sheet" />
-          <MessengerInfo c={conv} />
+          <MessengerInfo c={conv} currentPageId={currentPageId} />
         </ProfileSheet>
       ) : null}
       <MessageThread messages={items} loading={q.isLoading} error={q.isError} />
@@ -102,24 +120,25 @@ export function FacebookThread({ id, onBack }: { id: number; onBack: () => void 
  * Cột phải của một hội thoại Messenger: hồ sơ khách SỬA TẠI CHỖ như Zalo OA (cùng `CustomerProfile`, cùng API
  * GET/PATCH /contacts/:id, quyền `contacts.view` / `contacts.update` + phạm vi xem khách do máy chủ kiểm) + thông tin hội thoại.
  */
-export function FacebookCustomerSide({ c }: { c: FacebookConversation }) {
+export function FacebookCustomerSide({ c, currentPageId }: { c: FacebookConversation; currentPageId?: string | null }) {
   return (
     <>
       <CustomerProfile contactId={c.contact_id ?? null} fallbackName={facebookCustomerName(c)} channelLabel="Messenger" />
-      <MessengerInfo c={c} />
+      <MessengerInfo c={c} currentPageId={currentPageId} />
     </>
   )
 }
 
 /**
- * Thông tin hội thoại Messenger (tin khách gần nhất, cửa sổ trả lời) — dưới hồ sơ ở cột phải và trong khay. Không ghi tên
- * Fanpage: Hộp thư chỉ hiện hội thoại của Fanpage đang chọn ở thanh bên.
+ * Thông tin hội thoại Messenger (tin khách gần nhất, cửa sổ trả lời) — dưới hồ sơ ở cột phải và trong khay. Tên Fanpage chỉ
+ * ghi khi hội thoại KHÔNG thuộc Fanpage đang chọn ở thanh bên (mở từ thông báo, đổi Page khi đang mở, người không chọn Page).
  */
-function MessengerInfo({ c }: { c: FacebookConversation }) {
+function MessengerInfo({ c, currentPageId }: { c: FacebookConversation; currentPageId?: string | null }) {
   return (
     <SideSection
       title="Hội thoại Messenger"
       rows={[
+        ...(otherPage(c, currentPageId) ? [{ label: "Fanpage", value: c.page_name }] : []),
         { label: "Tin khách gần nhất", value: c.last_inbound_at ? formatDateTimeVn(c.last_inbound_at) : "—" },
         { label: "Trả lời", value: messengerReplyLabel(c) },
       ]}

@@ -156,7 +156,11 @@ describe("<FacebookPanel>", () => {
     await waitFor(() => expect(screen.getByText("Dạ 5 triệu ạ")).toBeTruthy())
     fireEvent.change(screen.getByLabelText("Nội dung trả lời"), { target: { value: "Dạ vâng" } })
     fireEvent.click(screen.getByRole("button", { name: "Gửi" }))
+    const listCalls = () => mockGet.mock.calls.filter(([u]) => u === "/interactions").length
+    const before = listCalls()
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/conversations/7/messages", { text: "Dạ vâng" }))
+    // Danh sách Hộp thư làm mới ngay sau khi gửi (không chờ lượt tự làm mới).
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(before))
   })
 
   it("Quản lý Fanpage: không có tab Hộp thư; nút «Mở Hộp thư» sang tab Facebook của Hộp thư", () => {

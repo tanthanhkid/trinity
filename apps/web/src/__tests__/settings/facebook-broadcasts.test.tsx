@@ -9,9 +9,12 @@ const mockPatch = vi.fn()
 vi.mock("@/lib/api-client", () => ({
   default: { get: (...a: unknown[]) => mockGet(...a), post: (...a: unknown[]) => mockPost(...a), patch: (...a: unknown[]) => mockPatch(...a), delete: vi.fn() },
 }))
+const fanpage = vi.hoisted(() => ({ value: { enabled: true, pages: [{ page_id: "111" }], current: { page_id: "111", name: "Trinity Software" }, isLoading: false } as Record<string, unknown> }))
+vi.mock("@/hooks/use-current-fanpage", () => ({ useCurrentFanpage: () => fanpage.value }))
+vi.mock("next/navigation", () => ({ usePathname: () => "/marketing/chien-dich/messenger", useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }) }))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: vi.fn() } }))
 
-import { FacebookBroadcasts, broadcastScheduleError } from "@/app/(dashboard)/settings/_components/integrations/facebook-broadcasts"
+import { FacebookBroadcasts, broadcastPreviewText, broadcastScheduleError, broadcastTarget } from "@/app/(dashboard)/settings/_components/integrations/facebook-broadcasts"
 
 const PAGE = { id: 1, page_id: "111", name: "Trinity Software", is_active: true } as never
 const base = { page_id: "111", page_name: "Trinity Software", audience: {}, scheduled_at: null, total: 0, sent: 0, failed: 0, skipped: 0, source: "web", started_at: null, finished_at: null, created_at: "2026-10-14T01:00:00.000Z" }
@@ -61,17 +64,40 @@ describe("FacebookBroadcasts", () => {
       return { data: { ...base, id: 11, status: "scheduled" } }
     })
     renderIt([])
-    fireEvent.click(await screen.findByRole("button", { name: /Soạn tin gửi hàng loạt/ }))
+    expect(await screen.findByText("Gửi tin cho khách của Trinity Software")).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText("Tên lượt gửi"), { target: { value: "Lịch học" } })
     fireEvent.change(screen.getByLabelText("Nội dung"), { target: { value: "Chào {ten}" } })
     const preview = await screen.findByTestId("broadcast-preview")
     expect(preview.textContent).toContain("4 khách sẽ nhận")
-    expect(preview.textContent).toContain("9 khách khớp bộ lọc nhưng đã quá 24 giờ")
-    fireEvent.click(screen.getByRole("button", { name: /Gửi ngay/ }))
+    expect(preview.textContent).toContain("9 ngoài 24 giờ không gửi được")
+    // Khung điện thoại: {ten} thay bằng tên khách mẫu máy chủ trả.
+    expect(screen.getByText("Chào Lan")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: /Gửi 4 khách/ }))
     expect(mockPost).not.toHaveBeenCalledWith("/facebook/broadcasts", expect.anything())
     expect(await screen.findByText(/Tin đã gửi không thu hồi được/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole("button", { name: "Gửi" }))
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/broadcasts/11/send", { scheduled_at: null }))
     expect(mockPost).toHaveBeenCalledWith("/facebook/broadcasts", { name: "Lịch học", page_id: "111", text: "Chào {ten}", audience: { source_ids: [], chat_link_ids: [] } })
+  })
+
+  it("Fanpage gửi: theo Page đang chọn, Page đó tắt/mất quyền thì chặn (không rơi về Page khác)", () => {
+    const a = { page_id: "1", is_active: true } as never
+    const b = { page_id: "2", is_active: true } as never
+    expect(broadcastTarget(true, "2", "", [a, b]).page).toBe(b)
+    expect(broadcastTarget(true, "3", "", [a, b])).toEqual({ page: null, blocked: true })
+    expect(broadcastTarget(false, null, "2", [a, b]).page).toBe(b)
+    expect(broadcastTarget(false, null, "", [a, b]).page).toBe(a)
+  })
+
+  it("lượt đã gửi: chỉ của Page đang chọn, nhưng giữ lượt được trỏ tới từ thông báo", async () => {
+    renderIt([{ ...DONE, id: 5, page_id: "222", name: "Page khác" }, { ...DONE, id: 6, page_id: "222", name: "Được trỏ tới" }, DONE], 6)
+    expect(await screen.findByText("Khai giảng")).toBeInTheDocument()
+    expect(screen.queryByText("Page khác")).not.toBeInTheDocument()
+    expect(screen.getByText("Được trỏ tới")).toBeInTheDocument()
+  })
+
+  it("xem trước: {ten} thay bằng tên mẫu, chưa có thì «bạn»", () => {
+    expect(broadcastPreviewText("Chào {ten}, {TEN}!", "Lan")).toBe("Chào Lan, Lan!")
+    expect(broadcastPreviewText("Chào {ten}", null)).toBe("Chào bạn")
   })
 })

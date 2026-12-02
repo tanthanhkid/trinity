@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useState, useCallback, useEffect, useMemo } from "react"
+import { Suspense, useState, useCallback, useEffect, useMemo, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
@@ -20,7 +20,11 @@ import {
 import { useContactsExport } from "@/hooks/use-contacts-export"
 import { useContactsUrlFilters, areContactFiltersEqual } from "@/hooks/use-contacts-filters"
 import { useAuth } from "@/hooks/use-auth"
-import { useOrgFeature } from "@/hooks/use-org-features"
+import { useOrgFeature, useOrgFeatures } from "@/hooks/use-org-features"
+import { PageTabs } from "@/components/fb/page-tabs"
+import { FB_SECTIONS, visibleTabs } from "@/components/fb/fb-sections"
+import { useScreenAgent } from "@/components/fb/screen-agent"
+import { contactsAgent } from "./_components/contacts-agent"
 import { toast } from "sonner"
 import { toastWithUndo } from "@/lib/undo"
 import { formatCount } from "@/lib/format"
@@ -157,6 +161,19 @@ function ContactsPageContent() {
   // /contacts/export`) tự quyết cột nào được xuất theo `contacts.phone_full`.
   const canExport = can("contacts.export")
   const { exportContacts, isExporting } = useContactsExport()
+
+  // Tab trang «Danh sách khách · Phân khúc & gửi tin» (thiết kế Khách hàng) — theo công tắc tính năng + quyền như menu.
+  const { features } = useOrgFeatures()
+  const khachTabs = visibleTabs(FB_SECTIONS.find((s) => s.key === "khach-hang")!, features, can)
+  const canBroadcast = khachTabs.some((t) => t.href === "/marketing/chien-dich/messenger")
+  // Agent Khách hàng: def ổn định (chỉ đổi khi quyền/công tắc đổi); «Xuất Excel» gọi bản mới nhất qua ref.
+  const exportRef = useRef<() => void>(() => {})
+  const canCreate = can("contacts.create")
+  const agentDef = useMemo(
+    () => contactsAgent({ hot: scoringOn, broadcast: canBroadcast, create: canCreate, onExport: canExport ? () => exportRef.current() : undefined }),
+    [scoringOn, canBroadcast, canCreate, canExport],
+  )
+  useScreenAgent(agentDef)
 
   // Pending = state user đang chỉnh (draft, KHÔNG ra URL cho tới khi apply);
   // Applied = filter thật sự gửi API, derive từ URL (xem `useContactsUrlFilters`).
@@ -489,6 +506,10 @@ function ContactsPageContent() {
     </DropdownMenu>
   )
 
+  useEffect(() => {
+    exportRef.current = () => exportContacts(appliedFilters)
+  }, [exportContacts, appliedFilters])
+
   return (
     <div className="space-y-4">
       {/* Thanh trên: tiêu đề gọn (breadcrumb đã nằm ở topbar) + Xuất Excel / Thêm khách */}
@@ -526,6 +547,8 @@ function ContactsPageContent() {
           </Can>
         </div>
       </div>
+
+      {khachTabs.length > 1 && <PageTabs tabs={khachTabs} label="Khách hàng" className="-mt-1" />}
 
       <ConfirmDialog
         open={bulkDeleteOpen}
@@ -659,7 +682,7 @@ function ContactsPageContent() {
             <EmptyState
               className="m-4"
               title="Chưa có khách hàng nào"
-              message="Thêm khách đầu tiên, hoặc bật Fanpage/Zalo OA để khách nhắn tin tự vào danh sách."
+              message="Thêm khách đầu tiên, hoặc nối Fanpage để khách nhắn tin tự vào danh sách."
               action={
                 <Can perm="contacts.create">
                   <Button variant="outline" onClick={() => router.push("/contacts/new")}>

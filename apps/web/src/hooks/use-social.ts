@@ -30,6 +30,8 @@ export interface SocialNetworkInfo {
 export interface SocialAccount {
   id: number
   network: SocialNetwork
+  /** Mã của kênh trên mạng — Facebook: `page_id` của Fanpage (khớp `FacebookPageView.page_id`). */
+  external_id?: string
   name: string
   avatar_url: string | null
   status: "active" | "reauth" | "disabled"

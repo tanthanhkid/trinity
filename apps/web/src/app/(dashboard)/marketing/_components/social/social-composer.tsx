@@ -80,7 +80,7 @@ function Counter({ text, limit }: { text: string; limit: number }) {
 }
 
 /** Soạn một lần, chọn kênh, sửa nội dung riêng từng kênh, đăng ngay. */
-export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, draft, onClose }: { onCreated: (kind?: "recurring") => void; onGoChannels?: () => void; onGoCalendar?: () => void; preset?: { at: string; n: number }; draft?: SocialDraft; onClose?: () => void }) {
+export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, draft, onClose, lockAccountId }: { onCreated: (kind?: "recurring") => void; onGoChannels?: () => void; onGoCalendar?: () => void; preset?: { at: string; n: number }; draft?: SocialDraft; onClose?: () => void; /** Bài mới lên đúng một kênh (Fanpage đang chọn): ẩn ô chọn kênh. */ lockAccountId?: number }) {
   const offline = useOffline()
   const accountsQ = useSocialAccounts()
   const { data: accounts = [], isLoading } = accountsQ
@@ -151,6 +151,11 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   }, [preset])
 
   const active = accounts.filter((a) => a.status === "active")
+  const lockedAccount = lockAccountId !== undefined && !draft ? active.find((a) => a.id === lockAccountId) : undefined
+  // Khoá Fanpage: luôn đúng một kênh đó (kể cả sau khi đăng xong, ô soạn đặt lại `selected`).
+  useEffect(() => {
+    if (lockedAccount && !(selected.length === 1 && selected[0] === lockedAccount.id)) setSelected([lockedAccount.id])
+  }, [lockedAccount, selected])
   const chosen = active.filter((a) => selected.includes(a.id))
   const uploading = uploads.some((u) => !u.item && !u.error)
   const media = uploads.flatMap((u) => (u.item ? [u.item] : []))
@@ -439,8 +444,8 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
 
           <section aria-label="Kênh đăng" className={cn(SECTION, "flex flex-col gap-3 px-6 py-5 max-lg:border-0 max-lg:bg-transparent max-lg:p-0 max-lg:shadow-none max-lg:[background:none]", !edit && "max-lg:hidden")}>
             <div className="flex items-baseline justify-between gap-2">
-              <h2 className={H2}>Đăng lên</h2>
-              <div className="flex items-center gap-3 text-[13px] text-ax-ink-3">
+              <h2 className={H2}>{lockedAccount ? `Đăng lên Fanpage ${lockedAccount.name}` : "Đăng lên"}</h2>
+              <div className={lockedAccount ? "hidden" : "flex items-center gap-3 text-[13px] text-ax-ink-3"}>
                 <span>{chosen.length} kênh đã chọn</span>
                 {active.length > 1 && (
                   <button type="button" className="relative cursor-pointer rounded font-semibold text-ax-primary outline-none hover:text-ax-primary-hover focus-visible:shadow-[var(--ax-focus-ring)] after:absolute after:-inset-x-1 after:top-1/2 after:h-11 after:-translate-y-1/2"
@@ -451,7 +456,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
               </div>
             </div>
             {isLoading && <Loader2 className="size-4 animate-spin text-ax-ink-3" aria-label="Đang tải kênh" />}
-            <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:gap-2.5">
+            <div className={lockedAccount ? "hidden" : "flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:gap-2.5"}>
               {accounts.map((a) => (
                 <label key={a.id} className={cn(
                   "relative flex min-h-14 cursor-pointer items-center gap-3 rounded-ax-field border-[1.5px] border-ax-line bg-ax-surface py-1.5 pr-3.5 pl-2 transition-colors duration-150 hover:bg-ax-hover lg:min-h-[52px] lg:gap-2.5",
@@ -469,7 +474,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
                 </label>
               ))}
             </div>
-            {accounts.filter((a) => a.status !== "active").map((a) => (
+            {!lockedAccount && accounts.filter((a) => a.status !== "active").map((a) => (
               <p key={a.id} className="text-[13px] text-ax-warn">{a.name}: kênh {STATUS_LABEL.reauth.toLowerCase()} — vào tab Kênh để kết nối lại</p>
             ))}
             {chosen.length > 0 && (

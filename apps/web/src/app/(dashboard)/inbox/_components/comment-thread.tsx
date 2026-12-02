@@ -15,9 +15,29 @@ import type { Interaction } from "@/lib/inbox-queries"
 
 /** Khớp `GET /interactions/comments/:id/thread`. */
 interface CommentThreadData {
+  /** Người bình luận + bài (có cả khi mở thẳng từ link mà chưa có dòng danh sách). */
+  author?: { name: string | null; contact_id: number | null; post_url: string | null }
   comments: { id: string; message: string | null; at: string; status: string; hidden: boolean; can_private_reply: boolean; actions: Record<string, unknown> }[]
   conversation: { id: number; customer_name: string | null } | null
   messages: { id: string; direction: "in" | "out"; text: string | null; at: string }[]
+}
+
+/** Chuỗi bình luận (cùng khoá cho khung giữa và cột hồ sơ — một lần gọi). */
+function useCommentThread(i: Interaction) {
+  return useQuery<CommentThreadData>({
+    queryKey: ["interactions", "thread", i.ref.comment_id],
+    queryFn: async () => (await apiClient.get<CommentThreadData>(`/interactions/comments/${i.ref.comment_id}/thread`)).data,
+    enabled: !!i.ref.comment_id,
+  })
+}
+
+/** Tên / hồ sơ / bài: lấy từ dòng danh sách, thiếu (mở từ link, F5) thì từ phản hồi chuỗi bình luận. */
+function commentMeta(i: Interaction, data: CommentThreadData | undefined) {
+  return {
+    name: i.customer_name || data?.author?.name || null,
+    contactId: i.contact_id ?? data?.author?.contact_id ?? null,
+    postUrl: i.post_url ?? data?.author?.post_url ?? null,
+  }
 }
 
 /**
@@ -27,28 +47,25 @@ interface CommentThreadData {
 export function CommentThread({ i, onBack, onOpenConversation }: { i: Interaction; onBack: () => void; onOpenConversation: (conversationId: number) => void }) {
   const qc = useQueryClient()
   const [sheet, setSheet] = useState(false)
-  const name = i.customer_name || "Khách"
-  const thread = useQuery<CommentThreadData>({
-    queryKey: ["interactions", "thread", i.ref.comment_id],
-    queryFn: async () => (await apiClient.get<CommentThreadData>(`/interactions/comments/${i.ref.comment_id}/thread`)).data,
-    enabled: !!i.ref.comment_id,
-  })
+  const thread = useCommentThread(i)
+  const meta = commentMeta(i, thread.data)
+  const name = meta.name ?? (thread.isLoading ? "Đang tải..." : "Khách")
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["interactions"] }) }
 
   return (
     <>
-      <ThreadHeader name={name} sub="Bình luận" channel="facebook" onBack={onBack} onOpenProfile={i.contact_id ? () => setSheet(true) : undefined} />
-      {i.contact_id ? (
+      <ThreadHeader name={name} sub="Bình luận" channel="facebook" onBack={onBack} onOpenProfile={meta.contactId ? () => setSheet(true) : undefined} />
+      {meta.contactId ? (
         <ProfileSheet open={sheet} onOpenChange={setSheet}>
-          <CustomerProfile contactId={i.contact_id} fallbackName={name} channelLabel="Bình luận Facebook" variant="sheet" />
+          <CustomerProfile contactId={meta.contactId} fallbackName={name} channelLabel="Bình luận Facebook" variant="sheet" />
         </ProfileSheet>
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto bg-ax-surface px-3 py-4 max-lg:bg-transparent sm:px-4 lg:p-4" data-testid="comment-thread">
         <p className="mb-3 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[12px] text-ax-ink-3">
           <MessageSquareReply className="size-3.5" aria-hidden />
           Bình luận dưới bài đăng của Fanpage
-          {i.post_url && (
-            <a href={i.post_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-ax-primary-ink underline">
+          {meta.postUrl && (
+            <a href={meta.postUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-ax-primary-ink underline">
               Xem bài<ExternalLink className="size-3" aria-hidden />
             </a>
           )}
@@ -98,7 +115,17 @@ export function CommentThread({ i, onBack, onOpenConversation }: { i: Interactio
 
 /** Cột phải của một bình luận: hồ sơ khách đã ghép (sửa tại chỗ), chưa ghép thì nói rõ. */
 export function CommentCustomerSide({ i }: { i: Interaction }) {
-  if (i.contact_id) return <CustomerProfile contactId={i.contact_id} fallbackName={i.customer_name || "Khách"} channelLabel="Bình luận Facebook" />
+  const thread = useCommentThread(i)
+  const meta = commentMeta(i, thread.data)
+  if (meta.contactId) return <CustomerProfile contactId={meta.contactId} fallbackName={meta.name ?? "Khách"} channelLabel="Bình luận Facebook" />
+  // Mở từ link: chưa biết người bình luận đã ghép hồ sơ chưa ⇒ chờ, không khẳng định «chưa ghép».
+  if (!thread.data) {
+    return (
+      <SideSection title="Khách hàng">
+        <p className="text-sm text-ax-ink-2">{thread.isError ? "Chưa tải được thông tin người bình luận." : "Đang tải..."}</p>
+      </SideSection>
+    )
+  }
   return (
     <SideSection title="Khách hàng">
       <p className="text-sm text-ax-ink-2">Người bình luận này chưa được ghép với hồ sơ khách nào.</p>

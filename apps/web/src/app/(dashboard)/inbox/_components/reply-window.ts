@@ -80,10 +80,14 @@ export function replyWindowNote(c: ReplyWindowSource, now: number): ReplyWindowN
   }
 }
 
-/** Dòng nhắc ở danh sách hội thoại: chỉ khi sắp hết 24 giờ (thiết kế: «còn 40 phút trong 24 giờ»). */
-export function listSignal(c: ReplyWindowSource, now: number): string | null {
-  if (replyState(c) !== "standard") return null
-  const left = replyMsLeft(c, now)
-  if (left === null || left <= 0 || left >= SOON_MS) return null
+/**
+ * Dòng nhắc ở danh sách hội thoại: chỉ khi sắp hết 24 giờ (thiết kế: «còn 40 phút trong 24 giờ»). Dòng danh sách chỉ có
+ * `last_inbound_at` (không có trạng thái máy chủ) ⇒ tính thẳng theo mốc 24 giờ.
+ */
+export function listSignal(c: { last_inbound_at?: string | null }, now: number): string | null {
+  const at = c.last_inbound_at ? Date.parse(c.last_inbound_at) : NaN
+  if (Number.isNaN(at)) return null
+  const left = at + MESSAGING_WINDOW_MS - now
+  if (left <= 0 || left >= SOON_MS) return null
   return `còn ${formatLeft(left)} trong 24 giờ`
 }

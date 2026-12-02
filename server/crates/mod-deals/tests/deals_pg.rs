@@ -633,6 +633,8 @@ async fn dong_tuong_tac_gop_thong_ke_va_chuoi_binh_luan() {
         "c1 và c2 cùng người u1 trên bài p_1"
     );
     assert_eq!(t["conversation"]["customer_name"], "Khách Lan");
+    assert_eq!(t["author"]["post_url"], "https://www.facebook.com/p_1");
+    assert!(t["author"]["name"].is_string());
     assert_eq!(t["messages"].as_array().unwrap().len(), 2);
     assert_eq!(t["messages"][0]["direction"], "in", "tin cũ trước");
     assert_eq!(t["comments"][0]["can_private_reply"], true);

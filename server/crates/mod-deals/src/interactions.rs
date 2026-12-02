@@ -230,6 +230,12 @@ pub struct Interaction {
     pub hidden: bool,
     pub status: &'static str,
     pub r#ref: Ref,
+    /// Chỉ dòng tin nhắn: số tin chưa đọc của hội thoại.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread_count: Option<i32>,
+    /// Chỉ dòng tin nhắn: tin cuối của khách (Hộp thư tính đồng hồ 24 giờ ở danh sách).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_inbound_at: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -259,12 +265,34 @@ fn time_range(qb: &mut QueryBuilder<Postgres>, col: &str, q: &InteractionQuery) 
     if let Some(t) = q.to {
         qb.push(format!(" AND {col} <= ")).push_bind(t);
     }
+    // Bao gồm mốc: dòng trùng giờ với con trỏ không bị mất giữa hai trang (trang sau lặp lại chúng, máy khách lọc theo `key`).
     if let Some(t) = q.before {
-        qb.push(format!(" AND {col} < ")).push_bind(t);
+        qb.push(format!(" AND {col} <= ")).push_bind(t);
     }
 }
 
-/// `GET /interactions`: gộp, mới nhất trước, phân trang lùi theo thời gian bằng `before`.
+/// Con trỏ trang kế của danh sách gộp (đã sắp mới nhất trước) và cắt `items` cho khớp.
+///
+/// `bounds` = mốc thời gian (ISO) của dòng cũ nhất ở mỗi nguồn đã lấy ĐỦ số dòng xin (nguồn đó có thể còn dòng cũ hơn chưa
+/// lấy — kể cả khi lọc «chưa trả lời» sau truy vấn làm danh sách ngắn hơn `limit`). Con trỏ = mốc MỚI nhất trong các mốc đó và
+/// mốc của dòng thứ `limit`; dòng cũ hơn con trỏ bị bỏ khỏi trang này (trang sau lấy lại, `before` bao gồm mốc) để không nguồn
+/// nào bị nhảy cóc. Không nguồn nào còn dòng và không cắt ⇒ hết (`None`).
+pub fn page_cursor(items: &mut Vec<Interaction>, limit: usize, bounds: &[String]) -> Option<String> {
+    let mut cursor: Option<String> = bounds.iter().max().cloned();
+    if items.len() > limit {
+        let cut = items[limit - 1].at.clone();
+        if cursor.as_ref().is_none_or(|c| cut > *c) {
+            cursor = Some(cut);
+        }
+    }
+    if let Some(c) = &cursor {
+        items.retain(|i| i.at >= *c);
+        items.truncate(limit.max(1));
+    }
+    cursor
+}
+
+/// `GET /interactions`: gộp, mới nhất trước, phân trang lùi theo thời gian bằng `before` (bao gồm mốc, xem [`page_cursor`]).
 pub async fn list(conn: &mut PgConnection, src: Sources, q: &InteractionQuery) -> Result<InteractionList, AppError> {
     let limit = q.limit.unwrap_or(50).clamp(1, 100);
     let text =
@@ -333,6 +361,23 @@ pub async fn list(conn: &mut PgConnection, src: Sources, q: &InteractionQuery) -
     } else {
         Vec::new()
     };
+    // Nguồn lấy đủ số dòng xin ⇒ có thể còn dòng cũ hơn: giữ mốc dòng cũ nhất để tính con trỏ trang sau.
+    let full = |n: usize| i64::try_from(n).is_ok_and(|n| n >= take);
+    let mut bounds: Vec<String> = Vec::new();
+    if full(comments.len()) {
+        bounds.extend(comments.last().map(|c| js_iso_string(c.commented_at.0)));
+    }
+    if full(convs.len()) {
+        bounds.extend(convs.last().map(|c| js_iso_string(c.last_message_at.0)));
+    }
+    if full(threads.len()) {
+        bounds.extend(
+            threads
+                .last()
+                .and_then(|t| t.last_message_at)
+                .map(|t| js_iso_string(t.0)),
+        );
+    }
     let pages: Vec<(String, String)> = sqlx::query_as("SELECT page_id, name FROM facebook_pages")
         .fetch_all(&mut *conn)
         .await
@@ -384,6 +429,8 @@ pub async fn list(conn: &mut PgConnection, src: Sources, q: &InteractionQuery) -
                 conversation_id: None,
                 thread_id: None,
             },
+            unread_count: None,
+            last_inbound_at: None,
         });
     }
     for c in &convs {
@@ -408,6 +455,8 @@ pub async fn list(conn: &mut PgConnection, src: Sources, q: &InteractionQuery) -
                 conversation_id: Some(c.id),
                 thread_id: None,
             },
+            unread_count: Some(c.unread_count),
+            last_inbound_at: c.last_inbound_at.map(|t| js_iso_string(t.0)),
         });
     }
     for t in &threads {
@@ -433,6 +482,8 @@ pub async fn list(conn: &mut PgConnection, src: Sources, q: &InteractionQuery) -
                 conversation_id: None,
                 thread_id: Some(t.id),
             },
+            unread_count: Some(t.unread_count),
+            last_inbound_at: t.last_inbound_at.map(|i| js_iso_string(i.0)),
         });
     }
     if q.unanswered_only {
@@ -440,14 +491,8 @@ pub async fn list(conn: &mut PgConnection, src: Sources, q: &InteractionQuery) -
     }
     // Sắp xếp ổn định theo `at` giảm dần (chuỗi ISO cùng độ dài nên so chuỗi = so thời gian), như `localeCompare`.
     items.sort_by(|x, y| y.at.cmp(&x.at));
-    let total = items.len();
     let take_n = usize::try_from(limit).unwrap_or(100);
-    items.truncate(take_n);
-    let next_before = if total > take_n {
-        items.last().map(|i| i.at.clone())
-    } else {
-        None
-    };
+    let next_before = page_cursor(&mut items, take_n, &bounds);
     Ok(InteractionList {
         data: items,
         next_before,
@@ -616,6 +661,8 @@ pub async fn thread(conn: &mut PgConnection, src: Sources, id: &str, now: DateTi
         })
         .collect();
     Ok(json!({
+        // Người bình luận + bài: Hộp thư mở thẳng bình luận từ link (F5) mà chưa có dòng danh sách vẫn hiện đúng tên / hồ sơ.
+        "author": { "name": c.from_name, "contact_id": c.contact_id, "post_url": format!("https://www.facebook.com/{}", c.post_id) },
         "comments": comments,
         "conversation": conv.as_ref().map(|v| json!({ "id": v.id, "customer_name": v.customer_name })),
         "messages": msgs,
@@ -625,6 +672,50 @@ pub async fn thread(conn: &mut PgConnection, src: Sources, id: &str, now: DateTi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(key: &str, at: &str) -> Interaction {
+        Interaction {
+            key: key.to_owned(),
+            channel: "facebook",
+            r#type: "comment",
+            page_id: None,
+            channel_name: String::new(),
+            at: at.to_owned(),
+            customer_name: None,
+            contact_id: None,
+            text: None,
+            post_url: None,
+            rule_name: None,
+            auto_result: None,
+            hidden: false,
+            status: "unanswered",
+            r#ref: Ref {
+                comment_id: None,
+                conversation_id: None,
+                thread_id: None,
+            },
+            unread_count: None,
+            last_inbound_at: None,
+        }
+    }
+
+    #[test]
+    fn con_tro_trang_khong_bo_sot_dong() {
+        let t = |m: u32| format!("2026-12-02T10:{m:02}:00.000Z");
+        // Không nguồn nào đầy, không vượt giới hạn ⇒ hết.
+        let mut a = vec![row("a", &t(5)), row("b", &t(4))];
+        assert_eq!(page_cursor(&mut a, 2, &[]), None);
+        assert_eq!(a.len(), 2);
+        // Vượt giới hạn ⇒ con trỏ = mốc dòng thứ `limit`, giữ dòng trùng mốc trong giới hạn.
+        let mut a = vec![row("a", &t(5)), row("b", &t(4)), row("c", &t(3))];
+        assert_eq!(page_cursor(&mut a, 2, &[]), Some(t(4)));
+        assert_eq!(a.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        // Lọc «chưa trả lời» làm trang ngắn nhưng một nguồn đã lấy đủ ⇒ vẫn có trang sau; dòng cũ hơn mốc của nguồn đó
+        // (từ nguồn khác) bị dời sang trang sau để không nhảy cóc.
+        let mut a = vec![row("a", &t(9)), row("b", &t(2))];
+        assert_eq!(page_cursor(&mut a, 10, &[t(6), t(1)]), Some(t(6)));
+        assert_eq!(a.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["a"]);
+    }
 
     #[test]
     fn ket_qua_luat_nhu_ban_ts() {

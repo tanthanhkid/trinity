@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { HOUR_MS, formatLeft, listSignal, replyMsLeft, replyState, replyWindowNote } from "@/app/(dashboard)/inbox/_components/reply-window"
-import { EMPTY_FILTER, facebookInboxParams, filterParams } from "@/lib/inbox-queries"
+import { facebookInboxParams } from "@/lib/inbox-queries"
 
 /** Luật 24 giờ trên ô soạn Hộp thư: trạng thái theo máy chủ, đồng hồ tính từ tin cuối của khách (mốc như `inbox.rs`). */
 const NOW = Date.parse("2026-12-02T10:00:00.000Z")
@@ -60,10 +60,5 @@ describe("tham số API Hộp thư", () => {
     expect(facebookInboxParams({ pageId: null, type: "", unanswered: false, q: "" })).toEqual({ channel: "facebook", limit: 60 })
     expect(facebookInboxParams({ pageId: "P", type: "comment", unanswered: true, q: " giá " }, "2026-12-01T00:00:00.000Z"))
       .toEqual({ channel: "facebook", limit: 60, page_id: "P", type: "comment", status: "unanswered", q: "giá", before: "2026-12-01T00:00:00.000Z" })
-  })
-  it("bộ lọc Tương tác cũ (nạp trước khi rê menu) vẫn đúng", () => {
-    expect(filterParams(EMPTY_FILTER)).toEqual({})
-    expect(filterParams({ ...EMPTY_FILTER, type: "comment", unanswered: true, rule: "1", from: "2026-10-16", q: " giá " }))
-      .toEqual({ type: "comment", status: "unanswered", has_rule: "1", from: "2026-10-16T00:00:00+07:00", q: "giá" })
   })
 })

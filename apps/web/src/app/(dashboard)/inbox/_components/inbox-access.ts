@@ -31,9 +31,21 @@ export function inboxChannels(grants: Grants, features?: OrgFeatures): InboxChan
  */
 export type InboxView = InboxChannel
 
-export function pickInboxView(kenh: string | null, hoiThoai: string | null, channels: readonly InboxChannel[]): InboxView | null {
+export function pickInboxView(kenh: string | null, hoiThoai: string | null, channels: readonly InboxChannel[], tt: string | null = null): InboxView | null {
   if (channels.length === 0) return null
-  const wantsZalo = kenh === "zalo" || /^zalo-\d{1,10}$/.test(hoiThoai ?? "")
+  // Link cũ: `?kenh=zalo`, `?hoi_thoai=zalo-<id>` (tab «Tất cả»), `?tt=zalo-thread:<id>` (dòng Zalo của tab «Tương tác»).
+  const wantsZalo = kenh === "zalo" || /^zalo-\d{1,10}$/.test(hoiThoai ?? "") || /^zalo-thread:\d{1,10}$/.test(tt ?? "")
   if (wantsZalo && channels.includes("zalo")) return "zalo"
   return channels.includes("facebook") ? "facebook" : channels[0]
+}
+
+/**
+ * Hội thoại Zalo cần mở khi về hộp thư Zalo: `zalo-<id>` / `?tt=zalo-thread:<id>`; số trần chỉ khi `kenh` vắng hoặc `zalo`
+ * (`kenh=facebook`, `facebook-<id>` là hội thoại Messenger ⇒ không mở nhầm hội thoại Zalo cùng số).
+ */
+export function zaloThreadFromUrl(kenh: string | null, hoiThoai: string | null, tt: string | null): number | null {
+  const m = /^zalo-(\d{1,10})$/.exec(hoiThoai ?? "") ?? /^zalo-thread:(\d{1,10})$/.exec(tt ?? "") ??
+    (kenh === null || kenh === "zalo" ? /^(\d{1,10})$/.exec(hoiThoai ?? "") : null)
+  const n = m ? Number(m[1]) : NaN
+  return Number.isInteger(n) && n >= 1 ? n : null
 }

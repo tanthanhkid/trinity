@@ -39,7 +39,7 @@ import { menuItems } from "@/components/nav-config"
 import { isItemVisible } from "@/components/nav-visibility"
 import { featureForPath } from "@/lib/org-feature-routes"
 import { resolveBreadcrumb } from "@/lib/nav-breadcrumb"
-import { inboxChannels, pickInboxView } from "@/app/(dashboard)/inbox/_components/inbox-access"
+import { inboxChannels, pickInboxView, zaloThreadFromUrl } from "@/app/(dashboard)/inbox/_components/inbox-access"
 import { InboxScreen, conversationIdFromUrl } from "@/app/(dashboard)/inbox/_components/inbox-screen"
 import { awaitingReply } from "@/components/inbox/inbox-ui"
 
@@ -89,6 +89,15 @@ describe("inboxChannels / tab", () => {
     expect(pickInboxView("zalo", null, ["facebook"])).toBe("facebook")
     expect(pickInboxView(null, null, ["zalo"])).toBe("zalo")
     expect(pickInboxView(null, null, [])).toBeNull()
+    expect(pickInboxView(null, null, ["zalo", "facebook"], "zalo-thread:4")).toBe("zalo")
+  })
+  it("hội thoại Zalo từ link cũ: zalo-<id>, tt=zalo-thread:<id>, số trần chỉ khi kenh vắng / zalo", () => {
+    expect(zaloThreadFromUrl("tat-ca", "zalo-3", null)).toBe(3)
+    expect(zaloThreadFromUrl("tuong-tac", null, "zalo-thread:4")).toBe(4)
+    expect(zaloThreadFromUrl("zalo", "7", null)).toBe(7)
+    expect(zaloThreadFromUrl(null, "7", null)).toBe(7)
+    expect(zaloThreadFromUrl("facebook", "7", null)).toBeNull()
+    expect(zaloThreadFromUrl(null, "facebook-7", null)).toBeNull()
   })
   it("id hội thoại Messenger từ link cũ: ?hoi_thoai=9, ?hoi_thoai=facebook-9 (tab Tất cả), ?tt=fb-conv:9 (Tương tác)", () => {
     expect(conversationIdFromUrl("9", null)).toBe(9)
@@ -140,7 +149,8 @@ describe("<InboxScreen>", () => {
     expect(await screen.findByText("Messenger 9")).toBeTruthy()
     expect(screen.getByText("Bình luận: giá sao shop")).toBeTruthy()
     expect(screen.queryByRole("tablist")).toBeNull()
-    expect(screen.queryByText(/Zalo/)).toBeNull()
+    // Zalo chỉ còn là link phụ cạnh tiêu đề, không có trong danh sách.
+    expect(within(screen.getByTestId("fb-inbox-list")).queryByText(/Zalo/)).toBeNull()
     expect(screen.queryByText("Tương tác")).toBeNull()
     expect(mockGet.mock.calls.some(([u]) => String(u).startsWith("/zalo-oa"))).toBe(false)
     expect(mockGet.mock.calls.some(([u]) => u === "/interactions/stats")).toBe(false)
@@ -225,6 +235,48 @@ describe("<InboxScreen>", () => {
     expect(screen.queryByRole("tablist")).toBeNull()
   })
 
+  it("link cũ ?tt=zalo-thread:1 (Tương tác): sang ?kenh=zalo&hoi_thoai=1", async () => {
+    grant({ "contacts.update": "own" })
+    nav.search = new URLSearchParams("kenh=tuong-tac&tt=zalo-thread:1")
+    wrap()
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=zalo&hoi_thoai=1", { scroll: false }))
+  })
+
+  it("link phụ kín đáo cạnh tiêu đề: «Hộp thư Zalo» khi bật Zalo, «Kết nối Fanpage» cho quản trị", async () => {
+    grant({ "contacts.update": "own", "integrations.webhooks": true })
+    wrap()
+    expect(screen.getByRole("link", { name: "Hộp thư Zalo" }).getAttribute("href")).toBe("/inbox?kenh=zalo")
+    expect(screen.getByRole("link", { name: "Kết nối Fanpage" }).getAttribute("href")).toBe("/connections?muc=facebook")
+  })
+
+  it("số chưa đọc + nhắc sắp hết 24 giờ lấy ngay từ dòng danh sách", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/interactions") return { data: { data: [{ ...ROWS[0], unread_count: 3, last_inbound_at: new Date(Date.now() - 23 * 3600_000).toISOString() }], next_before: null } }
+      return { data: { data: [] } }
+    })
+    grant({ "contacts.update": "own" })
+    wrap()
+    expect(await screen.findByLabelText("3 tin chưa đọc")).toBeTruthy()
+    expect(screen.getByText(/trong 24 giờ$/)).toBeTruthy()
+  })
+
+  it("mở bình luận bằng link khi dòng chưa tải: tên lấy từ phản hồi chuỗi bình luận, hồ sơ chưa biết thì «Đang tải», không khẳng định chưa ghép", async () => {
+    let resolve: (v: unknown) => void = () => {}
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/interactions") return { data: { data: [], next_before: null } }
+      if (url === "/interactions/comments/77/thread") return new Promise((r) => { resolve = r })
+      return { data: { data: [] } }
+    })
+    grant({ "contacts.update": "own" })
+    nav.search = new URLSearchParams("tt=fb-comment:77")
+    wrap()
+    await waitFor(() => expect(screen.getAllByText("Đang tải...").length).toBeGreaterThan(0))
+    expect(screen.queryByText(/chưa được ghép/)).toBeNull()
+    resolve({ data: { author: { name: "Chị Hoa", contact_id: null, post_url: "https://www.facebook.com/p_1" }, comments: [], conversation: null, messages: [] } })
+    expect((await screen.findAllByText("Chị Hoa")).length).toBeGreaterThan(0)
+    expect(screen.getByText(/chưa được ghép/)).toBeTruthy()
+  })
+
   it("link cũ ?hoi_thoai=zalo-1 (tab Tất cả): chuyển sang ?kenh=zalo&hoi_thoai=1 để chọn / đóng không nhảy sang Messenger", async () => {
     grant({ "contacts.update": "own" })
     nav.search = new URLSearchParams("kenh=tat-ca&hoi_thoai=zalo-1")
@@ -253,13 +305,13 @@ describe("<InboxScreen>", () => {
     expect(screen.queryByText(/Không tải được/)).toBeNull()
   })
 
-  it("Fanpage tắt (403): báo kênh chưa bật, không chữ đỏ", async () => {
+  it("Fanpage tắt (403): báo kênh chưa bật, không chữ đỏ, không báo «Chưa nối Fanpage»", async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url === "/settings/org-features") return { data: {} }
       if (url === "/interactions") return { data: { data: [], next_before: null } }
       throw Object.assign(new Error("Forbidden"), { response: { status: 403 } })
     })
-    grant({ "contacts.update": "own" })
+    grant({ "contacts.update": "own", "integrations.webhooks": true })
     wrap()
     expect(await screen.findByText(/Kênh Fanpage Facebook chưa bật/)).toBeTruthy()
     expect(screen.queryByText(/Không tải được/)).toBeNull()

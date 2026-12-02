@@ -2,6 +2,7 @@
 
 import { useEffect } from "react"
 import { Inbox } from "lucide-react"
+import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/hooks/use-auth"
@@ -10,11 +11,13 @@ import { usePermissions } from "@/lib/rbac"
 import { ZaloOaInbox } from "@/app/(dashboard)/settings/_components/integrations/zalo-oa/zalo-oa-inbox"
 import type { InboxListControl } from "@/components/inbox/inbox-ui"
 import { FacebookHopThu, type FbInboxControl, type FbInboxType } from "./facebook-hop-thu"
-import { inboxChannels, pickInboxView } from "./inbox-access"
+import { inboxChannels, pickInboxView, zaloThreadFromUrl } from "./inbox-access"
 import { useInboxUrl, useUrlText } from "./use-inbox-url"
 
 /** Khung 3 cột chiếm gần hết chiều cao màn hình (trừ topbar + tiêu đề). */
 const FRAME = "h-[calc(100dvh-11.25rem)] max-h-none min-h-[480px] lg:h-[calc(100dvh-10.75rem)]" // +1.25rem: pt-5 của <main> (#29)
+
+const SUB_LINK = "inline-flex min-h-11 items-center text-ax-ink-2 underline-offset-4 hover:text-ax-ink hover:underline sm:min-h-0"
 
 /** Khung giữa: hội thoại Messenger (`hoi_thoai`) hoặc bình luận (`tt`) — cùng chỗ, mở cái này bỏ cái kia. */
 const OPEN_KEYS = ["hoi_thoai", "tt"] as const
@@ -30,12 +33,6 @@ export function conversationIdFromUrl(hoiThoai: string | null, tt: string | null
   return Number.isInteger(n) && n >= 1 ? n : null
 }
 
-function zaloThreadId(v: string | null): number | null {
-  const m = /^(?:zalo-)?(\d{1,10})$/.exec(v ?? "")
-  const n = m ? Number(m[1]) : NaN
-  return Number.isInteger(n) && n >= 1 ? n : null
-}
-
 /** `?loai=` (tin-nhan | binh-luan) ⇄ loại dòng. */
 const TYPE_FROM_PARAM: Record<string, FbInboxType> = { "tin-nhan": "message", "binh-luan": "comment" }
 const TYPE_TO_PARAM: Record<FbInboxType, string | null> = { "": null, message: "tin-nhan", comment: "binh-luan" }
@@ -47,22 +44,22 @@ const TYPE_TO_PARAM: Record<FbInboxType, string | null> = { "": null, message: "
  */
 export function InboxScreen() {
   const { isLoading } = useAuth()
-  const { grants } = usePermissions()
+  const { grants, can } = usePermissions()
   const { features } = useOrgFeatures()
   const url = useInboxUrl()
-  const view = pickInboxView(url.get("kenh"), url.get("hoi_thoai"), inboxChannels(grants, features))
-
+  const channels = inboxChannels(grants, features)
   const kenh = url.get("kenh")
-  const zaloId = zaloThreadId(url.get("hoi_thoai"))
+  const tt = url.get("tt")
+  const view = pickInboxView(kenh, url.get("hoi_thoai"), channels, tt)
+  const zaloId = zaloThreadFromUrl(kenh, url.get("hoi_thoai"), tt)
   // Hộp thư Zalo luôn có `kenh=zalo` trên URL (link `?hoi_thoai=zalo-3` của tab «Tất cả» cũ, tổ chức chỉ có Zalo) để số hội
   // thoại trần không bị hiểu là hội thoại Messenger khi chọn / đóng.
   const normalizeZalo = view === "zalo" && kenh !== "zalo"
   useEffect(() => {
-    if (normalizeZalo) url.go({ kenh: "zalo", hoi_thoai: zaloId ? String(zaloId) : null })
+    if (normalizeZalo) url.go({ kenh: "zalo", hoi_thoai: zaloId ? String(zaloId) : null, tt: null })
   })
   const [qText, setQText] = useUrlText(url.get("q") ?? "", (q) => url.go({ q }))
   const unanswered = url.get("cho") === "1" || url.get("chua_tra_loi") === "1"
-  const tt = url.get("tt")
   const convId = conversationIdFromUrl(url.get("hoi_thoai"), tt, kenh)
   const fbControl: FbInboxControl = {
     type: TYPE_FROM_PARAM[url.get("loai") ?? ""] ?? "",
@@ -90,7 +87,15 @@ export function InboxScreen() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-[22px] font-[650] leading-tight tracking-[-0.02em] text-ax-ink">Hộp thư</h1>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <h1 className="text-[22px] font-[650] leading-tight tracking-[-0.02em] text-ax-ink">Hộp thư</h1>
+        {/* Link phụ, kín đáo (không phải tab): cấu hình Fanpage cho quản trị; hộp thư Zalo OA cho tổ chức còn bật Zalo. */}
+        <nav aria-label="Liên quan" className="ml-auto flex flex-wrap items-center gap-x-4 text-[13px]">
+          {view === "zalo" && channels.includes("facebook") && <Link href="/inbox" className={SUB_LINK}>Hộp thư Facebook</Link>}
+          {view === "facebook" && channels.includes("zalo") && <Link href="/inbox?kenh=zalo" className={SUB_LINK}>Hộp thư Zalo</Link>}
+          {view !== null && can("integrations.webhooks") && <Link href="/connections?muc=facebook" className={SUB_LINK}>Kết nối Fanpage</Link>}
+        </nav>
+      </div>
       {view === null ? (
         <EmptyState variant="ax" icon={Inbox} message="Bạn chưa có quyền xem hộp thư." />
       ) : view === "zalo" ? (

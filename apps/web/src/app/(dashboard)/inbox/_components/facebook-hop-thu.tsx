@@ -15,7 +15,7 @@ import { useCurrentFanpage } from "@/hooks/use-current-fanpage"
 import { isChannelOff } from "@/lib/channel-off"
 import { cn } from "@/lib/utils"
 import { facebookInboxKey, fetchFacebookInbox, type FacebookInboxFilter, type Interaction } from "@/lib/inbox-queries"
-import { useFacebookConversations, useFacebookMessages, type FacebookConversation } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
+import { useFacebookMessages, type FacebookConversation } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 import { FacebookCustomerSide, FacebookThread } from "@/app/(dashboard)/settings/_components/integrations/facebook-inbox"
 import { CommentCustomerSide, CommentThread } from "./comment-thread"
 import { listSignal } from "./reply-window"
@@ -96,9 +96,6 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
     staleTime: 15_000,
     refetchInterval: 30_000,
   })
-  // Hội thoại Messenger (đã có sẵn): số tin chưa đọc + mốc tin khách để nhắc «còn … trong 24 giờ» ở danh sách.
-  const convs = useFacebookConversations(true)
-  const convById = useMemo(() => new Map((convs.data ?? []).map((c) => [c.id, c] as const)), [convs.data])
   const rows = useMemo(() => {
     const seen = new Set<string>()
     return (list.data?.pages ?? []).flatMap((p) => p.data).filter((r) => r.channel === "facebook" && !seen.has(r.key) && seen.add(r.key))
@@ -113,10 +110,12 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
   // Hội thoại mở từ link có thể không nằm trong danh sách (Page khác / cũ) ⇒ lấy từ chính truy vấn tin nhắn của khung chat.
   const opened = useFacebookMessages(openConvId)
   const selectedConv: FacebookConversation | null =
-    openConvId === null ? null : convById.get(openConvId) ?? (opened.data?.conversation.id === openConvId ? opened.data.conversation : null)
+    openConvId !== null && opened.data?.conversation.id === openConvId ? opened.data.conversation : null
 
-  const fbOff = convs.isError && isChannelOff(convs.error)
-  const noPages = fanpage.enabled && !fanpage.isLoading && fanpage.pages.length === 0
+  // Kênh Fanpage tắt (máy chủ trả 403 cho danh sách Page) = trạng thái trống, không phải lỗi.
+  const fbOff = fanpage.isError && isChannelOff(fanpage.error)
+  // «Chưa nối Fanpage nào» chỉ khi danh sách Page tải XONG và rỗng (lỗi mạng không phải là chưa nối).
+  const noPages = fanpage.isSuccess && fanpage.pages.length === 0
   const filtered = ctl.type !== "" || ctl.unanswered || search.trim() !== ""
   // Chờ biết Page đang chọn: truy vấn đang tắt cũng là «đang tải», không nháy trạng thái trống.
   const loading = fanpage.isLoading || list.isPending
@@ -170,9 +169,8 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
         )}
         <ul>
           {rows.map((r) => {
-            const conv = r.type === "message" && r.ref.conversation_id ? convById.get(r.ref.conversation_id) : undefined
-            const signal = conv ? listSignal(conv, now) : null
-            const name = r.customer_name || (conv?.customer_name ?? "Khách")
+            const signal = r.type === "message" ? listSignal(r, now) : null
+            const name = r.customer_name || "Khách"
             const preview = r.type === "comment" ? `Bình luận: ${r.text || "[không có chữ]"}` : r.text || "—"
             const active = r.type === "comment" ? openComment?.key === r.key : openConvId !== null && openConvId === r.ref.conversation_id
             return (
@@ -181,7 +179,7 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
                   name={name}
                   preview={preview}
                   time={inboxTimeLabel(r.at)}
-                  unread={conv?.unread_count ?? 0}
+                  unread={r.unread_count ?? 0}
                   active={active}
                   channel="facebook"
                   meta={signal ? (

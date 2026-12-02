@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils"
 import { mauPreview } from "./mau-build"
 import { LOAI_MAU, MAU, MUC_MAU, NGANH, fill, mauValues, timMau, type LoaiMau, type Mau, type MauValues, type Nganh } from "./mau-data"
 import { useApplyMau } from "./mau-apply"
-import { LOAI_ICON, MAU_ROUTE, MauGrid } from "./mau-ui"
+import { LOAI_ICON, MAU_ROUTE, MauGrid, PageLockNote, pageUsable } from "./mau-ui"
 
 const NGANH_OPTS = (Object.keys(NGANH) as Nganh[]).map((k) => ({ value: k, label: NGANH[k] }))
 const isLoai = (x: string | null): x is LoaiMau => x === "bl" || x === "kb" || x === "ld"
@@ -40,7 +40,7 @@ function MauPreview({ m, back }: { m: Mau; back: string }) {
   const pv = mauPreview(m, v, now)
   const { apply, pending } = useApplyMau()
   const Icon = LOAI_ICON[m.loai]
-  const needPage = m.loai !== "ld" && !current
+  const needPage = m.loai !== "ld" && !pageUsable(current)
   return (
     <div className="space-y-4" data-testid="mau-preview">
       <Link href={back} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-ax-ink-2 hover:text-ax-ink">
@@ -77,13 +77,14 @@ function MauPreview({ m, back }: { m: Mau; back: string }) {
             )
           })}
           <p className="text-xs text-ax-ink-2">Viết <code>{"{ten}"}</code> để gọi tên khách.</p>
+          {needPage && <PageLockNote page={current} what="dùng mẫu này" />}
           <div className="flex flex-wrap items-center gap-3 border-t border-ax-divider pt-4">
             <Button variant="ax-primary" size="ax" disabled={pending || needPage} onClick={() => void apply(m, v, current)} className="max-sm:h-11 max-sm:w-full">
               {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}Dùng mẫu này
             </Button>
             <p className="min-w-0 flex-1 text-xs text-ax-ink-2">
               {needPage
-                ? "Nối và chọn một Fanpage ở thanh bên trước."
+                ? null
                 : m.loai === "ld"
                   ? "Tạo 3 bài nháp — bài chỉ lên Fanpage khi bạn duyệt."
                   : m.loai === "bl"

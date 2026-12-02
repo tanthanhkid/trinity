@@ -85,3 +85,18 @@ export function MauEmpty({ loai, title, onScratch, disabled }: { loai: Exclude<L
     </section>
   )
 }
+
+/** Fanpage đang chọn dùng được để tạo luật / kịch bản / dùng mẫu: đang bật và còn nối. */
+export function pageUsable(p: { is_active: boolean; disconnected?: boolean } | null | undefined): boolean {
+  return !!p && p.is_active && !p.disconnected
+}
+
+/** Lời giải thích khi Fanpage đang chọn chưa dùng được (tắt / ngắt / chưa có) + link Kết nối. */
+export function PageLockNote({ page, what }: { page: { name: string } | null; what: string }) {
+  return (
+    <p role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-ax-warn-soft px-3 py-2 text-sm text-ax-ink" data-testid="page-lock">
+      {page ? `Fanpage «${page.name}» đang tắt hoặc đã ngắt kết nối nên chưa ${what} được.` : `Chọn một Fanpage đã nối ở thanh bên để ${what}.`}
+      <Link href="/connections?muc=facebook" className="inline-flex min-h-11 items-center font-medium text-ax-primary-ink hover:underline sm:min-h-0">Mở Kết nối Fanpage</Link>
+    </p>
+  )
+}

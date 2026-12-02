@@ -11,7 +11,7 @@ vi.mock("@/lib/api-client", () => ({
   default: { get: vi.fn(async () => ({ data: { data: [] } })), post: (...a: unknown[]) => mockPost(...a), patch: vi.fn(), delete: (...a: unknown[]) => mockDelete(...a) },
 }))
 vi.mock("next/navigation", () => ({ useSearchParams: () => search, useRouter: () => ({ push }), usePathname: () => "/marketing/tu-dong/mau" }))
-vi.mock("@/hooks/use-current-fanpage", () => ({ useCurrentFanpage: () => ({ current: { id: 1, page_id: "111", name: "Tiệm Test" }, pages: [], setCurrent: vi.fn() }) }))
+vi.mock("@/hooks/use-current-fanpage", () => ({ useCurrentFanpage: () => ({ current: { id: 1, page_id: "111", name: "Tiệm Test", is_active: true }, pages: [], setCurrent: vi.fn() }) }))
 vi.mock("@/hooks/use-org-features", () => ({ useOrgFeatures: () => ({ features: {} }) }))
 vi.mock("@/lib/rbac", () => ({ usePermissions: () => ({ can: () => true }) }))
 const undo = vi.fn()

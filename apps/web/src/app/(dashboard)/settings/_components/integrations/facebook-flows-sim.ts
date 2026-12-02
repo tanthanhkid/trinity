@@ -51,11 +51,15 @@ function pageLine(s: FlowStep, name: string): PhoneLine {
 export function runFrom(steps: readonly FlowStep[], startId: string | null, name = SAMPLE_NAME): { lines: PhoneLine[]; waiting: SimWaiting } {
   const lines: PhoneLine[] = []
   let cur = startId
-  for (let sent = 0; ; sent++) {
+  for (let sent = 0, guard = 0; guard < 200; sent++, guard++) {
     const step = cur === null ? undefined : steps.find((s) => s.id === cur)
     if (!step) return { lines, waiting: { kind: "end", reason: "Hết kịch bản — nhân viên trả lời tiếp trong Hộp thư" } }
     if (sent >= MAX_SENDS_PER_PASS) return { lines, waiting: { kind: "end", reason: "Dừng: quá nhiều tin gửi liên tiếp" } }
-    if (step.wait_minutes) lines.push({ kind: "note", id: `w-${step.id}-${sent}`, text: `${waitLabel(step.wait_minutes)} sau…` })
+    if (step.wait_minutes) {
+      lines.push({ kind: "note", id: `w-${step.id}-${lines.length}`, text: `${waitLabel(step.wait_minutes)} sau…` })
+      // Máy chủ: bước có chờ kết thúc lượt gửi; lượt sau (khi tới giờ) đếm lại từ đầu.
+      sent = 0
+    }
     if (step.buttons?.length) {
       const waiting: SimWaiting = { kind: "buttons", stepId: step.id, buttons: step.buttons }
       lines.push({ ...pageLine(step, name), buttons: choicesOf(waiting) } as PhoneLine)
@@ -69,20 +73,21 @@ export function runFrom(steps: readonly FlowStep[], startId: string | null, name
     lines.push(pageLine(step, name))
     cur = nextAfter(steps, step)
   }
+  return { lines, waiting: { kind: "end", reason: "Dừng: quá nhiều tin gửi liên tiếp" } }
 }
 
-/** Khách chọn một lựa chọn trên tin đang chờ ⇒ dòng của khách + bước đi tiếp (null = kết thúc). */
-export function answer(steps: readonly FlowStep[], waiting: SimWaiting, label: string): { line: PhoneLine; next: string | null } | null {
+/** Khách chọn lựa chọn thứ `index` trên tin đang chờ (theo vị trí — chữ trên hai nút có thể trùng) ⇒ dòng của khách + bước đi tiếp (null = kết thúc). */
+export function answer(steps: readonly FlowStep[], waiting: SimWaiting, index: number): { line: PhoneLine; next: string | null } | null {
   if (waiting.kind === "end") return null
   const step = steps.find((s) => s.id === waiting.stepId)
   if (!step) return null
   if (waiting.kind === "buttons") {
-    const b = waiting.buttons.find((x) => (x.title || "…") === label)
+    const b = waiting.buttons[index]
     if (!b) return null
     return { line: { kind: "user", text: b.title }, next: b.next }
   }
-  if (label !== ASK_SAMPLE[waiting.ask]) return null
-  return { line: { kind: "user", text: label }, next: nextAfter(steps, step) }
+  if (index !== 0) return null
+  return { line: { kind: "user", text: ASK_SAMPLE[waiting.ask] }, next: nextAfter(steps, step) }
 }
 
 /** Dòng mở đầu theo cách bắt đầu kịch bản. */

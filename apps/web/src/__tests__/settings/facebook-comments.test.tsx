@@ -55,7 +55,9 @@ describe("FacebookComments", () => {
     expect((await screen.findAllByText("Gửi bảng giá")).length).toBeGreaterThan(0)
     expect(screen.getByText(/Mọi bài · Đang chạy thử/)).toBeTruthy()
     expect(screen.getByText(/Đang chạy · mọi Fanpage/)).toBeTruthy()
-    expect(screen.queryByText("Luật Page khác")).toBeNull()
+    // Luật của Fanpage không còn nối: chỉ đọc, vẫn tắt / xoá được.
+    expect(screen.getByTestId("rules-readonly").textContent).toContain("Luật Page khác")
+    expect(screen.getByRole("switch", { name: "Bật/tắt luật Luật Page khác" })).toBeTruthy()
     expect(await screen.findByText("Giá sao ạ")).toBeTruthy()
     expect(screen.queryByText("Bình luận Page khác")).toBeNull()
     expect(screen.getByText(/Đã trả lời công khai: “Đã nhắn Lan”/)).toBeTruthy()
@@ -178,6 +180,18 @@ describe("FacebookComments", () => {
     expect(await screen.findByRole("region", { name: "Sửa luật Luật vừa tạo" })).toBeTruthy()
   })
 
+  it("?luat= của Fanpage khác ⇒ đổi Fanpage đang làm việc", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/comment-rules") return { data: { data: [RULE, { ...RULE, id: 8, page_id: "2222222" }] } }
+      if (url === "/facebook/comments") return { data: { data: [] } }
+      throw new Error(url)
+    })
+    const sw = vi.fn()
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><FacebookComments page={PAGE} pages={[PAGE, { id: 2, page_id: "2222222", name: "B" } as never]} enabled selected={8} onSwitchPage={sw} /></QueryClientProvider>)
+    await waitFor(() => expect(sw).toHaveBeenCalledWith("2222222"))
+  })
+
   it("explicitPageRef đọc id Page từ mọi dạng link", async () => {
     const { explicitPageRef } = await import("@/app/(dashboard)/settings/_components/integrations/facebook-comments")
     expect(explicitPageRef("https://www.facebook.com/1090368650834107_122112283401318324")).toEqual({ kind: "pair", id: "1090368650834107" })
@@ -257,11 +271,19 @@ describe("FacebookComments", () => {
       await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/comment-rules", expect.objectContaining({ page_id: "111222", post_id: "https://www.facebook.com/111222_700001" })))
     })
 
-    it("Fanpage đang chọn đang tắt ⇒ không tìm, báo rõ", async () => {
-      routes(); renderWith({ ...PAGE_OBJ, is_active: false })
-      await openOnePost()
+    it("Fanpage đang chọn đang tắt ⇒ khoá tạo luật mới (có link Kết nối); sửa luật cũ thì không tìm bài, báo rõ", async () => {
+      mockGet.mockImplementation(async (url: string) => {
+        if (url === "/facebook/comment-rules") return { data: { data: [{ ...RULE, page_id: "111222" }] } }
+        if (url === "/facebook/comments") return { data: { data: [] } }
+        throw new Error(url)
+      })
+      renderWith({ ...PAGE_OBJ, is_active: false })
+      expect(await screen.findByTestId("page-lock")).toHaveTextContent("đang tắt hoặc đã ngắt kết nối")
+      expect(screen.getByRole("button", { name: /Thêm luật/ })).toBeDisabled()
+      await screen.findByTestId("rule-editor")
+      fireEvent.click(screen.getByRole("radio", { name: "Một bài" }))
       expect((screen.getByLabelText(/tìm bài trên Fanpage/i) as HTMLInputElement).disabled).toBe(true)
-      expect(screen.getByText(/đang tắt hoặc đã ngắt kết nối/)).toBeTruthy()
+      expect(screen.getByText(/đang tắt hoặc đã ngắt kết nối nên chưa tìm bài/)).toBeTruthy()
       expect(postCalls()).toHaveLength(0)
     })
 

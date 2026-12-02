@@ -7,6 +7,7 @@ import { showUndoToast } from "@/components/ui/undo-toast"
 import { useSocialMutations } from "@/hooks/use-social"
 import { useCommentRuleMutations, useMessageFlowMutations, type FacebookPageView } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 import { apiErrorMessage } from "@/app/(dashboard)/settings/_components/integrations/webhook-types"
+import { pageUsable } from "./mau-ui"
 import { buildComment, buildDrafts, buildFlow, commentProblem, flowInputProblem } from "./mau-build"
 import type { Mau, MauValues } from "./mau-data"
 
@@ -25,8 +26,8 @@ export function useApplyMau() {
 
   const apply = useCallback(
     async (m: Mau, v: MauValues, page: FacebookPageView | null) => {
-      if (m.loai !== "ld" && !page) {
-        toast.error("Chọn Fanpage ở thanh bên trước khi dùng mẫu")
+      if (m.loai !== "ld" && !pageUsable(page)) {
+        toast.error("Chọn một Fanpage đang bật ở thanh bên trước khi dùng mẫu")
         return
       }
       setPending(true)

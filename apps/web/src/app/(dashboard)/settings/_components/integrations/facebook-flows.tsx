@@ -16,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { PhoneFrame, type PhoneLine } from "@/components/fb/phone-frame"
 import { Segmented } from "@/components/fb/segmented"
 import { useScreenAgent, type ScreenAgentDef } from "@/components/fb/screen-agent"
-import { MauEmpty, MAU_ROUTE } from "@/components/fb/mau/mau-ui"
+import { MauEmpty, MAU_ROUTE, PageLockNote, pageUsable } from "@/components/fb/mau/mau-ui"
 import { cn } from "@/lib/utils"
 import { OptionSelect } from "./option-select"
 import { answer, checkSteps, openerLines, previewPath, runFrom, waitLabel, type SimWaiting } from "./facebook-flows-sim"
@@ -292,9 +292,9 @@ function useFlowSimulator(steps: FlowStep[], opener: PhoneLine[]) {
     const { steps: st, opener: op } = latest.current
     void play(st[0]?.id ?? null, op.map((l) => ({ ...l, id: `${l.id}#${++seq.current}` })))
   }, [play])
-  const choose = useCallback((label: string) => {
+  const choose = useCallback((_label: string, index: number) => {
     if (!waiting || !lines) return
-    const a = answer(latest.current.steps, waiting, label)
+    const a = answer(latest.current.steps, waiting, index)
     if (!a) return
     // Tin đang chờ: bỏ các nút (khách đã chọn), giữ chữ.
     const kept = lines.map((l, i) => (i === lines.length - 1 && l.kind === "page" ? { ...l, buttons: undefined } : l))
@@ -322,6 +322,18 @@ const draftOf = (f: MessageFlow | null): Draft => ({
   linkId: f?.chat_link_id ? String(f.chat_link_id) : "",
   steps: f?.steps ?? [{ id: "s1", text: "" }],
 })
+/** Bước dạng chuẩn (thứ tự khoá cố định, bỏ trường rỗng) để so «bước có đổi không» không lệ thuộc thứ tự khoá máy chủ trả. */
+export function canonSteps(steps: readonly FlowStep[]): string {
+  return JSON.stringify(steps.map((s) => [
+    s.id,
+    s.text,
+    s.wait_minutes || 0,
+    (s.buttons ?? []).map((b) => [b.title, b.next ?? null]),
+    s.ask ?? null,
+    s.next === undefined ? "__auto" : s.next,
+  ]))
+}
+const canonDraft = (d: Draft) => JSON.stringify({ ...d, steps: canonSteps(d.steps) })
 const kwList = (s: string) => s.split(",").map((k) => k.trim()).filter(Boolean)
 
 /** Nút «+» giữa các bước: chọn loại bước rồi chèn ngay sau. */
@@ -371,7 +383,7 @@ function StepRow({ s, i, steps, selected, onSelect, onEdit }: { s: FlowStep; i: 
   )
 }
 
-function FlowEditor({ flow, page, flows, onSelect, onNew, onSaved, runRef, openRuns }: {
+function FlowEditor({ flow, page, flows, canCreate, onSelect, onNew, onSaved, runRef, openRuns }: {
   flow: MessageFlow | null
   page: FacebookPageView
   flows: MessageFlow[]
@@ -380,6 +392,7 @@ function FlowEditor({ flow, page, flows, onSelect, onNew, onSaved, runRef, openR
   onSaved: (id: number) => void
   runRef: React.MutableRefObject<(() => void) | null>
   openRuns?: boolean
+  canCreate: boolean
 }) {
   const m = useMessageFlowMutations()
   const links = useChatLinks(true)
@@ -400,14 +413,14 @@ function FlowEditor({ flow, page, flows, onSelect, onNew, onSaved, runRef, openR
   // Bản trên máy chủ đổi (trợ lý AI sửa, người khác sửa): bản nháp đang sạch ⇒ nạp bản mới; đang sửa dở ⇒ báo, không ghi đè.
   const base = useRef(original)
   const [stale, setStale] = useState(false)
-  const originalKey = JSON.stringify(original)
+  const originalKey = canonDraft(original)
   useEffect(() => {
-    if (originalKey === JSON.stringify(base.current)) return
-    if (JSON.stringify(d) === JSON.stringify(base.current)) { setD(original); setStale(false) }
+    if (originalKey === canonDraft(base.current)) return
+    if (canonDraft(d) === canonDraft(base.current)) { setD(original); setStale(false) }
     else setStale(true)
     base.current = original
   }, [originalKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  const stepsChanged = JSON.stringify(original.steps) !== JSON.stringify(d.steps)
+  const stepsChanged = canonSteps(original.steps) !== canonSteps(d.steps)
   const dirty = !flow || stepsChanged || JSON.stringify({ ...original, steps: 0 }) !== JSON.stringify({ ...d, steps: 0 })
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -583,8 +596,8 @@ function FlowEditor({ flow, page, flows, onSelect, onNew, onSaved, runRef, openR
               {flow.is_active ? "Đang bật" : "Đang tắt"}
             </label>
           )}
-          <OtherFlows flows={flows} current={flow?.id ?? null} onSelect={onSelect} onNew={onNew} />
-          <Button variant="ax-primary" size="ax" onClick={() => save()} disabled={pending || !dirty} className="max-sm:h-11">
+          <OtherFlows flows={flows} current={flow?.id ?? null} onSelect={onSelect} onNew={onNew} canCreate={canCreate} />
+          <Button variant="ax-primary" size="ax" onClick={() => save()} disabled={pending || !dirty || (!flow && !canCreate)} className="max-sm:h-11">
             {pending && <Loader2 className="size-4 animate-spin" />}{flow ? "Lưu thay đổi" : "Tạo kịch bản"}
           </Button>
         </div>
@@ -620,7 +633,7 @@ function StepRowWithAdd({ children }: { children: React.ReactNode }) {
 }
 
 /** «Kịch bản khác»: danh sách kịch bản của Fanpage (tên + Bật/Tắt) và «Kịch bản mới». */
-function OtherFlows({ flows, current, onSelect, onNew }: { flows: MessageFlow[]; current: number | null; onSelect: (id: number) => void; onNew: () => void }) {
+function OtherFlows({ flows, current, onSelect, onNew, canCreate }: { flows: MessageFlow[]; current: number | null; onSelect: (id: number) => void; onNew: () => void; canCreate: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" size="ax" className="max-sm:h-11" />}>
@@ -635,8 +648,8 @@ function OtherFlows({ flows, current, onSelect, onNew }: { flows: MessageFlow[];
           </DropdownMenuItem>
         ))}
         {flows.length > 0 && <DropdownMenuSeparator />}
-        <DropdownMenuItem render={<Link href={`${MAU_ROUTE}?loai=kb`} />} className="gap-2 p-2"><LayoutTemplate className="size-4" />Kịch bản mới từ thư viện mẫu</DropdownMenuItem>
-        <DropdownMenuItem onClick={onNew} className="gap-2 p-2"><Pencil className="size-4" />Kịch bản mới, tự tạo từ đầu</DropdownMenuItem>
+        <DropdownMenuItem disabled={!canCreate} render={<Link href={`${MAU_ROUTE}?loai=kb`} />} className="gap-2 p-2"><LayoutTemplate className="size-4" />Kịch bản mới từ thư viện mẫu</DropdownMenuItem>
+        <DropdownMenuItem disabled={!canCreate} onClick={onNew} className="gap-2 p-2"><Pencil className="size-4" />Kịch bản mới, tự tạo từ đầu</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -644,25 +657,59 @@ function OtherFlows({ flows, current, onSelect, onNew }: { flows: MessageFlow[];
 
 const NO_FLOWS: MessageFlow[] = []
 
+/** Kịch bản chỉ đọc (Fanpage đã gỡ / chưa chọn Page): vẫn tắt và xoá được. */
+function ReadOnlyFlows({ flows, title }: { flows: MessageFlow[]; title: string }) {
+  const m = useMessageFlowMutations()
+  const [del, setDel] = useState<MessageFlow | null>(null)
+  return (
+    <section aria-label={title} className="space-y-2 rounded-[var(--ax-radius-card)] border border-ax-line bg-ax-surface p-4 shadow-ax-card" data-testid="flows-readonly">
+      <h3 className="text-sm font-semibold text-ax-ink">{title}</h3>
+      <ul className="divide-y divide-ax-divider">
+        {flows.map((f) => (
+          <li key={f.id} className="flex flex-wrap items-center gap-3 py-2">
+            <span className="min-w-0 flex-1">
+              <b className="block truncate text-sm text-ax-ink">{f.name}</b>
+              <span className="text-xs text-ax-ink-2">{f.page_name ?? "Fanpage đã gỡ"} · {f.steps.length} bước</span>
+            </span>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <Switch checked={f.is_active} disabled={m.update.isPending} aria-label={`Bật kịch bản ${f.name}`}
+                onCheckedChange={(v) => m.update.mutate({ id: f.id, is_active: v === true }, { onError: (e) => toast.error(apiErrorMessage(e, "Không đổi được")) })} />
+              {f.is_active ? "Bật" : "Tắt"}
+            </label>
+            <Button size="sm" variant="ghost" className="text-ax-danger max-sm:h-11" onClick={() => setDel(f)} aria-label={`Xoá kịch bản ${f.name}`}><Trash2 className="size-4" /></Button>
+          </li>
+        ))}
+      </ul>
+      <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} title="Xoá kịch bản?" confirmLabel="Xoá kịch bản" pending={m.remove.isPending}
+        description={<>Kịch bản <b>{del?.name}</b> và lịch sử lượt chạy sẽ bị xoá. Tin đã gửi vẫn nằm trong hộp thư.</>}
+        onConfirm={() => { if (del) m.remove.mutate(del.id, { onSuccess: () => { toast.success("Đã xoá kịch bản"); setDel(null) }, onError: (e) => toast.error(apiErrorMessage(e, "Không xoá được")) }) }} />
+    </section>
+  )
+}
+
 /**
  * Tự động › Kịch bản nhắn tin (thiết kế 12/2026): hai cột Các bước | Điện thoại. Bấm bước ⇒ khung tô sáng tin tương
  * ứng; «Sửa» ⇒ ngăn sửa thay chỗ điện thoại; «Chạy thử từ đầu» phát trong khung (không gửi gì). Điện thoại thật:
  * Segmented «Các bước | Xem trước». Danh sách kịch bản của Fanpage đang chọn nằm trong «Kịch bản khác».
  * `highlight` = kịch bản được trỏ tới (`?kich-ban=`); thuộc Fanpage khác ⇒ `onSwitchPage` đổi Fanpage đang làm việc.
  */
-export function FacebookFlows({ page, highlight, onSwitchPage }: { page: FacebookPageView | null; highlight?: number; onSwitchPage?: (pageId: string) => void }) {
+export function FacebookFlows({ page, pages = [], highlight, onSwitchPage }: { page: FacebookPageView | null; pages?: FacebookPageView[]; highlight?: number; onSwitchPage?: (pageId: string) => void }) {
   const flows = useMessageFlows(true)
   const pageId = page?.page_id ?? null
   const mine = useMemo(() => (flows.data ?? NO_FLOWS).filter((f) => f.page_id === pageId), [flows.data, pageId])
   const [picked, setPicked] = useState<number | "new" | null>(highlight ?? null)
-  // Kịch bản được trỏ tới thuộc Fanpage khác ⇒ đổi Fanpage đang làm việc (một lần).
-  const switched = useRef(false)
+  // `?kich-ban=` (kể cả đổi khi màn đang mở): chọn kịch bản đó; thuộc Fanpage khác ⇒ đổi Fanpage đang làm việc.
+  const handled = useRef<number | undefined>(undefined)
   useEffect(() => {
-    if (switched.current || !highlight || !flows.data) return
+    if (!highlight || handled.current === highlight || !flows.data) return
+    handled.current = highlight
+    setPicked(highlight)
     const f = flows.data.find((x) => x.id === highlight)
-    switched.current = true
-    if (f && f.page_id !== pageId) onSwitchPage?.(f.page_id)
-  }, [highlight, flows.data, pageId, onSwitchPage])
+    if (f && f.page_id !== pageId && pages.some((p) => p.page_id === f.page_id)) onSwitchPage?.(f.page_id)
+  }, [highlight, flows.data, pageId, pages, onSwitchPage])
+  const usable = pageUsable(page)
+  // Kịch bản của Fanpage không còn trong danh sách (hoặc chưa có Page nào): chỉ đọc, vẫn tắt / xoá được.
+  const orphans = useMemo(() => (flows.data ?? NO_FLOWS).filter((f) => (page ? !pages.some((p) => p.page_id === f.page_id) : true)), [flows.data, page, pages])
   const lastPage = useRef(pageId)
   useEffect(() => {
     if (lastPage.current !== pageId) {
@@ -683,7 +730,7 @@ export function FacebookFlows({ page, highlight, onSwitchPage }: { page: Faceboo
     actions: [
       { label: "Chọn mẫu kịch bản dựng sẵn", hint: "Thư viện mẫu, lọc mẫu kịch bản", href: `${MAU_ROUTE}?loai=kb` },
       ...(hasOpen ? [{ label: "Chạy thử kịch bản đang mở", hint: "Phát trong khung điện thoại, không gửi gì", onClick: runNow }] : []),
-      ...(page ? [{ label: "Tạo kịch bản từ đầu", hint: "Bắt đầu với một bước trống", onClick: startNew }] : []),
+      ...(usable ? [{ label: "Tạo kịch bản từ đầu", hint: "Bắt đầu với một bước trống", onClick: startNew }] : []),
       { label: "Tạo link / mã QR mở chat", hint: "Khách quét mã là vào kịch bản", href: LINK_ROUTE },
     ],
     asks: [
@@ -693,22 +740,30 @@ export function FacebookFlows({ page, highlight, onSwitchPage }: { page: Faceboo
     ],
     can: ["Thêm, sửa, sắp lại bước và nút rẽ nhánh", "Viết tin theo giọng shop", "Hỏi và lưu SĐT, email, ghi chú vào hồ sơ khách", "Chờ tối đa 23 giờ rồi gửi tiếp"],
     limits: ["Không bật kịch bản thay bạn — bạn bấm «Bật»", "Không gửi tin ngoài 24 giờ kể từ tin cuối của khách", "Tối đa 20 bước, 10 nút mỗi bước, chữ trên nút ≤20 ký tự"],
-  }), [runNow, startNew, hasOpen, page])
+  }), [runNow, startNew, hasOpen, usable])
   useScreenAgent(agent)
 
   if (flows.isLoading) return <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />
   if (flows.isError) return <p className="text-sm text-destructive">Không tải được danh sách kịch bản.</p>
-  if (!page) return null
+  const readOnly = orphans.length > 0 && <ReadOnlyFlows flows={orphans} title={page ? "Kịch bản của Fanpage đã gỡ" : "Kịch bản đã có"} />
+  if (!page) return <div className="space-y-4"><PageLockNote page={null} what="dựng kịch bản" />{readOnly}</div>
+  const lock = !usable && <PageLockNote page={page} what="tạo kịch bản mới" />
   if (!mine.length && picked !== "new") {
     return (
       <div className="space-y-4">
         <p className="text-sm text-ax-ink-2">Khách nhắn Fanpage → Fanpage trả lời theo các bước có sẵn: chào, nút cho khách chọn, xin SĐT hoặc email rồi lưu vào khách hàng.</p>
-        <MauEmpty loai="kb" title="Chưa có kịch bản nhắn tin nào" onScratch={startNew} />
+        {lock}
+        <MauEmpty loai="kb" title="Chưa có kịch bản nhắn tin nào" onScratch={startNew} disabled={!usable} />
+        {readOnly}
       </div>
     )
   }
   return (
-    <FlowEditor key={`${pageId}-${current?.id ?? "new"}`} flow={current} page={page} flows={mine}
-      onSelect={setPicked} onNew={startNew} onSaved={setPicked} runRef={runRef} openRuns={!!highlight && current?.id === highlight} />
+    <div className="space-y-4">
+      {lock}
+      <FlowEditor key={`${pageId}-${current?.id ?? "new"}`} flow={current} page={page} flows={mine} canCreate={usable}
+        onSelect={setPicked} onNew={startNew} onSaved={setPicked} runRef={runRef} openRuns={!!highlight && current?.id === highlight} />
+      {readOnly}
+    </div>
   )
 }

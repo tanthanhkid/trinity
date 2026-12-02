@@ -37,9 +37,10 @@ Sub-pages, each with its own URL (static export: one `page.tsx` per folder, so t
 | | Posting channels (OAuth result `?social=`) | `/marketing/noi-dung/kenh` |
 | | Drafts (`?draft=`) | `/marketing/noi-dung/nhap` |
 | | Library and snippets (`?media=`) | `/marketing/noi-dung/thu-vien` |
-| Tự động | Comment replies | `/marketing/tu-dong/binh-luan` |
-| | Message flows (`?kich-ban=`) | `/marketing/tu-dong/kich-ban` |
-| | Chat links and QR (`?link=`) | `/marketing/tu-dong/link-chat` |
+| Tự động | Comment replies (`?luat=` selects one rule) | `/marketing/tu-dong/binh-luan` |
+| | Message flows (`?kich-ban=`; a flow of another Page switches the working Page) | `/marketing/tu-dong/kich-ban` |
+| | Chat links and QR (`?link=`) — one way to start a flow, shown under the "Kịch bản nhắn tin" tab | `/marketing/tu-dong/link-chat` |
+| | Template library (`?loai=bl\|kb\|ld` filters by kind, `?mau=<id>` opens a template) | `/marketing/tu-dong/mau` |
 | Chiến dịch | Messenger broadcasts (`?luot=`) | `/marketing/chien-dich/messenger` |
 | | ZNS | `/marketing/chien-dich/zns` |
 | Hiệu quả | New customers by channel and Page (week / month) | `/marketing/hieu-qua/khach` |
@@ -80,3 +81,17 @@ The AI tool `get_marketing_summary` (read-only, `period`) returns the same data.
 
 Code: `apps/web/src/app/(dashboard)/marketing/` (pages; `_components/marketing-nav.ts` routes and redirects, `marketing-shell.tsx`,
 `marketing-hub.tsx`, `content-pages.tsx`, `tool-pages.tsx`, `social/` the posting components), `server/crates/mod-reports/src/marketing.rs`.
+
+## Tự động (12/2026 design)
+
+Comment rules, message flows and chat links follow the **working Page picked in the sidebar**; the screens have no Page selector.
+Legacy rules with no Page ("every Page") stay listed and keep their scope when edited. Rules and flows of a Page that is no longer
+connected are listed read-only so they can be switched off or deleted.
+
+Template library: 12 templates using only what the server supports (comment rules: keywords, public replies, one text-only private
+reply, hide comments with a phone number; flows: keyword or first-message trigger, messages, buttons, ask phone/email/note, wait ≤ 23 h;
+posts: drafts). "Dùng mẫu này" creates the item with the existing API — a comment rule in test mode, a flow switched off, or three post
+drafts (never published) — then opens it; the toast's undo deletes exactly what was created. Nothing is created from URL parameters.
+
+Flow "Chạy thử từ đầu" plays the flow inside the phone frame in the browser from the flow definition; it sends nothing.
+

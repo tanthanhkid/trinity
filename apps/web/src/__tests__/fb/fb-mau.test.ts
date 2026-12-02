@@ -72,15 +72,22 @@ describe("Chạy thử kịch bản trên trình duyệt", () => {
     const a = runFrom(STEPS, "s1")
     expect(a.lines.at(-1)).toMatchObject({ kind: "page", text: "Chào Lan", buttons: ["Đặt", "Gặp NV"] })
     expect(a.waiting.kind).toBe("buttons")
-    const b = answer(STEPS, a.waiting, "Đặt")
+    const b = answer(STEPS, a.waiting, 0)
     expect(b).toMatchObject({ line: { kind: "user", text: "Đặt" }, next: "s2" })
     const c = runFrom(STEPS, b!.next)
     expect(c.waiting).toMatchObject({ kind: "ask", ask: "phone" })
-    const d = answer(STEPS, c.waiting, "0909 123 456")
+    const d = answer(STEPS, c.waiting, 0)
     const e = runFrom(STEPS, d!.next)
     expect(e.lines[0]).toMatchObject({ kind: "note", text: "1 giờ 30 phút sau…" })
     expect(e.waiting.kind).toBe("end")
-    expect(answer(STEPS, a.waiting, "không có")).toBeNull()
+    expect(answer(STEPS, a.waiting, 5)).toBeNull()
+  })
+
+  it("hai nút cùng chữ rẽ đúng nhánh theo vị trí; bước có chờ đếm lại số tin gửi liên tiếp", () => {
+    const dup: FlowStep[] = [{ id: "a", text: "x", buttons: [{ title: "Có", next: "b" }, { title: "Có", next: "c" }] }, { id: "b", text: "B", next: null }, { id: "c", text: "C", next: null }]
+    expect(answer(dup, runFrom(dup, "a").waiting, 1)?.next).toBe("c")
+    const long: FlowStep[] = Array.from({ length: 14 }, (_x, i) => ({ id: `s${i}`, text: `${i}`, ...(i === 8 ? { wait_minutes: 5 } : {}) }))
+    expect(runFrom(long, "s0").waiting).toMatchObject({ kind: "end", reason: expect.stringMatching(/Hết kịch bản/) })
   })
 
   it("vòng tự gửi bị chặn khi kiểm; chạy thử không lặp mãi", () => {

@@ -38,19 +38,19 @@ function FacebookTool({ what, children }: { what: string; children: (pages: Retu
   )
 }
 
-/** Tự động › Bình luận → nhắn riêng — mọi thứ thuộc Fanpage đang chọn ở thanh bên; `?luat=` chọn sẵn một luật (vd vừa tạo từ Thư viện mẫu). */
+/** Tự động › Bình luận → nhắn riêng — mọi thứ thuộc Fanpage đang chọn ở thanh bên; `?luat=` chọn sẵn một luật (vd vừa tạo từ Thư viện mẫu; thuộc Fanpage khác ⇒ đổi Fanpage). */
 export function CommentsPage() {
   const params = useSearchParams()
   const status = useFacebookStatus(true)
   const fp = useCurrentFanpage()
-  return <FacebookTool what="tự động trả lời bình luận">{(pages) => <FacebookComments page={fp.current} pages={pages} enabled={!!status.data?.comment_automation} selected={num(params.get("luat"))} />}</FacebookTool>
+  return <FacebookTool what="tự động trả lời bình luận">{(pages) => <FacebookComments page={fp.current} pages={pages} enabled={!!status.data?.comment_automation} selected={num(params.get("luat"))} onSwitchPage={fp.setCurrent} />}</FacebookTool>
 }
 
 /** Tự động › Kịch bản nhắn tin; `?kich-ban=` chọn sẵn một kịch bản (thuộc Fanpage khác ⇒ đổi Fanpage đang làm việc). */
 export function FlowsPage() {
   const params = useSearchParams()
   const fp = useCurrentFanpage()
-  return <FacebookTool what="dựng kịch bản nhắn tin">{() => <FacebookFlows page={fp.current} highlight={num(params.get("kich-ban"))} onSwitchPage={fp.setCurrent} />}</FacebookTool>
+  return <FacebookTool what="dựng kịch bản nhắn tin">{(pages) => <FacebookFlows page={fp.current} pages={pages} highlight={num(params.get("kich-ban"))} onSwitchPage={fp.setCurrent} />}</FacebookTool>
 }
 
 /** Tự động › Kịch bản › Link & QR mở chat (một cách bắt đầu kịch bản); `?link=` tô sáng một link. */

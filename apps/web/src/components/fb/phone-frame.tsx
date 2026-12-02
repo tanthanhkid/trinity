@@ -31,7 +31,7 @@ export function PhoneFrame({
   footer?: ReactNode
   className?: string
   /** Bấm nút trả lời nhanh trong khung (chạy thử rẽ nhánh). */
-  onButton?: (label: string) => void
+  onButton?: (label: string, index: number) => void
 }) {
   return (
     <figure className={cn("fb-phone", className)} aria-label={`Xem trước: khách thấy gì trên ${title}`}>
@@ -63,8 +63,8 @@ export function PhoneFrame({
               <p className={cn("fb-phone-msg", l.highlight && "is-hl")}>{l.text || " "}</p>
               {l.kind === "page" && l.buttons && l.buttons.length > 0 && (
                 <div className="fb-phone-qr">
-                  {l.buttons.map((b) => (
-                    <button key={b} type="button" onClick={onButton ? () => onButton(b) : undefined} disabled={!onButton} className="fb-phone-qr-btn">
+                  {l.buttons.map((b, bi) => (
+                    <button key={`${bi}-${b}`} type="button" onClick={onButton ? () => onButton(b, bi) : undefined} disabled={!onButton} className="fb-phone-qr-btn">
                       {b}
                     </button>
                   ))}

@@ -16,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { PhoneFrame, type PhoneLine } from "@/components/fb/phone-frame"
 import { Segmented } from "@/components/fb/segmented"
 import { useScreenAgent, type ScreenAgentDef } from "@/components/fb/screen-agent"
-import { CreateMenu, MauEmpty, MAU_ROUTE } from "@/components/fb/mau/mau-ui"
+import { CreateMenu, MauEmpty, MAU_ROUTE, PageLockNote, pageUsable } from "@/components/fb/mau/mau-ui"
 import { useSocialPosts } from "@/hooks/use-social"
 import { cn } from "@/lib/utils"
 import { OptionSelect } from "./option-select"
@@ -246,7 +246,7 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
   // Bài Trinity đã đăng lên Fanpage này: link có sẵn id <page>_<post> ⇒ chọn thẳng.
   const recent = (social.data?.data ?? [])
     .flatMap((p) => p.targets.filter((t) => t.network === "facebook" && t.status === "published" && t.url && /\d+_\d+/.test(t.url)).map((t) => ({ url: t.url as string, label: p.content.replace(/\s+/g, " ").slice(0, 60) })))
-    .filter((x) => allPages || x.url.includes(`${rulePage?.page_id ?? page.page_id}_`))
+    .filter((x) => allPages || new RegExp(`(^|\\D)${rulePage?.page_id ?? page.page_id}_\\d+`).test(x.url))
     .slice(0, 10)
   const searchPage = rulePage && rulePage.is_active ? rulePage : null
   const searchHint = rulePage ? "Fanpage này đang tắt hoặc đã ngắt kết nối nên chưa tìm bài được. Bật lại Fanpage hoặc dán link bài." : "Fanpage của luật này không còn kết nối với Trinity nên không tìm được bài. Kết nối lại Fanpage, hoặc dán link bài."
@@ -520,12 +520,41 @@ function CommentRow({ c }: { c: FacebookCommentView }) {
 
 const EMPTY_LIST: CommentRule[] = []
 
+/** Luật chỉ đọc (Fanpage đã gỡ / chưa chọn Page): vẫn tắt và xoá được. */
+function ReadOnlyRules({ rules, title }: { rules: CommentRule[]; title: string }) {
+  const m = useCommentRuleMutations()
+  const [del, setDel] = useState<CommentRule | null>(null)
+  return (
+    <section aria-label={title} className="space-y-2 rounded-[var(--ax-radius-card)] border border-ax-line bg-ax-surface p-4 shadow-ax-card" data-testid="rules-readonly">
+      <h3 className="text-sm font-semibold text-ax-ink">{title}</h3>
+      <ul className="divide-y divide-ax-divider">
+        {rules.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center gap-3 py-2">
+            <span className="min-w-0 flex-1">
+              <b className="block truncate text-sm text-ax-ink">{r.name}</b>
+              <span className="text-xs text-ax-ink-2">{r.page_id === null ? "Mọi Fanpage" : "Fanpage đã gỡ"} · {ruleState(r).label}</span>
+            </span>
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <Switch checked={r.is_active} disabled={m.update.isPending} aria-label={`Bật/tắt luật ${r.name}`}
+                onCheckedChange={(v) => m.update.mutate({ id: r.id, is_active: v === true }, { onError: (e) => toast.error(apiErrorMessage(e, "Không đổi được")) })} />
+              {r.is_active ? "Bật" : "Tắt"}
+            </label>
+            <Button size="sm" variant="ghost" className="text-ax-danger max-sm:h-11" onClick={() => setDel(r)} aria-label={`Xoá luật ${r.name}`}><Trash2 className="size-4" /></Button>
+          </li>
+        ))}
+      </ul>
+      <ConfirmDialog open={!!del} onOpenChange={(o) => !o && setDel(null)} pending={m.remove.isPending} title={`Xoá luật "${del?.name ?? ""}"?`} description="Bình luận đã xử lý vẫn được giữ lại."
+        onConfirm={() => { if (del) m.remove.mutate(del.id, { onSuccess: () => { toast.success("Đã xoá luật"); setDel(null) }, onError: (e) => toast.error(apiErrorMessage(e, "Không xoá được")) }) }} />
+    </section>
+  )
+}
+
 /**
  * Tự động › Bình luận → nhắn riêng: luật của Fanpage đang chọn (và luật cũ «Mọi Fanpage») ở cột trái, ngăn sửa có
  * «Khách sẽ thấy» ở cột phải; chạy thử với bình luận mẫu; bình luận gần đây của Fanpage này + trả lời tay.
  * `selected` = luật được trỏ tới (`?luat=`, vd vừa tạo từ Thư viện mẫu).
  */
-export function FacebookComments({ page, pages, enabled, selected }: { page: FacebookPageView | null; pages: FacebookPageView[]; enabled: boolean; selected?: number }) {
+export function FacebookComments({ page, pages, enabled, selected, onSwitchPage }: { page: FacebookPageView | null; pages: FacebookPageView[]; enabled: boolean; selected?: number; onSwitchPage?: (pageId: string) => void }) {
   const rules = useCommentRules(true)
   const [onlyUnanswered, setOnlyUnanswered] = useState(false)
   const comments = useFacebookComments(true, onlyUnanswered)
@@ -540,15 +569,28 @@ export function FacebookComments({ page, pages, enabled, selected }: { page: Fac
     if (lastPage.current === pageId) return
     const prev = lastPage.current
     lastPage.current = pageId
-    // Page vừa tải xong (trước đó chưa có) ⇒ giữ luật được trỏ tới (`?luat=`).
-    if (prev !== null) setEditing(null)
-  }, [pageId])
-  const current = editing === "new" ? null : mine.find((r) => r.id === editing) ?? (editing === null ? mine[0] : undefined) ?? null
+    // Page vừa tải xong (trước đó chưa có) ⇒ giữ luật được trỏ tới (`?luat=`); đổi Page ⇒ chỉ giữ luật thuộc Page mới.
+    if (prev !== null) setEditing((e) => (typeof e === "number" && rules.data?.some((r) => r.id === e && (r.page_id === pageId || r.page_id === null)) ? e : null))
+  }, [pageId, rules.data])
+  // `?luat=` (kể cả đổi khi màn đang mở): chọn luật đó; thuộc Fanpage khác còn nối ⇒ đổi Fanpage đang làm việc.
+  const handled = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (!selected || handled.current === selected || !rules.data) return
+    handled.current = selected
+    setEditing(selected)
+    const r = rules.data.find((x) => x.id === selected)
+    if (r?.page_id && r.page_id !== pageId && pages.some((p) => p.page_id === r.page_id)) onSwitchPage?.(r.page_id)
+  }, [selected, rules.data, pageId, pages, onSwitchPage])
+  const usable = pageUsable(page)
+  // Luật của Fanpage không còn trong danh sách (hoặc chưa có Page nào): chỉ đọc, vẫn tắt / xoá được.
+  const orphans = useMemo(() => (rules.data ?? EMPTY_LIST).filter((r) => (page ? r.page_id !== null && !pages.some((p) => p.page_id === r.page_id) : true)), [rules.data, page, pages])
+  // Luật được trỏ tới không thuộc Page này ⇒ rơi về luật đầu tiên.
+  const current = editing === "new" ? null : mine.find((r) => r.id === editing) ?? mine[0] ?? null
   const shown: number | "new" | null = editing === "new" ? "new" : current?.id ?? null
   const tryRef = useRef<HTMLInputElement>(null)
   const startNew = useCallback(() => setEditing("new"), [])
   const focusTry = useCallback(() => { tryRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); tryRef.current?.focus({ preventScroll: true }) }, [])
-  const hasPage = !!page
+  const hasPage = usable
   const agent = useMemo<ScreenAgentDef>(() => ({
     name: "Bình luận",
     role: "Dựng luật bình luận → nhắn riêng",
@@ -578,7 +620,7 @@ export function FacebookComments({ page, pages, enabled, selected }: { page: Fac
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-ax-ink-2">Bình luận có từ khoá → trả lời công khai và nhắn riêng vào Messenger. Luật mới ở chế độ chạy thử, xem kết quả ổn rồi mới bật chạy thật.</p>
-        {!empty && <CreateMenu loai="bl" label="Thêm luật" onScratch={startNew} disabled={!page} scratchHint="Tự đặt từ khoá và câu trả lời" />}
+        {!empty && <CreateMenu loai="bl" label="Thêm luật" onScratch={startNew} disabled={!usable} scratchHint="Tự đặt từ khoá và câu trả lời" />}
       </div>
       {!enabled && (
         <p className="flex items-start gap-2 rounded-lg bg-ax-warn-soft p-3 text-sm text-ax-ink">
@@ -587,7 +629,8 @@ export function FacebookComments({ page, pages, enabled, selected }: { page: Fac
       )}
       {rules.isLoading && <div className="flex items-center gap-2 text-sm text-ax-ink-2"><Loader2 className="size-4 animate-spin" /> Đang tải...</div>}
       {rules.isError && <FieldError>Không tải được luật.</FieldError>}
-      {empty && <MauEmpty loai="bl" title="Chưa có luật bình luận nào" onScratch={startNew} disabled={!page} />}
+      {!usable && <PageLockNote page={page} what="tạo luật mới" />}
+      {empty && page && <MauEmpty loai="bl" title="Chưa có luật bình luận nào" onScratch={startNew} disabled={!usable} />}
       {!empty && rules.isSuccess && page && (
         <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
           {mine.length > 0 ? <RuleList rules={mine} selected={shown} onSelect={setEditing} /> : <span className="max-lg:hidden" />}
@@ -597,6 +640,7 @@ export function FacebookComments({ page, pages, enabled, selected }: { page: Fac
           )}
         </div>
       )}
+      {orphans.length > 0 && <ReadOnlyRules rules={orphans} title={page ? "Luật của Fanpage đã gỡ" : "Luật đã có"} />}
       {page && <TryRule pageId={page.page_id} inputRef={tryRef} />}
       <Card>
         <CardContent className="py-4">

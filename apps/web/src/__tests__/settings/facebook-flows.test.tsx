@@ -33,7 +33,7 @@ function renderIt(flows: unknown[], highlight?: number, onSwitchPage = vi.fn()) 
     return { data: { data: [] } }
   })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}><FacebookFlows page={PAGE} highlight={highlight} onSwitchPage={onSwitchPage} /></QueryClientProvider>)
+  return render(<QueryClientProvider client={qc}><FacebookFlows page={PAGE} pages={[PAGE, { id: 2, page_id: "222", name: "B" } as never]} highlight={highlight} onSwitchPage={onSwitchPage} /></QueryClientProvider>)
 }
 
 describe("FacebookFlows", () => {
@@ -67,6 +67,25 @@ describe("FacebookFlows", () => {
     const sw = vi.fn()
     renderIt([{ ...FLOW, page_id: "222" }], 7, sw)
     await waitFor(() => expect(sw).toHaveBeenCalledWith("222"))
+  })
+
+  it("kịch bản của Fanpage đã gỡ: chỉ đọc, vẫn tắt / xoá được", async () => {
+    renderIt([FLOW, { ...FLOW, id: 8, name: "Kịch bản Page gỡ", page_id: "999", page_name: null }])
+    const ro = await screen.findByTestId("flows-readonly")
+    expect(ro.textContent).toContain("Kịch bản Page gỡ")
+    expect(ro.textContent).toContain("Fanpage đã gỡ")
+    mockPatch.mockResolvedValue({ data: {} })
+    fireEvent.click(screen.getByRole("switch", { name: "Bật kịch bản Kịch bản Page gỡ" }))
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/facebook/flows/8", { is_active: true }))
+  })
+
+  it("Fanpage đang chọn đang tắt ⇒ khoá tạo mới, có lời giải thích + link Kết nối", async () => {
+    mockGet.mockImplementation(async () => ({ data: { data: [] } }))
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const off = { ...(PAGE as object), is_active: false } as never
+    render(<QueryClientProvider client={qc}><FacebookFlows page={off} pages={[off]} /></QueryClientProvider>)
+    expect(await screen.findByTestId("page-lock")).toHaveTextContent("đang tắt hoặc đã ngắt kết nối")
+    expect(screen.getByRole("button", { name: "Tự tạo từ đầu" })).toBeDisabled()
   })
 
   it("bật kịch bản gửi PATCH is_active", async () => {
@@ -115,7 +134,7 @@ describe("FacebookFlows", () => {
       return { data: { data: [] } }
     })
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={qc}><FacebookFlows page={PAGE} /></QueryClientProvider>)
+    render(<QueryClientProvider client={qc}><FacebookFlows page={PAGE} pages={[PAGE]} /></QueryClientProvider>)
     await screen.findByTestId("flow-editor")
     flow = { ...FLOW, steps: [{ id: "s1", text: "Chào mới từ trợ lý" }, ...FLOW.steps.slice(1)] }
     await qc.invalidateQueries()

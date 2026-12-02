@@ -60,7 +60,10 @@ Independently of rules, every comment is linked to a customer: a matching phone 
 then the Messenger contact; otherwise a new customer is created (with the Page's customer source and default assignee) when the
 commenter is known or left a phone number.
 
-- Screen: the comments view of the Facebook inbox (rule list and rule form).
+- Screen: Tự động › Bình luận → nhắn riêng (`/marketing/tu-dong/binh-luan`, `?luat=` selects a rule). Rules are listed for the working
+  Page picked in the sidebar; new rules get that Page (no Page selector). Legacy rules with no Page (every Page) are still listed and keep
+  that scope when edited; rules of a Page no longer connected are listed read-only (switch off / delete). The rule editor shows what the
+  customer will see (under the post and in the private message) as the text is typed.
 - Targeting a specific post needs its post id. For a Page **cover photo** or any photo, the post id is `<page_id>_<photo fbid>`
   (the `fbid` from the photo link), not the photo id alone. Links copied from another Page are rejected rather than guessed.
 - **Finding the post from the Page.** In the rule form, the "Only this post" field can also be filled by searching the Page itself,

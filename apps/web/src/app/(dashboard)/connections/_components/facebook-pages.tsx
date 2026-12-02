@@ -16,8 +16,7 @@ import { useAuthStore } from "@/store/auth"
 import { SetupHelp, useFacebookReturn } from "@/app/(dashboard)/settings/_components/integrations/facebook-panel"
 import {
   FB_KEYS,
-  TOKEN_STATUS_LABELS,
-  goToFacebookDialog,
+    goToFacebookDialog,
   useAdminGuide,
   useFacebookPageMutations,
   useFacebookPages,
@@ -156,43 +155,59 @@ function FanpageRow({ page, now, commentAutomation, connect, connecting, connect
   )
 }
 
-/** Gỡ Page có Hoàn tác: máy chủ xoá token khi gỡ nên không hoàn tác được sau đó ⇒ HOÃN lệnh gỡ tới khi toast Hoàn tác hết hạn. */
+/**
+ * Gỡ Page có Hoàn tác: máy chủ xoá token khi gỡ nên không hoàn tác được sau đó ⇒ HOÃN lệnh gỡ tới khi toast Hoàn tác hết hạn.
+ * Rời màn, chuyển sang Facebook hay đóng tab khi lệnh gỡ còn chờ ⇒ gỡ luôn (người dùng đã bấm gỡ, không hoàn tác) và đóng toast.
+ */
 function useDeferredRemove() {
   const qc = useQueryClient()
-  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
+  const pending = useRef(new Map<number, { timer: ReturnType<typeof setTimeout>; toastId: string | number; name: string }>())
   const [hidden, setHidden] = useState<Set<number>>(() => new Set())
-  const fire = (id: number, name: string) => {
-    timers.current.delete(id)
+  const unhide = (id: number) => setHidden((h) => { const n = new Set(h); n.delete(id); return n })
+  const send = (id: number, name: string, quiet: boolean) =>
     apiClient
       .delete(`/facebook/pages/${id}`)
       .then(() => qc.invalidateQueries({ queryKey: FB_KEYS.pages }))
-      .catch((e) => toast.error(apiErrorMessage(e, `Không gỡ được ${name}`)))
-      .finally(() => setHidden((h) => { const n = new Set(h); n.delete(id); return n }))
-  }
-  // Rời màn khi lệnh gỡ còn chờ ⇒ gỡ luôn (người dùng đã bấm gỡ và không hoàn tác).
-  useEffect(() => {
-    const map = timers.current
-    return () => {
-      for (const [id, t] of map) {
-        clearTimeout(t)
-        void apiClient.delete(`/facebook/pages/${id}`).then(() => qc.invalidateQueries({ queryKey: FB_KEYS.pages })).catch(() => undefined)
-      }
-      map.clear()
+      .catch((e) => { if (!quiet) toast.error(apiErrorMessage(e, `Không gỡ được ${name}`)) })
+  /** Gửi ngay mọi lệnh gỡ còn chờ (không đợi hết thời gian hoàn tác). */
+  const flushNow = () => {
+    for (const [id, x] of pending.current) {
+      clearTimeout(x.timer)
+      toast.dismiss(x.toastId)
+      void send(id, x.name, true)
     }
-  }, [qc])
+    pending.current.clear()
+  }
+  const flushRef = useRef(flushNow)
+  useEffect(() => {
+    flushRef.current = flushNow
+  })
+  useEffect(() => {
+    const onHide = () => flushRef.current()
+    window.addEventListener("pagehide", onHide)
+    return () => {
+      window.removeEventListener("pagehide", onHide)
+      onHide()
+    }
+  }, [])
   const remove = (p: FacebookPageView) => {
     setHidden((h) => new Set(h).add(p.id))
-    timers.current.set(p.id, setTimeout(() => fire(p.id, p.name), UNDO_TOAST_DURATION + 300))
-    showUndoToast(`Đã gỡ «${p.name}» khỏi Trinity — hội thoại cũ vẫn giữ`, {
+    const timer = setTimeout(() => {
+      pending.current.delete(p.id)
+      void send(p.id, p.name, false).finally(() => unhide(p.id))
+    }, UNDO_TOAST_DURATION + 300)
+    const toastId = showUndoToast(`Đã gỡ «${p.name}» khỏi Trinity — hội thoại cũ vẫn giữ`, {
       onUndo: () => {
-        const t = timers.current.get(p.id)
-        if (t) clearTimeout(t)
-        timers.current.delete(p.id)
-        setHidden((h) => { const n = new Set(h); n.delete(p.id); return n })
+        const x = pending.current.get(p.id)
+        if (!x) return
+        clearTimeout(x.timer)
+        pending.current.delete(p.id)
+        unhide(p.id)
       },
     })
+    pending.current.set(p.id, { timer, toastId, name: p.name })
   }
-  return { hidden, remove }
+  return { hidden, remove, flush: flushNow }
 }
 
 /**
@@ -206,12 +221,13 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
   const pages = useFacebookPages(true)
   const m = useFacebookPageMutations()
   const legacy = useFacebookReturn()
-  const { hidden, remove } = useDeferredRemove()
+  const { hidden, remove, flush } = useDeferredRemove()
   const [guideFor, setGuideFor] = useState<number | null>(null)
   // Mốc «bây giờ» = lúc tải danh sách (danh sách tự làm mới), không gọi Date.now() trong render.
   const now = pages.dataUpdatedAt
 
-  const connect = () => m.connect.mutate(undefined, { onSuccess: goToFacebookDialog, onError: (e) => toast.error(apiErrorMessage(e, "Không mở được hộp thoại Facebook")) })
+  // Sang Facebook là rời trang hẳn ⇒ gửi trước lệnh gỡ còn chờ.
+  const connect = () => m.connect.mutate(undefined, { onSuccess: (url) => { flush(); goToFacebookDialog(url) }, onError: (e) => toast.error(apiErrorMessage(e, "Không mở được hộp thoại Facebook")) })
   const connectDisabled = !status.data?.configured || !status.data.secret_key_configured || m.connect.isPending
   const all = sortFanpages((pages.data ?? []).filter((p) => !hidden.has(p.id)), now)
   const live = all.filter((p) => !p.disconnected)
@@ -235,9 +251,14 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
           onClick: () => {
             const { live: list, check } = latest.current
             if (list.length === 0) return void toast.message("Chưa có Fanpage nào đang nối")
-            for (const p of list) {
-              check.mutate(p.id, { onSuccess: (r) => toast.success(`${p.name}: ${TOKEN_STATUS_LABELS[r.token_status]}`), onError: (e) => toast.error(apiErrorMessage(e, `Không kiểm tra được ${p.name}`)) })
-            }
+            // Mỗi Page một lệnh kiểm; gom kết quả thành MỘT thông báo (callback từng lần mutate chỉ chạy cho lần cuối).
+            void Promise.allSettled(list.map((p) => check.mutateAsync(p.id))).then((rs) => {
+              const failed = list.filter((_, i) => rs[i].status === "rejected").map((p) => p.name)
+              const bad = rs.flatMap((r, i) => (r.status === "fulfilled" && (r.value.token_status === "invalid" || r.value.token_status === "expired") ? [list[i].name] : []))
+              if (failed.length === 0 && bad.length === 0) toast.success(`Đã kiểm ${list.length} Fanpage: kết nối ổn`)
+              if (bad.length > 0) toast.error(`Cần nối lại: ${bad.join(", ")}`)
+              if (failed.length > 0) toast.error(`Không kiểm tra được: ${failed.join(", ")}`)
+            })
           },
         },
         {
@@ -284,9 +305,11 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
               {pages.isSuccess ? (live.length === 0 ? "Chưa nối Fanpage nào" : `Đang nối ${live.length} Fanpage` + (lost.length > 0 ? ` · ${lost.length} cần nối lại` : "")) : "Đang tải…"}
             </span>
           </div>
-          <Button variant="ax-primary" size="ax" onClick={connect} disabled={connectDisabled}>
-            {m.connect.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}Chọn thêm Fanpage
-          </Button>
+          {!(pages.isSuccess && all.length === 0) && (
+            <Button variant="ax-primary" size="ax" onClick={connect} disabled={connectDisabled}>
+              {m.connect.isPending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}Chọn thêm Fanpage
+            </Button>
+          )}
         </div>
         <p className="border-t border-ax-divider px-5 py-3 text-[13px] text-ax-ink-2 max-md:px-4">
           Facebook mở ra để bạn chọn các Fanpage cần nối và cấp quyền; muốn dùng tài khoản Facebook khác thì đăng xuất Facebook trước.
@@ -296,8 +319,8 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
       {pages.isLoading && <div className="flex items-center gap-2 text-sm text-ax-ink-2"><Loader2 className="size-4 animate-spin" aria-hidden />Đang tải danh sách Fanpage…</div>}
       {pages.isError && <ErrorState compact title="Không tải được danh sách Fanpage" error={pages.error} onRetry={() => void pages.refetch()} retrying={pages.isFetching} />}
       {pages.isSuccess && all.length === 0 && (
-        <EmptyState variant="ax" icon={SlidersHorizontal} title="Chưa nối Fanpage nào" message="Bấm «Chọn thêm Fanpage» rồi chọn Fanpage trong hộp thoại Facebook. Tin nhắn và bình luận của Fanpage sẽ về Hộp thư."
-          action={<Button variant="ax-primary" size="ax" onClick={connect} disabled={connectDisabled}><Plus className="size-4" aria-hidden />Chọn thêm Fanpage</Button>} />
+        <EmptyState variant="ax" icon={SlidersHorizontal} title="Chưa nối Fanpage nào" message="Đăng nhập Facebook rồi chọn Fanpage trong hộp thoại Facebook. Tin nhắn và bình luận của Fanpage sẽ về Hộp thư."
+          action={<Button variant="ax-primary" size="ax" onClick={connect} disabled={connectDisabled}><Plus className="size-4" aria-hidden />Nối Facebook và chọn Fanpage</Button>} />
       )}
       {all.length > 0 && (
         <section aria-labelledby="fb-list-t" className="ax-card overflow-hidden">

@@ -29,7 +29,7 @@ function ConnectionsContent() {
   const view = connectionsView(new URLSearchParams(params.toString()), facebookVisible)
 
   if (view.kind === "facebook") return <FacebookPages advancedVisible={visible.some((v) => v !== "facebook")} />
-  if (view.kind === "facebook-page") return <FacebookPanel initialPageId={view.pageId} />
+  if (view.kind === "facebook-page") return <FacebookPanel key={view.pageId} initialPageId={view.pageId} />
   return (
     <div className="space-y-5">
       <div>

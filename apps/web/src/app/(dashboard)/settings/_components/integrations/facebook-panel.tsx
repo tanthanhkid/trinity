@@ -121,6 +121,12 @@ export function FacebookPanel({ initialPageId }: { initialPageId?: number } = {}
 
   const allPages = pages.data ?? []
   const selected = allPages.find((p) => p.id === selId) ?? allPages[0]
+  // Mở thẳng `?page=<id>` của Page không còn (hoặc thuộc công ty khác) ⇒ về danh sách Fanpage thay vì hiện nhầm Page khác.
+  const missing = initialPageId !== undefined && pages.isSuccess && !allPages.some((p) => p.id === initialPageId)
+  const router = useRouter()
+  useEffect(() => {
+    if (missing) router.replace("/connections")
+  }, [missing, router])
   // Trang này chỉ là cấu hình. Tin Messenger đọc và trả lời ở Hộp thư; công cụ marketing nằm ở Marketing — hai nút mở riêng.
   const marketingLink = (
     <Link href="/marketing" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-ax-primary-ink hover:underline" data-testid="fb-marketing-link">

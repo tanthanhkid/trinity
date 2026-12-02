@@ -239,6 +239,26 @@ export function PostsPage() {
   )
 }
 
+/**
+ * Rời màn soạn: mục trước trong lịch sử là một màn của app (không phải màn soạn) ⇒ `back()` — về đúng chỗ vừa bấm «Tạo bài»,
+ * không đẻ thêm mục lịch sử. Không biết (mở thẳng link, trình duyệt chưa có Navigation API) ⇒ `replace(fallback)`: Back sau đó
+ * vẫn không mở lại ô soạn.
+ */
+function leaveCompose(router: ReturnType<typeof useRouter>, fallback: string) {
+  try {
+    const nav = (window as unknown as { navigation?: { currentEntry?: { index: number } | null; entries?: () => { url: string | null }[] } }).navigation
+    const i = nav?.currentEntry?.index ?? -1
+    const prev = i > 0 ? nav?.entries?.()[i - 1]?.url : null
+    if (prev) {
+      const u = new URL(prev)
+      if (u.origin === window.location.origin && u.pathname.replace(/\/+$/, "") !== MK.compose) return router.back()
+    }
+  } catch {
+    /* rơi xuống replace */
+  }
+  router.replace(fallback)
+}
+
 /** Soạn bài; `?draft=` mở một nháp, `?at=` điền sẵn giờ hẹn (từ lịch). */
 export function ComposePage() {
   const params = useSearchParams()
@@ -257,10 +277,10 @@ export function ComposePage() {
       draft={draft}
       preset={at ? { at, n: 1 } : undefined}
       fullscreen
-      // Rời màn soạn bằng `replace`: Back của trình duyệt sau đó về màn trước màn soạn, không mở lại ô soạn (kẹt vòng).
+      // Rời màn soạn không bao giờ `push`: Back của trình duyệt sau đó không mở lại ô soạn (kẹt vòng).
       onCreated={(kind) => router.replace(kind === "recurring" ? MK.calendar : MK.posts)}
-      onGoCalendar={() => router.replace(MK.calendar)}
-      onClose={() => router.replace(MK.calendar)}
+      onGoCalendar={() => leaveCompose(router, MK.calendar)}
+      onClose={() => leaveCompose(router, MK.calendar)}
     />
   )
 }

@@ -332,7 +332,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   const typed = prefillValue.current !== null && content === prefillValue.current ? "" : content.trim()
   const empty = !typed && media.length === 0
   // Nháp được thiếu mọi thứ — chỉ cần có gì đó để lưu, không bị chặn bởi lỗi kiểm tra.
-  const canSaveDraft = !saveDraft.isPending && !uploading && (Boolean(typed) || uploads.some((u) => u.item) || selected.length > 0)
+  const canSaveDraft = !saveDraft.isPending && !uploading && (Boolean(typed) || uploads.some((u) => u.item) || (selected.length > 0 && !lockedAccount))
   const schedErr = mode === "schedule" ? scheduleError(scheduleAt) : null
   const recurErr = mode === "recurring" ? recurrenceError(recur) : null
   const queueBlock = mode === "queue" && (noSlots || (nextQ.isSuccess && !nextSlot))
@@ -384,7 +384,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   return (
     <div className={cn("flex flex-col gap-4 max-lg:gap-0", fullscreen && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:[background:var(--ax-grad-page-mobile)]")} data-fullscreen={fullscreen || undefined}>
       {/* Điện thoại: màn soạn TOÀN MÀN, hai bước «✕ Bài mới · Tiếp» → «‹ Sửa · Xem lại và đăng» (từ 1024px không hiện). */}
-      <div className="flex shrink-0 items-center justify-between border-b border-ax-divider bg-ax-surface px-2 pt-[calc(8px+env(safe-area-inset-top))] pb-1 lg:hidden" data-testid="social-mobile-head">
+      <div className={cn("flex shrink-0 items-center justify-between border-b border-ax-divider bg-ax-surface px-2 pb-1 lg:hidden", fullscreen ? "pt-[calc(8px+env(safe-area-inset-top))]" : "pt-2")} data-testid="social-mobile-head">
         {edit ? (
           <>
             {onClose ? (
@@ -675,11 +675,12 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
 
       {/* Thanh hành động = MỘT khối nhấn của màn. Desktop: nổi, tóm tắt + Lưu nháp + nút chính. Điện thoại: đáy màn,
           bước 1 chỉ tóm tắt «N kênh · số ký tự», bước 2 nút chính + «Lưu nháp, đăng sau».
-          Dưới 1024px cả màn là lớp toàn màn (fixed) nên thanh là phần tử cuối của cột flex; từ 1024px thanh `sticky`
+          Dưới 1024px với `fullscreen` cả màn là lớp toàn màn (fixed) nên thanh là phần tử cuối của cột flex, dính đáy màn;
+          nhúng (không `fullscreen`, vd wizard) thì thanh nằm cuối ô soạn trong dòng chảy trang. Từ 1024px thanh `sticky`
           dính đáy khung nhìn (khung `main` được thả `overflow` ở layout khi có thanh này). */}
       <div
         data-slot="social-action-bar"
-        className="ax-grad-hero text-[var(--ax-on-hero-ink)] border border-[var(--ax-hero-border)] shadow-[var(--ax-shadow-hero)] max-lg:shrink-0 max-lg:rounded-t-[22px] max-lg:border-x-0 max-lg:border-b-0 max-lg:px-5 max-lg:pt-4 max-lg:pb-[calc(16px+env(safe-area-inset-bottom))] lg:sticky lg:bottom-3 lg:z-30 lg:rounded-2xl lg:py-3 lg:pr-3 lg:pl-5"
+        className={cn("ax-grad-hero text-[var(--ax-on-hero-ink)] border border-[var(--ax-hero-border)] shadow-[var(--ax-shadow-hero)] max-lg:shrink-0 max-lg:px-5 max-lg:pt-4 lg:sticky lg:bottom-3 lg:z-30 lg:rounded-2xl lg:py-3 lg:pr-3 lg:pl-5", fullscreen ? "max-lg:rounded-t-[22px] max-lg:border-x-0 max-lg:border-b-0 max-lg:pb-[calc(16px+env(safe-area-inset-bottom))]" : "max-lg:rounded-[22px] max-lg:pb-4")}
       >
         <div className="flex flex-col gap-1.5 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
           <div className="min-w-0 text-white">

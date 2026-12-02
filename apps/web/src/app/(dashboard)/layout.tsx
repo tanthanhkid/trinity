@@ -14,6 +14,8 @@ import { ShellSidebar } from "@/components/app-shell/sidebar"
 import { FeatureRouteGate } from "@/components/feature-route-gate"
 import { SetupGate } from "@/components/setup-gate"
 import { ShellTopbar } from "@/components/app-shell/topbar"
+import { ScreenAgentPanel } from "@/components/fb/screen-agent"
+import { MobileBottomNav } from "@/components/fb/mobile-bottom-nav"
 import { useWizard } from "@/hooks/use-onboarding-wizard"
 import { useAppDocumentTheme, useAppNavMini } from "@/hooks/use-app-shell"
 import { appFont } from "@/lib/app-font"
@@ -99,6 +101,8 @@ export default function DashboardLayout({
         </main>
       </SidebarInset>
       <NotificationSocket />
+      <ScreenAgentPanel />
+      <MobileBottomNav />
       <Suspense fallback={null}><OAuthResultBanner /></Suspense>
       <Suspense fallback={null}><FacebookReturnHandler /></Suspense>
       {/* Chi tiết việc AI làm / đề xuất chờ duyệt mở chồng lên mọi trang bằng `?ai_action=` (không còn trang riêng). */}

@@ -146,18 +146,20 @@ describe("<MarketingHub>", () => {
 })
 
 describe("<MarketingShell>", () => {
-  it("cột trái có 4 nhóm, mỗi mục một link; điện thoại có 4 chip nhóm", () => {
+  it("màn gộp mới: tiêu đề mục menu + tab trang, tab đang mở theo route (link-chat thuộc Kịch bản)", () => {
     api()
-    nav.path = "/marketing/tu-dong/kich-ban"
+    nav.path = "/marketing/tu-dong/link-chat"
     wrap(<MarketingShell><p>nội dung</p></MarketingShell>)
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Kịch bản nhắn tin")
-    const side = screen.getByRole("navigation", { name: "Nhóm tính năng marketing" })
-    expect(side.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(MK.flows)
-    const chips = screen.getAllByRole("tab").map((x) => x.textContent)
-    expect(chips).toEqual(["Nội dung", "Tự động", "Chiến dịch", "Hiệu quả"])
-    expect(screen.getByRole("tab", { name: "Tự động" }).getAttribute("aria-selected")).toBe("true")
-    fireEvent.click(screen.getByRole("tab", { name: "Chiến dịch" }))
-    expect(screen.getAllByRole("link", { name: "Gửi ZNS" }).length).toBeGreaterThan(0)
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Tự động")
+    const tabs = screen.getByRole("navigation", { name: "Mục con" })
+    expect(tabs.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(MK.flows)
+    expect(screen.queryByRole("navigation", { name: "Nhóm tính năng marketing" })).toBeNull()
+  })
+  it("route cũ ngoài màn gộp (ZNS) vẫn có khung cũ", () => {
+    api()
+    nav.path = "/marketing/chien-dich/zns"
+    wrap(<MarketingShell><p>nội dung</p></MarketingShell>)
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Gửi ZNS")
   })
 })
 

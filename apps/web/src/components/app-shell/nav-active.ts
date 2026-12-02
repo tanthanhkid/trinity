@@ -43,6 +43,7 @@ export function collectMenuHrefs(
       continue
     }
     push(item.href)
+    for (const p of item.activePrefixes ?? []) push(p)
   }
   return [...out]
 }

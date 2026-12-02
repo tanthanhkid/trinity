@@ -33,11 +33,12 @@ exports[`Tập menu hiển thị theo tổ hợp quyền — snapshot chống dr
   "inbox",
   "products",
   "pos",
+  "automation",
   "contacts",
+  "social",
   "reports",
   "newsfeed",
   "kanban",
-  "marketing_hub",
   "connections",
   "settings",
 ]

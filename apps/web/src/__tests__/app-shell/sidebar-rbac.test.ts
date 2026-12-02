@@ -22,7 +22,7 @@ const items = read("components/app-shell/sidebar-items.tsx")
 
 describe("ShellSidebar — nguồn menu + RBAC", () => {
   it("lấy menu từ `nav-config.ts` dùng chung, KHÔNG khai lại danh sách riêng", () => {
-    expect(sidebar).toContain('import { menuItems } from "@/components/nav-config"')
+    expect(sidebar).toMatch(/import \{ menuItems[^}]*\} from "@\/components\/nav-config"/)
   })
 
   it("lọc qua `isItemVisible` / `isChildVisible` của `nav-visibility.ts`", () => {

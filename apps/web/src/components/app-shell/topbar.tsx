@@ -14,6 +14,7 @@ import {
 import { useSidebar } from "@/components/ui/sidebar"
 import { NotificationsBell } from "@/components/notifications-bell"
 import { SocialDueTicker } from "@/components/app-shell/social-due-ticker"
+import { AgentTopbarButton } from "@/components/fb/screen-agent"
 import { openCommandPalette } from "@/components/app-shell/palette-event"
 import { useAuth } from "@/hooks/use-auth"
 import { logout } from "@/lib/auth-api"
@@ -120,6 +121,7 @@ export function ShellTopbar() {
         <kbd className="ml-1 rounded-[5px] border border-[var(--color-app-line)] px-1.5 font-sans text-sm font-medium text-muted-foreground">⌘K</kbd>
       </button>
       )}
+      <AgentTopbarButton />
       <NotificationsBell />
       <SocialDueTicker />
       <span className="mx-1 h-5 w-px bg-border max-sm:hidden" />

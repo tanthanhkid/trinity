@@ -36,6 +36,16 @@ const OFF_MENU_ENTRIES: Entry[] = [
   { path: "/briefings", title: "Bản tin" },
   { path: "/bat-dau", title: "Bắt đầu" },
   { path: "/kanban/settings", title: "Cài đặt bảng", parentTitle: "Công việc" },
+  // Route cũ của trung tâm Marketing — nay nằm dưới các mục menu mới (thiết kế 12/2026).
+  { path: "/marketing", title: "Marketing" },
+  { path: "/marketing/tu-dong", title: "Tự động" },
+  { path: "/marketing/tu-dong/binh-luan", title: "Bình luận → nhắn riêng", parentTitle: "Tự động" },
+  { path: "/marketing/tu-dong/kich-ban", title: "Kịch bản nhắn tin", parentTitle: "Tự động" },
+  { path: "/marketing/tu-dong/link-chat", title: "Link & QR mở chat", parentTitle: "Tự động" },
+  { path: "/marketing/tu-dong/mau", title: "Thư viện mẫu", parentTitle: "Tự động" },
+  { path: "/marketing/chien-dich", title: "Phân khúc & gửi tin", parentTitle: "Khách hàng" },
+  { path: "/marketing/noi-dung", title: "Lịch đăng bài" },
+  { path: "/marketing/hieu-qua", title: "Hiệu quả", parentTitle: "Báo cáo" },
 ]
 
 function buildEntries(): Entry[] {

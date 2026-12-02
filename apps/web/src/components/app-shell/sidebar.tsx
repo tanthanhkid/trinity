@@ -15,7 +15,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar"
-import { menuItems } from "@/components/nav-config"
+import { menuItems, NAV_FOOTER_KEYS, NAV_GROUPS_COLLAPSED_BY_DEFAULT, type NavGroupKey } from "@/components/nav-config"
 import {
   withExtraMenuItems,
 } from "@/components/app-shell/menu-extra"
@@ -24,6 +24,7 @@ import { useCustomNav } from "@/hooks/custom-objects/use-custom-objects"
 import { isItemVisible, isChildVisible } from "@/components/nav-visibility"
 import { ShellGroupItem, ShellLeafItem } from "@/components/app-shell/sidebar-items"
 import { ShellWorkspaceHeader } from "@/components/app-shell/workspace-header"
+import { FanpageSwitcher } from "@/components/app-shell/fanpage-switcher"
 import { ShellQuickActions } from "@/components/app-shell/sidebar-quick-actions"
 import { ShellPinnedGroup } from "@/components/app-shell/sidebar-pinned-group"
 import { ShellRecentGroup } from "@/components/app-shell/sidebar-recent-group"
@@ -147,16 +148,22 @@ export function ShellSidebar() {
     () => new Set(compact || blank ? [] : resolvePinnedEntries(pinnedKeys, visibleFlatEntries).map((e) => e.key)),
     [compact, blank, pinnedKeys, visibleFlatEntries],
   )
-  const settingsItem = visibleItems.find((item) => item.key === "settings")
+  const footerKeys = new Set<string>(NAV_FOOTER_KEYS)
+  const footerItems = NAV_FOOTER_KEYS.map((k) => visibleItems.find((item) => item.key === k)).filter(
+    (item): item is (typeof visibleItems)[number] => !!item?.href,
+  )
   const listedItems = withoutPinned(visibleItems, pinnedShown)
   const mainItems = listedItems.filter(
-    (item) => item.key !== "settings" && !item.key.startsWith(CUSTOM_ITEM_KEY_PREFIX),
+    (item) => !footerKeys.has(item.key) && !item.key.startsWith(CUSTOM_ITEM_KEY_PREFIX),
   )
   const customItems = listedItems.filter((item) => item.key.startsWith(CUSTOM_ITEM_KEY_PREFIX))
   // Tổng quan (không khai nhóm) đứng đầu, rồi các nhóm nghiệp vụ; nhóm rỗng tự ẩn.
   const { ungrouped, sections } = groupMenuItems(mainItems)
   const { user } = useAuth()
   const { isCollapsed, toggle: toggleGroup } = useNavGroupCollapse(user?.id)
+  // Nhóm thu gọn mặc định («Phân hệ khác»): lưu trữ ghi «đã đảo trạng thái mặc định» ⇒ XOR.
+  const groupCollapsed = (key: NavGroupKey) =>
+    isCollapsed(key) !== NAV_GROUPS_COLLAPSED_BY_DEFAULT.includes(key)
 
   const renderItem = (item: (typeof visibleItems)[number]) =>
     item.children ? (
@@ -186,6 +193,7 @@ export function ShellSidebar() {
     <Sidebar collapsible="icon" className="border-none">
       <SidebarHeader>
         <ShellWorkspaceHeader />
+        {!blank && <FanpageSwitcher onNavigate={closeMobile} />}
         {!blank && <ShellQuickActions navEntries={visibleFlatEntries} />}
       </SidebarHeader>
 
@@ -209,7 +217,7 @@ export function ShellSidebar() {
             key={section.key}
             groupKey={section.key}
             title={section.title}
-            collapsed={!compact && isCollapsed(section.key)}
+            collapsed={!compact && groupCollapsed(section.key)}
             onToggle={() => toggleGroup(section.key)}
           >
             {section.items.map(renderItem)}
@@ -228,21 +236,26 @@ export function ShellSidebar() {
         {!blank && <ShellRecentGroup contacts={recentContacts} onNavigate={closeMobile} />}
       </SidebarContent>
 
-      {/* Chân: "Cài đặt" (ngoài vùng cuộn, KHÔNG tham gia ghim) + người dùng + nút sáng/tối. */}
+      {/* Chân: Kết nối · Cài đặt (ngoài vùng cuộn, KHÔNG tham gia ghim) + người dùng + nút sáng/tối. */}
       <SidebarFooter>
-        {settingsItem?.href && (
+        {footerItems.length > 0 && (
           <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                render={<Link href={settingsItem.href} onClick={closeMobile} />}
-                isActive={isItemActive(activeHref, settingsItem.href)}
-                tooltip={settingsItem.title}
-                className={cn(isItemActive(activeHref, settingsItem.href) && "app-nav-active")}
-              >
-                <settingsItem.icon />
-                <span className="truncate">{settingsItem.title}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+            {footerItems.map((item) => {
+              const active = isItemActive(activeHref, item.href, ...(item.activePrefixes ?? []))
+              return (
+                <SidebarMenuItem key={item.key}>
+                  <SidebarMenuButton
+                    render={<Link href={item.href!} onClick={closeMobile} />}
+                    isActive={active}
+                    tooltip={item.title}
+                    className={cn(active && "app-nav-active")}
+                  >
+                    <item.icon />
+                    <span className="truncate">{item.title}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )
+            })}
           </SidebarMenu>
         )}
         <ShellSidebarUser />

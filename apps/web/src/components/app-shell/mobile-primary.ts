@@ -15,4 +15,4 @@
  *   `contain` — đừng đặt nút trong khối như vậy.
  */
 export const MOBILE_FAB_CLASS =
-  "max-sm:fixed max-sm:right-4 max-sm:bottom-[calc(1rem+env(safe-area-inset-bottom))] max-sm:z-40 max-sm:h-14 max-sm:rounded-2xl max-sm:px-5 max-sm:text-base max-sm:shadow-lg"
+  "max-sm:fixed max-sm:right-4 max-sm:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] max-sm:z-40 max-sm:h-14 max-sm:rounded-2xl max-sm:px-5 max-sm:text-base max-sm:shadow-lg"

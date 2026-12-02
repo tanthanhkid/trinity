@@ -149,11 +149,20 @@ describe("<MarketingShell>", () => {
   it("màn gộp mới: tiêu đề mục menu + tab trang, tab đang mở theo route (link-chat thuộc Kịch bản)", () => {
     api()
     nav.path = "/marketing/tu-dong/link-chat"
+    useAuthStore.setState({ permissions: { "integrations.webhooks": true } as never })
     wrap(<MarketingShell><p>nội dung</p></MarketingShell>)
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Tự động")
     const tabs = screen.getByRole("navigation", { name: "Mục con" })
     expect(tabs.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe(MK.flows)
     expect(screen.queryByRole("navigation", { name: "Nhóm tính năng marketing" })).toBeNull()
+  })
+  it("tab theo quyền: không có quyền xem khách thì không có tab «Danh sách khách»", () => {
+    api()
+    nav.path = "/marketing/chien-dich/messenger"
+    useAuthStore.setState({ permissions: { "integrations.webhooks": true } as never })
+    wrap(<MarketingShell><p>nội dung</p></MarketingShell>)
+    expect(screen.queryByRole("link", { name: "Danh sách khách" })).toBeNull()
+    expect(screen.getByRole("link", { name: "Phân khúc & gửi tin" })).toBeTruthy()
   })
   it("route cũ ngoài màn gộp (ZNS) vẫn có khung cũ", () => {
     api()

@@ -59,13 +59,18 @@ export const useAgentStore = create<AgentStore>((set) => ({
 /** Màn khai agent của mình; rời màn ⇒ gỡ (màn không có agent riêng thì không có nút). */
 export function useScreenAgent(def: ScreenAgentDef | null) {
   const setDef = useAgentStore((s) => s.setDef)
+  // Cập nhật nội dung mỗi lần đổi (không đóng ngăn đang mở); chỉ gỡ + đóng khi rời màn / đổi sang agent khác.
   useEffect(() => {
     setDef(def)
+  }, [def, setDef])
+  const name = def?.name ?? null
+  useEffect(() => {
+    if (name === null) return
     return () => {
       setDef(null)
       useAgentStore.getState().setOpen(false)
     }
-  }, [def, setDef])
+  }, [name, setDef])
 }
 
 /** Nút trên thanh trên. Màn không khai agent ⇒ không hiện. */
@@ -86,7 +91,6 @@ export function AgentTopbarButton() {
   }, [def, setOpen])
   if (!def) return null
   return (
-    <>
       <button
         type="button"
         onClick={() => setOpen(!open)}
@@ -98,11 +102,6 @@ export function AgentTopbarButton() {
         <span className="truncate">Nhờ Agent {def.name}</span>
         <kbd className="fb-kbd">⌘J</kbd>
       </button>
-      {/* Điện thoại: nút nổi góc trái (thanh trên quá chật). */}
-      <button type="button" onClick={() => setOpen(true)} aria-label={`Nhờ Agent ${def.name}`} className="fb-agent-fab sm:hidden">
-        <Sparkles className="size-5" aria-hidden />
-      </button>
-    </>
   )
 }
 
@@ -148,6 +147,13 @@ export function ScreenAgentPanel() {
   if (!def) return null
   const context = `Đang ở màn «${def.name}» trên Trinity`
   return (
+    <>
+    {/* Điện thoại: nút nổi góc trái — đặt ở layout, NGOÀI thanh trên (thanh trên có backdrop-filter giữ fixed con). */}
+    {!open && (
+      <button type="button" onClick={() => setOpen(true)} aria-label={`Nhờ Agent ${def.name}`} className="fb-agent-fab">
+        <Sparkles className="size-5" aria-hidden />
+      </button>
+    )}
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetContent
         side={isMobile ? "bottom" : "right"}
@@ -231,5 +237,6 @@ export function ScreenAgentPanel() {
         </div>
       </SheetContent>
     </Sheet>
+    </>
   )
 }

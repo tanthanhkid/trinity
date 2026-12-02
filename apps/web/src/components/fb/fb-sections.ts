@@ -1,4 +1,4 @@
-import type { OrgFeatureKey } from "@trinity/rbac"
+import type { OrgFeatureKey, Permission } from "@trinity/rbac"
 import type { PageTab } from "@/components/fb/page-tabs"
 
 /**
@@ -10,6 +10,8 @@ import type { PageTab } from "@/components/fb/page-tabs"
  */
 export interface FbSectionTab extends PageTab {
   feature?: OrgFeatureKey
+  /** Quyền cần để thấy tab — khớp quyền của mục menu tương ứng (`nav-config.ts`). */
+  permission?: Permission
 }
 
 export interface FbSection {
@@ -26,8 +28,8 @@ export const FB_SECTIONS: readonly FbSection[] = [
     title: "Tự động",
     routes: ["/marketing/tu-dong"],
     tabs: [
-      { href: "/marketing/tu-dong/binh-luan", label: "Bình luận → nhắn riêng", feature: "facebook_page" },
-      { href: "/marketing/tu-dong/kich-ban", label: "Kịch bản nhắn tin", feature: "facebook_page", match: ["/marketing/tu-dong/link-chat"] },
+      { href: "/marketing/tu-dong/binh-luan", label: "Bình luận → nhắn riêng", feature: "facebook_page", permission: "integrations.webhooks" },
+      { href: "/marketing/tu-dong/kich-ban", label: "Kịch bản nhắn tin", feature: "facebook_page", permission: "integrations.webhooks", match: ["/marketing/tu-dong/link-chat"] },
     ],
   },
   {
@@ -35,8 +37,8 @@ export const FB_SECTIONS: readonly FbSection[] = [
     title: "Khách hàng",
     routes: ["/marketing/chien-dich/messenger"],
     tabs: [
-      { href: "/contacts", label: "Danh sách khách", feature: "contacts" },
-      { href: "/marketing/chien-dich/messenger", label: "Phân khúc & gửi tin", feature: "facebook_page" },
+      { href: "/contacts", label: "Danh sách khách", feature: "contacts", permission: "contacts.view" },
+      { href: "/marketing/chien-dich/messenger", label: "Phân khúc & gửi tin", feature: "facebook_page", permission: "integrations.webhooks" },
     ],
   },
   {
@@ -44,10 +46,10 @@ export const FB_SECTIONS: readonly FbSection[] = [
     title: "Lịch đăng bài",
     routes: ["/marketing/noi-dung", "/marketing/hieu-qua/bai-dang"],
     tabs: [
-      { href: "/marketing/noi-dung/lich", label: "Lịch", feature: "social_posting", match: ["/marketing/noi-dung/bai-dang", "/marketing/noi-dung/soan", "/marketing/noi-dung/kenh"] },
-      { href: "/marketing/noi-dung/nhap", label: "Bản nháp", feature: "social_posting" },
-      { href: "/marketing/noi-dung/thu-vien", label: "Ảnh & mẫu câu", feature: "social_posting" },
-      { href: "/marketing/hieu-qua/bai-dang", label: "Thống kê", feature: "social_posting" },
+      { href: "/marketing/noi-dung/lich", label: "Lịch", feature: "social_posting", permission: "social.post", match: ["/marketing/noi-dung/bai-dang", "/marketing/noi-dung/soan", "/marketing/noi-dung/kenh"] },
+      { href: "/marketing/noi-dung/nhap", label: "Bản nháp", feature: "social_posting", permission: "social.post" },
+      { href: "/marketing/noi-dung/thu-vien", label: "Ảnh & mẫu câu", feature: "social_posting", permission: "social.post" },
+      { href: "/marketing/hieu-qua/bai-dang", label: "Thống kê", feature: "social_posting", permission: "social.post" },
     ],
   },
 ]
@@ -62,7 +64,11 @@ export function fbSectionFor(pathname: string | null | undefined): FbSection | u
   return FB_SECTIONS.find((s) => s.routes.some((r) => under(p, r)) || s.tabs.some((t) => under(p, t.href)))
 }
 
-/** Tab theo công tắc tính năng (thiếu khoá ⇒ coi như bật). */
-export function visibleTabs(s: FbSection, features: Partial<Record<OrgFeatureKey, boolean>> | undefined): FbSectionTab[] {
-  return s.tabs.filter((t) => !t.feature || features?.[t.feature] !== false)
+/** Tab theo công tắc tính năng (thiếu khoá ⇒ coi như bật) AND quyền (cùng luật với menu). */
+export function visibleTabs(
+  s: FbSection,
+  features: Partial<Record<OrgFeatureKey, boolean>> | undefined,
+  can: (p: Permission) => boolean = () => true,
+): FbSectionTab[] {
+  return s.tabs.filter((t) => (!t.feature || features?.[t.feature] !== false) && (!t.permission || can(t.permission)))
 }

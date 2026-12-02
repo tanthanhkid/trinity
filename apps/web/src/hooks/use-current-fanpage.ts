@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { usePermissions } from "@/lib/rbac"
+import { useAuthStore } from "@/store/auth"
 import {
   useFacebookPages,
   type FacebookPageView,
@@ -13,21 +14,28 @@ import {
  * bộ chọn Fanpage; mọi thứ trong trang thuộc Page đang chọn). Lưu `page_id` (id Facebook) theo trình duyệt; Page đã
  * chọn bị gỡ/không còn trong danh sách ⇒ rơi về Page đầu tiên còn nối.
  */
-const STORAGE_KEY = "trinity.current-fanpage"
+const KEY_PREFIX = "trinity.current-fanpage"
 const listeners = new Set<() => void>()
+/** Dự phòng khi localStorage bị chặn: giữ lựa chọn trong phiên. */
+const memory = new Map<string, string>()
 
-function readStored(): string | null {
+/** Khoá lưu theo công ty + người dùng — đổi công ty không ghi đè lựa chọn của công ty khác. */
+export function fanpageStorageKey(orgId: string | number | null | undefined, userId: string | number | null | undefined) {
+  return `${KEY_PREFIX}:${orgId ?? "-"}:${userId ?? "-"}`
+}
+
+function readStored(key: string): string | null {
   try {
-    return window.localStorage.getItem(STORAGE_KEY)
+    return window.localStorage.getItem(key) ?? memory.get(key) ?? null
   } catch {
-    return null
+    return memory.get(key) ?? null
   }
 }
 
 function subscribe(cb: () => void) {
   listeners.add(cb)
   const onStorage = (e: StorageEvent) => {
-    if (e.key === STORAGE_KEY) cb()
+    if (e.key?.startsWith(KEY_PREFIX)) cb()
   }
   window.addEventListener("storage", onStorage)
   return () => {
@@ -36,18 +44,16 @@ function subscribe(cb: () => void) {
   }
 }
 
-export function setStoredFanpage(pageId: string) {
+export function setStoredFanpage(key: string, pageId: string) {
+  memory.set(key, pageId)
   try {
-    window.localStorage.setItem(STORAGE_KEY, pageId)
+    window.localStorage.setItem(key, pageId)
   } catch {
     /* không lưu được thì chỉ giữ trong phiên này */
   }
-  memory = pageId
   listeners.forEach((l) => l())
 }
 
-let memory: string | null = null
-const getSnapshot = () => readStored() ?? memory
 const getServerSnapshot = () => null
 
 /** Chọn Page hiện hành từ danh sách: Page đã lưu (còn trong danh sách) > Page đầu tiên còn nối > Page đầu tiên. */
@@ -64,14 +70,18 @@ export function fanpageNeedsReconnect(p: FacebookPageView): boolean {
 }
 
 export function useCurrentFanpage() {
+  const orgId = useAuthStore((s) => s.org?.id ?? null)
+  const userId = useAuthStore((s) => s.user?.id ?? null)
+  const key = fanpageStorageKey(orgId, userId)
   const { features } = useOrgFeatures()
   const { can } = usePermissions()
   const enabled = features.facebook_page !== false && can("integrations.webhooks")
   const query = useFacebookPages(enabled)
+  const getSnapshot = useCallback(() => readStored(key), [key])
   const stored = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
   const pages = useMemo(() => query.data ?? [], [query.data])
   const current = useMemo(() => pickCurrentFanpage(pages, stored), [pages, stored])
-  const setCurrent = useCallback((pageId: string) => setStoredFanpage(pageId), [])
+  const setCurrent = useCallback((pageId: string) => setStoredFanpage(key, pageId), [key])
   return {
     enabled,
     pages,

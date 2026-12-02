@@ -2,7 +2,7 @@ import {
   Gauge, ContactRound,
   Settings, ChartPie, Newspaper, PlugZap,
   Briefcase,
-  KanbanSquare, Workflow, CalendarDays,
+  KanbanSquare, Workflow, CalendarDays, Megaphone,
 } from "lucide-react"
 import type { OrgFeatureKey, Permission } from "@trinity/rbac"
 
@@ -26,7 +26,7 @@ export type NavGroupKey = "khac"
 
 /** Thứ tự + tiêu đề các nhóm trên sidebar; `order` = thứ tự mục trong nhóm (mục không liệt kê xếp cuối, giữ thứ tự gốc). */
 export const NAV_GROUPS: readonly { key: NavGroupKey; title: string; order: readonly string[] }[] = [
-  { key: "khac", title: "Phân hệ khác", order: ["products", "pos", "kanban", "newsfeed"] },
+  { key: "khac", title: "Phân hệ khác", order: ["products", "pos", "kanban", "newsfeed", "marketing_hub"] },
 ]
 
 /** Nhóm thu gọn mặc định (người dùng mở ra thì nhớ theo `use-nav-group-collapse`). */
@@ -85,7 +85,7 @@ export const menuItems: readonly MenuItem[] = [
     permission: "integrations.webhooks", feature: "facebook_page",
   },
   // «Khách hàng»: tab Danh sách khách · Phân khúc & gửi tin (`/marketing/chien-dich/messenger`).
-  { key: "contacts", title: "Khách hàng", icon: ContactRound, href: "/contacts", iconColor: "text-emerald-600 dark:text-emerald-400", permission: "contacts.view", feature: "contacts", activePrefixes: ["/marketing/chien-dich"] },
+  { key: "contacts", title: "Khách hàng", icon: ContactRound, href: "/contacts", iconColor: "text-emerald-600 dark:text-emerald-400", permission: "contacts.view", feature: "contacts", activePrefixes: ["/marketing/chien-dich/messenger"] },
   // «Lịch đăng bài»: bài đăng lên Fanpage đang chọn (route cũ `/marketing/noi-dung/*`).
   { key: "social", title: "Lịch đăng bài", icon: CalendarDays, href: "/marketing/noi-dung/lich", iconColor: "text-sky-600 dark:text-sky-400", activePrefixes: ["/marketing/noi-dung", "/marketing/hieu-qua/bai-dang"], permission: "social.post", feature: "social_posting" },
   {
@@ -95,13 +95,15 @@ export const menuItems: readonly MenuItem[] = [
     href: "/reports",
     feature: "reports",
     iconColor: "text-rose-600 dark:text-rose-400",
-    activePrefixes: ["/marketing/hieu-qua"],
+    activePrefixes: ["/marketing/hieu-qua/khach"],
     anyOf: [
       "reports.overview", "reports.customers", "reports.staff",
       "reports.channels",
     ],
   },
   // ── Phân hệ khác (thu gọn) ──────────────────────────────────────────────
+  // Trung tâm Marketing cũ (ZNS Zalo, khách theo kênh…) — chỉ còn cho tổ chức bật Zalo OA; phần Facebook đã nằm ở các mục trên.
+  { key: "marketing_hub", group: "khac", title: "Marketing", icon: Megaphone, href: "/marketing", iconColor: "text-sky-600 dark:text-sky-400", anyOf: ["contacts.update", "integrations.webhooks"], anyFeature: ["zalo_oa"] },
   // Menu "Dự án" — ẩn khỏi sidebar để menu gọn hơn. Page /projects vẫn truy cập qua URL trực tiếp.
   { key: "projects", group: "khac", title: "Dự án", icon: Briefcase, href: "/projects", iconColor: "text-orange-500 dark:text-orange-400", hidden: true, permission: "products.view", feature: "products" },
   // "Bảng tin" — mở cho mọi role đã đăng nhập (mirror @AuthOnly phía BE).

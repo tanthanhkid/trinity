@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo } from "react"
+import { useEffect, useMemo } from "react"
 import { usePathname } from "next/navigation"
 import { Menu } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
@@ -33,7 +33,14 @@ export function MobileBottomNav() {
       (i): i is (typeof all)[number] => !!i && isItemVisible(i, grants, features),
     )
   }, [grants, features])
-  if (isLoading || status === "chua_dung") return null
+  const shown = !isLoading && status !== "chua_dung"
+  // Báo cho nút nổi (FAB) các màn dời lên trên thanh đáy — chỉ khi thanh đáy thật sự hiện.
+  useEffect(() => {
+    if (!shown) return
+    document.documentElement.setAttribute("data-bnav", "")
+    return () => document.documentElement.removeAttribute("data-bnav")
+  }, [shown])
+  if (!shown) return null
   const active = resolveActiveHref(pathname, collectMenuHrefs(withExtraMenuItems(menuItems), () => []))
   return (
     <nav aria-label="Điều hướng nhanh" className="fb-bnav sm:hidden">

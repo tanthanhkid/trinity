@@ -27,7 +27,7 @@ const SlotContext = createContext<HTMLElement | null>(null)
 
 /** Bản của `MOBILE_FAB_CLASS` áp lên nút (`data-slot=button`) bất kỳ cấp con nào. Test khoá không lệch. */
 export const SETTINGS_FAB_SLOT_CLASS =
-  "max-sm:[&_[data-slot=button]]:fixed max-sm:[&_[data-slot=button]]:right-4 max-sm:[&_[data-slot=button]]:bottom-[calc(4.75rem+env(safe-area-inset-bottom))] max-sm:[&_[data-slot=button]]:z-40 max-sm:[&_[data-slot=button]]:h-14 max-sm:[&_[data-slot=button]]:rounded-2xl max-sm:[&_[data-slot=button]]:px-5 max-sm:[&_[data-slot=button]]:text-base max-sm:[&_[data-slot=button]]:shadow-lg"
+  "max-sm:[&_[data-slot=button]]:fixed max-sm:[&_[data-slot=button]]:right-4 max-sm:[&_[data-slot=button]]:bottom-[calc(var(--fb-fab-bottom,1rem)+env(safe-area-inset-bottom))] max-sm:[&_[data-slot=button]]:z-40 max-sm:[&_[data-slot=button]]:h-14 max-sm:[&_[data-slot=button]]:rounded-2xl max-sm:[&_[data-slot=button]]:px-5 max-sm:[&_[data-slot=button]]:text-base max-sm:[&_[data-slot=button]]:shadow-lg"
 
 export function SettingsSectionActions({
   children,

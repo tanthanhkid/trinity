@@ -43,9 +43,11 @@ const OFF_MENU_ENTRIES: Entry[] = [
   { path: "/marketing/tu-dong/kich-ban", title: "Kịch bản nhắn tin", parentTitle: "Tự động" },
   { path: "/marketing/tu-dong/link-chat", title: "Link & QR mở chat", parentTitle: "Tự động" },
   { path: "/marketing/tu-dong/mau", title: "Thư viện mẫu", parentTitle: "Tự động" },
-  { path: "/marketing/chien-dich", title: "Phân khúc & gửi tin", parentTitle: "Khách hàng" },
+  { path: "/marketing/chien-dich/messenger", title: "Phân khúc & gửi tin", parentTitle: "Khách hàng" },
+  { path: "/marketing/chien-dich/zns", title: "Gửi ZNS", parentTitle: "Marketing" },
   { path: "/marketing/noi-dung", title: "Lịch đăng bài" },
-  { path: "/marketing/hieu-qua", title: "Hiệu quả", parentTitle: "Báo cáo" },
+  { path: "/marketing/hieu-qua/bai-dang", title: "Thống kê", parentTitle: "Lịch đăng bài" },
+  { path: "/marketing/hieu-qua/khach", title: "Khách theo kênh", parentTitle: "Báo cáo" },
 ]
 
 function buildEntries(): Entry[] {

@@ -18,7 +18,7 @@ const keys = (items: readonly { key: string }[]) => items.map((i) => i.key)
 describe("menu Facebook 8 mục + nhóm «Phân hệ khác»", () => {
   it("chỉ phân hệ ngoài vòng Facebook mới có group; group nằm trong NAV_GROUPS", () => {
     const valid = new Set(NAV_GROUPS.map((g) => g.key))
-    const grouped = new Set(["products", "pos", "kanban", "newsfeed", "projects"])
+    const grouped = new Set(["products", "pos", "kanban", "newsfeed", "projects", "marketing_hub"])
     for (const item of all) {
       if (grouped.has(item.key)) expect(valid.has(item.group!), item.key).toBe(true)
       else expect(item.group, item.key).toBeUndefined()
@@ -29,7 +29,7 @@ describe("menu Facebook 8 mục + nhóm «Phân hệ khác»", () => {
     const { ungrouped, sections } = groupMenuItems(visible(fullGrants()))
     expect(keys(ungrouped)).toEqual(["dashboard", "inbox", "automation", "contacts", "social", "reports", "connections", "settings"])
     expect(sections.map((s) => s.title)).toEqual(["Phân hệ khác"])
-    expect(keys(sections[0].items)).toEqual(["products", "pos", "kanban", "newsfeed"])
+    expect(keys(sections[0].items)).toEqual(["products", "pos", "kanban", "newsfeed", "marketing_hub"])
   })
 
   it("RBAC: nhóm không còn mục nào được thấy thì ẩn cả tiêu đề", () => {

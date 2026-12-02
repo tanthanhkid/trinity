@@ -144,9 +144,14 @@ export function ShellSidebar() {
   // "Cài đặt" ghim cố định ở chân sidebar; mục "tính năng tuỳ biến" (key `custom_…`,
   // xem `menu-custom.ts`) gom thành nhóm "Bảng tuỳ chỉnh" riêng như demo.
   // Mục đã ở nhóm "Đã ghim" thì không lặp lại ở menu chính / "Bảng tuỳ chỉnh" (#27); rail thu gọn không có nhóm ghim nên giữ đủ.
+  // Mục ở chân sidebar (Kết nối, Cài đặt) không tham gia ghim — ghim cũ của chúng bỏ qua để không hiện hai lần.
+  const pinnableEntries = useMemo(
+    () => visibleFlatEntries.filter((e) => !(NAV_FOOTER_KEYS as readonly string[]).includes(e.key)),
+    [visibleFlatEntries],
+  )
   const pinnedShown = useMemo(
-    () => new Set(compact || blank ? [] : resolvePinnedEntries(pinnedKeys, visibleFlatEntries).map((e) => e.key)),
-    [compact, blank, pinnedKeys, visibleFlatEntries],
+    () => new Set(compact || blank ? [] : resolvePinnedEntries(pinnedKeys, pinnableEntries).map((e) => e.key)),
+    [compact, blank, pinnedKeys, pinnableEntries],
   )
   const footerKeys = new Set<string>(NAV_FOOTER_KEYS)
   const footerItems = NAV_FOOTER_KEYS.map((k) => visibleItems.find((item) => item.key === k)).filter(
@@ -206,7 +211,7 @@ export function ShellSidebar() {
         </SidebarGroup>
         {!blank && <ShellPinnedGroup
           pinnedKeys={pinnedKeys}
-          visibleFlatEntries={visibleFlatEntries}
+          visibleFlatEntries={pinnableEntries}
           activeHref={activeHref}
           onTogglePin={togglePin}
           onNavigate={closeMobile}

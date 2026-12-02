@@ -185,7 +185,7 @@ function KanbanScreen() {
                 aria-label="Thêm thẻ"
                 disabled={boardId == null}
                 onClick={() => setAddCardOpen(true)}
-                className="fixed right-5 bottom-[calc(1.5rem+env(safe-area-inset-bottom))] z-30 size-14 rounded-2xl p-0"
+                className="fixed right-5 bottom-[calc(var(--fb-fab-bottom,1.5rem)+env(safe-area-inset-bottom))] z-30 size-14 rounded-2xl p-0"
               >
                 <Plus className="size-6" strokeWidth={2.4} aria-hidden />
               </Button>

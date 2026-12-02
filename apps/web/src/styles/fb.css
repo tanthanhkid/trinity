@@ -136,7 +136,7 @@
 .fb-agent-fab {
   position: fixed;
   left: 16px;
-  bottom: calc(88px + env(safe-area-inset-bottom));
+  bottom: calc(var(--fb-fab-bottom, 1rem) + env(safe-area-inset-bottom));
   z-index: 40;
   display: grid;
   place-items: center;
@@ -199,6 +199,10 @@
 
 @media (min-width: 640px) {
   .fb-bnav, .fb-agent-fab { display: none; }
+}
+/* Thanh đáy đang hiện (điện thoại) ⇒ mọi nút nổi dời lên trên nó. */
+@media (max-width: 639px) {
+  html[data-bnav] { --fb-fab-bottom: 4.75rem; }
 }
 @media (max-width: 639px) {
   .fb-agent-btn { display: none; }

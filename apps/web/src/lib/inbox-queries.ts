@@ -56,3 +56,12 @@ export const facebookInboxKey = (f: FacebookInboxFilter) => ['interactions', 'fa
 export async function fetchFacebookInbox(f: FacebookInboxFilter, before?: string | null): Promise<InteractionPage> {
   return (await apiClient.get<InteractionPage>('/interactions', { params: facebookInboxParams(f, before) })).data
 }
+
+/** Số liệu hôm nay của Facebook + Zalo (`GET /interactions/stats`) — Tổng quan dùng. */
+export interface InteractionStats { messages_today: number; comments_today: number; auto_handled_today: number; unanswered_7d: number }
+
+export const INTERACTION_STATS_KEY = ['interactions', 'stats'] as const
+
+export async function fetchInteractionStats(): Promise<InteractionStats> {
+  return (await apiClient.get<InteractionStats>('/interactions/stats')).data
+}

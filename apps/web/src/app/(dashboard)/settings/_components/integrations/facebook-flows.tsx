@@ -1,20 +1,25 @@
 "use client"
 
-import { useState } from "react"
-import { ArrowDown, ArrowUp, Clock, History, Loader2, MessageSquareText, Pencil, Plus, Trash2, X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ArrowDown, ArrowLeft, ArrowUp, ChevronDown, History, LayoutTemplate, Loader2, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
+import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { EmptyState } from "@/components/ui/empty-state"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
+import { PhoneFrame, type PhoneLine } from "@/components/fb/phone-frame"
+import { Segmented } from "@/components/fb/segmented"
+import { useScreenAgent, type ScreenAgentDef } from "@/components/fb/screen-agent"
+import { MauEmpty, MAU_ROUTE } from "@/components/fb/mau/mau-ui"
 import { cn } from "@/lib/utils"
 import { OptionSelect } from "./option-select"
+import { answer, checkSteps, openerLines, previewPath, runFrom, waitLabel, type SimWaiting } from "./facebook-flows-sim"
 import {
   useChatLinks,
   useFlowRuns,
@@ -49,6 +54,7 @@ const MAX_STEPS = 20
 const MAX_BUTTONS = 10
 const NEXT_STEP = "__next"
 const END = "__end"
+const LINK_ROUTE = "/marketing/tu-dong/link-chat"
 
 /** Cách đi tiếp sau một bước. */
 type StepKind = "auto" | "buttons" | "ask"
@@ -207,146 +213,6 @@ function StepEditor({ steps, index, onChange, onMove, onRemove }: {
   )
 }
 
-/** Xem trước dạng khung chat: các bước theo thứ tự, nút là các chip, thời gian chờ là dòng chia. */
-function FlowPreview({ steps }: { steps: FlowStep[] }) {
-  return (
-    <div className="space-y-2 self-start rounded-lg bg-muted/50 p-3 lg:sticky lg:top-0" aria-label="Xem trước kịch bản">
-      <p className="text-xs font-medium text-muted-foreground">Xem trước (khách tên Lan)</p>
-      {steps.map((s, i) => (
-        <div key={s.id} className="space-y-1">
-          {s.wait_minutes ? (
-            <p className="flex items-center justify-center gap-1 text-[11px] text-muted-foreground"><Clock className="size-3" /> chờ {s.wait_minutes} phút</p>
-          ) : null}
-          <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-sm bg-background px-3 py-2 text-sm shadow-sm">
-            <span className="mr-1 text-[10px] text-muted-foreground">{i + 1}</span>
-            {s.text.replace(/\{\s*ten\s*\}/gi, "Lan") || <span className="text-muted-foreground">(chưa có nội dung)</span>}
-          </div>
-          {s.buttons?.length ? (
-            <div className="flex flex-wrap gap-1">
-              {s.buttons.map((b, j) => (
-                <span key={j} className="rounded-full border border-primary/40 bg-background px-2 py-0.5 text-xs text-primary">{b.title || "…"}</span>
-              ))}
-            </div>
-          ) : null}
-          {s.ask ? <p className="text-[11px] text-muted-foreground">↳ chờ khách trả lời, lưu {ASK_LABELS[s.ask].toLowerCase()}</p> : null}
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function FlowDialog({ open, onOpenChange, pages, flow }: { open: boolean; onOpenChange: (o: boolean) => void; pages: FacebookPageView[]; flow: MessageFlow | null }) {
-  const m = useMessageFlowMutations()
-  const links = useChatLinks(open)
-  const [name, setName] = useState(flow?.name ?? "")
-  const [pageId, setPageId] = useState(flow?.page_id ?? pages[0]?.page_id ?? "")
-  const [trigger, setTrigger] = useState<FlowTrigger>(flow?.trigger ?? "keyword")
-  const [keywords, setKeywords] = useState((flow?.keywords ?? []).join(", "))
-  const [linkId, setLinkId] = useState(flow?.chat_link_id ? String(flow.chat_link_id) : "")
-  const [steps, setSteps] = useState<FlowStep[]>(flow?.steps ?? [{ id: "s1", text: "" }])
-  const kw = keywords.split(",").map((k) => k.trim()).filter(Boolean)
-  const pageLinks = (links.data ?? []).filter((l) => l.page_id === pageId)
-
-  const setStep = (i: number, s: FlowStep) => setSteps((all) => all.map((x, k) => (k === i ? s : x)))
-  const move = (i: number, dir: -1 | 1) =>
-    setSteps((all) => {
-      const next = [...all]
-      ;[next[i], next[i + dir]] = [next[i + dir], next[i]]
-      return next
-    })
-  const removeStep = (i: number) =>
-    setSteps((all) => {
-      const gone = all[i].id
-      // Nút / "đi tới" đang trỏ bước bị xoá ⇒ đổi thành kết thúc.
-      return all
-        .filter((_x, k) => k !== i)
-        .map((s) => ({
-          ...s,
-          ...(s.next === gone ? { next: null } : {}),
-          ...(s.buttons ? { buttons: s.buttons.map((b) => (b.next === gone ? { ...b, next: null } : b)) } : {}),
-        }))
-    })
-
-  const save = () => {
-    const problem = flowProblem(name, trigger, kw, linkId, steps)
-    if (problem) return toast.error(problem)
-    const body = {
-      name: name.trim(),
-      trigger,
-      keywords: trigger === "keyword" ? kw : [],
-      chat_link_id: trigger === "chat_link" ? Number(linkId) : null,
-      steps: steps.map((s) => ({ ...s, text: s.text.trim(), buttons: s.buttons?.map((b) => ({ ...b, title: b.title.trim() })) })),
-    }
-    const done = { onSuccess: () => { toast.success(flow ? "Đã lưu kịch bản" : "Đã tạo kịch bản — bật lên khi sẵn sàng"); onOpenChange(false) }, onError: (e: unknown) => toast.error(apiErrorMessage(e, "Không lưu được")) }
-    if (flow) m.update.mutate({ id: flow.id, ...body }, done)
-    else m.create.mutate({ ...body, page_id: pageId }, done)
-  }
-  const pending = m.create.isPending || m.update.isPending
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
-        <DialogHeader>
-          <DialogTitle>{flow ? "Sửa kịch bản nhắn tin" : "Tạo kịch bản nhắn tin"}</DialogTitle>
-          <DialogDescription>
-            Trinity tự nhắn cho khách trên Messenger theo từng bước. Messenger chỉ cho nhắn trong 24 giờ kể từ tin cuối của khách nên kịch bản tự dừng khi quá hạn; nhân viên trả lời trong Trinity thì kịch bản dừng để người tiếp.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
-          <div className="space-y-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="flow-name">Tên kịch bản</Label>
-              <Input id="flow-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder='vd "Chào khách hỏi học phí"' />
-            </div>
-            <div className="flex flex-wrap gap-3">
-              {!flow && pages.length > 1 && (
-                <OptionSelect label="Fanpage" value={pageId} onChange={setPageId} options={pages.map((p) => ({ value: p.page_id, label: p.name }))} className="h-9 w-[200px] max-sm:h-11 max-sm:w-full" />
-              )}
-              <OptionSelect
-                label="Bắt đầu khi"
-                value={trigger}
-                onChange={(v) => setTrigger(v as FlowTrigger)}
-                options={(Object.keys(TRIGGER_LABELS) as FlowTrigger[]).map((k) => ({ value: k, label: TRIGGER_LABELS[k] }))}
-                className="h-9 w-[240px] max-sm:h-11 max-sm:w-full"
-              />
-              {trigger === "chat_link" && (
-                <OptionSelect
-                  label="Link / QR"
-                  value={linkId}
-                  onChange={setLinkId}
-                  placeholder={pageLinks.length ? "Chọn link" : "Chưa có link — tạo ở mục Link / QR"}
-                  options={pageLinks.map((l) => ({ value: String(l.id), label: l.name }))}
-                  className="h-9 w-[220px] max-sm:h-11 max-sm:w-full"
-                />
-              )}
-            </div>
-            {trigger === "keyword" && (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="flow-keywords">Từ khoá (cách nhau bằng dấu phẩy, không phân biệt dấu)</Label>
-                <Input id="flow-keywords" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="học phí, giá, bao nhiêu tiền" />
-              </div>
-            )}
-            {trigger === "first_message" && <p className="text-xs text-muted-foreground">Chạy với tin đầu tiên của người lần đầu nhắn Fanpage. Có nhiều kịch bản loại này đang bật thì dùng cái mới nhất.</p>}
-            <div className="space-y-2">
-              {steps.map((s, i) => (
-                <StepEditor key={s.id} steps={steps} index={i} onChange={(x) => setStep(i, x)} onMove={(d) => move(i, d)} onRemove={() => removeStep(i)} />
-              ))}
-              <Button variant="outline" size="sm" disabled={steps.length >= MAX_STEPS} onClick={() => setSteps((all) => [...all, { id: newStepId(all), text: "" }])}>
-                <Plus className="size-4" /> Thêm bước
-              </Button>
-            </div>
-          </div>
-          <FlowPreview steps={steps} />
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Huỷ</Button>
-          <Button onClick={save} disabled={pending || !pageId}>{pending && <Loader2 className="size-4 animate-spin" />} {flow ? "Lưu" : "Tạo kịch bản"}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 function RunsList({ flowId }: { flowId: number }) {
   const runs = useFlowRuns(flowId, true)
   if (runs.isLoading) return <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Đang tải" />
@@ -367,70 +233,463 @@ function RunsList({ flowId }: { flowId: number }) {
   )
 }
 
-function FlowCard({ f, pages, highlight }: { f: MessageFlow; pages: FacebookPageView[]; highlight: boolean }) {
-  const m = useMessageFlowMutations()
-  const [edit, setEdit] = useState(false)
-  const [del, setDel] = useState(false)
-  const [showRuns, setShowRuns] = useState(highlight)
-  const how = f.trigger === "keyword" ? `${TRIGGER_LABELS.keyword}: ${f.keywords.join(", ")}` : f.trigger === "chat_link" ? `${TRIGGER_LABELS.chat_link}: ${f.chat_link_name ?? "(link đã xoá)"}` : TRIGGER_LABELS.first_message
+/** Một dòng tiêu đề cho bước trong danh sách. */
+export function stepTitle(s: FlowStep): string {
+  const wait = s.wait_minutes ? `Chờ ${waitLabel(s.wait_minutes)} rồi ` : ""
+  const what = s.buttons?.length
+    ? `gửi tin và ${s.buttons.length} nút cho khách chọn`
+    : s.ask
+      ? `hỏi ${ASK_LABELS[s.ask].toLowerCase()} và chờ trả lời`
+      : "gửi tin"
+  const t = wait + what
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+
+const delay = (ms: number) => new Promise((r) => setTimeout(r, ms))
+function reducedMotion() {
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  } catch {
+    return true
+  }
+}
+
+/**
+ * «Chạy thử từ đầu»: phát lần lượt trong khung điện thoại, có «đang soạn…», khách bấm nút để rẽ nhánh — chạy trên
+ * trình duyệt từ định nghĩa kịch bản đang sửa, KHÔNG gửi gì.
+ */
+function useFlowSimulator(steps: FlowStep[], opener: PhoneLine[]) {
+  const [lines, setLines] = useState<PhoneLine[] | null>(null)
+  const [waiting, setWaiting] = useState<SimWaiting | null>(null)
+  const token = useRef(0)
+  const seq = useRef(0)
+  const latest = useRef({ steps, opener })
+  useEffect(() => { latest.current = { steps, opener } }, [steps, opener])
+  const play = useCallback(async (from: string | null, prefix: PhoneLine[]) => {
+    const t = ++token.current
+    const { steps: st } = latest.current
+    const res = runFrom(st, from)
+    const quick = reducedMotion()
+    let acc = prefix
+    setWaiting(null)
+    setLines(acc)
+    for (const l of res.lines) {
+      if (l.kind === "page" && !quick) {
+        setLines([...acc, { kind: "typing", id: "typing" }])
+        await delay(700)
+        if (t !== token.current) return
+      }
+      acc = [...acc, { ...l, id: `${l.id ?? "l"}#${++seq.current}` }]
+      setLines(acc)
+    }
+    if (res.waiting.kind === "end") {
+      acc = [...acc, { kind: "note", id: `end#${++seq.current}`, text: res.waiting.reason }]
+      setLines(acc)
+    }
+    setWaiting(res.waiting)
+  }, [])
+  const start = useCallback(() => {
+    const { steps: st, opener: op } = latest.current
+    void play(st[0]?.id ?? null, op.map((l) => ({ ...l, id: `${l.id}#${++seq.current}` })))
+  }, [play])
+  const choose = useCallback((label: string) => {
+    if (!waiting || !lines) return
+    const a = answer(latest.current.steps, waiting, label)
+    if (!a) return
+    // Tin đang chờ: bỏ các nút (khách đã chọn), giữ chữ.
+    const kept = lines.map((l, i) => (i === lines.length - 1 && l.kind === "page" ? { ...l, buttons: undefined } : l))
+    void play(a.next, [...kept, { ...a.line, id: `u#${++seq.current}` }])
+  }, [lines, waiting, play])
+  const stop = useCallback(() => {
+    token.current++
+    setLines(null)
+    setWaiting(null)
+  }, [])
+  return { lines, waiting, start, choose, stop, running: lines !== null }
+}
+
+interface Draft {
+  name: string
+  trigger: FlowTrigger
+  keywords: string
+  linkId: string
+  steps: FlowStep[]
+}
+const draftOf = (f: MessageFlow | null): Draft => ({
+  name: f?.name ?? "",
+  trigger: f?.trigger ?? "keyword",
+  keywords: (f?.keywords ?? []).join(", "),
+  linkId: f?.chat_link_id ? String(f.chat_link_id) : "",
+  steps: f?.steps ?? [{ id: "s1", text: "" }],
+})
+const kwList = (s: string) => s.split(",").map((k) => k.trim()).filter(Boolean)
+
+/** Nút «+» giữa các bước: chọn loại bước rồi chèn ngay sau. */
+function AddStep({ after, disabled, onAdd }: { after: number; disabled: boolean; onAdd: (kind: "text" | "ask" | "buttons" | "wait") => void }) {
   return (
-    <Card id={`flow-${f.id}`} className={cn(highlight && "ring-2 ring-primary")} data-testid="flow-card">
-      <CardContent className="space-y-2 p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="font-semibold">{f.name}</p>
-          <Badge variant={f.is_active ? "success" : "secondary"}>{f.is_active ? "Đang bật" : "Đang tắt"}</Badge>
-          <label className="ml-auto flex items-center gap-2 text-sm">
-            <Switch
-              checked={f.is_active}
-              disabled={m.update.isPending}
-              onCheckedChange={(v) => m.update.mutate({ id: f.id, is_active: v === true }, { onError: (e) => toast.error(apiErrorMessage(e, "Không đổi được")) })}
-              aria-label={`Bật kịch bản ${f.name}`}
-            />
-            Bật
-          </label>
-        </div>
-        <p className="text-xs text-muted-foreground">Fanpage {f.page_name ?? f.page_id} · {how} · {f.steps.length} bước</p>
-        <p className="text-sm"><b>{f.starts}</b> lượt chạy · <b>{f.completes}</b> đi hết · <b>{f.running}</b> đang dở</p>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => setEdit(true)}><Pencil className="size-4" /> Sửa</Button>
-          <Button size="sm" variant="outline" aria-expanded={showRuns} onClick={() => setShowRuns((x) => !x)}><History className="size-4" /> Lượt chạy</Button>
-          <Button size="sm" variant="ghost" className="ml-auto text-red-600" onClick={() => setDel(true)} aria-label={`Xoá kịch bản ${f.name}`}><Trash2 className="size-4" /></Button>
-        </div>
-        {showRuns && <RunsList flowId={f.id} />}
-      </CardContent>
-      {edit && <FlowDialog open={edit} onOpenChange={setEdit} pages={pages} flow={f} />}
-      <ConfirmDialog
-        open={del}
-        onOpenChange={setDel}
-        title="Xoá kịch bản?"
-        description={<>Kịch bản <b>{f.name}</b> và lịch sử lượt chạy sẽ bị xoá; khách đang ở giữa kịch bản sẽ không nhận tin tiếp. Tin đã gửi vẫn nằm trong hộp thư. Muốn tạm dừng thì tắt thay vì xoá.</>}
-        confirmLabel="Xoá kịch bản"
-        pending={m.remove.isPending}
-        onConfirm={() => m.remove.mutate(f.id, { onSuccess: () => { toast.success("Đã xoá kịch bản"); setDel(false) }, onError: (e) => toast.error(apiErrorMessage(e, "Không xoá được")) })}
-      />
-    </Card>
+    <DropdownMenu>
+      <DropdownMenuTrigger disabled={disabled} render={<button type="button" aria-label={after < 0 ? "Thêm bước đầu tiên" : `Thêm bước sau bước ${after + 1}`}
+        className="mx-auto flex size-8 items-center justify-center rounded-full border border-dashed border-ax-field-border bg-ax-surface text-ax-ink-2 outline-none hover:bg-ax-hover focus-visible:shadow-[var(--ax-focus-ring)] disabled:opacity-40 max-sm:size-11" />}>
+        <Plus className="size-4" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="center" className="w-60">
+        <DropdownMenuItem onClick={() => onAdd("text")}>Gửi tin</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onAdd("ask")}>Hỏi &amp; chờ trả lời</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onAdd("buttons")}>Nút cho khách chọn</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onAdd("wait")}>Chờ thời gian rồi gửi</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
-/** Cài đặt › Fanpage › Kịch bản nhắn tin: tự nhắn riêng nhiều bước trên Messenger (chào, nút rẽ nhánh, xin SĐT/email, nhắc sau). */
-export function FacebookFlows({ pages, highlight }: { pages: FacebookPageView[]; highlight?: number }) {
-  const flows = useMessageFlows(true)
-  const [open, setOpen] = useState(false)
-  const active = pages.filter((p) => p.is_active)
+function StepRow({ s, i, steps, selected, onSelect, onEdit }: { s: FlowStep; i: number; steps: FlowStep[]; selected: boolean; onSelect: () => void; onEdit: () => void }) {
+  const where = (id: string | null) => {
+    if (!id) return "kết thúc"
+    const k = steps.findIndex((x) => x.id === id)
+    return k < 0 ? "bước đã xoá" : `bước ${k + 1}`
+  }
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        Tự trả lời khách trên Messenger theo kịch bản nhiều bước: chào khách, cho khách bấm nút chọn nhu cầu, xin số điện thoại hoặc email rồi lưu vào khách hàng, nhắc lại sau vài phút. Kịch bản mới tạo đang tắt — xem lại rồi bật.
-      </p>
-      <Button onClick={() => setOpen(true)} disabled={!active.length} className="max-sm:h-11"><Plus className="size-4" /> Tạo kịch bản</Button>
-      {!active.length && <p className="text-xs text-muted-foreground">Cần một Fanpage đã nối và đang bật.</p>}
-      {flows.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
-      {flows.isError && <p className="text-sm text-destructive">Không tải được danh sách kịch bản.</p>}
-      {flows.isSuccess && flows.data.length === 0 && <EmptyState icon={MessageSquareText} message="Chưa có kịch bản nhắn tin nào." action={<Button variant="outline" onClick={() => setOpen(true)} disabled={!active.length}><Plus className="size-4" /> Soạn kịch bản</Button>} />}
-      <div className="grid gap-3 xl:grid-cols-2">
-        {flows.data?.map((f) => <FlowCard key={f.id} f={f} pages={active} highlight={f.id === highlight} />)}
+    <div data-testid="flow-step-row" className={cn("rounded-[var(--ax-radius-card)] border bg-ax-surface shadow-ax-card", selected ? "border-ax-primary" : "border-ax-line")}>
+      <div className="flex items-start gap-2 p-2">
+        <button type="button" onClick={onSelect} aria-pressed={selected} className="flex min-w-0 flex-1 items-start gap-3 rounded-[10px] p-1.5 text-left outline-none focus-visible:shadow-[var(--ax-focus-ring)]">
+          <span className={cn("inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold", selected ? "bg-ax-primary text-white" : "bg-ax-sunken text-ax-ink-2")}>{i + 1}</span>
+          <span className="min-w-0">
+            <b className="block text-sm font-semibold text-ax-ink">{stepTitle(s)}</b>
+            <span className="line-clamp-1 text-sm text-ax-ink-2">«{s.text || "chưa có nội dung"}»</span>
+          </span>
+        </button>
+        <Button type="button" size="sm" variant="ghost" onClick={onEdit} aria-label={`Sửa bước ${i + 1}`} className="max-sm:h-11"><Pencil className="size-4" />Sửa</Button>
       </div>
-      {open && <FlowDialog open={open} onOpenChange={setOpen} pages={active} flow={null} />}
+      {s.buttons?.length ? (
+        <ul className="space-y-0.5 border-t border-ax-divider px-4 py-2 text-xs text-ax-ink-2">
+          {s.buttons.map((b, j) => <li key={j}>Nút «{b.title || "…"}» → {where(b.next)}</li>)}
+        </ul>
+      ) : s.next !== undefined ? (
+        <p className="border-t border-ax-divider px-4 py-2 text-xs text-ax-ink-2">Xong bước này → {where(s.next)}</p>
+      ) : null}
     </div>
+  )
+}
+
+function FlowEditor({ flow, page, flows, onSelect, onNew, onSaved, runRef, openRuns }: {
+  flow: MessageFlow | null
+  page: FacebookPageView
+  flows: MessageFlow[]
+  onSelect: (id: number) => void
+  onNew: () => void
+  onSaved: (id: number) => void
+  runRef: React.MutableRefObject<(() => void) | null>
+  openRuns?: boolean
+}) {
+  const m = useMessageFlowMutations()
+  const links = useChatLinks(true)
+  const [d, setD] = useState<Draft>(() => draftOf(flow))
+  const [sel, setSel] = useState<string | null>(d.steps[0]?.id ?? null)
+  const [editStep, setEditStep] = useState<string | null>(flow ? null : d.steps[0]?.id ?? null)
+  const [view, setView] = useState<"buoc" | "xem">("buoc")
+  const [showRuns, setShowRuns] = useState(!!openRuns)
+  const [del, setDel] = useState(false)
+  const [confirmStop, setConfirmStop] = useState(false)
+  const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }))
+  const pageLinks = (links.data ?? []).filter((l) => l.page_id === page.page_id)
+  const linkName = pageLinks.find((l) => String(l.id) === d.linkId)?.name ?? null
+  const kw = kwList(d.keywords)
+  const opener = useMemo(() => openerLines(d.trigger, kw, linkName), [d.trigger, d.keywords, linkName]) // eslint-disable-line react-hooks/exhaustive-deps
+  const sim = useFlowSimulator(d.steps, opener)
+  const original = useMemo(() => draftOf(flow), [flow])
+  const stepsChanged = JSON.stringify(original.steps) !== JSON.stringify(d.steps)
+  const dirty = !flow || stepsChanged || JSON.stringify({ ...original, steps: 0 }) !== JSON.stringify({ ...d, steps: 0 })
+  const bodyRef = useRef<HTMLDivElement>(null)
+
+  // Đổi bước khi đang chạy thử ⇒ dừng lượt thử (định nghĩa đã khác).
+  const stopSim = sim.stop
+  useEffect(() => { stopSim() }, [d.steps, stopSim])
+  // Bấm bước ⇒ khung cuộn tới tin tô sáng.
+  useEffect(() => {
+    if (sim.running) return
+    bodyRef.current?.querySelector(".is-hl")?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" })
+  }, [sel, sim.running])
+
+  const startRun = useCallback(() => {
+    setEditStep(null)
+    setView("xem")
+    sim.start()
+  }, [sim])
+  useEffect(() => {
+    runRef.current = startRun
+    return () => { runRef.current = null }
+  }, [runRef, startRun])
+
+  const staticLines = useMemo(
+    () => [...opener, ...previewPath(d.steps, sel)].map((l) => (l.kind === "page" && l.id === sel ? { ...l, highlight: true } : l)),
+    [opener, d.steps, sel],
+  )
+
+  const setStep = (i: number, s: FlowStep) => set({ steps: d.steps.map((x, k) => (k === i ? s : x)) })
+  const move = (i: number, dir: -1 | 1) => {
+    const next = [...d.steps]
+    ;[next[i], next[i + dir]] = [next[i + dir], next[i]]
+    set({ steps: next })
+  }
+  const removeStep = (i: number) => {
+    const gone = d.steps[i].id
+    // Nút / «đi tới» đang trỏ bước bị xoá ⇒ đổi thành kết thúc.
+    const steps = d.steps
+      .filter((_x, k) => k !== i)
+      .map((s) => ({
+        ...s,
+        ...(s.next === gone ? { next: null } : {}),
+        ...(s.buttons ? { buttons: s.buttons.map((b) => (b.next === gone ? { ...b, next: null } : b)) } : {}),
+      }))
+    set({ steps })
+    setEditStep(null)
+    setSel(steps[Math.max(0, i - 1)]?.id ?? null)
+  }
+  const addStep = (after: number, kind: "text" | "ask" | "buttons" | "wait") => {
+    const id = newStepId(d.steps)
+    const s: FlowStep =
+      kind === "ask" ? { id, text: "Cho shop xin số điện thoại để tiện liên hệ nha", ask: "phone" }
+        : kind === "buttons" ? { id, text: "", buttons: [{ title: "", next: null }] }
+          : kind === "wait" ? { id, text: "", wait_minutes: 60 }
+            : { id, text: "" }
+    const steps = [...d.steps.slice(0, after + 1), s, ...d.steps.slice(after + 1)]
+    set({ steps })
+    setSel(id)
+    setEditStep(id)
+    setView("xem")
+  }
+
+  const save = (force = false) => {
+    const problem = flowProblem(d.name, d.trigger, kw, d.linkId, d.steps) ?? checkSteps(d.steps)
+    if (problem) return void toast.error(problem)
+    if (flow && stepsChanged && flow.running > 0 && !force) return setConfirmStop(true)
+    const body = {
+      name: d.name.trim(),
+      trigger: d.trigger,
+      keywords: d.trigger === "keyword" ? kw : [],
+      chat_link_id: d.trigger === "chat_link" ? Number(d.linkId) : null,
+      // Gửi bước chỉ khi đổi: máy chủ dừng các lượt đang dở mỗi lần nhận bước mới.
+      ...(!flow || stepsChanged ? { steps: d.steps.map((s) => ({ ...s, text: s.text.trim(), buttons: s.buttons?.map((b) => ({ ...b, title: b.title.trim() })) })) } : {}),
+    }
+    const done = {
+      onSuccess: (f: MessageFlow) => { toast.success(flow ? "Đã lưu — áp dụng cho khách vào từ bây giờ" : "Đã tạo kịch bản — chạy thử rồi bật khi sẵn sàng"); setConfirmStop(false); onSaved(f.id) },
+      onError: (e: unknown) => toast.error(apiErrorMessage(e, "Không lưu được")),
+    }
+    if (flow) m.update.mutate({ id: flow.id, ...body }, done)
+    else m.create.mutate({ ...body, page_id: page.page_id }, done)
+  }
+  const pending = m.create.isPending || m.update.isPending
+  const editIdx = editStep ? d.steps.findIndex((s) => s.id === editStep) : -1
+
+  const stepsCol = (
+    <section aria-label="Các bước" className={cn("space-y-3", view !== "buoc" && "max-lg:hidden")}>
+      <div className="space-y-3 rounded-[var(--ax-radius-card)] border border-ax-line bg-ax-surface p-4 shadow-ax-card" data-testid="flow-trigger">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="flow-name">Tên kịch bản</Label>
+          <Input id="flow-name" value={d.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} placeholder='vd "Chào khách hỏi học phí"' className="max-sm:h-11" />
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <OptionSelect label="Bắt đầu khi" value={d.trigger} onChange={(v) => set({ trigger: v as FlowTrigger })}
+            options={(Object.keys(TRIGGER_LABELS) as FlowTrigger[]).map((k) => ({ value: k, label: TRIGGER_LABELS[k] }))} className="h-9 w-[240px] max-sm:h-11 max-sm:w-full" />
+          {d.trigger === "chat_link" && (
+            <OptionSelect label="Link / QR" value={d.linkId} onChange={(v) => set({ linkId: v })} placeholder={pageLinks.length ? "Chọn link" : "Chưa có link — tạo ở Link & QR"}
+              options={pageLinks.map((l) => ({ value: String(l.id), label: l.name }))} className="h-9 w-[220px] max-sm:h-11 max-sm:w-full" />
+          )}
+        </div>
+        {d.trigger === "keyword" && (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="flow-keywords">Từ khoá (cách nhau bằng dấu phẩy, không phân biệt dấu)</Label>
+            <Input id="flow-keywords" value={d.keywords} onChange={(e) => set({ keywords: e.target.value })} placeholder="học phí, giá, bao nhiêu tiền" className="max-sm:h-11" />
+          </div>
+        )}
+        {d.trigger === "first_message" && <p className="text-xs text-ax-ink-2">Chạy với tin đầu tiên của người lần đầu nhắn Fanpage. Có nhiều kịch bản loại này đang bật thì dùng cái mới nhất.</p>}
+        {d.trigger === "chat_link" && <Link href={LINK_ROUTE} className="inline-flex min-h-11 items-center text-sm font-medium text-ax-primary-ink hover:underline">Quản lý link &amp; mã QR mở chat</Link>}
+      </div>
+      <ol className="space-y-2">
+        {d.steps.map((s, i) => (
+          <StepRowWithAdd key={s.id}>
+            <StepRow s={s} i={i} steps={d.steps} selected={sel === s.id}
+              onSelect={() => { setSel(s.id); setEditStep(null); sim.stop(); setView("xem") }}
+              onEdit={() => { setSel(s.id); setEditStep(s.id); setView("xem") }} />
+            <AddStep after={i} disabled={d.steps.length >= MAX_STEPS} onAdd={(k) => addStep(i, k)} />
+          </StepRowWithAdd>
+        ))}
+      </ol>
+      <p className="text-xs text-ax-ink-2">Kịch bản dừng khi hết 24 giờ kể từ tin cuối của khách, hoặc khi nhân viên trả lời.</p>
+      {flow && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" aria-expanded={showRuns} onClick={() => setShowRuns((x) => !x)} className="max-sm:h-11"><History className="size-4" /> Lượt chạy</Button>
+            <Button size="sm" variant="ghost" className="ml-auto text-ax-danger max-sm:h-11" onClick={() => setDel(true)}><Trash2 className="size-4" />Xoá kịch bản</Button>
+          </div>
+          {showRuns && <RunsList flowId={flow.id} />}
+        </div>
+      )}
+    </section>
+  )
+
+  const aside = (
+    <aside aria-label="Xem trước và sửa bước" className={cn("space-y-3 lg:sticky lg:top-4 lg:self-start", view !== "xem" && "max-lg:hidden")}>
+      {editIdx >= 0 ? (
+        <div className="space-y-3" data-testid="step-panel">
+          <Button type="button" size="sm" variant="ghost" onClick={() => setEditStep(null)} className="max-sm:h-11"><ArrowLeft className="size-4" />Xem trước</Button>
+          <StepEditor steps={d.steps} index={editIdx} onChange={(x) => setStep(editIdx, x)} onMove={(dir) => move(editIdx, dir)} onRemove={() => removeStep(editIdx)} />
+          <div className="flex justify-end"><Button type="button" size="sm" variant="ax-primary" onClick={() => setEditStep(null)} className="max-sm:h-11">Xong</Button></div>
+        </div>
+      ) : (
+        <div className="space-y-2" ref={bodyRef}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-medium text-ax-ink-2">Khách sẽ nhận như thế này</span>
+            {sim.running ? (
+              <Button type="button" size="sm" variant="outline" onClick={sim.stop} className="max-sm:h-11"><Square className="size-3.5" />Dừng thử</Button>
+            ) : (
+              <Button type="button" size="sm" variant="ax-primary" onClick={startRun} className="max-sm:h-11"><Play className="size-3.5" />Chạy thử từ đầu</Button>
+            )}
+          </div>
+          <PhoneFrame pageName={page.name} lines={sim.lines ?? staticLines} onButton={sim.running && sim.waiting && sim.waiting.kind !== "end" ? sim.choose : undefined}
+            footer={sim.running ? "Bấm nút trong khung để trả lời như khách · không gửi cho ai" : `Tên khách mẫu: Lan · chỉ xem thử, không gửi cho ai`} />
+        </div>
+      )}
+    </aside>
+  )
+
+  return (
+    <div className="space-y-4" data-testid="flow-editor">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="truncate text-[20px] font-semibold text-ax-ink">{flow ? flow.name : d.name.trim() || "Kịch bản mới"}</h2>
+          {flow ? (
+            <p className="text-sm text-ax-ink-2"><b className="tabular-nums text-ax-ink">{flow.starts}</b> lượt chạy · <b className="tabular-nums text-ax-ink">{flow.completes}</b> đi hết · <b className="tabular-nums text-ax-ink">{flow.running}</b> đang dở</p>
+          ) : (
+            <p className="text-sm text-ax-ink-2">Chưa lưu — kịch bản mới tạo đang tắt, chạy thử rồi bật.</p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {flow && (
+            <label className="flex min-h-11 items-center gap-2 text-sm">
+              <Switch checked={flow.is_active} disabled={m.update.isPending}
+                onCheckedChange={(v) => m.update.mutate({ id: flow.id, is_active: v === true }, { onError: (e) => toast.error(apiErrorMessage(e, "Không đổi được")) })}
+                aria-label={`Bật kịch bản ${flow.name}`} />
+              {flow.is_active ? "Đang bật" : "Đang tắt"}
+            </label>
+          )}
+          <OtherFlows flows={flows} current={flow?.id ?? null} onSelect={onSelect} onNew={onNew} />
+          <Button variant="ax-primary" size="ax" onClick={() => save()} disabled={pending || !dirty} className="max-sm:h-11">
+            {pending && <Loader2 className="size-4 animate-spin" />}{flow ? "Lưu thay đổi" : "Tạo kịch bản"}
+          </Button>
+        </div>
+      </div>
+      <Segmented className="lg:hidden" label="Chế độ xem" value={view} onChange={setView} options={[{ value: "buoc", label: "Các bước" }, { value: "xem", label: "Xem trước" }]} />
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+        {stepsCol}
+        {aside}
+      </div>
+      {flow && (
+        <>
+          <ConfirmDialog open={del} onOpenChange={setDel} title="Xoá kịch bản?"
+            description={<>Kịch bản <b>{flow.name}</b> và lịch sử lượt chạy sẽ bị xoá; khách đang ở giữa kịch bản sẽ không nhận tin tiếp. Tin đã gửi vẫn nằm trong hộp thư. Muốn tạm dừng thì tắt thay vì xoá.</>}
+            confirmLabel="Xoá kịch bản" pending={m.remove.isPending}
+            onConfirm={() => m.remove.mutate(flow.id, { onSuccess: () => { toast.success("Đã xoá kịch bản"); setDel(false) }, onError: (e) => toast.error(apiErrorMessage(e, "Không xoá được")) })} />
+          <ConfirmDialog open={confirmStop} onOpenChange={setConfirmStop} title="Lưu bước mới?"
+            description={<>{flow.running} khách đang ở giữa kịch bản sẽ dừng lại (bước cũ có thể không còn). Khách mới vào sẽ đi theo bước mới.</>}
+            confirmLabel="Lưu và dừng lượt dở" pending={pending} onConfirm={() => save(true)} />
+        </>
+      )}
+    </div>
+  )
+}
+
+function StepRowWithAdd({ children }: { children: React.ReactNode }) {
+  return <li className="space-y-2">{children}</li>
+}
+
+/** «Kịch bản khác»: danh sách kịch bản của Fanpage (tên + Bật/Tắt) và «Kịch bản mới». */
+function OtherFlows({ flows, current, onSelect, onNew }: { flows: MessageFlow[]; current: number | null; onSelect: (id: number) => void; onNew: () => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="outline" size="ax" className="max-sm:h-11" />}>
+        Kịch bản khác<ChevronDown className="size-4 opacity-70" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72 p-1.5">
+        {flows.map((f) => (
+          <DropdownMenuItem key={f.id} onClick={() => onSelect(f.id)} aria-current={f.id === current ? "true" : undefined} className={cn("gap-2 p-2", f.id === current && "bg-ax-primary-soft")}>
+            <span className={cn("size-2 shrink-0 rounded-full", f.is_active ? "bg-ax-success" : "bg-ax-ink-3")} aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{f.name}</span>
+            <span className="text-xs text-ax-ink-2">{f.is_active ? "Bật" : "Tắt"}</span>
+          </DropdownMenuItem>
+        ))}
+        {flows.length > 0 && <DropdownMenuSeparator />}
+        <DropdownMenuItem render={<Link href={`${MAU_ROUTE}?loai=kb`} />} className="gap-2 p-2"><LayoutTemplate className="size-4" />Kịch bản mới từ thư viện mẫu</DropdownMenuItem>
+        <DropdownMenuItem onClick={onNew} className="gap-2 p-2"><Pencil className="size-4" />Kịch bản mới, tự tạo từ đầu</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+const NO_FLOWS: MessageFlow[] = []
+
+/**
+ * Tự động › Kịch bản nhắn tin (thiết kế 12/2026): hai cột Các bước | Điện thoại. Bấm bước ⇒ khung tô sáng tin tương
+ * ứng; «Sửa» ⇒ ngăn sửa thay chỗ điện thoại; «Chạy thử từ đầu» phát trong khung (không gửi gì). Điện thoại thật:
+ * Segmented «Các bước | Xem trước». Danh sách kịch bản của Fanpage đang chọn nằm trong «Kịch bản khác».
+ * `highlight` = kịch bản được trỏ tới (`?kich-ban=`); thuộc Fanpage khác ⇒ `onSwitchPage` đổi Fanpage đang làm việc.
+ */
+export function FacebookFlows({ page, highlight, onSwitchPage }: { page: FacebookPageView | null; highlight?: number; onSwitchPage?: (pageId: string) => void }) {
+  const flows = useMessageFlows(true)
+  const pageId = page?.page_id ?? null
+  const mine = useMemo(() => (flows.data ?? NO_FLOWS).filter((f) => f.page_id === pageId), [flows.data, pageId])
+  const [picked, setPicked] = useState<number | "new" | null>(highlight ?? null)
+  // Kịch bản được trỏ tới thuộc Fanpage khác ⇒ đổi Fanpage đang làm việc (một lần).
+  const switched = useRef(false)
+  useEffect(() => {
+    if (switched.current || !highlight || !flows.data) return
+    const f = flows.data.find((x) => x.id === highlight)
+    switched.current = true
+    if (f && f.page_id !== pageId) onSwitchPage?.(f.page_id)
+  }, [highlight, flows.data, pageId, onSwitchPage])
+  const lastPage = useRef(pageId)
+  useEffect(() => {
+    if (lastPage.current !== pageId) {
+      lastPage.current = pageId
+      setPicked((p) => (p !== null && p !== "new" && flows.data?.find((f) => f.id === p)?.page_id === pageId ? p : null))
+    }
+  }, [pageId, flows.data])
+  const current = picked === "new" ? null : mine.find((f) => f.id === picked) ?? mine[0] ?? null
+  const runRef = useRef<(() => void) | null>(null)
+  const startNew = useCallback(() => setPicked("new"), [])
+  const runNow = useCallback(() => runRef.current?.(), [])
+  const agent = useMemo<ScreenAgentDef>(() => ({
+    name: "Kịch bản",
+    role: "Dựng và sửa kịch bản chat trên Messenger",
+    actions: [
+      { label: "Chọn mẫu kịch bản dựng sẵn", hint: "Thư viện mẫu, lọc mẫu kịch bản", href: `${MAU_ROUTE}?loai=kb` },
+      { label: "Chạy thử kịch bản đang mở", hint: "Phát trong khung điện thoại, không gửi gì", onClick: runNow },
+      { label: "Tạo kịch bản từ đầu", hint: "Bắt đầu với một bước trống", onClick: startNew },
+      { label: "Tạo link / mã QR mở chat", hint: "Khách quét mã là vào kịch bản", href: LINK_ROUTE },
+    ],
+    asks: [
+      "Thêm bước hỏi ngày nhận hàng trước khi xin số điện thoại trong kịch bản đang mở",
+      "Khách bấm «Gặp nhân viên» thì gửi tin báo nhân viên trả lời ngay rồi kết thúc kịch bản",
+      "Viết lại các tin trong kịch bản đang mở cho thân thiện, ngắn gọn hơn",
+    ],
+    can: ["Thêm, sửa, sắp lại bước và nút rẽ nhánh", "Viết tin theo giọng shop", "Hỏi và lưu SĐT, email, ghi chú vào hồ sơ khách", "Chờ tối đa 23 giờ rồi gửi tiếp"],
+    limits: ["Không bật kịch bản thay bạn — bạn bấm «Bật»", "Không gửi tin ngoài 24 giờ kể từ tin cuối của khách", "Tối đa 20 bước, 10 nút mỗi bước, chữ trên nút ≤20 ký tự"],
+  }), [runNow, startNew])
+  useScreenAgent(agent)
+
+  if (flows.isLoading) return <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />
+  if (flows.isError) return <p className="text-sm text-destructive">Không tải được danh sách kịch bản.</p>
+  if (!page) return null
+  if (!mine.length && picked !== "new") {
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-ax-ink-2">Khách nhắn Fanpage → Fanpage trả lời theo các bước có sẵn: chào, nút cho khách chọn, xin SĐT hoặc email rồi lưu vào khách hàng.</p>
+        <MauEmpty loai="kb" title="Chưa có kịch bản nhắn tin nào" onScratch={startNew} />
+      </div>
+    )
+  }
+  return (
+    <FlowEditor key={`${pageId}-${current?.id ?? "new"}`} flow={current} page={page} flows={mine}
+      onSelect={setPicked} onNew={startNew} onSaved={setPicked} runRef={runRef} openRuns={!!highlight && current?.id === highlight} />
   )
 }

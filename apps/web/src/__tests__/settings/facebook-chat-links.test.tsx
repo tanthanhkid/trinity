@@ -22,7 +22,7 @@ const LINK = {
 function renderIt(links: unknown[]) {
   mockGet.mockResolvedValue({ data: { data: links } })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}><FacebookChatLinks pages={[PAGE]} sources={[{ id: 12, label: "Tờ rơi" }]} highlight={4} /></QueryClientProvider>)
+  return render(<QueryClientProvider client={qc}><FacebookChatLinks page={PAGE} sources={[{ id: 12, label: "Tờ rơi" }]} highlight={4} /></QueryClientProvider>)
 }
 
 describe("FacebookChatLinks", () => {
@@ -42,9 +42,9 @@ describe("FacebookChatLinks", () => {
     expect(screen.getByTestId("chat-link-card").className).toContain("ring-2")
   })
 
-  it("tạo link: gửi tên + Page (một Page thì tự chọn) + nguồn null khi để theo Fanpage", async () => {
+  it("tạo link: gửi tên + Fanpage đang chọn + nguồn null khi để theo Fanpage", async () => {
     renderIt([])
-    expect(await screen.findByText("Chưa có link mở chat nào.")).toBeInTheDocument()
+    expect(await screen.findByText("Fanpage này chưa có link mở chat nào.")).toBeInTheDocument()
     mockPost.mockResolvedValue({ data: LINK })
     fireEvent.click(screen.getByRole("button", { name: /Tạo link mở chat/ }))
     fireEvent.change(screen.getByLabelText("Tên link"), { target: { value: "QR bàn 5" } })

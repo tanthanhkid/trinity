@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 
-/** Cài đặt > Fanpage > Kịch bản nhắn tin: danh sách kịch bản, dựng bước, xem trước, lượt chạy. */
+/** Tự động › Kịch bản nhắn tin: các bước | điện thoại, chạy thử trong khung (không gửi gì), lượt chạy, tạo mới. */
 const mockGet = vi.fn()
 const mockPost = vi.fn()
 const mockPatch = vi.fn()
@@ -26,14 +26,14 @@ const FLOW = {
 }
 const RUNS = [{ id: 1, flow_id: 7, conversation_id: 3, customer_name: "Lan", contact_id: 9, step_id: "s2", status: "waiting_button", due_at: null, note: null, started_at: "2026-10-14T02:00:00.000Z", updated_at: "2026-10-14T02:00:00.000Z" }]
 
-function renderIt(flows: unknown[], highlight?: number) {
+function renderIt(flows: unknown[], highlight?: number, onSwitchPage = vi.fn()) {
   mockGet.mockImplementation(async (url: string) => {
     if (url === "/facebook/flows") return { data: { data: flows } }
     if (url.endsWith("/runs")) return { data: { data: RUNS } }
     return { data: { data: [] } }
   })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}><FacebookFlows pages={[PAGE]} highlight={highlight} /></QueryClientProvider>)
+  return render(<QueryClientProvider client={qc}><FacebookFlows page={PAGE} highlight={highlight} onSwitchPage={onSwitchPage} /></QueryClientProvider>)
 }
 
 describe("FacebookFlows", () => {
@@ -50,16 +50,23 @@ describe("FacebookFlows", () => {
     expect(flowProblem("A", "first_message", [], "", [{ id: "s1", text: "x" }])).toBeNull()
   })
 
-  it("thẻ kịch bản: cách bắt đầu, số bước, số lượt; tô sáng + mở sẵn lượt chạy khi được trỏ tới", async () => {
+  it("tiêu đề, số lượt; kịch bản được trỏ tới mở sẵn lượt chạy; danh sách bước đọc như hội thoại", async () => {
     renderIt([FLOW], 7)
-    expect(await screen.findByText("Hỏi học phí")).toBeInTheDocument()
-    const card = screen.getByTestId("flow-card")
-    expect(card.textContent).toContain("Khách nhắn có từ khoá: học phí, giá")
-    expect(card.textContent).toContain("3 bước")
-    expect(card.textContent).toContain("12 lượt chạy · 8 đi hết · 2 đang dở")
-    expect(card.className).toContain("ring-2")
+    expect(await screen.findByRole("heading", { name: "Hỏi học phí" })).toBeInTheDocument()
+    const ed = screen.getByTestId("flow-editor")
+    expect(ed.textContent).toContain("12 lượt chạy · 8 đi hết · 2 đang dở")
+    expect(screen.getAllByTestId("flow-step-row")).toHaveLength(3)
+    expect(ed.textContent).toContain("Gửi tin và 2 nút cho khách chọn")
+    expect(ed.textContent).toContain("Nút «Người lớn» → kết thúc")
+    expect(ed.textContent).toContain("Chờ 5 phút rồi hỏi số điện thoại")
     expect(await screen.findByTestId("flow-runs")).toHaveTextContent("Lan")
     expect(screen.getByTestId("flow-runs")).toHaveTextContent("Chờ khách bấm nút")
+  })
+
+  it("kịch bản được trỏ tới thuộc Fanpage khác ⇒ đổi Fanpage đang làm việc", async () => {
+    const sw = vi.fn()
+    renderIt([{ ...FLOW, page_id: "222" }], 7, sw)
+    await waitFor(() => expect(sw).toHaveBeenCalledWith("222"))
   })
 
   it("bật kịch bản gửi PATCH is_active", async () => {
@@ -69,28 +76,58 @@ describe("FacebookFlows", () => {
     await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/facebook/flows/7", { is_active: true }))
   })
 
-  it("sửa: mở đủ bước, xem trước thay {ten}, nút hiện thành chip, có dòng chờ", async () => {
+  it("bấm bước ⇒ khung điện thoại tô sáng đúng tin, thay {ten}; «Sửa» mở ngăn sửa thay điện thoại", async () => {
     renderIt([FLOW])
-    fireEvent.click(await screen.findByRole("button", { name: /Sửa/ }))
-    expect(await screen.findAllByTestId("flow-step")).toHaveLength(3)
-    const preview = screen.getByLabelText("Xem trước kịch bản")
-    expect(preview.textContent).toContain("Chào Lan!")
-    expect(preview.textContent).toContain("Trẻ em")
-    expect(preview.textContent).toContain("chờ 5 phút")
-    expect(preview.textContent).toContain("lưu số điện thoại")
+    await screen.findByTestId("flow-editor")
+    fireEvent.click(screen.getAllByTestId("flow-step-row")[2].querySelector("button[aria-pressed]") as HTMLElement)
+    const phone = screen.getByLabelText(/Xem trước: khách thấy gì/)
+    expect(phone.textContent).toContain("Chào Lan!")
+    expect(phone.textContent).toContain("Trẻ em")
+    expect(phone.textContent).toContain("5 phút sau…")
+    expect(phone.querySelector(".is-hl")?.textContent).toBe("Cho mình xin SĐT nhé")
+    fireEvent.click(screen.getByRole("button", { name: "Sửa bước 2" }))
+    expect(screen.getByTestId("step-panel")).toBeInTheDocument()
+    expect(screen.getByLabelText("Nội dung tin")).toHaveValue("Bạn quan tâm khoá nào?")
   })
 
-  it("tạo: thiếu từ khoá thì báo lỗi; đủ thì gửi đúng thân (một Page tự chọn, bước thêm có mã s2)", async () => {
+  it("chạy thử từ đầu: phát trong khung, bấm nút rẽ nhánh — không gọi máy chủ", async () => {
+    renderIt([FLOW])
+    await screen.findByTestId("flow-editor")
+    mockPost.mockClear()
+    // Giảm chuyển động ⇒ phát không chờ «đang soạn…».
+    const mm = vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList)
+    fireEvent.click(screen.getByRole("button", { name: /Chạy thử từ đầu/ }))
+    const phone = () => screen.getByLabelText(/Xem trước: khách thấy gì/)
+    await waitFor(() => expect(phone().textContent).toContain("Bạn quan tâm khoá nào?"))
+    fireEvent.click(screen.getByRole("button", { name: "Trẻ em" }))
+    await waitFor(() => expect(phone().textContent).toContain("Cho mình xin SĐT nhé"))
+    fireEvent.click(screen.getByRole("button", { name: "0909 123 456" }))
+    await waitFor(() => expect(phone().textContent).toContain("Hết kịch bản"))
+    expect(mockPost).not.toHaveBeenCalled()
+    expect(mockPatch).not.toHaveBeenCalled()
+    mm.mockRestore()
+  })
+
+  it("lưu bước mới khi có khách đang dở ⇒ hỏi lại trước khi gửi", async () => {
+    renderIt([FLOW])
+    await screen.findByTestId("flow-editor")
+    fireEvent.click(screen.getByRole("button", { name: "Sửa bước 1" }))
+    fireEvent.change(screen.getByLabelText("Nội dung tin"), { target: { value: "Chào {ten} nha" } })
+    fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }))
+    expect(await screen.findByText(/2 khách đang ở giữa kịch bản sẽ dừng lại/)).toBeInTheDocument()
+    expect(mockPatch).not.toHaveBeenCalled()
+  })
+
+  it("trống ⇒ 3 mẫu phổ biến; tự tạo: thiếu từ khoá thì báo lỗi; đủ thì gửi đúng thân (Fanpage đang chọn, bước thêm có mã s2)", async () => {
     renderIt([])
-    expect(await screen.findByText("Chưa có kịch bản nhắn tin nào.")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: /Tạo kịch bản/ }))
+    expect(await screen.findByText("Chưa có kịch bản nhắn tin nào")).toBeInTheDocument()
+    expect(screen.getAllByTestId("mau-card")).toHaveLength(3)
+    fireEvent.click(screen.getByRole("button", { name: "Tự tạo từ đầu" }))
     fireEvent.change(screen.getByLabelText("Tên kịch bản"), { target: { value: "Chào khách" } })
     fireEvent.change(screen.getByLabelText("Nội dung tin"), { target: { value: "Xin chào {ten}" } })
     fireEvent.click(screen.getByRole("button", { name: /^Tạo kịch bản$/ }))
     expect(toast.error).toHaveBeenCalledWith("Nhập ít nhất một từ khoá")
     fireEvent.change(screen.getByLabelText(/Từ khoá/), { target: { value: "giá, học phí" } })
-    fireEvent.click(screen.getByRole("button", { name: /Thêm bước/ }))
-    fireEvent.change(screen.getAllByLabelText("Nội dung tin")[1], { target: { value: "Bạn cần tư vấn gì?" } })
     mockPost.mockResolvedValue({ data: FLOW })
     fireEvent.click(screen.getByRole("button", { name: /^Tạo kịch bản$/ }))
     await waitFor(() =>
@@ -100,7 +137,7 @@ describe("FacebookFlows", () => {
         trigger: "keyword",
         keywords: ["giá", "học phí"],
         chat_link_id: null,
-        steps: [{ id: "s1", text: "Xin chào {ten}" }, { id: "s2", text: "Bạn cần tư vấn gì?" }],
+        steps: [{ id: "s1", text: "Xin chào {ten}" }],
       }),
     )
   })

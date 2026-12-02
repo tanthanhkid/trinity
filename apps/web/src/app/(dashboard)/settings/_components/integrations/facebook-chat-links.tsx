@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react"
 import QRCode from "react-qr-code"
-import { Copy, Download, Link2, Loader2, Plus, QrCode, Trash2 } from "lucide-react"
+import { ArrowLeft, Copy, Download, Link2, Loader2, Plus, QrCode, Trash2 } from "lucide-react"
+import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,7 +15,6 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
-import { OptionSelect } from "./option-select"
 import { SourcePicker } from "@/components/source-picker"
 import { useChatLinkMutations, useChatLinks, type ChatLink, type FacebookPageView } from "./use-facebook"
 import { apiErrorMessage, type SimpleOption } from "./webhook-types"
@@ -114,16 +114,14 @@ function LinkCard({ l, highlight }: { l: ChatLink; highlight: boolean }) {
   )
 }
 
-function CreateDialog({ open, onOpenChange, pages, sources }: { open: boolean; onOpenChange: (o: boolean) => void; pages: FacebookPageView[]; sources: SimpleOption[] }) {
+function CreateDialog({ open, onOpenChange, page, sources }: { open: boolean; onOpenChange: (o: boolean) => void; page: FacebookPageView; sources: SimpleOption[] }) {
   const m = useChatLinkMutations()
   const [name, setName] = useState("")
-  const [pageId, setPageId] = useState("")
   const [source, setSource] = useState(PAGE_SOURCE)
-  const page = pageId || pages[0]?.page_id || ""
   const submit = () => {
     if (!name.trim()) return toast.error("Đặt tên cho link")
     m.create.mutate(
-      { name: name.trim(), page_id: page, source_id: source === PAGE_SOURCE ? null : Number(source) },
+      { name: name.trim(), page_id: page.page_id, source_id: source === PAGE_SOURCE ? null : Number(source) },
       {
         onSuccess: () => { toast.success("Đã tạo link mở chat"); setName(""); setSource(PAGE_SOURCE); onOpenChange(false) },
         onError: (e) => toast.error(apiErrorMessage(e, "Không tạo được link")),
@@ -142,9 +140,7 @@ function CreateDialog({ open, onOpenChange, pages, sources }: { open: boolean; o
             <Label htmlFor="chat-link-name">Tên link</Label>
             <Input id="chat-link-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder='vd "Tờ rơi quán", "QR bàn 5"' />
           </div>
-          {pages.length > 1 && (
-            <OptionSelect label="Fanpage" value={page} onChange={setPageId} options={pages.map((p) => ({ value: p.page_id, label: p.name }))} className="h-9 w-full max-sm:h-11" />
-          )}
+          <p className="text-sm text-ax-ink-2">Fanpage: <b className="text-ax-ink">{page.name}</b></p>
           <div className="flex flex-col gap-1 text-xs text-muted-foreground">
             <span>Nguồn khách</span>
             <SourcePicker
@@ -158,35 +154,40 @@ function CreateDialog({ open, onOpenChange, pages, sources }: { open: boolean; o
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Huỷ</Button>
-          <Button onClick={submit} disabled={m.create.isPending || !page}>{m.create.isPending && <Loader2 className="size-4 animate-spin" />} Tạo link</Button>
+          <Button onClick={submit} disabled={m.create.isPending}>{m.create.isPending && <Loader2 className="size-4 animate-spin" />} Tạo link</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   )
 }
 
-/** Cài đặt › Fanpage › Link mở chat: link/QR mở Messenger kèm nguồn khách, đếm lượt mở và số khách vào chat. */
-export function FacebookChatLinks({ pages, sources, highlight }: { pages: FacebookPageView[]; sources: SimpleOption[]; highlight?: number }) {
+/**
+ * Tự động › Kịch bản › Link & QR mở chat — một cách bắt đầu kịch bản: link/QR mở Messenger của Fanpage đang chọn kèm
+ * nguồn khách, đếm lượt mở và số khách vào chat. `highlight` = link được trỏ tới (`?link=`).
+ */
+export function FacebookChatLinks({ page, sources, highlight }: { page: FacebookPageView | null; sources: SimpleOption[]; highlight?: number }) {
   const links = useChatLinks(true)
   const [open, setOpen] = useState(false)
-  const active = pages.filter((p) => p.is_active)
+  const mine = (links.data ?? []).filter((l) => !page || l.page_id === page.page_id || l.id === highlight)
+  const usable = !!page && page.is_active && !page.disconnected
   return (
     <div className="space-y-3">
+      <Link href="/marketing/tu-dong/kich-ban" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-ax-ink-2 hover:text-ax-ink"><ArrowLeft className="size-4" aria-hidden />Kịch bản nhắn tin</Link>
       <p className="text-sm text-muted-foreground">
-        In mã QR lên tờ rơi, quầy, bàn hoặc gắn link lên web, bài đăng: khách bấm là mở Messenger của Fanpage, nhắn tin là thành khách hàng với nguồn của link — biết khách đến từ đâu.
+        In mã QR lên tờ rơi, quầy, bàn hoặc gắn link lên web, bài đăng: khách bấm là mở Messenger của Fanpage, nhắn tin là thành khách hàng với nguồn của link — biết khách đến từ đâu. Chọn link ở ô «Bắt đầu khi» của kịch bản để chào khách vào qua link.
       </p>
-      <Button onClick={() => setOpen(true)} disabled={!active.length} className="max-sm:h-11"><Plus className="size-4" /> Tạo link mở chat</Button>
-      {!active.length && <p className="text-xs text-muted-foreground">Cần một Fanpage đã nối và đang bật.</p>}
+      <Button onClick={() => setOpen(true)} disabled={!usable} className="max-sm:h-11"><Plus className="size-4" /> Tạo link mở chat</Button>
+      {!usable && <p className="text-xs text-muted-foreground">Cần Fanpage đang làm việc đã nối và đang bật.</p>}
       {links.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
       {links.isError && <p className="text-sm text-destructive">Không tải được danh sách link.</p>}
-      {links.isSuccess && links.data.length === 0 && <EmptyState icon={QrCode} message="Chưa có link mở chat nào." action={<Button variant="outline" onClick={() => setOpen(true)} disabled={!active.length}><QrCode className="size-4" /> Tạo mã QR</Button>} />}
+      {links.isSuccess && mine.length === 0 && <EmptyState icon={QrCode} message="Fanpage này chưa có link mở chat nào." action={<Button variant="outline" onClick={() => setOpen(true)} disabled={!usable}><QrCode className="size-4" /> Tạo mã QR</Button>} />}
       <div className="grid gap-3 xl:grid-cols-2">
-        {links.data?.map((l) => <LinkCard key={l.id} l={l} highlight={l.id === highlight} />)}
+        {mine.map((l) => <LinkCard key={l.id} l={l} highlight={l.id === highlight} />)}
       </div>
-      {links.data?.some((l) => !l.url) && (
+      {mine.some((l) => !l.url) && (
         <p className="flex items-center gap-1 text-xs text-muted-foreground"><Link2 className="size-3" /> Máy chủ chưa đặt địa chỉ công khai nên link mở thẳng Messenger, không đếm được lượt mở.</p>
       )}
-      <CreateDialog open={open} onOpenChange={setOpen} pages={active} sources={sources} />
+      {page && <CreateDialog open={open} onOpenChange={setOpen} page={page} sources={sources} />}
     </div>
   )
 }

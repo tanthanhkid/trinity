@@ -30,6 +30,7 @@ export const FB_SECTIONS: readonly FbSection[] = [
     tabs: [
       { href: "/marketing/tu-dong/binh-luan", label: "Bình luận → nhắn riêng", feature: "facebook_page", permission: "integrations.webhooks" },
       { href: "/marketing/tu-dong/kich-ban", label: "Kịch bản nhắn tin", feature: "facebook_page", permission: "integrations.webhooks", match: ["/marketing/tu-dong/link-chat"] },
+      { href: "/marketing/tu-dong/mau", label: "Thư viện mẫu", feature: "facebook_page", permission: "integrations.webhooks" },
     ],
   },
   {

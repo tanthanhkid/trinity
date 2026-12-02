@@ -33,12 +33,13 @@ export function useApplyMau() {
       try {
         if (m.loai === "bl") {
           const body = buildComment(m, v, (page as FacebookPageView).page_id)
-          const problem = commentProblem(body)
+          // Mẫu luôn có từ khoá: luật không từ khoá sẽ trả lời MỌI bình luận.
+          const problem = body.keywords.length ? commentProblem(body) : "Nhập ít nhất một từ khoá cho luật"
           if (problem) return void toast.error(problem)
           const r = await rules.create.mutateAsync(body)
           router.push(`/marketing/tu-dong/binh-luan?luat=${r.id}`)
           showUndoToast(`Đã tạo «${r.name}» ở Chạy thử — chưa gửi cho khách thật`, {
-            onUndo: () => rules.remove.mutate(r.id, { onSuccess: () => toast.success("Đã hoàn tác"), onError: (e) => toast.error(apiErrorMessage(e, "Không hoàn tác được")) }),
+            onUndo: () => void rules.remove.mutateAsync(r.id).then(() => toast.success("Đã hoàn tác"), (e) => toast.error(apiErrorMessage(e, "Không hoàn tác được"))),
           })
         } else if (m.loai === "kb") {
           const body = buildFlow(m, v, (page as FacebookPageView).page_id)
@@ -47,7 +48,7 @@ export function useApplyMau() {
           const f = await flows.create.mutateAsync(body)
           router.push(`/marketing/tu-dong/kich-ban?kich-ban=${f.id}`)
           showUndoToast(`Đã tạo «${f.name}» — đang tắt, chạy thử rồi bật khi thấy ổn`, {
-            onUndo: () => flows.remove.mutate(f.id, { onSuccess: () => toast.success("Đã hoàn tác"), onError: (e) => toast.error(apiErrorMessage(e, "Không hoàn tác được")) }),
+            onUndo: () => void flows.remove.mutateAsync(f.id).then(() => toast.success("Đã hoàn tác"), (e) => toast.error(apiErrorMessage(e, "Không hoàn tác được"))),
           })
         } else {
           const bodies = buildDrafts(m, v, new Date())
@@ -63,7 +64,7 @@ export function useApplyMau() {
           }
           if (!ids.length) throw error
           const undo = () => {
-            for (const id of ids) social.deleteDraft.mutate(id, { onError: (e) => toast.error(apiErrorMessage(e, "Không xoá được bài nháp")) })
+            void Promise.all(ids.map((id) => social.deleteDraft.mutateAsync(id))).then(() => toast.success("Đã hoàn tác"), (e) => toast.error(apiErrorMessage(e, "Không xoá được bài nháp")))
           }
           router.push("/marketing/noi-dung/nhap")
           showUndoToast(

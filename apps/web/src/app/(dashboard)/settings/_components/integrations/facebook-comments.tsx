@@ -185,6 +185,22 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
+interface RuleForm { name: string; scope: "all" | "one"; post: string; keywords: string; exclude: string; replies: string[]; privateReply: string; hide: boolean; once: boolean; live: boolean }
+function formOf(r: CommentRuleInput): RuleForm {
+  return {
+    name: r.name,
+    scope: r.post_id ? "one" : "all",
+    post: r.post_id ? `https://www.facebook.com/${r.post_id}` : "",
+    keywords: r.keywords.join(", "),
+    exclude: r.exclude_keywords.join(", "),
+    replies: r.public_replies.length ? r.public_replies : [""],
+    privateReply: r.private_reply ?? "",
+    hide: r.hide_if_phone,
+    once: r.once_per_user,
+    live: r.mode === "live",
+  }
+}
+
 const POST_SCOPES = [{ value: "all", label: "Mọi bài" }, { value: "one", label: "Một bài" }] as const
 
 /**
@@ -193,18 +209,33 @@ const POST_SCOPES = [{ value: "all", label: "Mọi bài" }, { value: "one", labe
  */
 function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: CommentRule | null; page: FacebookPageView; pages: FacebookPageView[]; onDone: (id: number) => void; onClose: () => void; onRemoved: () => void }) {
   const m = useCommentRuleMutations()
-  const init = rule ?? { ...EMPTY, page_id: page.page_id }
+  const init = formOf(rule ?? { ...EMPTY, page_id: page.page_id })
   const [name, setName] = useState(init.name)
-  const [scope, setScope] = useState<"all" | "one">(init.post_id ? "one" : "all")
-  const [post, setPost] = useState(init.post_id ? `https://www.facebook.com/${init.post_id}` : "")
-  const [keywords, setKeywords] = useState(init.keywords.join(", "))
-  const [exclude, setExclude] = useState(init.exclude_keywords.join(", "))
-  const [replies, setReplies] = useState<string[]>(init.public_replies.length ? init.public_replies : [""])
-  const [privateReply, setPrivateReply] = useState(init.private_reply ?? "")
-  const [hide, setHide] = useState(init.hide_if_phone)
-  const [once, setOnce] = useState(init.once_per_user)
-  const [live, setLive] = useState(init.mode === "live")
-  const [active, setActive] = useState(init.is_active)
+  const [scope, setScope] = useState<"all" | "one">(init.scope)
+  const [post, setPost] = useState(init.post)
+  const [keywords, setKeywords] = useState(init.keywords)
+  const [exclude, setExclude] = useState(init.exclude)
+  const [replies, setReplies] = useState<string[]>(init.replies)
+  const [privateReply, setPrivateReply] = useState(init.privateReply)
+  const [hide, setHide] = useState(init.hide)
+  const [once, setOnce] = useState(init.once)
+  const [live, setLive] = useState(init.live)
+  const form: RuleForm = { name, scope, post, keywords, exclude, replies, privateReply, hide, once, live }
+  const resetFrom = (f: RuleForm) => {
+    setName(f.name); setScope(f.scope); setPost(f.post); setKeywords(f.keywords); setExclude(f.exclude)
+    setReplies(f.replies); setPrivateReply(f.privateReply); setHide(f.hide); setOnce(f.once); setLive(f.live)
+  }
+  // Bản trên máy chủ đổi (trợ lý AI sửa, người khác sửa, vừa lưu): ngăn đang sạch ⇒ nạp bản mới; đang sửa dở ⇒ báo, không ghi đè.
+  const base = useRef(init)
+  const [stale, setStale] = useState(false)
+  const serverForm = rule ? formOf(rule) : null
+  const serverKey = serverForm ? JSON.stringify(serverForm) : ""
+  useEffect(() => {
+    if (!serverForm || serverKey === JSON.stringify(base.current)) return
+    if (JSON.stringify(form) === JSON.stringify(base.current)) { resetFrom(serverForm); setStale(false) }
+    else setStale(true)
+    base.current = serverForm
+  }, [serverKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const [confirm, setConfirm] = useState(false)
   // Lỗi hiện ngay trong ngăn sửa (toast có thể bị che ⇒ người dùng tưởng đã lưu).
   const [error, setError] = useState<string | null>(null)
@@ -244,12 +275,12 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
       hide_if_phone: hide,
       once_per_user: once,
       mode: live ? "live" : "test",
-      is_active: active,
+      is_active: rule?.is_active ?? true,
     }
     if (!body.name) return fail("Đặt tên cho luật")
     if (!body.public_replies.length && !body.private_reply && !body.hide_if_phone) return fail("Luật cần ít nhất một việc: trả lời công khai, nhắn riêng hoặc ẩn bình luận có số điện thoại.")
     const done = {
-      onSuccess: (r: CommentRule) => { toast.success(rule ? "Đã lưu luật — áp dụng cho bình luận mới từ bây giờ" : "Đã tạo luật ở chế độ chạy thử"); onDone(r.id) },
+      onSuccess: (r: CommentRule) => { base.current = formOf(r); resetFrom(base.current); setStale(false); toast.success(rule ? "Đã lưu luật — áp dụng cho bình luận mới từ bây giờ" : "Đã tạo luật ở chế độ chạy thử"); onDone(r.id) },
       onError: (e: unknown) => fail(apiErrorMessage(e, "Không lưu được luật")),
     }
     if (rule) m.update.mutate({ id: rule.id, ...body }, done)
@@ -265,11 +296,19 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
         </div>
         {rule && (
           <label className="flex min-h-11 items-center gap-2 text-sm">
-            <Switch checked={active} onCheckedChange={setActive} aria-label="Bật luật" />{active ? "Đang bật" : "Đang tắt"}
+            <Switch checked={rule.is_active} disabled={m.update.isPending}
+              onCheckedChange={(v) => m.update.mutate({ id: rule.id, is_active: v === true }, { onSuccess: () => toast.success(v ? "Đã bật luật" : "Đã tắt luật"), onError: (e) => toast.error(apiErrorMessage(e, "Không đổi được")) })}
+              aria-label="Bật luật" />{rule.is_active ? "Đang bật" : "Đang tắt"}
           </label>
         )}
       </div>
 
+      {stale && rule && (
+        <p role="status" className="flex flex-wrap items-center gap-2 rounded-md bg-ax-warn-soft px-3 py-2 text-sm text-ax-ink">
+          Luật này vừa được sửa ở nơi khác.
+          <Button type="button" size="sm" variant="outline" onClick={() => { resetFrom(formOf(rule)); setStale(false) }} className="max-sm:h-11">Tải bản mới (bỏ phần đang sửa)</Button>
+        </p>
+      )}
       <Section title="Áp dụng cho">
         {allPages && <p className="text-xs text-ax-ink-2">Luật này áp cho mọi Fanpage (tạo trước đây). Gắn vào một bài thì luật chỉ còn chạy trên Fanpage của bài đó.</p>}
         <div className="space-y-1.5">
@@ -498,20 +537,30 @@ export function FacebookComments({ page, pages, enabled, selected }: { page: Fac
   // Đổi Fanpage ở thanh bên ⇒ bỏ luật đang sửa của Page cũ.
   const lastPage = useRef(pageId)
   useEffect(() => {
-    if (lastPage.current !== pageId) { lastPage.current = pageId; setEditing(null) }
+    if (lastPage.current === pageId) return
+    const prev = lastPage.current
+    lastPage.current = pageId
+    // Page vừa tải xong (trước đó chưa có) ⇒ giữ luật được trỏ tới (`?luat=`).
+    if (prev !== null) setEditing(null)
   }, [pageId])
   const current = editing === "new" ? null : mine.find((r) => r.id === editing) ?? (editing === null ? mine[0] : undefined) ?? null
   const shown: number | "new" | null = editing === "new" ? "new" : current?.id ?? null
   const tryRef = useRef<HTMLInputElement>(null)
   const startNew = useCallback(() => setEditing("new"), [])
   const focusTry = useCallback(() => { tryRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }); tryRef.current?.focus({ preventScroll: true }) }, [])
+  const hasPage = !!page
   const agent = useMemo<ScreenAgentDef>(() => ({
     name: "Bình luận",
     role: "Dựng luật bình luận → nhắn riêng",
     actions: [
       { label: "Chọn mẫu luật dựng sẵn", hint: "Thư viện mẫu, lọc mẫu bình luận", href: `${MAU_ROUTE}?loai=bl` },
-      { label: "Chạy thử luật với câu bình luận mẫu", hint: "Không gửi gì lên Facebook", onClick: focusTry },
-      { label: "Tạo luật từ đầu", hint: "Tự đặt từ khoá và câu trả lời", onClick: startNew },
+      // Chạy thử / tạo luật cần Fanpage đang chọn — chưa có thì không hiện (không nút chết).
+      ...(hasPage
+        ? [
+            { label: "Chạy thử luật với câu bình luận mẫu", hint: "Không gửi gì lên Facebook", onClick: focusTry },
+            { label: "Tạo luật từ đầu", hint: "Tự đặt từ khoá và câu trả lời", onClick: startNew },
+          ]
+        : []),
     ],
     asks: [
       "Ai bình luận «giá» dưới bài mới nhất thì nhắn riêng bảng giá",
@@ -520,7 +569,7 @@ export function FacebookComments({ page, pages, enabled, selected }: { page: Fac
     ],
     can: ["Tạo, sửa, tắt luật bình luận", "Viết câu trả lời công khai nhiều biến thể", "Bật ẩn bình luận có số điện thoại", "Chạy thử luật với câu bình luận mẫu"],
     limits: ["Không xoá luật — bạn xoá tay", "Facebook chỉ cho nhắn riêng 1 tin mỗi bình luận, trong 7 ngày", "Tin nhắn riêng chỉ có chữ, không kèm nút"],
-  }), [focusTry, startNew])
+  }), [focusTry, startNew, hasPage])
   useScreenAgent(agent)
 
   const recent = (comments.data ?? []).filter((c) => !pageId || c.page_id === pageId)

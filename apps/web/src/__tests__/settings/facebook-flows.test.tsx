@@ -108,6 +108,21 @@ describe("FacebookFlows", () => {
     mm.mockRestore()
   })
 
+  it("bản trên máy chủ đổi khi bản nháp đang sạch ⇒ nạp bản mới", async () => {
+    let flow = FLOW
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/flows") return { data: { data: [flow] } }
+      return { data: { data: [] } }
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><FacebookFlows page={PAGE} /></QueryClientProvider>)
+    await screen.findByTestId("flow-editor")
+    flow = { ...FLOW, steps: [{ id: "s1", text: "Chào mới từ trợ lý" }, ...FLOW.steps.slice(1)] }
+    await qc.invalidateQueries()
+    await waitFor(() => expect(screen.getAllByTestId("flow-step-row")[0].textContent).toContain("Chào mới từ trợ lý"))
+    expect(screen.queryByText(/vừa được sửa ở nơi khác/)).toBeNull()
+  })
+
   it("lưu bước mới khi có khách đang dở ⇒ hỏi lại trước khi gửi", async () => {
     renderIt([FLOW])
     await screen.findByTestId("flow-editor")

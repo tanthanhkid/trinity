@@ -397,6 +397,16 @@ function FlowEditor({ flow, page, flows, onSelect, onNew, onSaved, runRef, openR
   const opener = useMemo(() => openerLines(d.trigger, kw, linkName), [d.trigger, d.keywords, linkName]) // eslint-disable-line react-hooks/exhaustive-deps
   const sim = useFlowSimulator(d.steps, opener)
   const original = useMemo(() => draftOf(flow), [flow])
+  // Bản trên máy chủ đổi (trợ lý AI sửa, người khác sửa): bản nháp đang sạch ⇒ nạp bản mới; đang sửa dở ⇒ báo, không ghi đè.
+  const base = useRef(original)
+  const [stale, setStale] = useState(false)
+  const originalKey = JSON.stringify(original)
+  useEffect(() => {
+    if (originalKey === JSON.stringify(base.current)) return
+    if (JSON.stringify(d) === JSON.stringify(base.current)) { setD(original); setStale(false) }
+    else setStale(true)
+    base.current = original
+  }, [originalKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const stepsChanged = JSON.stringify(original.steps) !== JSON.stringify(d.steps)
   const dirty = !flow || stepsChanged || JSON.stringify({ ...original, steps: 0 }) !== JSON.stringify({ ...d, steps: 0 })
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -472,7 +482,7 @@ function FlowEditor({ flow, page, flows, onSelect, onNew, onSaved, runRef, openR
       ...(!flow || stepsChanged ? { steps: d.steps.map((s) => ({ ...s, text: s.text.trim(), buttons: s.buttons?.map((b) => ({ ...b, title: b.title.trim() })) })) } : {}),
     }
     const done = {
-      onSuccess: (f: MessageFlow) => { toast.success(flow ? "Đã lưu — áp dụng cho khách vào từ bây giờ" : "Đã tạo kịch bản — chạy thử rồi bật khi sẵn sàng"); setConfirmStop(false); onSaved(f.id) },
+      onSuccess: (f: MessageFlow) => { base.current = draftOf(f); setD(base.current); setStale(false); toast.success(flow ? "Đã lưu — áp dụng cho khách vào từ bây giờ" : "Đã tạo kịch bản — chạy thử rồi bật khi sẵn sàng"); setConfirmStop(false); onSaved(f.id) },
       onError: (e: unknown) => toast.error(apiErrorMessage(e, "Không lưu được")),
     }
     if (flow) m.update.mutate({ id: flow.id, ...body }, done)
@@ -579,6 +589,12 @@ function FlowEditor({ flow, page, flows, onSelect, onNew, onSaved, runRef, openR
           </Button>
         </div>
       </div>
+      {stale && flow && (
+        <p role="status" className="flex flex-wrap items-center gap-2 rounded-md bg-ax-warn-soft px-3 py-2 text-sm text-ax-ink">
+          Kịch bản này vừa được sửa ở nơi khác.
+          <Button type="button" size="sm" variant="outline" onClick={() => { setD(original); setStale(false) }} className="max-sm:h-11">Tải bản mới (bỏ phần đang sửa)</Button>
+        </p>
+      )}
       <Segmented className="lg:hidden" label="Chế độ xem" value={view} onChange={setView} options={[{ value: "buoc", label: "Các bước" }, { value: "xem", label: "Xem trước" }]} />
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         {stepsCol}
@@ -650,21 +666,24 @@ export function FacebookFlows({ page, highlight, onSwitchPage }: { page: Faceboo
   const lastPage = useRef(pageId)
   useEffect(() => {
     if (lastPage.current !== pageId) {
+      const prev = lastPage.current
       lastPage.current = pageId
-      setPicked((p) => (p !== null && p !== "new" && flows.data?.find((f) => f.id === p)?.page_id === pageId ? p : null))
+      if (prev !== null) setPicked((p) => (p !== null && p !== "new" && flows.data?.find((f) => f.id === p)?.page_id === pageId ? p : null))
     }
   }, [pageId, flows.data])
   const current = picked === "new" ? null : mine.find((f) => f.id === picked) ?? mine[0] ?? null
   const runRef = useRef<(() => void) | null>(null)
   const startNew = useCallback(() => setPicked("new"), [])
   const runNow = useCallback(() => runRef.current?.(), [])
+  // Có kịch bản đang mở trên màn (để «Chạy thử» không thành nút chết).
+  const hasOpen = !!page && !flows.isLoading && (mine.length > 0 || picked === "new")
   const agent = useMemo<ScreenAgentDef>(() => ({
     name: "Kịch bản",
     role: "Dựng và sửa kịch bản chat trên Messenger",
     actions: [
       { label: "Chọn mẫu kịch bản dựng sẵn", hint: "Thư viện mẫu, lọc mẫu kịch bản", href: `${MAU_ROUTE}?loai=kb` },
-      { label: "Chạy thử kịch bản đang mở", hint: "Phát trong khung điện thoại, không gửi gì", onClick: runNow },
-      { label: "Tạo kịch bản từ đầu", hint: "Bắt đầu với một bước trống", onClick: startNew },
+      ...(hasOpen ? [{ label: "Chạy thử kịch bản đang mở", hint: "Phát trong khung điện thoại, không gửi gì", onClick: runNow }] : []),
+      ...(page ? [{ label: "Tạo kịch bản từ đầu", hint: "Bắt đầu với một bước trống", onClick: startNew }] : []),
       { label: "Tạo link / mã QR mở chat", hint: "Khách quét mã là vào kịch bản", href: LINK_ROUTE },
     ],
     asks: [
@@ -674,7 +693,7 @@ export function FacebookFlows({ page, highlight, onSwitchPage }: { page: Faceboo
     ],
     can: ["Thêm, sửa, sắp lại bước và nút rẽ nhánh", "Viết tin theo giọng shop", "Hỏi và lưu SĐT, email, ghi chú vào hồ sơ khách", "Chờ tối đa 23 giờ rồi gửi tiếp"],
     limits: ["Không bật kịch bản thay bạn — bạn bấm «Bật»", "Không gửi tin ngoài 24 giờ kể từ tin cuối của khách", "Tối đa 20 bước, 10 nút mỗi bước, chữ trên nút ≤20 ký tự"],
-  }), [runNow, startNew])
+  }), [runNow, startNew, hasOpen, page])
   useScreenAgent(agent)
 
   if (flows.isLoading) return <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />

@@ -138,6 +138,46 @@ describe("FacebookComments", () => {
     await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/facebook/comment-rules/3", expect.objectContaining({ page_id: null, post_id: null })))
   })
 
+  it("công tắc Bật luật đổi ngay trên máy chủ (không chờ Lưu luật)", async () => {
+    setup()
+    mockPatch.mockResolvedValueOnce({ data: { ...RULE, is_active: false } })
+    fireEvent.click(await screen.findByRole("switch", { name: "Bật luật" }))
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/facebook/comment-rules/3", { is_active: false }))
+  })
+
+  it("bản trên máy chủ đổi khi ngăn sửa đang sạch ⇒ nạp bản mới; đang sửa dở ⇒ báo, không ghi đè", async () => {
+    let rule = RULE
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/comment-rules") return { data: { data: [rule] } }
+      if (url === "/facebook/comments") return { data: { data: [] } }
+      throw new Error(url)
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><FacebookComments page={PAGE} pages={[PAGE]} enabled /></QueryClientProvider>)
+    await screen.findByTestId("rule-editor")
+    rule = { ...RULE, private_reply: "Bản mới từ trợ lý" }
+    await qc.invalidateQueries()
+    await waitFor(() => expect(screen.getByLabelText(/Nhắn riêng qua Messenger/)).toHaveValue("Bản mới từ trợ lý"))
+    fireEvent.change(screen.getByLabelText(/Tên luật/), { target: { value: "Đang sửa dở" } })
+    rule = { ...rule, private_reply: "Bản mới hơn nữa" }
+    await qc.invalidateQueries()
+    expect(await screen.findByText(/vừa được sửa ở nơi khác/)).toBeTruthy()
+    expect(screen.getByLabelText(/Tên luật/)).toHaveValue("Đang sửa dở")
+  })
+
+  it("?luat= giữ luật được trỏ tới khi Fanpage tải xong sau", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/comment-rules") return { data: { data: [RULE, { ...RULE, id: 8, name: "Luật vừa tạo" }] } }
+      if (url === "/facebook/comments") return { data: { data: [] } }
+      throw new Error(url)
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const ui = (page: unknown) => <QueryClientProvider client={qc}><FacebookComments page={page as never} pages={[PAGE]} enabled selected={8} /></QueryClientProvider>
+    const { rerender } = render(ui(null))
+    rerender(ui(PAGE))
+    expect(await screen.findByRole("region", { name: "Sửa luật Luật vừa tạo" })).toBeTruthy()
+  })
+
   it("explicitPageRef đọc id Page từ mọi dạng link", async () => {
     const { explicitPageRef } = await import("@/app/(dashboard)/settings/_components/integrations/facebook-comments")
     expect(explicitPageRef("https://www.facebook.com/1090368650834107_122112283401318324")).toEqual({ kind: "pair", id: "1090368650834107" })

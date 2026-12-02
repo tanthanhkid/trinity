@@ -8,7 +8,7 @@ const HOUR = 3_600_000
 export const EXPIRING_FROM_MS = 20 * HOUR
 export const WINDOW_MS = 24 * HOUR
 
-export type AwaitingConversation = Pick<FacebookConversation, 'page_id' | 'last_inbound_at' | 'reply_mode'>
+export type AwaitingConversation = Pick<FacebookConversation, 'page_id' | 'last_inbound_at' | 'reply_mode'> & { can_reply?: boolean }
 
 /** Hội thoại đang chờ trả lời của Page (`pageId` null = mọi Page): tổng + số sắp hết 24 giờ (20–24 giờ từ tin cuối của khách). */
 export function awaitingSummary(rows: readonly AwaitingConversation[], pageId: string | null, now: number): { waiting: number; expiring: number } {
@@ -16,11 +16,13 @@ export function awaitingSummary(rows: readonly AwaitingConversation[], pageId: s
   let expiring = 0
   for (const c of rows) {
     if (pageId && c.page_id !== pageId) continue
+    // Quá 7 ngày (khoá) không còn trả lời được ⇒ không phải «tin chờ».
+    if (c.reply_mode === 'closed' || c.can_reply === false) continue
     waiting++
     const t = c.last_inbound_at ? Date.parse(c.last_inbound_at) : Number.NaN
     if (Number.isNaN(t)) continue
     const age = now - t
-    if (age >= EXPIRING_FROM_MS && age < WINDOW_MS && c.reply_mode !== 'closed' && c.reply_mode !== 'human_agent') expiring++
+    if (age >= EXPIRING_FROM_MS && age < WINDOW_MS && c.reply_mode !== 'human_agent') expiring++
   }
   return { waiting, expiring }
 }
@@ -102,14 +104,17 @@ export function attentionItems(o: {
   return out
 }
 
-/** Bài lỗi trên Fanpage: mục đăng Facebook `failed` của tài khoản đăng bài có `external_id` = id Page. */
+/** Bài lỗi: mục đăng Facebook `failed` của tài khoản đăng bài có `external_id` = id Page; không có Page đang chọn (người xem không
+ * có bộ chọn Page) ⇒ mọi tài khoản Facebook. */
 export function countFailedPosts(
   posts: readonly { targets: readonly { account_id: number; network: string; status: string }[] }[],
   accounts: readonly { id: number; external_id?: string | null }[],
   pageId: string | null,
 ): number {
-  if (!pageId) return 0
+  const failed = (keep: (accountId: number) => boolean) =>
+    posts.filter((p) => p.targets.some((t) => t.network === 'facebook' && t.status === 'failed' && keep(t.account_id))).length
+  if (!pageId) return failed(() => true)
   const ids = new Set(accounts.filter((a) => a.external_id === pageId).map((a) => a.id))
   if (ids.size === 0) return 0
-  return posts.filter((p) => p.targets.some((t) => t.network === 'facebook' && t.status === 'failed' && ids.has(t.account_id))).length
+  return failed((id) => ids.has(id))
 }

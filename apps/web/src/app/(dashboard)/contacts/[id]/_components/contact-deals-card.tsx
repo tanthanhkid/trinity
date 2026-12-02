@@ -10,6 +10,7 @@ export interface ContactDealBrief {
   title: string
   status: string
   created_at: string
+  assigned_to?: number | null
   assignee?: { full_name?: string | null } | null
 }
 
@@ -17,6 +18,21 @@ const STATUS: Record<string, { label: string; tone: string }> = {
   open: { label: "Đang xử lý", tone: "bg-ax-sunken text-ax-ink-2" },
   won: { label: "Đã chốt", tone: "bg-ax-success-soft text-ax-success" },
   lost: { label: "Không thành", tone: "bg-ax-sunken text-ax-ink-3" },
+}
+
+/**
+ * Đơn người xem được thấy trong hồ sơ, theo quyền `deals.view`: không có quyền ⇒ không có đơn nào; phạm vi «của mình» ⇒ chỉ
+ * đơn mình phụ trách; «toàn bộ» ⇒ mọi đơn. Phạm vi nhóm/cây cần dữ liệu nhóm mà hồ sơ không trả ⇒ không hiện (an toàn).
+ */
+export function visibleDeals(
+  deals: readonly ContactDealBrief[] | null | undefined,
+  scope: "own" | "team" | "subtree" | "all" | null,
+  myId: number | null,
+): ContactDealBrief[] {
+  if (!deals?.length || !scope) return []
+  if (scope === "all") return [...deals]
+  if (scope === "own" && myId != null) return deals.filter((d) => d.assigned_to === myId)
+  return []
 }
 
 export function dealStatusLabel(status: string): string {

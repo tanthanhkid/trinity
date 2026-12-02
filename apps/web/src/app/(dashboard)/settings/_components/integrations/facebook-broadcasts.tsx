@@ -175,6 +175,8 @@ function BroadcastComposer({
     }
   }
 
+  // Gửi ngay mà không ai trong 24 giờ ⇒ chặn (hẹn giờ vẫn được: danh sách chốt lúc tới giờ).
+  const nobodyNow = !scheduleOn && preview?.eligible === 0
   const sample = preview?.sample[0] ?? null
   const sendLabel = scheduleOn ? "Hẹn gửi" : preview ? `Gửi ${preview.eligible.toLocaleString("vi-VN")} khách` : "Gửi ngay"
 
@@ -223,11 +225,14 @@ function BroadcastComposer({
           )}
           <span className="flex-1" />
           <Button variant="outline" disabled={pending || !pageId} onClick={async () => { if (await saveDraft()) { toast.success("Đã lưu nháp"); onDone?.() } }}>Lưu nháp</Button>
-          <Button disabled={pending || !!problem || !!schedErr || !pageId} onClick={() => setConfirm(true)}>
+          <Button disabled={pending || !!problem || !!schedErr || !pageId || nobodyNow} onClick={() => setConfirm(true)}>
             {pending ? <Loader2 className="size-4 animate-spin" /> : scheduleOn ? <CalendarClock className="size-4" /> : <Send className="size-4" />}
             {sendLabel}
           </Button>
         </div>
+        {nobodyNow && (
+          <p className="text-xs text-muted-foreground" role="status">Chưa có khách nào nhắn Fanpage trong 24 giờ qua khớp bộ lọc nên chưa gửi ngay được — chọn «Hẹn giờ» hoặc đổi bộ lọc.</p>
+        )}
         {scheduleOn &&
           (schedErr ? (
             <p className="text-xs text-destructive">{schedErr}</p>

@@ -21,6 +21,7 @@ export function useAwaitingConversations() {
     staleTime: 60_000,
     refetchInterval: 120_000,
     refetchIntervalInBackground: false,
+    retry: false,
     queryFn: async () =>
       (await apiClient.get<{ data: AwaitingConversation[] }>('/facebook/conversations', { params: { unanswered: 1, limit: AWAITING_LIMIT } })).data.data,
   })
@@ -35,18 +36,26 @@ interface AccountLite { id: number; external_id?: string | null }
 export function useRecentPostsForPage() {
   const { can } = usePermissions()
   const { features, isResolved } = useOrgFeatures()
-  const enabled = isResolved && features.social_posting !== false && (can('social.post') || can('social.manage'))
+  const enabled = isResolved && features.social_posting !== false && can('social.post')
   const posts = useQuery<PostLite[]>({
     queryKey: ['dashboard', 'fb-recent-posts'],
     enabled,
     staleTime: 120_000,
+    retry: false,
     queryFn: async () => (await apiClient.get<{ data: PostLite[] }>('/social/posts', { params: { limit: 50 } })).data.data,
   })
   const accounts = useQuery<AccountLite[]>({
     queryKey: ['dashboard', 'fb-post-accounts'],
     enabled,
     staleTime: 300_000,
+    retry: false,
     queryFn: async () => (await apiClient.get<{ data: AccountLite[] }>('/social/accounts')).data.data,
   })
-  return { posts: posts.data ?? [], accounts: accounts.data ?? [] }
+  return {
+    enabled,
+    posts: posts.data ?? [],
+    accounts: accounts.data ?? [],
+    loading: enabled && (posts.isLoading || accounts.isLoading),
+    error: enabled && (posts.isError || accounts.isError),
+  }
 }

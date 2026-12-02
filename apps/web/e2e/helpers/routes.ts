@@ -41,7 +41,7 @@ export const ROUTES: readonly RouteDef[] = [
   { path: '/products', mobile: true, name: 'Sản phẩm', title: /Sản phẩm/, need: 'products.view' },
   { path: '/pos', mobile: true, name: 'Bán hàng (POS)', title: /Bán hàng/, need: 'pos.sell' },
   { path: '/projects', name: 'Dự án', title: /Quản lý dự án/, need: 'products.view' },
-  { path: '/reports', mobile: true, name: 'Báo cáo', title: /Trung tâm báo cáo/, need: { anyOf: REPORT_ANY } },
+  { path: '/reports', mobile: true, name: 'Báo cáo', title: /Báo cáo/, need: { anyOf: REPORT_ANY } },
   { path: '/settings', mobile: true, name: 'Cài đặt', title: /Cài đặt/ },
   { path: '/newsfeed', mobile: true, name: 'Bảng tin', title: /Bảng tin/ },
   // Hoạt động AI — @AuthOnly, mọi người đã đăng nhập vào được (chỉ thấy hoạt động của mình).

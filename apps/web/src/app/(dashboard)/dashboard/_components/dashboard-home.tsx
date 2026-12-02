@@ -50,7 +50,7 @@ export function DashboardHome() {
   const fp = useCurrentFanpage()
   const page = fp.current
   const awaiting = useAwaitingConversations()
-  const { posts, accounts } = useRecentPostsForPage()
+  const recentPosts = useRecentPostsForPage()
   const pendingAi = useAiActionsPendingCount(true)
   const stats = useQuery({ queryKey: INTERACTION_STATS_KEY, queryFn: fetchInteractionStats, staleTime: 60_000, retry: false })
   const canOverview = useCanSeeOverview()
@@ -58,18 +58,23 @@ export function DashboardHome() {
   const overview = useDashboardOverview(effective)
 
   /* ---- Tin chờ trả lời (Page đang chọn; không có bộ chọn Page ⇒ mọi Page) ---- */
+  // Máy chủ chưa lọc theo Page: lấy tối đa AWAITING_LIMIT hội thoại chờ của mọi Page rồi lọc ở đây. Chạm trần ⇒ số của Page là
+  // cận dưới, ghi «+».
   const rows = awaiting.data ?? []
   const sum = now === null ? { waiting: 0, expiring: 0 } : awaitingSummary(rows, page?.page_id ?? null, now)
   const capped = rows.length >= AWAITING_LIMIT
-  const waitingText = awaiting.enabled && awaiting.isSuccess ? `${nf(sum.waiting)}${capped ? '+' : ''}` : null
+  const waitingText = awaiting.enabled && awaiting.data !== undefined ? `${nf(sum.waiting)}${capped ? '+' : ''}` : null
 
   const items = attentionItems({
     page,
     expiring: sum.expiring,
-    failedPosts: countFailedPosts(posts, accounts, page?.page_id ?? null),
+    failedPosts: countFailedPosts(recentPosts.posts, recentPosts.accounts, page?.page_id ?? null),
     pendingAi: pendingAi.data ?? 0,
   })
 
+  // «Cần xử lý» chỉ nói «không có gì» khi mọi nguồn đã đọc xong.
+  const attnLoading = (awaiting.enabled && awaiting.isLoading) || recentPosts.loading || pendingAi.isLoading || fp.isLoading
+  const attnError = (awaiting.enabled && awaiting.isError) || recentPosts.error || pendingAi.isError
   const s = stats.data
   const ov = canOverview ? overview.data : undefined
   const canInbox = awaiting.enabled
@@ -95,15 +100,16 @@ export function DashboardHome() {
         {canInbox && (
           <Link href="/inbox?kenh=facebook" className={cn(buttonVariants({ variant: 'ax-primary', size: 'ax' }), 'shrink-0 gap-2')}>
             <Inbox className="size-4" aria-hidden />
-            {sum.waiting > 0 ? `Trả lời ${waitingText} tin chờ` : 'Mở Hộp thư'}
+            {waitingText !== null && sum.waiting > 0 ? `Trả lời ${waitingText} tin chờ` : 'Mở Hộp thư'}
           </Link>
         )}
       </div>
 
+      {/* Ba ô đầu: `/interactions/stats` chưa lọc theo Page ⇒ ghi rõ là số mọi Fanpage. */}
       <section aria-label="Chỉ số hôm nay" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label="Tin nhắn + bình luận" value={s ? nf(s.messages_today + s.comments_today) : '—'} note="hôm nay" />
-        <Kpi label="Tự động trả lời" value={s ? nf(s.auto_handled_today) : '—'} note="hôm nay, nhờ luật và kịch bản" />
-        <Kpi label="Chưa trả lời" value={s ? nf(s.unanswered_7d) : '—'} note="trong 7 ngày" />
+        <Kpi label="Tin nhắn + bình luận" value={s ? nf(s.messages_today + s.comments_today) : '—'} note="hôm nay · mọi Fanpage" />
+        <Kpi label="Tự động trả lời" value={s ? nf(s.auto_handled_today) : '—'} note="hôm nay · mọi Fanpage" />
+        <Kpi label="Chưa trả lời" value={s ? nf(s.unanswered_7d) : '—'} note="7 ngày · mọi Fanpage" />
         {canOverview ? (
           <Kpi label="Khách mới" value={ov ? nf(ov.customers.new_this_month) : '—'} note="tháng này" />
         ) : (
@@ -115,7 +121,13 @@ export function DashboardHome() {
         <section aria-labelledby="xl-t" className="ax-card px-5 py-[18px]">
           <h2 id="xl-t" className="mb-2 text-base font-semibold">Cần xử lý</h2>
           {items.length === 0 ? (
-            <p className="py-2 text-sm text-ax-ink-2">Không có gì cần xử lý lúc này.</p>
+            attnLoading ? (
+              <p className="py-2 text-sm text-ax-ink-3">Đang kiểm…</p>
+            ) : attnError ? (
+              <p className="py-2 text-sm text-ax-ink-2">Chưa kiểm được hết — thử tải lại trang.</p>
+            ) : (
+              <p className="py-2 text-sm text-ax-ink-2">Không có gì cần xử lý lúc này.</p>
+            )
           ) : (
             <ul>
               {items.map((it) => (

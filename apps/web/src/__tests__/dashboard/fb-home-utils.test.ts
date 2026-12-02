@@ -18,6 +18,7 @@ describe("Tổng quan Facebook — logic thuần", () => {
       { page_id: "111", last_inbound_at: ago(21), reply_mode: "standard" as const },
       { page_id: "111", last_inbound_at: ago(30), reply_mode: "human_agent" as const },
       { page_id: "222", last_inbound_at: ago(22), reply_mode: "standard" as const },
+      { page_id: "111", last_inbound_at: ago(200), reply_mode: "closed" as const, can_reply: false },
     ]
     expect(awaitingSummary(rows, "111", NOW)).toEqual({ waiting: 3, expiring: 1 })
     expect(awaitingSummary(rows, null, NOW)).toEqual({ waiting: 4, expiring: 2 })
@@ -43,6 +44,7 @@ describe("Tổng quan Facebook — logic thuần", () => {
     ]
     const accounts = [{ id: 5, external_id: "111" }, { id: 6, external_id: "222" }]
     expect(countFailedPosts(posts, accounts, "111")).toBe(1)
-    expect(countFailedPosts(posts, accounts, null)).toBe(0)
+    expect(countFailedPosts(posts, accounts, null)).toBe(2)
+    expect(countFailedPosts(posts, accounts, "999")).toBe(0)
   })
 })

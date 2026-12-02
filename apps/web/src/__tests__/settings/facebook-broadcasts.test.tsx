@@ -100,4 +100,13 @@ describe("FacebookBroadcasts", () => {
     expect(broadcastPreviewText("Chào {ten}, {TEN}!", "Lan")).toBe("Chào Lan, Lan!")
     expect(broadcastPreviewText("Chào {ten}", null)).toBe("Chào bạn")
   })
+
+  it("gửi ngay khi không ai trong 24 giờ ⇒ chặn kèm lời giải thích", async () => {
+    mockPost.mockImplementation(async () => ({ data: { eligible: 0, outside_window: 5, sample: [] } }))
+    renderIt([])
+    fireEvent.change(await screen.findByLabelText("Tên lượt gửi"), { target: { value: "X" } })
+    fireEvent.change(screen.getByLabelText("Nội dung"), { target: { value: "Chào" } })
+    expect(await screen.findByText(/chưa gửi ngay được/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /Gửi 0 khách/ })).toBeDisabled()
+  })
 })

@@ -23,7 +23,7 @@ import { ContactInfoForm, type ContactData } from "./_components/contact-info-fo
 import { ReassignContactSaleButton } from "./_components/reassign-contact-sale"
 import { LeadScoreCard, type LeadReason } from "./_components/lead-score-card"
 import { ContactHero, callPhone } from "./_components/contact-hero"
-import { ContactDealsCard, type ContactDealBrief } from "./_components/contact-deals-card"
+import { ContactDealsCard, visibleDeals, type ContactDealBrief } from "./_components/contact-deals-card"
 import { contactsAgent } from "../_components/contacts-agent"
 import { useScreenAgent } from "@/components/fb/screen-agent"
 import { FB_SECTIONS, visibleTabs } from "@/components/fb/fb-sections"
@@ -204,7 +204,10 @@ function ContactDetailContent({ id }: { id: string }) {
   const messengerHref = useContactMessengerHref(id)
   const channel = messengerHref ? "Messenger" : null
   // Agent Khách hàng dùng chung với danh sách (thiết kế: hồ sơ khách thuộc Agent Khách hàng).
-  const { can: canDo } = usePermissions()
+  const { can: canDo, scopeOf } = usePermissions()
+  const { user: me } = useAuth()
+  const dealScope = scopeOf("deals.view")
+  const myId = me?.id != null ? Number(me.id) : null
   const { features } = useOrgFeatures()
   const scoringOn = useOrgFeature("lead_scoring")
   const canBroadcast = visibleTabs(FB_SECTIONS.find((s) => s.key === "khach-hang")!, features, canDo).some((t) => t.href === "/marketing/chien-dich/messenger")
@@ -349,7 +352,7 @@ function ContactDetailContent({ id }: { id: string }) {
           </div>
           <div className="flex min-w-0 flex-[3_1_420px] flex-col gap-4">
             <Can perm="contacts.update"><QuickNoteCard contactId={id} variant="desktop" /></Can>
-            <ContactDealsCard deals={contact.deals} />
+            <ContactDealsCard deals={visibleDeals(contact.deals, dealScope, myId)} />
             {history}
             {tasks}
             {showFull && fullForm}
@@ -427,7 +430,7 @@ function ContactDetailContent({ id }: { id: string }) {
           </Can>
         )}
       </section>
-      <ContactDealsCard deals={contact.deals} />
+      <ContactDealsCard deals={visibleDeals(contact.deals, dealScope, myId)} />
       {history}
       <ReminderCard contact={contact} />
       {tasks}

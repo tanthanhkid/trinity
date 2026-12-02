@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { render, screen } from "@testing-library/react"
 import { contactsAgent } from "@/app/(dashboard)/contacts/_components/contacts-agent"
-import { ContactDealsCard } from "@/app/(dashboard)/contacts/[id]/_components/contact-deals-card"
+import { ContactDealsCard, visibleDeals } from "@/app/(dashboard)/contacts/[id]/_components/contact-deals-card"
 
 describe("Agent Khách hàng", () => {
   it("«Làm ngay» chỉ gồm thao tác người xem làm được", () => {
@@ -32,5 +32,15 @@ describe("Agent Báo cáo", () => {
     expect(def.actions.map((a) => a.label)).toEqual(["Xem báo cáo khách hàng", "Tạo báo cáo tuỳ chỉnh"])
     def.actions[1].onClick?.()
     expect(opened).toEqual(["custom"])
+  })
+})
+
+describe("Đơn theo quyền deals.view", () => {
+  const D = [{ id: 1, title: "A", status: "open", created_at: "2026-12-01T00:00:00Z", assigned_to: 7 }, { id: 2, title: "B", status: "won", created_at: "2026-12-01T00:00:00Z", assigned_to: 8 }]
+  it("không quyền ⇒ trống; của mình ⇒ đơn mình phụ trách; toàn bộ ⇒ hết; nhóm ⇒ trống (thiếu dữ liệu nhóm)", () => {
+    expect(visibleDeals(D, null, 7)).toEqual([])
+    expect(visibleDeals(D, "own", 7).map((d) => d.id)).toEqual([1])
+    expect(visibleDeals(D, "all", 7)).toHaveLength(2)
+    expect(visibleDeals(D, "team", 7)).toEqual([])
   })
 })

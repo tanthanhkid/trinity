@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 
-/** Cài đặt > Fanpage > Bình luận tự động: luật, thử luật (không gửi gì), bình luận gần đây; không lộ thuật ngữ kỹ thuật. */
+/** Tự động › Bình luận → nhắn riêng: luật của Fanpage đang chọn, ngăn sửa có «Khách sẽ thấy», chạy thử (không gửi gì), bình luận gần đây. */
 const mockGet = vi.fn()
 const mockPost = vi.fn()
 const mockPatch = vi.fn()
@@ -18,7 +18,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), message: v
 
 import { FacebookComments } from "@/app/(dashboard)/settings/_components/integrations/facebook-comments"
 
-const PAGE = { id: 1, page_id: "111", name: "Phần mềm Trinity" } as never
+const PAGE = { id: 1, page_id: "111", name: "Phần mềm Trinity", is_active: true } as never
 const PAGE_OBJ = { id: 1, page_id: "111222", name: "Phần mềm Trinity" }
 const RULE = {
   id: 3, name: "Gửi bảng giá", page_id: "111", post_id: null, keywords: ["giá"], exclude_keywords: [], public_replies: ["Đã nhắn {ten}"],
@@ -30,29 +30,51 @@ const COMMENT = {
   actions: { public_reply: { text: "Đã nhắn Lan", id: "r1" }, private_reply: { text: "Chào Lan, bảng giá đây", error: "Không nhắn riêng được: ứng dụng Facebook chưa có quyền" } },
 }
 
-function setup(enabled = true) {
+function setup(enabled = true, rules: unknown[] = [RULE]) {
   mockGet.mockImplementation(async (url: string) => {
-    if (url === "/facebook/comment-rules") return { data: { data: [RULE] } }
-    if (url === "/facebook/comments") return { data: { data: [COMMENT] } }
+    if (url === "/facebook/comment-rules") return { data: { data: rules } }
+    if (url === "/facebook/comments") return { data: { data: [COMMENT, { ...COMMENT, id: "10", page_id: "999", message: "Bình luận Page khác" }] } }
     throw new Error(url)
   })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}><FacebookComments pages={[PAGE]} enabled={enabled} /></QueryClientProvider>)
+  return render(<QueryClientProvider client={qc}><FacebookComments page={PAGE} pages={[PAGE]} enabled={enabled} /></QueryClientProvider>)
+}
+
+/** «Thêm luật» ⇒ menu ⇒ «Tự tạo từ đầu». */
+async function openNew() {
+  fireEvent.click(await screen.findByRole("button", { name: /Thêm luật/ }))
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Tự tạo từ đầu/ }))
+  await screen.findByRole("region", { name: "Luật mới" })
 }
 
 beforeEach(() => { mockGet.mockReset(); mockPost.mockReset(); mockPatch.mockReset() })
 
 describe("FacebookComments", () => {
-  it("hiện luật (chạy thử) và bình luận đã xử lý, lỗi từng việc ghi rõ", async () => {
-    setup()
-    expect(await screen.findByText("Gửi bảng giá")).toBeTruthy()
-    expect(screen.getByText("Chạy thử")).toBeTruthy()
+  it("hiện luật của Fanpage đang chọn (chạy thử) và bình luận đã xử lý của Fanpage này, lỗi từng việc ghi rõ", async () => {
+    setup(true, [RULE, { ...RULE, id: 4, name: "Luật Page khác", page_id: "999" }, { ...RULE, id: 5, name: "Luật cũ mọi Page", page_id: null, mode: "live" }])
+    expect((await screen.findAllByText("Gửi bảng giá")).length).toBeGreaterThan(0)
+    expect(screen.getByText(/Mọi bài · Đang chạy thử/)).toBeTruthy()
+    expect(screen.getByText(/Đang chạy · mọi Fanpage/)).toBeTruthy()
+    // Luật của Fanpage không còn nối: chỉ đọc, vẫn tắt / xoá được.
+    expect(screen.getByTestId("rules-readonly").textContent).toContain("Luật Page khác")
+    expect(screen.getByRole("switch", { name: "Bật/tắt luật Luật Page khác" })).toBeTruthy()
     expect(await screen.findByText("Giá sao ạ")).toBeTruthy()
+    expect(screen.queryByText("Bình luận Page khác")).toBeNull()
     expect(screen.getByText(/Đã trả lời công khai: “Đã nhắn Lan”/)).toBeTruthy()
     expect(screen.getByText(/Chưa nhắn riêng qua Messenger.*chưa có quyền/)).toBeTruthy()
   })
 
-  it("thử luật: gọi máy chủ chạy thử, hiện việc sẽ làm", async () => {
+  it("«Khách sẽ thấy» đổi theo chữ đang gõ, {ten} thành tên mẫu", async () => {
+    setup()
+    await screen.findByTestId("rule-editor")
+    const pv = screen.getByTestId("comment-preview")
+    expect(pv.textContent).toContain("Đã nhắn Lan")
+    expect(pv.textContent).toContain("Chào Lan, bảng giá đây")
+    fireEvent.change(screen.getByLabelText(/Nhắn riêng qua Messenger/), { target: { value: "Gửi {ten} giá mới" } })
+    expect(pv.textContent).toContain("Gửi Lan giá mới")
+  })
+
+  it("chạy thử: gọi máy chủ chạy thử với Fanpage đang chọn, hiện việc sẽ làm", async () => {
     setup()
     mockPost.mockResolvedValueOnce({ data: { matched_rule: { id: 3, name: "Gửi bảng giá", mode: "test" }, phone_found: null, actions: { private_reply: { text: "Chào Lan, bảng giá đây" } } } })
     fireEvent.change(screen.getByLabelText("Bình luận mẫu"), { target: { value: "giá?" } })
@@ -64,42 +86,110 @@ describe("FacebookComments", () => {
   it("chưa có quyền bình luận ⇒ nhắc, vẫn soạn luật được", async () => {
     setup(false)
     expect(screen.getByText(/chưa được cấp quyền đọc và trả lời bình luận/)).toBeTruthy()
-    expect(screen.getByRole("button", { name: /Thêm luật/ })).toBeTruthy()
+    expect(await screen.findByRole("button", { name: /Thêm luật/ })).toBeTruthy()
   })
 
-  it("Lưu luật: link bài + Mọi Fanpage (một Page) ⇒ tự chọn Page và gửi; lỗi máy chủ hiện ngay trong hộp thoại", async () => {
+  it("chưa có luật ⇒ 3 mẫu phổ biến + tự tạo từ đầu", async () => {
+    setup(true, [])
+    expect(await screen.findByText("Chưa có luật bình luận nào")).toBeTruthy()
+    expect(screen.getAllByTestId("mau-card")).toHaveLength(3)
+    fireEvent.click(screen.getByRole("button", { name: "Tự tạo từ đầu" }))
+    expect(await screen.findByRole("region", { name: "Luật mới" })).toBeTruthy()
+  })
+
+  it("luật mới gắn Fanpage đang chọn (không có ô chọn Fanpage); một bài: dán link; lỗi máy chủ hiện ngay trong ngăn sửa", async () => {
     setup()
-    fireEvent.click(await screen.findByRole("button", { name: /Thêm luật/ }))
-    fireEvent.change(await screen.findByLabelText(/Tên luật/), { target: { value: "Ảnh bìa" } })
+    await openNew()
+    expect(screen.queryByRole("combobox", { name: /Áp cho Fanpage/ })).toBeNull()
+    fireEvent.change(screen.getByLabelText(/Tên luật/), { target: { value: "Ảnh bìa" } })
+    fireEvent.click(screen.getByRole("radio", { name: "Một bài" }))
     fireEvent.change(screen.getByLabelText(/Chỉ bài này/), { target: { value: "https://www.facebook.com/photo/?fbid=122112283401318324" } })
     fireEvent.change(screen.getByLabelText(/Nhắn riêng qua Messenger/), { target: { value: "Chào {ten}" } })
     mockPost.mockRejectedValueOnce(Object.assign(new Error("400"), { response: { status: 400, data: { message: "Không đọc được bài từ link này" } } }))
     fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
-    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/comment-rules", expect.objectContaining({ page_id: "111", post_id: "https://www.facebook.com/photo/?fbid=122112283401318324" })))
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/comment-rules", expect.objectContaining({ page_id: "111", post_id: "https://www.facebook.com/photo/?fbid=122112283401318324", mode: "test" })))
     expect((await screen.findByTestId("rule-form-error")).textContent).toMatch(/Không đọc được bài/)
-    expect(screen.getByRole("button", { name: "Lưu luật" })).toBeTruthy()
   })
 
-  it("link có id Page chưa nối ⇒ báo lỗi trong hộp thoại, không gửi", async () => {
-    setup()
-    fireEvent.click(await screen.findByRole("button", { name: /Thêm luật/ }))
+  it("link bài của Fanpage chưa nối ⇒ báo lỗi, không gửi; bài của Fanpage khác ⇒ bảo đổi ở thanh bên", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/comment-rules") return { data: { data: [] } }
+      if (url === "/facebook/comments") return { data: { data: [] } }
+      throw new Error(url)
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><FacebookComments page={PAGE} pages={[PAGE, { id: 2, page_id: "2222222", name: "B" } as never]} enabled /></QueryClientProvider>)
+    fireEvent.click(await screen.findByRole("button", { name: "Tự tạo từ đầu" }))
     fireEvent.change(await screen.findByLabelText(/Tên luật/), { target: { value: "Sai page" } })
+    fireEvent.click(screen.getByRole("radio", { name: "Một bài" }))
     fireEvent.change(screen.getByLabelText(/Chỉ bài này/), { target: { value: "https://www.facebook.com/999999_123456" } })
-    fireEvent.change(screen.getByLabelText(/Nhắn riêng qua Messenger/), { target: { value: "Chào" } })
     fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
     expect((await screen.findByTestId("rule-form-error")).textContent).toMatch(/chưa nối/)
+    fireEvent.change(screen.getByLabelText(/Chỉ bài này/), { target: { value: "https://www.facebook.com/2222222_123456" } })
+    fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
+    await waitFor(() => expect(screen.getByTestId("rule-form-error").textContent).toMatch(/thanh bên/))
     expect(mockPost).not.toHaveBeenCalled()
   })
 
-  it("permalink có id không trùng Page đã nối ⇒ không tự gán Page duy nhất, yêu cầu chọn Fanpage", async () => {
-    setup()
-    fireEvent.click(await screen.findByRole("button", { name: /Thêm luật/ }))
-    fireEvent.change(await screen.findByLabelText(/Tên luật/), { target: { value: "Permalink" } })
-    fireEvent.change(screen.getByLabelText(/Chỉ bài này/), { target: { value: "https://www.facebook.com/permalink.php?story_fbid=123456&id=999999" } })
-    fireEvent.change(screen.getByLabelText(/Nhắn riêng qua Messenger/), { target: { value: "Chào" } })
+  it("sửa luật cũ «Mọi Fanpage» giữ nguyên phạm vi", async () => {
+    setup(true, [{ ...RULE, page_id: null }])
+    await screen.findByTestId("rule-editor")
+    expect(screen.getByText(/áp cho mọi Fanpage \(tạo trước đây\)/)).toBeTruthy()
+    mockPatch.mockResolvedValueOnce({ data: { ...RULE, page_id: null } })
     fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
-    expect((await screen.findByTestId("rule-form-error")).textContent).toMatch(/Fanpage nào/)
-    expect(mockPost).not.toHaveBeenCalled()
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/facebook/comment-rules/3", expect.objectContaining({ page_id: null, post_id: null })))
+  })
+
+  it("công tắc Bật luật đổi ngay trên máy chủ (không chờ Lưu luật)", async () => {
+    setup()
+    mockPatch.mockResolvedValueOnce({ data: { ...RULE, is_active: false } })
+    fireEvent.click(await screen.findByRole("switch", { name: "Bật luật" }))
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/facebook/comment-rules/3", { is_active: false }))
+  })
+
+  it("bản trên máy chủ đổi khi ngăn sửa đang sạch ⇒ nạp bản mới; đang sửa dở ⇒ báo, không ghi đè", async () => {
+    let rule = RULE
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/comment-rules") return { data: { data: [rule] } }
+      if (url === "/facebook/comments") return { data: { data: [] } }
+      throw new Error(url)
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><FacebookComments page={PAGE} pages={[PAGE]} enabled /></QueryClientProvider>)
+    await screen.findByTestId("rule-editor")
+    rule = { ...RULE, private_reply: "Bản mới từ trợ lý" }
+    await qc.invalidateQueries()
+    await waitFor(() => expect(screen.getByLabelText(/Nhắn riêng qua Messenger/)).toHaveValue("Bản mới từ trợ lý"))
+    fireEvent.change(screen.getByLabelText(/Tên luật/), { target: { value: "Đang sửa dở" } })
+    rule = { ...rule, private_reply: "Bản mới hơn nữa" }
+    await qc.invalidateQueries()
+    expect(await screen.findByText(/vừa được sửa ở nơi khác/)).toBeTruthy()
+    expect(screen.getByLabelText(/Tên luật/)).toHaveValue("Đang sửa dở")
+  })
+
+  it("?luat= giữ luật được trỏ tới khi Fanpage tải xong sau", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/comment-rules") return { data: { data: [RULE, { ...RULE, id: 8, name: "Luật vừa tạo" }] } }
+      if (url === "/facebook/comments") return { data: { data: [] } }
+      throw new Error(url)
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const ui = (page: unknown) => <QueryClientProvider client={qc}><FacebookComments page={page as never} pages={[PAGE]} enabled selected={8} /></QueryClientProvider>
+    const { rerender } = render(ui(null))
+    rerender(ui(PAGE))
+    expect(await screen.findByRole("region", { name: "Sửa luật Luật vừa tạo" })).toBeTruthy()
+  })
+
+  it("?luat= của Fanpage khác ⇒ đổi Fanpage đang làm việc", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/comment-rules") return { data: { data: [RULE, { ...RULE, id: 8, page_id: "2222222" }] } }
+      if (url === "/facebook/comments") return { data: { data: [] } }
+      throw new Error(url)
+    })
+    const sw = vi.fn()
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><FacebookComments page={PAGE} pages={[PAGE, { id: 2, page_id: "2222222", name: "B" } as never]} enabled selected={8} onSwitchPage={sw} /></QueryClientProvider>)
+    await waitFor(() => expect(sw).toHaveBeenCalledWith("2222222"))
   })
 
   it("explicitPageRef đọc id Page từ mọi dạng link", async () => {
@@ -148,15 +238,19 @@ describe("FacebookComments", () => {
       throw new Error(url)
     })
     const postCalls = () => mockGet.mock.calls.filter((c) => /^\/facebook\/pages\/\d+\/posts/.test(c[0] as string))
-    const renderWith = (pages: unknown[]) => {
+    const renderWith = (page: Record<string, unknown>) => {
       const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      render(<QueryClientProvider client={qc}><FacebookComments pages={pages as never} enabled /></QueryClientProvider>)
+      render(<QueryClientProvider client={qc}><FacebookComments page={page as never} pages={[page] as never} enabled /></QueryClientProvider>)
     }
-    const openDialog = async () => { fireEvent.click(await screen.findByRole("button", { name: /Thêm luật/ })); await screen.findByLabelText(/Tên luật/) }
+    const openOnePost = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Tự tạo từ đầu" }))
+      await screen.findByLabelText(/Tên luật/)
+      fireEvent.click(screen.getByRole("radio", { name: "Một bài" }))
+    }
 
     it("tải 100 bài MỘT lần mỗi Page, gõ chữ lọc ở client (bỏ dấu); chọn bài ⇒ điền post_id và lưu đúng", async () => {
-      routes(); renderWith([{ ...PAGE_OBJ, is_active: true }])
-      await openDialog()
+      routes(); renderWith({ ...PAGE_OBJ, is_active: true })
+      await openOnePost()
       fireEvent.change(screen.getByLabelText(/Tên luật/), { target: { value: "Tết" } })
       const finder = screen.getByLabelText(/tìm bài trên Fanpage/i)
       fireEvent.focus(finder)
@@ -177,92 +271,52 @@ describe("FacebookComments", () => {
       await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/comment-rules", expect.objectContaining({ page_id: "111222", post_id: "https://www.facebook.com/111222_700001" })))
     })
 
-    it("nhiều Page đang bật + «Mọi Fanpage» ⇒ ô tìm khoá; chọn bài không đổi phạm vi và xoá lỗi cũ", async () => {
-      routes(); renderWith([{ ...PAGE_OBJ, is_active: true }, { id: 2, page_id: "222", name: "Quán B", is_active: true }])
-      await openDialog()
-      const finder = screen.getByLabelText(/tìm bài trên Fanpage/i) as HTMLInputElement
-      expect(finder.disabled).toBe(true)
-      expect(screen.getByText(/Chọn một Fanpage ở ô/)).toBeTruthy()
+    it("Fanpage đang chọn đang tắt ⇒ khoá tạo luật mới (có link Kết nối); sửa luật cũ thì không tìm bài, báo rõ", async () => {
+      mockGet.mockImplementation(async (url: string) => {
+        if (url === "/facebook/comment-rules") return { data: { data: [{ ...RULE, page_id: "111222" }] } }
+        if (url === "/facebook/comments") return { data: { data: [] } }
+        throw new Error(url)
+      })
+      renderWith({ ...PAGE_OBJ, is_active: false })
+      expect(await screen.findByTestId("page-lock")).toHaveTextContent("đang tắt hoặc đã ngắt kết nối")
+      expect(screen.getByRole("button", { name: /Thêm luật/ })).toBeDisabled()
+      await screen.findByTestId("rule-editor")
+      fireEvent.click(screen.getByRole("radio", { name: "Một bài" }))
+      expect((screen.getByLabelText(/tìm bài trên Fanpage/i) as HTMLInputElement).disabled).toBe(true)
+      expect(screen.getByText(/đang tắt hoặc đã ngắt kết nối nên chưa tìm bài/)).toBeTruthy()
       expect(postCalls()).toHaveLength(0)
     })
 
-    it("«Mọi Fanpage» mà chỉ một Page đang bật ⇒ tìm trên Page đó; chọn bài không đổi ô Fanpage, lưu vẫn gán đúng Page, lỗi cũ biến mất", async () => {
-      routes(); renderWith([{ ...PAGE_OBJ, is_active: true }, { id: 2, page_id: "222", name: "Quán tắt", is_active: false }])
-      await openDialog()
-      fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
-      expect((await screen.findByTestId("rule-form-error")).textContent).toMatch(/Đặt tên/)
-      fireEvent.change(screen.getByLabelText(/Tên luật/), { target: { value: "T" } })
-      fireEvent.focus(screen.getByLabelText(/tìm bài trên Fanpage/i))
-      fireEvent.click(await screen.findByText("Tuyển dụng"))
-      expect(screen.queryByTestId("rule-form-error")).toBeNull()
-      expect(screen.getByRole("combobox", { name: /Áp cho Fanpage/ }).textContent).toMatch(/Mọi Fanpage/)
-      fireEvent.change(screen.getByLabelText(/Nhắn riêng qua Messenger/), { target: { value: "Chào" } })
-      mockPost.mockResolvedValueOnce({ data: { id: 5 } })
-      fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
-      await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/comment-rules", expect.objectContaining({ page_id: "111222", post_id: "https://www.facebook.com/111222_700009" })))
-    })
-
-    it("Page đã chọn đang tắt ⇒ không tìm, báo rõ", async () => {
-      routes(); renderWith([{ ...PAGE_OBJ, is_active: false }])
-      await openDialog()
-      expect((screen.getByLabelText(/tìm bài trên Fanpage/i) as HTMLInputElement).disabled).toBe(true)
-      expect(screen.getByText(/Chọn một Fanpage ở ô/)).toBeTruthy()
-    })
-
-    it("lỗi từ Facebook hiện câu của máy chủ; Page chưa có bài và không khớp có câu riêng", async () => {
+    it("lỗi từ Facebook hiện câu của máy chủ", async () => {
       routes(Object.assign(new Error("422"), { response: { status: 422, data: { message: "Không tải bài viết của Fanpage được: token Fanpage hết hạn, hãy kết nối lại Fanpage." } } }))
-      renderWith([{ ...PAGE_OBJ, is_active: true }])
-      await openDialog()
+      renderWith({ ...PAGE_OBJ, is_active: true })
+      await openOnePost()
       fireEvent.focus(screen.getByLabelText(/tìm bài trên Fanpage/i))
       expect((await screen.findByRole("alert")).textContent).toMatch(/token Fanpage hết hạn/)
     })
 
-    it("Page chưa có bài ⇒ gợi ý dán link; có bài nhưng không khớp ⇒ gợi ý đổi từ khoá", async () => {
-      routes({ data: [], scanned: 0, has_more: false }); renderWith([{ ...PAGE_OBJ, is_active: true }])
-      await openDialog()
+    it("Page chưa có bài ⇒ gợi ý dán link", async () => {
+      routes({ data: [], scanned: 0, has_more: false }); renderWith({ ...PAGE_OBJ, is_active: true })
+      await openOnePost()
       fireEvent.focus(screen.getByLabelText(/tìm bài trên Fanpage/i))
       expect(await screen.findByText(/Fanpage chưa có bài nào/)).toBeTruthy()
     })
 
-    it("không khớp từ khoá ⇒ báo số bài đã quét", async () => {
-      routes(); renderWith([{ ...PAGE_OBJ, is_active: true }])
-      await openDialog()
+    it("không khớp từ khoá ⇒ báo số bài đã quét; nút Tải lại gọi lại máy chủ", async () => {
+      routes(); renderWith({ ...PAGE_OBJ, is_active: true })
+      await openOnePost()
       const finder = screen.getByLabelText(/tìm bài trên Fanpage/i)
       fireEvent.focus(finder)
       await screen.findByText("Tuyển dụng")
       fireEvent.change(finder, { target: { value: "zzz" } })
       expect(screen.getByText(/Không thấy bài nào khớp trong 100 bài gần nhất/)).toBeTruthy()
-    })
-
-    it("sửa luật của Fanpage đã ngắt kết nối ⇒ báo không còn kết nối, không bảo chọn Page; nút Tải lại gọi lại máy chủ", async () => {
-      routes()
-      mockGet.mockImplementation(async (url: string) => {
-        if (url === "/facebook/comment-rules") return { data: { data: [RULE] } }
-        if (url === "/facebook/comments") return { data: { data: [] } }
-        if (url === "/facebook/pages/5/posts") return { data: POSTS }
-        throw new Error(url)
-      })
-      renderWith([{ id: 5, page_id: "555666", name: "Quán khác", is_active: true }])
-      fireEvent.click(await screen.findByRole("button", { name: /Sửa/ }))
-      await screen.findByLabelText(/Tên luật/)
-      expect((screen.getByLabelText(/tìm bài trên Fanpage/i) as HTMLInputElement).disabled).toBe(true)
-      expect(screen.getByText(/không còn kết nối/)).toBeTruthy()
-      expect(screen.queryByText(/Chọn một Fanpage ở ô/)).toBeNull()
-    })
-
-    it("nút Tải lại bài gọi lại máy chủ", async () => {
-      routes(); renderWith([{ ...PAGE_OBJ, is_active: true }])
-      await openDialog()
-      fireEvent.focus(screen.getByLabelText(/tìm bài trên Fanpage/i))
-      await screen.findByText("Tuyển dụng")
-      expect(postCalls()).toHaveLength(1)
       fireEvent.click(screen.getByRole("button", { name: "Tải lại danh sách bài" }))
       await waitFor(() => expect(postCalls()).toHaveLength(2))
     })
 
-    it("giữ dán link và chọn bài Trinity như cũ", async () => {
-      routes(); renderWith([{ ...PAGE_OBJ, is_active: true }])
-      await openDialog()
+    it("giữ dán link bài", async () => {
+      routes(); renderWith({ ...PAGE_OBJ, is_active: true })
+      await openOnePost()
       expect(screen.getByPlaceholderText("Dán link bài")).toBeTruthy()
     })
   })

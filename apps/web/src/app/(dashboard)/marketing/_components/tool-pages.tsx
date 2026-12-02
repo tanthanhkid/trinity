@@ -18,6 +18,7 @@ import { useFacebookStatus } from "@/app/(dashboard)/settings/_components/integr
 import { useContactSourceOptions } from "@/app/(dashboard)/settings/_components/integrations/use-webhooks"
 import { apiErrorMessage } from "@/app/(dashboard)/settings/_components/integrations/webhook-types"
 import { useSendZns } from "@/app/(dashboard)/settings/_components/integrations/zalo-oa/use-zalo-oa"
+import { useCurrentFanpage } from "@/hooks/use-current-fanpage"
 import { NeedChannel } from "./need-channel"
 import { useMarketingChannels, useMarketingSummary } from "./use-marketing"
 
@@ -37,23 +38,27 @@ function FacebookTool({ what, children }: { what: string; children: (pages: Retu
   )
 }
 
-/** Marketing › Tự động › Trả lời bình luận. */
+/** Tự động › Bình luận → nhắn riêng — mọi thứ thuộc Fanpage đang chọn ở thanh bên; `?luat=` chọn sẵn một luật (vd vừa tạo từ Thư viện mẫu; thuộc Fanpage khác ⇒ đổi Fanpage). */
 export function CommentsPage() {
+  const params = useSearchParams()
   const status = useFacebookStatus(true)
-  return <FacebookTool what="tự động trả lời bình luận">{(pages) => <FacebookComments pages={pages} enabled={!!status.data?.comment_automation} />}</FacebookTool>
+  const fp = useCurrentFanpage()
+  return <FacebookTool what="tự động trả lời bình luận">{(pages) => <FacebookComments page={fp.current} pages={pages} enabled={!!status.data?.comment_automation} selected={num(params.get("luat"))} onSwitchPage={fp.setCurrent} />}</FacebookTool>
 }
 
-/** Marketing › Tự động › Kịch bản nhắn tin; `?kich-ban=` tô sáng một kịch bản. */
+/** Tự động › Kịch bản nhắn tin; `?kich-ban=` chọn sẵn một kịch bản (thuộc Fanpage khác ⇒ đổi Fanpage đang làm việc). */
 export function FlowsPage() {
   const params = useSearchParams()
-  return <FacebookTool what="dựng kịch bản nhắn tin">{(pages) => <FacebookFlows pages={pages} highlight={num(params.get("kich-ban"))} />}</FacebookTool>
+  const fp = useCurrentFanpage()
+  return <FacebookTool what="dựng kịch bản nhắn tin">{(pages) => <FacebookFlows page={fp.current} pages={pages} highlight={num(params.get("kich-ban"))} onSwitchPage={fp.setCurrent} />}</FacebookTool>
 }
 
-/** Marketing › Tự động › Link & QR mở chat; `?link=` tô sáng một link. */
+/** Tự động › Kịch bản › Link & QR mở chat (một cách bắt đầu kịch bản); `?link=` tô sáng một link. */
 export function ChatLinksPage() {
   const params = useSearchParams()
   const sources = useContactSourceOptions(true)
-  return <FacebookTool what="tạo link và mã QR mở chat">{(pages) => <FacebookChatLinks pages={pages} sources={sources.data ?? []} highlight={num(params.get("link"))} />}</FacebookTool>
+  const fp = useCurrentFanpage()
+  return <FacebookTool what="tạo link và mã QR mở chat">{() => <FacebookChatLinks page={fp.current} sources={sources.data ?? []} highlight={num(params.get("link"))} />}</FacebookTool>
 }
 
 /** Marketing › Chiến dịch › Gửi Messenger hàng loạt; `?luot=` tô sáng một lượt gửi. */

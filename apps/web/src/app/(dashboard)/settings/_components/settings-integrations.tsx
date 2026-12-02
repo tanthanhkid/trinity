@@ -78,7 +78,8 @@ export function SettingsIntegrations() {
   const open = (s: IntegrationSection | "overview") => {
     setActive(s)
     // Người dùng đổi mục ⇒ thêm một mục lịch sử (Back quay lại mục trước); bỏ tham số quay về OAuth đã đọc.
-    router.push(s === "overview" ? pathname : `${pathname}?muc=${s}`, { scroll: false })
+    // Tổng quan = «Cài đặt nâng cao» (`?muc=nang-cao`): `/connections` trần giờ là quản lý Fanpage Facebook.
+    router.push(`${pathname}?muc=${s === "overview" ? "nang-cao" : s}`, { scroll: false })
     if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" })
   }
   const groups = INTEGRATION_GROUPS.map((g) => ({ ...g, items: visible.filter((s) => s.group === g.key) })).filter((g) => g.items.length > 0)

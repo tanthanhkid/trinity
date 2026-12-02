@@ -36,4 +36,13 @@ describe("Settings tabs theo vai trò", () => {
     for (const gone of ["users", "roles", "teams", "departments"]) expect(values).not.toContain(gone)
     for (const g of TAB_GROUPS) for (const t of g.tabs as readonly string[]) expect(values).toContain(t)
   })
+
+  it("menu cột trái theo thiết kế: Cửa hàng · Gửi tin & thông báo · … · Khác có «Phân hệ khác» (giữ value `features` cho link cũ)", () => {
+    expect(TAB_GROUPS[0].label).toBe("Cửa hàng")
+    const khac = TAB_GROUPS.find((g) => g.label === "Khác")
+    expect(khac?.tabs).toContain("features")
+    expect(ALL_TABS.find((t) => t.value === "features")?.label).toBe("Phân hệ khác")
+    const all = TAB_GROUPS.flatMap((g) => g.tabs as readonly string[])
+    expect(new Set(all).size).toBe(ALL_TABS.length)
+  })
 })

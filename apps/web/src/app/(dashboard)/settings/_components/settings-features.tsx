@@ -1,6 +1,7 @@
 "use client"
 
-import { Loader2 } from "lucide-react"
+import { ArrowRight, Loader2 } from "lucide-react"
+import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { toast } from "sonner"
 import { BASIC_FEATURES, ORG_FEATURE_GROUPS, ORG_FEATURES, ORG_FEATURE_KEYS } from "@trinity/rbac"
 import type { OrgFeatureKey } from "@trinity/rbac"
@@ -14,7 +15,18 @@ import { CustomObjectsSection } from "./custom-objects/custom-objects-section"
 import { errorMessage } from "@/lib/error-messages"
 
 /**
- * Cài đặt > Tính năng — bật/tắt từng module THEO TỔ CHỨC. Tắt =
+ * Phân hệ ngoài vòng Facebook (menu chính không còn liệt kê): đang bật thì có nút mở thẳng. Exported để test.
+ */
+export const MODULE_HREF: Partial<Record<OrgFeatureKey, string>> = {
+  kanban: "/kanban",
+  products: "/products",
+  pos: "/pos",
+  newsfeed: "/newsfeed",
+  online_store: "/connections?muc=ban-online",
+}
+
+/**
+ * Cài đặt > Phân hệ khác (trước là «Tính năng») — bật/tắt từng module THEO TỔ CHỨC. Tắt =
  * ẩn khỏi menu + chặn vào thẳng URL với MỌI người (kể cả Quản trị, người chỉ
  * còn thấy Cài đặt để bật lại). KHÔNG phải phân quyền: ai được làm gì vẫn do
  * "Vai trò". Nơi DUY NHẤT bật/tắt module: menu và mục Cài đặt con chỉ hiện khi tính năng bật.
@@ -51,7 +63,7 @@ export function SettingsFeatures() {
         Gói dịch vụ, hạn dùng và số người dùng của công ty xem ở mục <strong>Tổ chức</strong>. Tính năng ngoài gói không bật được.
       </p>
       <p className="text-sm text-muted-foreground">
-        Bật tính năng nào thì tính năng đó mới hiện ở menu. Tắt thì ẩn với <strong>mọi người</strong> trong công ty,
+        Bật phân hệ nào thì phân hệ đó mới hiện ở menu (mục «Phân hệ khác»). Tắt thì ẩn với <strong>mọi người</strong> trong công ty,
         dữ liệu vẫn giữ nguyên, bật lại là thấy. Chủ sở hữu và Quản trị viên là người đổi được các công tắc này.
       </p>
       {ORG_FEATURE_GROUPS.map((group) => {
@@ -77,6 +89,11 @@ export function SettingsFeatures() {
                             {basic && <span className="ml-2 rounded-full bg-muted px-2 py-0.5 align-middle text-[11px] font-normal text-muted-foreground">Cơ bản</span>}
                           </p>
                           <p className="text-sm text-muted-foreground">{description}</p>
+                          {features[key] && MODULE_HREF[key] && (
+                            <Link href={MODULE_HREF[key]} className="mt-1.5 inline-flex min-h-8 items-center gap-1 text-sm font-medium text-[var(--color-app-primary-ink)] hover:underline" onClick={(e) => e.stopPropagation()}>
+                              Mở {label} <ArrowRight className="size-3.5" aria-hidden />
+                            </Link>
+                          )}
                         </div>
                         <Switch
                           checked={features[key]}

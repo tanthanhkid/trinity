@@ -226,7 +226,7 @@ function ConnectedPages() {
           <ul className="space-y-1">
             {row(!bad(p) && p.subscribed, "Nhận tin nhắn", !bad(p) && p.subscribed ? "đã bật" : "chưa bật")}
             {row(!bad(p) && p.subscribed && comments, "Nhận bình luận", !bad(p) && p.subscribed && comments ? "đã bật" : "chưa bật")}
-            {row(!bad(p) && p.posting === "on", "Đăng bài", p.posting === "on" ? "đã có quyền" : "chưa cấp (không bắt buộc)")}
+            {row(!bad(p) && p.posting === "on", "Đăng bài", p.posting !== "on" ? "chưa cấp (không bắt buộc)" : bad(p) ? "mất quyền" : "đã có quyền")}
           </ul>
         </div>
       ))}

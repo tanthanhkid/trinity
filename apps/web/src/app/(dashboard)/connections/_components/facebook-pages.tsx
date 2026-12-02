@@ -8,14 +8,15 @@ import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
-import { UNDO_TOAST_DURATION, showUndoToast } from "@/components/ui/undo-toast"
+import { deferWithUndo, flushUndoables } from "@/lib/undo"
 import { useScreenAgent, type ScreenAgentDef } from "@/components/fb/screen-agent"
-import apiClient from "@/lib/api-client"
+import apiClient, { sendKeepalive } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/store/auth"
 import { SetupHelp, useFacebookReturn } from "@/app/(dashboard)/settings/_components/integrations/facebook-panel"
 import {
   FB_KEYS,
+  TOKEN_STATUS_LABELS,
     goToFacebookDialog,
   useAdminGuide,
   useFacebookPageMutations,
@@ -98,11 +99,13 @@ interface RowProps {
   connecting: boolean
   connectDisabled: boolean
   onRemove: (p: FacebookPageView) => void
+  onCheck: (p: FacebookPageView) => void
+  checking: boolean
   guideOpen: boolean
   onGuideToggle: (open: boolean) => void
 }
 
-function FanpageRow({ page, now, commentAutomation, connect, connecting, connectDisabled, onRemove, guideOpen, onGuideToggle }: RowProps) {
+function FanpageRow({ page, now, commentAutomation, connect, connecting, connectDisabled, onRemove, onCheck, checking, guideOpen, onGuideToggle }: RowProps) {
   const st = fanpageStatus(page, now)
   const tone = FANPAGE_STATUS_TONE[st]
   const reconnect = st === "lost" || st === "expiring" || st === "removed"
@@ -125,7 +128,14 @@ function FanpageRow({ page, now, commentAutomation, connect, connecting, connect
               {connecting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}Nối lại
             </Button>
           ) : (
-            <Button variant="ax-ghost" size="ax-sm" onClick={() => onRemove(page)}>Gỡ Fanpage</Button>
+            <>
+              {st === "pending" && (
+                <Button variant="ax-secondary" size="ax-sm" onClick={() => onCheck(page)} disabled={checking}>
+                  {checking ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}Kiểm tra lại
+                </Button>
+              )}
+              <Button variant="ax-ghost" size="ax-sm" onClick={() => onRemove(page)}>Gỡ Fanpage</Button>
+            </>
           )}
           {st !== "removed" && (
             <Link href={pageSettingsHref(page.id)} aria-label={`Cài đặt nhận khách của ${page.name}`} className="inline-flex h-9 items-center gap-1.5 rounded-ax-field px-3 text-sm font-medium text-ax-primary-ink hover:bg-ax-hover">
@@ -155,59 +165,41 @@ function FanpageRow({ page, now, commentAutomation, connect, connecting, connect
   )
 }
 
+/** Lệnh gỡ đã gửi mà chưa xong — chuyển sang Facebook phải đợi chúng xong rồi mới đổi trang. */
+const inflight = new Set<Promise<unknown>>()
+
 /**
- * Gỡ Page có Hoàn tác: máy chủ xoá token khi gỡ nên không hoàn tác được sau đó ⇒ HOÃN lệnh gỡ tới khi toast Hoàn tác hết hạn.
- * Rời màn, chuyển sang Facebook hay đóng tab khi lệnh gỡ còn chờ ⇒ gỡ luôn (người dùng đã bấm gỡ, không hoàn tác) và đóng toast.
+ * Gỡ Page có Hoàn tác: máy chủ xoá token khi gỡ nên không hoàn tác được sau đó ⇒ HOÃN lệnh gỡ (`deferWithUndo`) tới khi hết
+ * cửa sổ hoàn tác. Chuyển màn trong ứng dụng vẫn gửi đúng hẹn (lỗi vẫn báo); đóng tab ⇒ gửi bằng `sendKeepalive`.
  */
 function useDeferredRemove() {
   const qc = useQueryClient()
-  const pending = useRef(new Map<number, { timer: ReturnType<typeof setTimeout>; toastId: string | number; name: string }>())
   const [hidden, setHidden] = useState<Set<number>>(() => new Set())
   const unhide = (id: number) => setHidden((h) => { const n = new Set(h); n.delete(id); return n })
-  const send = (id: number, name: string, quiet: boolean) =>
-    apiClient
-      .delete(`/facebook/pages/${id}`)
-      .then(() => qc.invalidateQueries({ queryKey: FB_KEYS.pages }))
-      .catch((e) => { if (!quiet) toast.error(apiErrorMessage(e, `Không gỡ được ${name}`)) })
-  /** Gửi ngay mọi lệnh gỡ còn chờ (không đợi hết thời gian hoàn tác). */
-  const flushNow = () => {
-    for (const [id, x] of pending.current) {
-      clearTimeout(x.timer)
-      toast.dismiss(x.toastId)
-      void send(id, x.name, true)
-    }
-    pending.current.clear()
-  }
-  const flushRef = useRef(flushNow)
-  useEffect(() => {
-    flushRef.current = flushNow
-  })
-  useEffect(() => {
-    const onHide = () => flushRef.current()
-    window.addEventListener("pagehide", onHide)
-    return () => {
-      window.removeEventListener("pagehide", onHide)
-      onHide()
-    }
-  }, [])
   const remove = (p: FacebookPageView) => {
     setHidden((h) => new Set(h).add(p.id))
-    const timer = setTimeout(() => {
-      pending.current.delete(p.id)
-      void send(p.id, p.name, false).finally(() => unhide(p.id))
-    }, UNDO_TOAST_DURATION + 300)
-    const toastId = showUndoToast(`Đã gỡ «${p.name}» khỏi Trinity — hội thoại cũ vẫn giữ`, {
-      onUndo: () => {
-        const x = pending.current.get(p.id)
-        if (!x) return
-        clearTimeout(x.timer)
-        pending.current.delete(p.id)
-        unhide(p.id)
+    deferWithUndo({
+      message: `Đã gỡ «${p.name}» khỏi Trinity — hội thoại cũ vẫn giữ`,
+      commit: () => {
+        const job: Promise<unknown> = apiClient
+          .delete(`/facebook/pages/${p.id}`)
+          .then(() => qc.invalidateQueries({ queryKey: FB_KEYS.pages }))
+          .catch((e) => toast.error(apiErrorMessage(e, `Không gỡ được ${p.name}`)))
+          .finally(() => { inflight.delete(job); unhide(p.id) })
+        inflight.add(job)
+        return job
       },
+      commitOnUnload: () => sendKeepalive("DELETE", `/facebook/pages/${p.id}`),
+      onUndo: () => unhide(p.id),
     })
-    pending.current.set(p.id, { timer, toastId, name: p.name })
   }
-  return { hidden, remove, flush: flushNow }
+  return { hidden, remove }
+}
+
+/** Trước khi rời sang Facebook: gửi ngay các lệnh gỡ đang chờ và đợi chúng xong. */
+async function settleRemovals() {
+  flushUndoables()
+  await Promise.allSettled([...inflight])
 }
 
 /**
@@ -221,18 +213,23 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
   const pages = useFacebookPages(true)
   const m = useFacebookPageMutations()
   const legacy = useFacebookReturn()
-  const { hidden, remove, flush } = useDeferredRemove()
+  const { hidden, remove } = useDeferredRemove()
   const [guideFor, setGuideFor] = useState<number | null>(null)
   // Mốc «bây giờ» = lúc tải danh sách (danh sách tự làm mới), không gọi Date.now() trong render.
   const now = pages.dataUpdatedAt
 
   // Sang Facebook là rời trang hẳn ⇒ gửi trước lệnh gỡ còn chờ.
-  const connect = () => m.connect.mutate(undefined, { onSuccess: (url) => { flush(); goToFacebookDialog(url) }, onError: (e) => toast.error(apiErrorMessage(e, "Không mở được hộp thoại Facebook")) })
+  const connect = () => m.connect.mutate(undefined, { onSuccess: (url) => void settleRemovals().then(() => goToFacebookDialog(url)), onError: (e) => toast.error(apiErrorMessage(e, "Không mở được hộp thoại Facebook")) })
   const connectDisabled = !status.data?.configured || !status.data.secret_key_configured || m.connect.isPending
   const all = sortFanpages((pages.data ?? []).filter((p) => !hidden.has(p.id)), now)
   const live = all.filter((p) => !p.disconnected)
+  const removed = all.filter((p) => p.disconnected)
   const lost = live.filter((p) => fanpageStatus(p, now) === "lost")
+  const off = live.filter((p) => fanpageStatus(p, now) === "off")
+  const on = live.length - off.length
   const commentAutomation = status.data?.comment_automation === true
+  const checkOne = (p: FacebookPageView) =>
+    m.check.mutate(p.id, { onSuccess: (r) => toast.success(`${p.name}: ${TOKEN_STATUS_LABELS[r.token_status]}`), onError: (e) => toast.error(apiErrorMessage(e, `Không kiểm tra được ${p.name}`)) })
 
   // Agent Kết nối: «Làm ngay» là thao tác thật của màn (kiểm lại, mở «Cách sửa», chọn thêm Fanpage). `def` giữ nguyên
   // giữa các lần tải lại danh sách (đổi `def` sẽ đóng ngăn agent) ⇒ hành động đọc trạng thái mới nhất qua ref.
@@ -302,7 +299,7 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
           <div className="min-w-[200px] flex-1">
             <h2 id="fb-acc-t" className="ax-text-subhead">Tài khoản Facebook</h2>
             <span className="text-[13px] text-ax-ink-2" data-testid="fb-acc-summary">
-              {pages.isSuccess ? (live.length === 0 ? "Chưa nối Fanpage nào" : `Đang nối ${live.length} Fanpage` + (lost.length > 0 ? ` · ${lost.length} cần nối lại` : "")) : "Đang tải…"}
+              {pages.isSuccess ? (live.length === 0 ? "Chưa nối Fanpage nào" : `Đang nối ${on} Fanpage` + (lost.length > 0 ? ` · ${lost.length} cần nối lại` : "") + (off.length > 0 ? ` · ${off.length} đang tắt` : "")) : "Đang tải…"}
             </span>
           </div>
           {!(pages.isSuccess && all.length === 0) && (
@@ -322,14 +319,17 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
         <EmptyState variant="ax" icon={SlidersHorizontal} title="Chưa nối Fanpage nào" message="Đăng nhập Facebook rồi chọn Fanpage trong hộp thoại Facebook. Tin nhắn và bình luận của Fanpage sẽ về Hộp thư."
           action={<Button variant="ax-primary" size="ax" onClick={connect} disabled={connectDisabled}><Plus className="size-4" aria-hidden />Nối Facebook và chọn Fanpage</Button>} />
       )}
-      {all.length > 0 && (
-        <section aria-labelledby="fb-list-t" className="ax-card overflow-hidden">
+      {[
+        { key: "live", title: "Fanpage đã nối", list: live },
+        { key: "removed", title: "Fanpage đã gỡ", list: removed },
+      ].filter((g) => g.list.length > 0).map((g) => (
+        <section key={g.key} aria-labelledby={`fb-list-${g.key}`} className="ax-card overflow-hidden" data-testid={`fb-group-${g.key}`}>
           <div className="flex items-center justify-between gap-3 border-b border-ax-divider px-5 py-3.5 max-md:px-4">
-            <h2 id="fb-list-t" className="ax-text-subhead">Fanpage đang nối</h2>
-            <span className="text-[13px] text-ax-ink-2">{live.length} Fanpage</span>
+            <h2 id={`fb-list-${g.key}`} className="ax-text-subhead">{g.title}</h2>
+            <span className="text-[13px] text-ax-ink-2">{g.list.length} Fanpage</span>
           </div>
           <ul>
-            {all.map((p) => (
+            {g.list.map((p) => (
               <FanpageRow
                 key={p.id}
                 page={p}
@@ -339,13 +339,15 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
                 connecting={m.connect.isPending}
                 connectDisabled={connectDisabled}
                 onRemove={remove}
+                onCheck={checkOne}
+                checking={m.check.isPending && m.check.variables === p.id}
                 guideOpen={guideFor === p.id}
                 onGuideToggle={(o) => setGuideFor((g) => (o ? p.id : g === p.id ? null : g))}
               />
             ))}
           </ul>
         </section>
-      )}
+      ))}
       {all.length > 0 && <p className="text-[13px] text-ax-ink-2">Gỡ Fanpage chỉ ngừng nhận tin mới; khách hàng, hội thoại và báo cáo cũ vẫn giữ.</p>}
 
       {advancedVisible && (

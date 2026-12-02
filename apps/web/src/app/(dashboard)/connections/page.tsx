@@ -18,13 +18,16 @@ const FacebookPanel = dynamic(() => import("@/app/(dashboard)/settings/_componen
 /** Mục nào người dùng thấy được (quyền + công tắc tính năng) — cùng luật với cột trái «Cài đặt nâng cao». */
 function useVisibleSections() {
   const { canAny } = usePermissions()
-  const { features } = useOrgFeatures()
-  return INTEGRATION_SECTIONS.filter((s) => canAny(...s.anyOf) && (!s.feature || features[s.feature] !== false)).map((s) => s.value)
+  const { features, isLoading } = useOrgFeatures()
+  const visible = INTEGRATION_SECTIONS.filter((s) => canAny(...s.anyOf) && (!s.feature || features[s.feature] !== false)).map((s) => s.value)
+  return { visible, loading: isLoading }
 }
 
 function ConnectionsContent() {
   const params = useSearchParams()
-  const visible = useVisibleSections()
+  const { visible, loading } = useVisibleSections()
+  // Chưa biết công tắc tính năng ⇒ chưa chọn màn (tránh gọi API Facebook khi tính năng Fanpage đang tắt).
+  if (loading) return <Loading />
   const facebookVisible = visible.includes("facebook")
   const view = connectionsView(new URLSearchParams(params.toString()), facebookVisible)
 

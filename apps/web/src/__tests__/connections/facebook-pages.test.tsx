@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useAuthStore } from "@/store/auth"
 
@@ -15,13 +15,13 @@ vi.mock("@/lib/api-client", () => ({
     delete: (...a: unknown[]) => mockDelete(...a),
   },
 }))
-const undo = vi.hoisted(() => ({ last: null as null | (() => void) }))
-vi.mock("@/components/ui/undo-toast", () => ({
-  UNDO_TOAST_DURATION: 5000,
-  showUndoToast: (_m: unknown, o: { onUndo?: () => void }) => { undo.last = o.onUndo ?? null; return 1 },
-}))
 const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), message: vi.fn(), custom: vi.fn(), dismiss: vi.fn() }))
-vi.mock("sonner", () => ({ toast: toasts }))
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), toasts) }))
+/** Nút «Hoàn tác» của toast gỡ gần nhất (deferWithUndo đi qua toast.success kèm action). */
+const undoLast = () => {
+  const call = [...toasts.success.mock.calls].reverse().find((c) => (c[1] as { action?: unknown } | undefined)?.action)
+  ;(call?.[1] as { action: { onClick: () => void } }).action.onClick()
+}
 const nav = vi.hoisted(() => ({ search: new URLSearchParams(""), push: vi.fn(), replace: vi.fn() }))
 vi.mock("next/navigation", () => ({
   useSearchParams: () => nav.search,
@@ -31,6 +31,7 @@ vi.mock("next/navigation", () => ({
 
 import { FacebookPages } from "@/app/(dashboard)/connections/_components/facebook-pages"
 import { useAgentStore } from "@/components/fb/screen-agent"
+import { FacebookPanel } from "@/app/(dashboard)/settings/_components/integrations/facebook-panel"
 
 const INITIAL = useAuthStore.getState()
 const STATUS = {
@@ -57,7 +58,7 @@ function renderPages(advancedVisible = true) {
 }
 
 beforeEach(() => {
-  mockGet.mockReset(); mockPost.mockReset(); mockDelete.mockReset(); nav.search = new URLSearchParams(""); undo.last = null
+  mockGet.mockReset(); mockPost.mockReset(); mockDelete.mockReset(); nav.search = new URLSearchParams(""); toasts.success.mockReset()
   useAuthStore.setState({ permissions: { "integrations.webhooks": true } as never, user: { id: 5, email: "me@x", full_name: "Tôi", avatar_url: null, manager_id: null } })
 })
 afterEach(() => { useAuthStore.setState(INITIAL, true); vi.useRealTimers() })
@@ -112,7 +113,7 @@ describe("<FacebookPages>", () => {
     vi.useFakeTimers()
     fireEvent.click(screen.getByRole("button", { name: "Gỡ Fanpage" }))
     expect(screen.queryByText("Page Ổn")).toBeNull()
-    act(() => undo.last?.())
+    act(() => undoLast())
     expect(screen.getByText("Page Ổn")).toBeTruthy()
     act(() => { vi.advanceTimersByTime(10_000) })
     expect(mockDelete).not.toHaveBeenCalled()
@@ -149,19 +150,32 @@ describe("<FacebookPages>", () => {
     expect(toasts.success).not.toHaveBeenCalled()
   })
 
-  it("Gỡ rồi bấm sang Facebook ngay ⇒ gửi lệnh gỡ trước khi rời trang, đóng toast Hoàn tác", async () => {
+  it("Gỡ rồi bấm sang Facebook ngay ⇒ gửi lệnh gỡ và đợi xong rồi mới đổi trang", async () => {
     setup()
-    mockDelete.mockResolvedValue({})
+    const order: string[] = []
+    mockDelete.mockImplementation(async () => { order.push("delete"); await Promise.resolve(); order.push("deleted"); return {} })
     mockPost.mockResolvedValue({ data: { url: "https://www.facebook.com/dialog" } })
-    Object.defineProperty(window, "location", { value: { ...window.location, set href(_v: string) {}, pathname: "/connections", search: "" }, configurable: true })
+    Object.defineProperty(window, "location", { value: { ...window.location, set href(_v: string) { order.push("go") }, pathname: "/connections", search: "" }, configurable: true })
     renderPages()
     await screen.findByText("Page Ổn")
     await waitFor(() => expect((screen.getByRole("button", { name: /Chọn thêm Fanpage/ }) as HTMLButtonElement).disabled).toBe(false))
-    toasts.dismiss.mockReset()
     fireEvent.click(screen.getByRole("button", { name: "Gỡ Fanpage" }))
     fireEvent.click(screen.getByRole("button", { name: /Chọn thêm Fanpage/ }))
-    await waitFor(() => expect(mockDelete).toHaveBeenCalledWith("/facebook/pages/1"))
-    expect(toasts.dismiss).toHaveBeenCalled()
+    await waitFor(() => expect(order).toContain("go"))
+    expect(mockDelete).toHaveBeenCalledWith("/facebook/pages/1")
+    expect(order.indexOf("deleted")).toBeLessThan(order.indexOf("go"))
+  })
+
+  it("Page chưa nhận tin ⇒ có «Kiểm tra lại»; Page đã gỡ ở nhóm riêng, Page tắt không tính «Đang nối»", async () => {
+    setup([OK, page({ id: 3, name: "Page Chờ", subscribed: false }), page({ id: 4, name: "Page Tắt", is_active: false }), page({ id: 5, name: "Page Gỡ", disconnected: true, is_active: false })])
+    mockPost.mockResolvedValue({ data: { ...OK, id: 3 } })
+    renderPages()
+    await screen.findByText("Page Chờ")
+    expect(screen.getByTestId("fb-acc-summary").textContent).toBe("Đang nối 2 Fanpage · 1 đang tắt")
+    expect(screen.getByTestId("fb-group-removed").textContent).toMatch(/Page Gỡ/)
+    expect(screen.getByTestId("fb-group-live").textContent).not.toMatch(/Page Gỡ/)
+    fireEvent.click(within(screen.getByTestId("fb-row-3")).getByRole("button", { name: /Kiểm tra lại/ }))
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/pages/3/check"))
   })
 
   it("chưa nối Page nào ⇒ trạng thái trống; người không có mục nâng cao thì không có link", async () => {
@@ -170,5 +184,15 @@ describe("<FacebookPages>", () => {
     expect(await screen.findByRole("button", { name: /Nối Facebook và chọn Fanpage/ })).toBeTruthy()
     expect(screen.queryByRole("button", { name: /Chọn thêm Fanpage/ })).toBeNull()
     expect(screen.queryByTestId("fb-advanced-link")).toBeNull()
+  })
+
+  it("Cài đặt nhận khách ?page=<id> không còn ⇒ skeleton rồi về danh sách, không vẽ Page khác", async () => {
+    setup()
+    nav.replace.mockReset()
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><FacebookPanel initialPageId={99} /></QueryClientProvider>)
+    expect(await screen.findByTestId("fb-page-missing")).toBeTruthy()
+    expect(nav.replace).toHaveBeenCalledWith("/connections")
+    expect(screen.queryByTestId("fb-hero")).toBeNull()
   })
 })

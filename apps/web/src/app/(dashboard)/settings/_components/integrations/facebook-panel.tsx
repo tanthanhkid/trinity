@@ -7,6 +7,7 @@ import { AlertTriangle, ChevronRight, Inbox, Loader2, Megaphone, MessagesSquare,
 import { toast } from "sonner"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { cn } from "@/lib/utils"
@@ -120,13 +121,19 @@ export function FacebookPanel({ initialPageId }: { initialPageId?: number } = {}
   }
 
   const allPages = pages.data ?? []
-  const selected = allPages.find((p) => p.id === selId) ?? allPages[0]
   // Mở thẳng `?page=<id>` của Page không còn (hoặc thuộc công ty khác) ⇒ về danh sách Fanpage thay vì hiện nhầm Page khác.
   const missing = initialPageId !== undefined && pages.isSuccess && !allPages.some((p) => p.id === initialPageId)
   const router = useRouter()
   useEffect(() => {
     if (missing) router.replace("/connections")
   }, [missing, router])
+  // Đang chuyển về danh sách ⇒ không vẽ nhầm Page khác.
+  const selected = missing ? undefined : (allPages.find((p) => p.id === selId) ?? allPages[0])
+  /** Đổi Page ở thanh tab: mở từ `?page=` thì cập nhật URL theo (link chia sẻ / Back đúng Page). */
+  const pick = (id: number) => {
+    setSelId(id)
+    if (initialPageId !== undefined) router.replace(`/connections?muc=facebook&page=${id}`, { scroll: false })
+  }
   // Trang này chỉ là cấu hình. Tin Messenger đọc và trả lời ở Hộp thư; công cụ marketing nằm ở Marketing — hai nút mở riêng.
   const marketingLink = (
     <Link href="/marketing" className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-ax-primary-ink hover:underline" data-testid="fb-marketing-link">
@@ -168,20 +175,21 @@ export function FacebookPanel({ initialPageId }: { initialPageId?: number } = {}
           {status.isLoading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang kiểm tra cấu hình...</div>}
           {status.isError && <ErrorState compact title="Không đọc được cấu hình Facebook" error={status.error} onRetry={() => void status.refetch()} retrying={status.isFetching} />}
           {status.data && <SetupHelp s={status.data} admin={isAdmin} />}
+          {missing && <Skeleton className="h-64 w-full rounded-2xl" data-testid="fb-page-missing" />}
           {pages.isLoading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải...</div>}
           {pages.isError && <ErrorState compact title="Không tải được danh sách Fanpage" error={pages.error} onRetry={() => void pages.refetch()} retrying={pages.isFetching} />}
           {pages.isSuccess && allPages.length === 0 && (
             <EmptyState variant="ax" icon={MessagesSquare} title="Chưa kết nối Fanpage nào" message='Bấm "Kết nối Fanpage" rồi chọn Page trong hộp thoại Facebook. Mỗi người nhắn vào Page thành một khách hàng; khách gửi form Lead Ads cũng tự thành khách hàng.'
               action={<Button variant="ax-primary" size="ax" onClick={connect} disabled={connectDisabled}>{m.connect.isPending ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}Kết nối Fanpage</Button>} />
           )}
-          {allPages.length > 0 && wide && (
+          {allPages.length > 0 && wide && !missing && (
             <div role="tablist" aria-label="Fanpage đã kết nối" className="flex flex-wrap gap-2">
               {allPages.map((p) => {
                 const st = pageState(p)
                 const on = p.id === selected?.id
                 const dot = { ok: "bg-ax-success", bad: "bg-ax-danger", off: "bg-ax-ink-3", warn: "bg-ax-warn" }[STATE_TONE[st]]
                 return (
-                  <button key={p.id} type="button" role="tab" aria-selected={on} onClick={() => setSelId(p.id)} className={cn("flex min-h-11 cursor-pointer items-center gap-2.5 rounded-ax-field border pr-4 pl-3.5 text-sm font-semibold text-ax-ink outline-none focus-visible:shadow-[var(--ax-focus-ring)]", on ? "border-ax-primary bg-ax-primary-soft" : "border-ax-line bg-ax-surface hover:bg-ax-hover")}>
+                  <button key={p.id} type="button" role="tab" aria-selected={on} onClick={() => pick(p.id)} className={cn("flex min-h-11 cursor-pointer items-center gap-2.5 rounded-ax-field border pr-4 pl-3.5 text-sm font-semibold text-ax-ink outline-none focus-visible:shadow-[var(--ax-focus-ring)]", on ? "border-ax-primary bg-ax-primary-soft" : "border-ax-line bg-ax-surface hover:bg-ax-hover")}>
                     <span aria-hidden className={cn("size-[9px] rounded-full", dot)} />{p.name}<span className="text-[12px] font-medium text-ax-ink-2">{STATE_LABEL[st]}</span>
                   </button>
                 )
@@ -193,7 +201,7 @@ export function FacebookPanel({ initialPageId }: { initialPageId?: number } = {}
             <>
               {allPages.length > 1 && (
                 <div role="tablist" aria-label="Fanpage đã kết nối" className="-mb-2 flex gap-2 overflow-x-auto px-4 pt-3">
-                  {allPages.map((p) => <button key={p.id} type="button" role="tab" aria-selected={p.id === selected?.id} onClick={() => setSelId(p.id)} className={cn("min-h-11 shrink-0 cursor-pointer rounded-full border px-4 text-sm font-semibold", p.id === selected?.id ? "border-ax-primary bg-ax-primary-soft text-ax-primary-ink" : "border-ax-line bg-ax-surface text-ax-ink")}>{p.name}</button>)}
+                  {allPages.map((p) => <button key={p.id} type="button" role="tab" aria-selected={p.id === selected?.id} onClick={() => pick(p.id)} className={cn("min-h-11 shrink-0 cursor-pointer rounded-full border px-4 text-sm font-semibold", p.id === selected?.id ? "border-ax-primary bg-ax-primary-soft text-ax-primary-ink" : "border-ax-line bg-ax-surface text-ax-ink")}>{p.name}</button>)}
                 </div>
               )}
               <FacebookPageMobile key={detailProps.page.id} {...detailProps} backHref="/connections" />

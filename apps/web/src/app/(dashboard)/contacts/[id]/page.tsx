@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useQuery, useInfiniteQuery } from "@tanstack/react-query"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -22,7 +22,12 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { ContactInfoForm, type ContactData } from "./_components/contact-info-form"
 import { ReassignContactSaleButton } from "./_components/reassign-contact-sale"
 import { LeadScoreCard, type LeadReason } from "./_components/lead-score-card"
-import { ContactHero, callPhone, openZalo } from "./_components/contact-hero"
+import { ContactHero, callPhone } from "./_components/contact-hero"
+import { ContactDealsCard, visibleDeals, type ContactDealBrief } from "./_components/contact-deals-card"
+import { contactsAgent } from "../_components/contacts-agent"
+import { useScreenAgent } from "@/components/fb/screen-agent"
+import { FB_SECTIONS, visibleTabs } from "@/components/fb/fb-sections"
+import { useOrgFeature, useOrgFeatures } from "@/hooks/use-org-features"
 import { StagePicker } from "./_components/stage-picker"
 import { ReminderCard } from "./_components/reminder-card"
 import { ContactInfoPanel, INLINE_FIELDS, fieldDisplay, missingCount } from "./_components/info-panel"
@@ -57,6 +62,8 @@ interface ContactDetail extends ContactData {
     full_name: string
     email: string
   } | null
+  /** Đơn / giao dịch của khách (mới nhất trước). */
+  deals?: ContactDealBrief[]
   activities?: Array<{
     id: number
     action: string
@@ -193,8 +200,19 @@ function ContactDetailContent({ id }: { id: string }) {
   const [showFull, setShowFull] = useState(false)
   const [showMissing, setShowMissing] = useState(false)
   const desktop = useMediaQuery("(min-width: 1024px)")
-  // Nút chat ở thanh đáy điện thoại (desktop: hàng nút trên khối nhấn tự hỏi).
-  const messengerHref = useContactMessengerHref(desktop ? undefined : id)
+  // Hội thoại Messenger của khách: nút nhắn (thanh đáy điện thoại) + dòng «Kênh: Messenger» (cùng khoá truy vấn với khối nhấn).
+  const messengerHref = useContactMessengerHref(id)
+  const channel = messengerHref ? "Messenger" : null
+  // Agent Khách hàng dùng chung với danh sách (thiết kế: hồ sơ khách thuộc Agent Khách hàng).
+  const { can: canDo, scopeOf } = usePermissions()
+  const { user: me } = useAuth()
+  const dealScope = scopeOf("deals.view")
+  const myId = me?.id != null ? Number(me.id) : null
+  const { features } = useOrgFeatures()
+  const scoringOn = useOrgFeature("lead_scoring")
+  const canBroadcast = visibleTabs(FB_SECTIONS.find((s) => s.key === "khach-hang")!, features, canDo).some((t) => t.href === "/marketing/chien-dich/messenger")
+  const agentDef = useMemo(() => contactsAgent({ hot: scoringOn, broadcast: canBroadcast, create: false }), [scoringOn, canBroadcast])
+  useScreenAgent(agentDef)
   const fullFormRef = useRef<HTMLElement>(null)
   // «Sửa» / «Chỉnh sửa đầy đủ» mở form ở cuối cột ⇒ cuộn tới để người dùng thấy ngay.
   useEffect(() => {
@@ -334,6 +352,7 @@ function ContactDetailContent({ id }: { id: string }) {
           </div>
           <div className="flex min-w-0 flex-[3_1_420px] flex-col gap-4">
             <Can perm="contacts.update"><QuickNoteCard contactId={id} variant="desktop" /></Can>
+            <ContactDealsCard deals={visibleDeals(contact.deals, dealScope, myId)} />
             {history}
             {tasks}
             {showFull && fullForm}
@@ -346,6 +365,7 @@ function ContactDetailContent({ id }: { id: string }) {
               assigneeEmail={contact.assigned_user?.email ?? null}
               creatorName={contact.creator?.full_name ?? null}
               createdAt={contact.created_at ?? null}
+              channel={channel}
               onOpenFullForm={() => setShowFull(true)}
             />
             <ReassignContactSaleButton
@@ -361,12 +381,13 @@ function ContactDetailContent({ id }: { id: string }) {
   }
 
   // Điện thoại (< 1024px): bố cục RIÊNG theo khach-mobile — quay lại · khối nhấn · chip giai đoạn · Ghi nhanh · tóm tắt ·
-  // Lịch sử · thanh Gọi/Zalo/Messenger dính đáy. Khối thiết kế không vẽ (Hẹn gọi lại, Công việc, chuyển phụ trách, điểm lead…) giữ
+  // Lịch sử · thanh Gọi/Messenger dính đáy. Khối thiết kế không vẽ (Hẹn gọi lại, Công việc, chuyển phụ trách, điểm lead…) giữ
   // chức năng, xếp sau Lịch sử.
   const summary = INLINE_FIELDS
     .map((f) => ({ label: f.label, value: fieldDisplay(f.key, contact) }))
     .filter((r) => r.value !== "")
   const sourceName = sourceText(contact.source, contact.source_page)
+  if (channel) summary.push({ label: "Kênh", value: channel })
   if (sourceName) summary.push({ label: "Nguồn", value: sourceName })
   if (assignee) summary.push({ label: "Phụ trách", value: assignee })
   const gender = genderLabel(contact.gender)
@@ -409,6 +430,7 @@ function ContactDetailContent({ id }: { id: string }) {
           </Can>
         )}
       </section>
+      <ContactDealsCard deals={visibleDeals(contact.deals, dealScope, myId)} />
       {history}
       <ReminderCard contact={contact} />
       {tasks}
@@ -424,23 +446,16 @@ function ContactDetailContent({ id }: { id: string }) {
       <MentionedIn type="contact" id={Number(id)} />
       <MissingInfoScreen contact={contact} open={showMissing} onOpenChange={setShowMissing} />
       {(hasPhone || messengerHref) && (
-        <StickyActionBar layout="mobile" className={cn("grid", hasPhone ? (messengerHref ? "grid-cols-[2fr_1fr_auto]" : "grid-cols-[2fr_1fr]") : "grid-cols-1")}>
+        <StickyActionBar layout="mobile" className={cn("grid", hasPhone && messengerHref ? "grid-cols-[2fr_1fr]" : "grid-cols-1")}>
           {hasPhone && (
-            <>
-              <Button variant="ax-primary" size="ax-lg" className="text-[17px] font-bold" onClick={() => callPhone(contact.phone)}>
-                <Phone className="size-5" aria-hidden /> Gọi
-              </Button>
-              <Button variant="ax-secondary" size="ax-lg" className="text-base" onClick={() => openZalo(contact.phone)}>Zalo</Button>
-            </>
+            <Button variant="ax-primary" size="ax-lg" className="text-[17px] font-bold" onClick={() => callPhone(contact.phone)}>
+              <Phone className="size-5" aria-hidden /> Gọi
+            </Button>
           )}
           {messengerHref && (
-            <Link
-              href={messengerHref}
-              aria-label="Nhắn Messenger"
-              className={cn(buttonVariants({ variant: "ax-secondary", size: "ax-lg" }), hasPhone ? "aspect-square px-0" : "text-base")}
-            >
+            <Link href={messengerHref} aria-label="Nhắn Messenger" className={cn(buttonVariants({ variant: "ax-secondary", size: "ax-lg" }), "text-base")}>
               <MessageSquare className="size-5" aria-hidden />
-              {!hasPhone && "Messenger"}
+              Messenger
             </Link>
           )}
         </StickyActionBar>

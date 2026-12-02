@@ -145,6 +145,8 @@ interface PanelProps {
   assigneeEmail: string | null
   creatorName: string | null
   createdAt: string | null
+  /** Kênh nhắn tin của khách (vd «Messenger» khi khách đã nhắn Fanpage). */
+  channel?: string | null
   /** Mở form đầy đủ (giới tính, nguồn, họ tên, ghi chú nhắc…). */
   onOpenFullForm?: () => void
   className?: string
@@ -154,7 +156,7 @@ interface PanelProps {
  * Cột «Thông tin» (desktop): trường có giá trị bấm để sửa tại chỗ (Enter lưu · Esc huỷ · rời ô cũng lưu),
  * trường trống thành chip «+ Nhãn» dưới cùng. Mỗi lần lưu có toast Hoàn tác.
  */
-export function ContactInfoPanel({ contact, assigneeName, assigneeEmail, creatorName, createdAt, onOpenFullForm, className }: PanelProps) {
+export function ContactInfoPanel({ contact, assigneeName, assigneeEmail, creatorName, createdAt, channel, onOpenFullForm, className }: PanelProps) {
   const { can } = usePermissions()
   const editable = can("contacts.update")
   const [adding, setAdding] = useState<TextKey | null>(null)
@@ -185,6 +187,7 @@ export function ContactInfoPanel({ contact, assigneeName, assigneeEmail, creator
         </div>
       ) : null}
       <div className="mt-2 border-t border-ax-divider pt-2">
+        <StaticRow label="Kênh" value={channel} />
         <StaticRow label="Phụ trách" value={assigneeName ? formatEmployee({ email: assigneeEmail, full_name: assigneeName }) : null} />
         <StaticRow label="Giới tính" value={genderLabel(contact.gender)} />
         <StaticRow label="Trạng thái chi tiết" value={contact.contact_status?.label} />

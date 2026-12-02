@@ -1,14 +1,19 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Ban, CalendarClock, Loader2, Megaphone, Pencil, Plus, Send, Trash2, Users } from "lucide-react"
+import { Ban, CalendarClock, Loader2, Megaphone, Pencil, Send, Trash2, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { HoverLink as Link } from "@/components/app-shell/hover-link"
+import { PhoneFrame } from "@/components/fb/phone-frame"
+import { Segmented } from "@/components/fb/segmented"
+import { useScreenAgent, type ScreenAgentDef } from "@/components/fb/screen-agent"
+import { useCurrentFanpage } from "@/hooks/use-current-fanpage"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -72,58 +77,72 @@ function PickList({ label, options, value, onChange, empty }: { label: string; o
   )
 }
 
-function PreviewLine({ p, loading }: { p: BroadcastPreview | null; loading: boolean }) {
+/** Chữ tin khách mẫu thấy trong khung xem trước: `{ten}` thay bằng tên một khách sẽ nhận (máy chủ trả), chưa có thì «bạn». */
+export function broadcastPreviewText(text: string, sampleName: string | null | undefined): string {
+  return text.replace(/\{ten\}/gi, sampleName?.trim() || "bạn")
+}
+
+/** Dòng «ai nhận / ai không» trước khi gửi — số từ máy chủ (`/broadcasts/preview`), lý do là luật 24 giờ của Facebook. */
+function ReachLine({ p, loading }: { p: BroadcastPreview | null; loading: boolean }) {
   if (loading && !p) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang đếm người nhận...</p>
   if (!p) return null
   return (
-    <div className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="broadcast-preview" aria-live="polite">
-      <p>
-        <b>{p.eligible.toLocaleString("vi-VN")}</b> khách sẽ nhận tin nếu gửi bây giờ
-        {p.sample.length > 0 && <span className="text-muted-foreground"> (vd {p.sample.join(", ")})</span>}.
-      </p>
-      {p.outside_window > 0 && (
-        <p className="text-xs text-muted-foreground">
-          {p.outside_window.toLocaleString("vi-VN")} khách khớp bộ lọc nhưng đã quá 24 giờ chưa nhắn Fanpage — Facebook không cho gửi tin cho họ.
+    <div className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2.5 text-sm" data-testid="broadcast-preview" aria-live="polite">
+      <Users className="mt-0.5 size-4 shrink-0 text-ax-primary-ink" aria-hidden />
+      <div className="min-w-0">
+        <p>
+          <b>{p.eligible.toLocaleString("vi-VN")}</b> khách sẽ nhận
+          {p.outside_window > 0 && <> · <b>{p.outside_window.toLocaleString("vi-VN")}</b> ngoài 24 giờ không gửi được</>}
         </p>
-      )}
+        {p.outside_window > 0 && (
+          <p className="text-xs text-muted-foreground">Facebook chỉ cho Fanpage nhắn khách trong 24 giờ kể từ tin cuối của khách — Trinity tự bỏ qua những người này.</p>
+        )}
+      </div>
     </div>
   )
 }
 
-function BroadcastDialog({
-  open,
-  onOpenChange,
-  pages,
+type When = "now" | "later"
+const WHEN_OPTIONS = [{ value: "now", label: "Ngay" }, { value: "later", label: "Hẹn giờ" }] as const
+
+/**
+ * Ô soạn tin gửi nhóm (thiết kế «Phân khúc & gửi tin»): nội dung + bộ lọc người nhận bên trái, khung điện thoại xem trước bên
+ * phải. Gửi theo Fanpage đang chọn (`page`); sửa nháp giữ Fanpage của chính nháp đó.
+ */
+function BroadcastComposer({
+  page,
   sources,
   broadcast,
+  onDone,
 }: {
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  pages: FacebookPageView[]
+  page: FacebookPageView | null
   sources: SimpleOption[]
   broadcast: Broadcast | null
+  onDone?: () => void
 }) {
   const m = useBroadcastMutations()
-  const links = useChatLinks(open)
-  const [pageId, setPageId] = useState(broadcast?.page_id ?? pages[0]?.page_id ?? "")
+  const links = useChatLinks(true)
+  const pageId = broadcast?.page_id ?? page?.page_id ?? ""
+  const pageName = page?.name ?? broadcast?.page_name ?? "Fanpage"
   const [name, setName] = useState(broadcast?.name ?? "")
   const [text, setText] = useState(broadcast?.text ?? "")
   const [sourceIds, setSourceIds] = useState<number[]>(broadcast?.audience.source_ids ?? [])
   const [linkIds, setLinkIds] = useState<number[]>(broadcast?.audience.chat_link_ids ?? [])
-  const [scheduleOn, setScheduleOn] = useState(false)
+  const [when, setWhen] = useState<When>("now")
   const [scheduleAt, setScheduleAt] = useState("")
   const [preview, setPreview] = useState<BroadcastPreview | null>(null)
   const [confirm, setConfirm] = useState(false)
+  const scheduleOn = when === "later"
   const pageLinks = (links.data ?? []).filter((l) => l.page_id === pageId)
   const audience: BroadcastAudience = { source_ids: sourceIds, chat_link_ids: linkIds }
   const audienceKey = JSON.stringify([pageId, sourceIds, linkIds])
 
   useEffect(() => {
-    if (!open || !pageId) return
+    if (!pageId) return
     const t = setTimeout(() => m.preview.mutate({ page_id: pageId, audience }, { onSuccess: setPreview, onError: () => setPreview(null) }), 300)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, audienceKey])
+  }, [audienceKey])
 
   const problem = !name.trim() ? "Đặt tên cho lượt gửi." : !text.trim() ? "Nhập nội dung tin." : text.length > MAX_TEXT ? `Nội dung tối đa ${MAX_TEXT} ký tự.` : null
   const schedErr = scheduleOn ? broadcastScheduleError(scheduleAt) : null
@@ -148,82 +167,88 @@ function BroadcastDialog({
     if (!b) return
     try {
       await m.send.mutateAsync({ id: b.id, scheduled_at: scheduleOn ? new Date(scheduleAt).toISOString() : null })
-      toast.success(scheduleOn ? "Đã hẹn giờ gửi" : "Đang gửi — xem tiến độ trong danh sách")
+      toast.success(scheduleOn ? "Đã hẹn giờ gửi" : "Đang gửi — xem tiến độ ở Lượt đã gửi")
       setConfirm(false)
-      onOpenChange(false)
+      onDone?.()
     } catch (e) {
       toast.error(apiErrorMessage(e, "Không gửi được"))
     }
   }
 
+  // Gửi ngay mà không ai trong 24 giờ ⇒ chặn (hẹn giờ vẫn được: danh sách chốt lúc tới giờ).
+  const nobodyNow = !scheduleOn && preview?.eligible === 0
+  const sample = preview?.sample[0] ?? null
+  const sendLabel = scheduleOn ? "Hẹn gửi" : preview ? `Gửi ${preview.eligible.toLocaleString("vi-VN")} khách` : "Gửi ngay"
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{broadcast ? "Sửa lượt gửi" : "Soạn tin gửi hàng loạt"}</DialogTitle>
-          <DialogDescription>Một tin gửi riêng cho từng khách qua Messenger. Facebook chỉ cho Fanpage nhắn khách trong 24 giờ kể từ tin cuối của khách, nên chỉ khách vừa nhắn trong 24 giờ qua mới nhận được.</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3">
-          {!broadcast && pages.length > 1 && (
-            <OptionSelect label="Fanpage" value={pageId} onChange={(v) => { setPageId(v); setLinkIds([]) }} options={pages.map((p) => ({ value: p.page_id, label: p.name }))} className="h-9 w-[220px] max-sm:h-11 max-sm:w-full" />
-          )}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="bc-name">Tên lượt gửi</Label>
-            <Input id="bc-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Báo lịch khai giảng tháng 11" />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="bc-text">Nội dung</Label>
-            <Textarea id="bc-text" value={text} onChange={(e) => setText(e.target.value)} rows={5} placeholder="Chào {ten}, lớp mới khai giảng ngày..." />
-            <p className="flex justify-between text-xs text-muted-foreground">
-              <span>{"{ten}"} thay bằng tên khách.</span>
-              <span className={cn(text.length > MAX_TEXT && "text-destructive")}>{text.length}/{MAX_TEXT}</span>
-            </p>
-          </div>
-          <PickList label="Chỉ khách thuộc nguồn" options={sources} value={sourceIds} onChange={setSourceIds} empty="Chưa có nguồn khách nào." />
-          <PickList label="Chỉ khách vào chat qua link / QR" options={pageLinks.map((l) => ({ id: l.id, label: l.name }))} value={linkIds} onChange={setLinkIds} empty="Fanpage này chưa có link / QR nào." />
-          <p className="text-xs text-muted-foreground">Không chọn gì = mọi khách còn trong 24 giờ của Fanpage.</p>
-          <PreviewLine p={preview} loading={m.preview.isPending} />
-          <div className="space-y-2">
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={scheduleOn}
-                onCheckedChange={(v) => {
-                  setScheduleOn(v === true)
-                  if (v === true && !scheduleAt) setScheduleAt(toLocalInput(new Date(Date.now() + 60 * 60_000)))
-                }}
-                aria-label="Hẹn giờ gửi"
-              />
-              Hẹn giờ gửi
-            </label>
-            {scheduleOn && (
-              <div className="space-y-1">
-                <Input
-                  type="datetime-local"
-                  value={scheduleAt}
-                  min={toLocalInput(new Date(Date.now() + 2 * 60_000))}
-                  max={toLocalInput(new Date(Date.now() + MAX_AHEAD_MS))}
-                  onChange={(e) => setScheduleAt(e.target.value)}
-                  aria-label="Ngày giờ gửi"
-                  className="w-auto"
-                />
-                {schedErr ? (
-                  <p className="text-xs text-destructive">{schedErr}</p>
-                ) : (
-                  <p className="text-xs text-muted-foreground">Danh sách người nhận chốt lúc tới giờ: khách nhắn Fanpage trong 24 giờ trước giờ gửi.</p>
-                )}
-              </div>
-            )}
-          </div>
+    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div className="min-w-0 space-y-4">
+        <ReachLine p={preview} loading={m.preview.isPending} />
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`bc-name-${broadcast?.id ?? "new"}`}>Tên lượt gửi</Label>
+          <Input id={`bc-name-${broadcast?.id ?? "new"}`} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="Báo lịch khai giảng tháng 11" />
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>Huỷ</Button>
-          <Button variant="outline" disabled={pending} onClick={async () => { if (await saveDraft()) { toast.success("Đã lưu nháp"); onOpenChange(false) } }}>Lưu nháp</Button>
-          <Button disabled={pending || !!problem || !!schedErr || !pageId} onClick={() => setConfirm(true)}>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`bc-text-${broadcast?.id ?? "new"}`}>Nội dung</Label>
+          <Textarea id={`bc-text-${broadcast?.id ?? "new"}`} value={text} onChange={(e) => setText(e.target.value)} rows={5} placeholder="Chào {ten}, lớp mới khai giảng ngày..." />
+          <p className="flex justify-between text-xs text-muted-foreground">
+            <span>Chèn {"{ten}"} để gọi tên khách.</span>
+            <span className={cn(text.length > MAX_TEXT && "text-destructive")}>{text.length}/{MAX_TEXT}</span>
+          </p>
+        </div>
+        <PickList label="Chỉ khách thuộc nguồn" options={sources} value={sourceIds} onChange={setSourceIds} empty="Chưa có nguồn khách nào." />
+        <PickList label="Chỉ khách vào chat qua link / QR" options={pageLinks.map((l) => ({ id: l.id, label: l.name }))} value={linkIds} onChange={setLinkIds} empty="Fanpage này chưa có link / QR nào." />
+        <p className="text-xs text-muted-foreground">Không chọn gì = mọi khách còn trong 24 giờ của Fanpage.</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="space-y-1.5">
+            <span className="block text-sm font-medium">Gửi lúc</span>
+            <Segmented
+              label="Gửi lúc"
+              value={when}
+              options={WHEN_OPTIONS}
+              onChange={(v) => {
+                setWhen(v)
+                if (v === "later" && !scheduleAt) setScheduleAt(toLocalInput(new Date(Date.now() + 60 * 60_000)))
+              }}
+            />
+          </div>
+          {scheduleOn && (
+            <Input
+              type="datetime-local"
+              value={scheduleAt}
+              min={toLocalInput(new Date(Date.now() + 2 * 60_000))}
+              max={toLocalInput(new Date(Date.now() + MAX_AHEAD_MS))}
+              onChange={(e) => setScheduleAt(e.target.value)}
+              aria-label="Ngày giờ gửi"
+              className="w-auto"
+            />
+          )}
+          <span className="flex-1" />
+          <Button variant="outline" disabled={pending || !pageId} onClick={async () => { if (await saveDraft()) { toast.success("Đã lưu nháp"); onDone?.() } }}>Lưu nháp</Button>
+          <Button disabled={pending || !!problem || !!schedErr || !pageId || nobodyNow} onClick={() => setConfirm(true)}>
             {pending ? <Loader2 className="size-4 animate-spin" /> : scheduleOn ? <CalendarClock className="size-4" /> : <Send className="size-4" />}
-            {scheduleOn ? "Hẹn gửi" : "Gửi ngay"}
+            {sendLabel}
           </Button>
-        </DialogFooter>
-      </DialogContent>
+        </div>
+        {nobodyNow && (
+          <p className="text-xs text-muted-foreground" role="status">Chưa có khách nào nhắn Fanpage trong 24 giờ qua khớp bộ lọc nên chưa gửi ngay được — chọn «Hẹn giờ» hoặc đổi bộ lọc.</p>
+        )}
+        {scheduleOn &&
+          (schedErr ? (
+            <p className="text-xs text-destructive">{schedErr}</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">Danh sách người nhận chốt lúc tới giờ: khách nhắn Fanpage trong 24 giờ trước giờ gửi.</p>
+          ))}
+      </div>
+      <PhoneFrame
+        pageName={pageName}
+        lines={[
+          { kind: "note", text: "Tin mới từ Fanpage" },
+          { kind: "page", text: text.trim() ? broadcastPreviewText(text, sample) : "Nội dung tin hiện ở đây" },
+        ]}
+        footer={sample ? `Khách mẫu: ${sample} · chỉ xem thử` : "Chỉ xem thử"}
+        className="max-lg:mx-auto max-lg:w-full max-lg:max-w-[340px]"
+      />
       <ConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}
@@ -240,7 +265,7 @@ function BroadcastDialog({
         pending={pending}
         onConfirm={send}
       />
-    </Dialog>
+    </div>
   )
 }
 
@@ -302,7 +327,17 @@ function BroadcastCard({ b, pages, sources, highlight }: { b: Broadcast; pages: 
         </div>
         {showList && <RecipientsList id={b.id} />}
       </CardContent>
-      {edit && <BroadcastDialog open={edit} onOpenChange={setEdit} pages={pages} sources={sources} broadcast={b} />}
+      {edit && (
+        <Dialog open={edit} onOpenChange={setEdit}>
+          <DialogContent className="sm:max-w-4xl">
+            <DialogHeader>
+              <DialogTitle>Sửa lượt gửi</DialogTitle>
+              <DialogDescription>Chỉ khách nhắn Fanpage trong 24 giờ trước lúc gửi mới nhận được tin.</DialogDescription>
+            </DialogHeader>
+            <BroadcastComposer page={pages.find((p) => p.page_id === b.page_id) ?? null} sources={sources} broadcast={b} onDone={() => setEdit(false)} />
+          </DialogContent>
+        </Dialog>
+      )}
       <ConfirmDialog
         open={stop}
         onOpenChange={setStop}
@@ -326,25 +361,83 @@ function BroadcastCard({ b, pages, sources, highlight }: { b: Broadcast; pages: 
   )
 }
 
-/** Cài đặt › Fanpage › Gửi hàng loạt: một tin cho nhiều khách qua Messenger, chỉ khách còn trong cửa sổ 24 giờ. */
+/**
+ * Fanpage gửi tin: có bộ chọn Fanpage chung ở thanh bên (người quản lý kết nối) ⇒ đúng Page đang chọn, Page đó mất quyền /
+ * đã tắt thì KHÔNG rơi về Page khác (`blocked`). Không có bộ chọn chung (thành viên không quản lý kết nối) ⇒ chọn trong màn.
+ */
+export function broadcastTarget(
+  globalSelector: boolean,
+  currentPageId: string | null,
+  localPick: string,
+  active: readonly FacebookPageView[],
+): { page: FacebookPageView | null; blocked: boolean } {
+  if (globalSelector) {
+    const page = currentPageId ? active.find((p) => p.page_id === currentPageId) ?? null : null
+    return { page, blocked: !page && !!currentPageId }
+  }
+  return { page: active.find((p) => p.page_id === localPick) ?? active[0] ?? null, blocked: false }
+}
+
+const AGENT_PHAN_KHUC: ScreenAgentDef = {
+  name: "Phân khúc",
+  role: "Gom nhóm khách và soạn tin gửi nhóm",
+  actions: [
+    { label: "Soạn tin gửi nhóm", hint: "Ô soạn ở đầu trang", href: "/marketing/chien-dich/messenger#bc-compose" },
+    { label: "Xem khách nóng", hint: "Danh sách khách lọc sẵn", href: "/contacts?lead_label=hot" },
+  ],
+  asks: [
+    "Ai bình luận bài gần nhất của Fanpage nhưng chưa để lại số điện thoại?",
+    "Soạn giúp tin nhắc khách vừa hỏi giá quay lại đặt hàng, giọng thân thiện, dưới 300 chữ",
+    "Trong khách còn nhắn được hôm nay, nhóm nào nên gửi tin trước?",
+  ],
+  can: ["Đếm người trong / ngoài 24 giờ trước khi gửi", "Soạn tin và hẹn giờ gửi nhóm (bạn xác nhận)", "Lọc người nhận theo nguồn khách và link / QR"],
+  limits: ["Không gửi tin cho khách ngoài 24 giờ", "Gửi luôn hỏi lại bạn trước", "Không xoá lượt gửi"],
+}
+
+/** Khách hàng › Phân khúc & gửi tin: một tin cho nhiều khách qua Messenger của Fanpage đang chọn, chỉ khách trong 24 giờ. */
 export function FacebookBroadcasts({ pages, sources, highlight }: { pages: FacebookPageView[]; sources: SimpleOption[]; highlight?: number }) {
+  useScreenAgent(AGENT_PHAN_KHUC)
   const list = useBroadcasts(true)
-  const [open, setOpen] = useState(false)
+  const fp = useCurrentFanpage()
+  const [localPick, setLocalPick] = useState("")
+  const [round, setRound] = useState(0)
   const active = pages.filter((p) => p.is_active)
+  const globalSelector = fp.enabled && fp.pages.length > 0
+  const { page, blocked } = broadcastTarget(globalSelector, fp.current?.page_id ?? null, localPick, active)
+  const pageId = globalSelector ? fp.current?.page_id ?? null : page?.page_id ?? null
+  const shown = (list.data ?? []).filter((b) => !pageId || b.page_id === pageId || b.id === highlight)
   return (
-    <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">
-        Gửi một tin cho nhiều khách cùng lúc qua Messenger (báo lịch, khuyến mãi, nhắc hẹn). Theo luật của Facebook, Fanpage chỉ được nhắn khách trong 24 giờ kể từ tin cuối của khách — khách cũ hơn sẽ không nhận được, Trinity tự bỏ qua họ.
-      </p>
-      <Button onClick={() => setOpen(true)} disabled={!active.length} className="max-sm:h-11"><Plus className="size-4" /> Soạn tin gửi hàng loạt</Button>
-      {!active.length && <p className="text-xs text-muted-foreground">Cần một Fanpage đã nối và đang bật.</p>}
-      {list.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
-      {list.isError && <p className="text-sm text-destructive">Không tải được danh sách lượt gửi.</p>}
-      {list.isSuccess && list.data.length === 0 && <EmptyState icon={Megaphone} message="Chưa có lượt gửi hàng loạt nào." />}
-      <div className="grid gap-3 xl:grid-cols-2">
-        {list.data?.map((b) => <BroadcastCard key={b.id} b={b} pages={active} sources={sources} highlight={b.id === highlight} />)}
-      </div>
-      {open && <BroadcastDialog open={open} onOpenChange={setOpen} pages={active} sources={sources} broadcast={null} />}
+    <div className="space-y-6">
+      {blocked ? (
+        <div className="rounded-xl border bg-card p-4 text-sm" role="status">
+          <p>Fanpage «{fp.current?.name}» đang mất quyền hoặc đã tắt nên chưa gửi tin được.</p>
+          <Link href="/connections?muc=facebook" className="mt-2 inline-flex min-h-11 items-center font-semibold text-ax-primary-ink underline-offset-4 hover:underline">
+            Nối lại Fanpage
+          </Link>
+        </div>
+      ) : page ? (
+        <section id="bc-compose" aria-labelledby="bc-compose-t" className="rounded-xl border bg-card p-4 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <h2 id="bc-compose-t" className="min-w-0 flex-1 text-base font-semibold">Gửi tin cho khách của {page.name}</h2>
+            {!globalSelector && active.length > 1 && (
+              <OptionSelect label="Fanpage" value={page.page_id} onChange={setLocalPick} options={active.map((p) => ({ value: p.page_id, label: p.name }))} className="h-9 w-[220px] max-sm:h-11 max-sm:w-full" />
+            )}
+          </div>
+          <BroadcastComposer key={`${page.page_id}-${round}`} page={page} sources={sources} broadcast={null} onDone={() => setRound((r) => r + 1)} />
+        </section>
+      ) : (
+        !fp.isLoading && <p className="text-sm text-muted-foreground">Cần một Fanpage đã nối và đang bật để gửi tin.</p>
+      )}
+      <section aria-labelledby="bc-list-t" className="space-y-3">
+        <h2 id="bc-list-t" className="text-base font-semibold">Lượt đã gửi</h2>
+        {list.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
+        {list.isError && <p className="text-sm text-destructive">Không tải được danh sách lượt gửi.</p>}
+        {list.isSuccess && shown.length === 0 && <EmptyState icon={Megaphone} message="Chưa có lượt gửi nào." />}
+        <div className="grid gap-3 xl:grid-cols-2">
+          {shown.map((b) => <BroadcastCard key={b.id} b={b} pages={active} sources={sources} highlight={b.id === highlight} />)}
+        </div>
+      </section>
     </div>
   )
 }
+

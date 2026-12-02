@@ -1,251 +1,184 @@
 'use client'
 
-/* Trang chủ "AI đã làm gì hôm nay" (bố cục bản demo đã duyệt): lời chào + câu tóm tắt → thẻ số → dòng thời gian AI
- * | Cần bạn xem · Trợ lý đang kết nối · gợi ý hỏi AI. Mọi số đều từ endpoint sẵn có (xem `use-home-data.ts`);
- * khối nào chưa có dữ liệu/không có quyền thì hiện trạng thái trống, KHÔNG số giả. */
+/* Tổng quan «Tương tác Facebook» (thiết kế tong-quan, 12/2026): lời chào + số tin đang chờ + MỘT nút chính «Trả lời» →
+ * dải 4 chỉ số → «Cần xử lý» (chỉ khoảnh khắc hỏng có dữ liệu thật) | «Kết nối của Fanpage này» (Page đang chọn ở thanh bên).
+ * Mọi số từ endpoint sẵn có; thiếu quyền/chưa có dữ liệu thì «—» hoặc không hiện mục, KHÔNG số mẫu. Màn này không có agent
+ * riêng; thiết kế bỏ thẻ trạng thái nối trợ lý AI. Chiến dịch (khối nhấn của thiết kế) chưa có trong mã ⇒ chưa vẽ. */
 
-import { useState, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Inbox } from 'lucide-react'
+import { HoverLink as Link } from '@/components/app-shell/hover-link'
+import { buttonVariants } from '@/components/ui/button-variants'
 import { useAuth } from '@/hooks/use-auth'
+import { useCurrentFanpage } from '@/hooks/use-current-fanpage'
+import { useAiActionsPendingCount } from '@/hooks/ai-actions/use-ai-actions'
 import { getUserDisplayName } from '@/lib/user-identity'
-import { formatDate, formatTimeVn, todayVn } from '@/lib/format'
-import { greetingForHour, formatLongDateVn, vnClockParts } from './dashboard-greeting'
-import { DashboardReportsButton } from './dashboard-reports-button'
-import { useDashboardFilter } from './dashboard-filter-context'
-import { EMPTY_FILTER } from './dashboard-filter-utils'
-import { taskHref } from './dashboard-tasks-card'
-import { AiTimelineView, type TimelineState } from './home-ai-timeline'
-import { AskAiHint, NeedsReviewView, type ConnectionsState, type ReviewItem } from './home-side'
-import { ChannelsHub, FeatureSuggestions } from './home-ai-hub'
-import { DashboardTasksCard } from './dashboard-tasks-card'
-import { FacebookNudge, FACEBOOK_CONNECT_HREF } from './facebook-nudge'
-import { FunnelCard, HeatmapCard, KpiStrip, LeaderboardCard, type KpiItem } from './command-center-cards'
-import { useCommandCenter } from './use-command-center'
-import { PERIODS, deltaOf, formatMoneyTr, formatPct, type PeriodKey } from './command-center-utils'
-import { homeSummary, isAiActionDone, todaysAiActions } from './home-utils'
-import { resolveNotificationHref } from '@/lib/notification-href'
-import { aiActionHref } from '@/components/ai-actions/ai-action-sheet'
+import { fetchInteractionStats, INTERACTION_STATS_KEY } from '@/lib/inbox-queries'
 import { usePermissions } from '@/lib/rbac'
-import {
-  useCanSeeOverview,
-  useDashboardOverview,
-  useDashboardTasks,
-} from './use-dashboard-overview'
-import {
-  isNotFound,
-  useAiActionsPendingCount,
-  useDashboardChannels,
-  useHomeAiConnections,
-  usePendingAiActions,
-  useRecentAiActions,
-  useUnreadNotificationCount,
-  useUnreadNotifications,
-} from './use-home-data'
+import { cn } from '@/lib/utils'
+import { formatLongDateVn, greetingForHour, vnClockParts } from './dashboard-greeting'
+import { useDashboardFilter } from './dashboard-filter-context'
+import { useCanSeeOverview, useDashboardOverview } from './use-dashboard-overview'
+import { AWAITING_LIMIT, useAwaitingConversations, useRecentPostsForPage } from './use-fb-home'
+import { attentionItems, awaitingSummary, countFailedPosts, pageConnectionRows, type ConnTone } from './fb-home-utils'
 
 const nf = (n: number) => n.toLocaleString('vi-VN')
 const noopSubscribe = () => () => {}
+
+const DOT: Record<ConnTone, string> = { ok: 'bg-ax-success', warn: 'bg-ax-warn', bad: 'bg-ax-danger', off: 'bg-ax-ink-3' }
+const BADGE: Record<'warn' | 'bad', string> = { warn: 'bg-ax-warn-soft text-ax-ink', bad: 'bg-ax-danger-soft text-ax-ink' }
+
+function Kpi({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="ax-card flex flex-col gap-1 px-4 py-3.5">
+      <span className="text-sm text-ax-ink-2">{label}</span>
+      <span className="ax-amount text-2xl font-bold leading-tight text-ax-ink">{value}</span>
+      {note && <span className="text-xs text-ax-ink-3">{note}</span>}
+    </div>
+  )
+}
 
 export function DashboardHome() {
   const { user } = useAuth()
   const name = user ? getUserDisplayName(user, '') : ''
   // Giờ + ngày phụ thuộc đồng hồ máy khách ⇒ chỉ dựng sau mount (SSR và lần hydrate đầu cùng markup).
-  const hour = useSyncExternalStore(noopSubscribe, () => vnClockParts(new Date()).hour, () => null)
+  const now = useSyncExternalStore(noopSubscribe, () => Math.floor(Date.now() / 60_000) * 60_000, () => null)
+  const hour = now === null ? null : vnClockParts(new Date(now)).hour
 
   const { can } = usePermissions()
+  const fp = useCurrentFanpage()
+  const page = fp.current
+  const awaiting = useAwaitingConversations()
+  const recentPosts = useRecentPostsForPage()
+  const pendingAi = useAiActionsPendingCount(true)
+  const stats = useQuery({ queryKey: INTERACTION_STATS_KEY, queryFn: fetchInteractionStats, staleTime: 60_000, retry: false })
   const canOverview = useCanSeeOverview()
-  // Không có bộ lọc phạm vi trên giao diện: số liệu theo đúng quyền người đang xem (server tự giới hạn).
   const { effective } = useDashboardFilter()
-  const [period, setPeriod] = useState<PeriodKey>('7d')
-  const center = useCommandCenter(period)
   const overview = useDashboardOverview(effective)
-  const tasks = useDashboardTasks(effective)
-  // "Cần bạn xem" luôn là việc của CHÍNH mình, kể cả khi đang lọc xem người khác.
-  const ownTasks = useDashboardTasks(EMPTY_FILTER)
 
-  const recent = useRecentAiActions()
-  const pending = usePendingAiActions()
-  const pendingCount = useAiActionsPendingCount()
-  const notices = useUnreadNotifications()
-  const unreadCount = useUnreadNotificationCount()
-  const conns = useHomeAiConnections()
-  const channels = useDashboardChannels()
+  /* ---- Tin chờ trả lời (Page đang chọn; không có bộ chọn Page ⇒ mọi Page) ---- */
+  // Máy chủ chưa lọc theo Page: lấy tối đa AWAITING_LIMIT hội thoại chờ của mọi Page rồi lọc ở đây. Chạm trần ⇒ số của Page là
+  // cận dưới, ghi «+».
+  const rows = awaiting.data ?? []
+  const sum = now === null ? { waiting: 0, expiring: 0 } : awaitingSummary(rows, page?.page_id ?? null, now)
+  const capped = rows.length >= AWAITING_LIMIT
+  const waitingText = awaiting.enabled && awaiting.data !== undefined ? `${nf(sum.waiting)}${capped ? '+' : ''}` : null
 
-  /* ---- AI hôm nay ---- */
-  const aiDisabled = recent.isError && isNotFound(recent.error)
-  const timelineState: TimelineState = recent.isLoading ? 'loading' : aiDisabled ? 'disabled' : recent.isError ? 'error' : 'ready'
-  const today = todayVn()
-  const todayRows = recent.data ? todaysAiActions(recent.data.data, today) : []
-  const doneToday = todayRows.filter(isAiActionDone).length
-  const failedToday = todayRows.filter((a) => a.status === 'failed').length
-  // Trang đầu 50 mục toàn của hôm nay mà còn trang sau ⇒ thực tế có thể nhiều hơn: nói "50+", không đoán.
-  const truncated = !!recent.data?.next_cursor && recent.data.data.length > 0 && todaysAiActions(recent.data.data.slice(-1), today).length === 1
+  const items = attentionItems({
+    page,
+    expiring: sum.expiring,
+    failedPosts: countFailedPosts(recentPosts.posts, recentPosts.accounts, page?.page_id ?? null),
+    pendingAi: pendingAi.data ?? 0,
+  })
 
-  /* ---- Cần bạn xem ---- */
-  const reviewItems: ReviewItem[] = []
-  for (const a of pending.data?.data ?? []) {
-    reviewItems.push({
-      key: `ai-${a.id}`, dot: 'wait', title: a.summary, cta: 'Duyệt', href: aiActionHref(a.id),
-      sub: `${a.client_name ?? 'Ứng dụng AI'} đề xuất · hết hạn ${formatTimeVn(a.expires_at)} ${formatDate(a.expires_at)}`,
-    })
-  }
-  for (const t of (ownTasks.data?.items ?? []).filter((t) => t.overdue).slice(0, 3)) {
-    reviewItems.push({
-      key: `task-${t.key}`, dot: 'wait', title: t.title, cta: 'Mở', href: taskHref(t),
-      sub: `Quá hạn từ ${formatDate(t.due_at)}${t.contact_name ? ` · ${t.contact_name}` : ''}`,
-    })
-  }
-  // Thông báo "AI đề xuất — chờ duyệt" trùng với chính đề xuất đã liệt kê ở trên ⇒ bỏ khỏi danh sách và khỏi tổng đếm.
-  const isAiNotice = (n: { event_type?: string | null }) => n.event_type === 'ai_action.created'
-  const allNotices = notices.data?.data ?? []
-  const aiNoticeUnread = allNotices.filter(isAiNotice).length
-  for (const n of allNotices.filter((n) => !isAiNotice(n)).slice(0, 3)) {
-    // Cùng luật dẫn link với chuông thông báo (chỉ đường nội bộ, fallback theo event_type).
-    const href = resolveNotificationHref(n)
-    reviewItems.push({ key: `n-${n.id}`, dot: 'unread', title: n.title, sub: n.body, href, cta: 'Mở' })
-  }
-  const settled = (q: { isSuccess: boolean; isError: boolean }) => q.isSuccess || q.isError
-  const reviewReady = settled(pendingCount) && settled(notices) && (!canOverview || settled(ownTasks))
-  const needReview = reviewReady
-    ? (pendingCount.data ?? 0) + (canOverview ? (ownTasks.data?.overdue ?? 0) : 0) + Math.max(0, (unreadCount ?? 0) - aiNoticeUnread)
-    : null
-
-  /* ---- Trợ lý đang kết nối ---- */
-  const connState: ConnectionsState = !conns.allowed
-    ? 'no-permission'
-    : conns.isLoading ? 'loading'
-      : conns.isError ? (isNotFound(conns.error) || aiDisabled ? 'disabled' : 'error')
-        : aiDisabled ? 'disabled' : 'ready'
-  const connRows = conns.data ?? []
-
-  /* ---- Fanpage Facebook: chỉ endpoint kênh sẵn có. Người có quyền quản lý kết nối được trả `available` có Fanpage khi chưa nối. ---- */
-  const fbOffer = channels.data?.available.find((a) => a.kind === 'facebook_page')
-  const fbUnconnected = !!fbOffer && !(channels.data?.channels ?? []).some((c) => c.kind === 'facebook_page')
-
-  /* ---- Dải chỉ số (số lớn là chữ thường, KHÔNG số "lăn": số lăn kẹt ở 0 khi ô chưa được quan sát) ---- */
-  const ccLoading = center.isLoading
-  const aiItem: KpiItem = {
-    key: 'ai', label: 'AI đã làm hôm nay', dot: 'var(--color-app-chart-2)',
-    value: aiDisabled ? '—' : `${nf(doneToday)}${truncated ? '+' : ''} việc`,
-    note: aiDisabled ? 'Kết nối AI chưa bật' : failedToday > 0 ? `${nf(failedToday)} việc lỗi` : todayRows[0] ? `gần nhất ${formatTimeVn(todayRows[0].created_at)}` : 'chưa có việc nào',
-    tone: failedToday > 0 ? 'warn' : 'ok',
-  }
-  const reviewItem: KpiItem = {
-    key: 'review', label: 'Cần bạn xem', dot: 'var(--color-app-chart-2)',
-    value: needReview === null ? '—' : nf(needReview),
-    note: needReview ? 'xem bên dưới' : 'không có gì chờ', tone: needReview ? 'warn' : 'ok',
-  }
-  const ov = overview.data
-  const win = center.data?.win_rate
-  const items: KpiItem[] = canOverview
-    ? [
-        {
-          key: 'revenue', label: 'Doanh thu tháng', dot: 'var(--color-app-primary)',
-          value: ov?.revenue.this_month != null ? formatMoneyTr(ov.revenue.this_month) : '—',
-          title: ov?.revenue.this_month != null ? `${nf(ov.revenue.this_month)} ₫` : undefined,
-          delta: ov && ov.revenue.this_month != null ? deltaOf(ov.revenue.this_month, ov.revenue.last_month ?? 0) : undefined,
-          note: ov && ov.revenue.this_month == null ? 'chưa có thương vụ thắng' : undefined,
-        },
-        {
-          key: 'customers', label: 'Khách hàng', dot: 'var(--color-app-chart-1)',
-          value: ov ? nf(ov.customers.total) : '—',
-          delta: ov ? deltaOf(ov.customers.new_this_month, ov.customers.new_last_month) : undefined,
-          note: ov && ov.customers.new_this_month === 0 && ov.customers.new_last_month === 0 ? 'chưa có khách mới tháng này' : ov ? 'mới tháng này' : undefined,
-        },
-        {
-          key: 'opps', label: 'Cơ hội đang mở', dot: 'var(--color-app-chart-4)',
-          value: ov ? nf(ov.opportunities.open) : '—',
-          delta: ov ? deltaOf(ov.opportunities.new_this_month, ov.opportunities.new_last_month) : undefined,
-          note: ov && ov.opportunities.new_this_month === 0 && ov.opportunities.new_last_month === 0 ? 'chưa có cơ hội mới' : ov ? 'mới tháng này' : undefined,
-        },
-        {
-          key: 'win', label: 'Tỉ lệ thắng', dot: 'var(--color-app-chart-5)',
-          value: win ? (win.rate === null ? '—' : formatPct(win.rate)) : '—',
-          note: win ? (win.won + win.lost > 0 ? `${nf(win.won)} / ${nf(win.won + win.lost)} thương vụ` : 'chưa có thương vụ đóng') : undefined,
-        },
-        {
-          key: 'overdue', label: 'Việc quá hạn', dot: 'var(--color-app-red)',
-          value: tasks.data ? nf(tasks.data.overdue) : '—',
-          note: tasks.data ? `${nf(tasks.data.due_today)} đến hạn hôm nay` : undefined,
-          tone: tasks.data && tasks.data.overdue > 0 ? 'bad' : 'ok',
-        },
-        reviewItem,
-      ]
-    : [aiItem, reviewItem]
-  const stripLoading = canOverview && (overview.isLoading || tasks.isLoading) && !ov
-  const periodAside = PERIODS.find((p) => p.key === period)?.aside ?? ''
-  const updatedAt = center.dataUpdatedAt || overview.dataUpdatedAt
-
-  const summary = homeSummary(timelineState === 'ready' ? doneToday : null, needReview)
+  // «Cần xử lý» chỉ nói «không có gì» khi mọi nguồn đã đọc xong.
+  const attnLoading = (awaiting.enabled && awaiting.isLoading) || recentPosts.loading || pendingAi.isLoading || fp.isLoading
+  const attnError = (awaiting.enabled && awaiting.isError) || recentPosts.error || pendingAi.isError
+  const s = stats.data
+  const ov = canOverview ? overview.data : undefined
+  const canInbox = awaiting.enabled
 
   return (
-    <div className="flex flex-col gap-3 md:gap-3.5">
+    <div className="flex flex-col gap-5 md:gap-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h1 className="flex flex-wrap items-center gap-x-3 text-[20px] font-semibold leading-[26px] tracking-[-0.01em] text-[var(--foreground)]">
-            Trung tâm điều hành
-            {updatedAt > 0 && hour !== null && (
-              <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--color-app-tag-green-ink)]">
-                <i aria-hidden className="block size-2 rounded-full bg-[var(--color-app-green)]" />
-                Cập nhật {formatTimeVn(new Date(updatedAt))}
-              </span>
-            )}
+          <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.01em] text-ax-ink">
+            {hour === null ? 'Xin chào' : greetingForHour(hour)}
+            {name ? `, ${name}` : ''}
           </h1>
-          <p className="mt-0.5 text-[14px] text-[var(--color-app-ink-2)]" aria-live="polite">
-            {hour === null ? 'Xin chào' : greetingForHour(hour)}{name ? `, ${name}` : ''}. {summary}
+          <p className="mt-1 text-sm text-ax-ink-2" aria-live="polite">
+            {now !== null && formatLongDateVn(new Date(now))}
+            {waitingText !== null && (
+              <>
+                {' · '}
+                <b className="ax-amount text-ax-ink">{waitingText}</b> tin đang chờ trả lời{page ? ` ở ${page.name}` : ''}.
+              </>
+            )}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 sm:flex-nowrap">
-          {hour !== null && <span className="whitespace-nowrap text-[14px] text-muted-foreground max-xl:hidden">{formatLongDateVn(new Date())}</span>}
-          {canOverview && (
-            <div role="group" aria-label="Kỳ xem" className="inline-flex rounded-[9px] border border-[var(--border)] bg-[var(--card)] p-0.5">
-              {PERIODS.map((p) => (
-                <button
-                  key={p.key}
-                  type="button"
-                  aria-pressed={period === p.key}
-                  onClick={() => setPeriod(p.key)}
-                  className={`rounded-[7px] px-2.5 py-0.5 text-[14px] font-medium transition max-sm:min-h-11 ${period === p.key ? 'bg-[var(--foreground)] text-[var(--background)]' : 'text-[var(--color-app-ink-2)] hover:bg-[var(--muted)]'}`}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          )}
-          <DashboardReportsButton />
-        </div>
-      </div>
-
-      <FacebookNudge unconnected={fbUnconnected} canManage={can('integrations.webhooks')} href={fbOffer?.href ?? FACEBOOK_CONNECT_HREF} />
-
-      <KpiStrip items={items} loading={stripLoading} />
-
-      {canOverview && (
-        <div className="grid items-stretch gap-3 lg:grid-cols-[1fr_1.15fr_1.05fr]">
-          <FunnelCard data={center.data} loading={ccLoading} error={center.isError} aside={periodAside} />
-          <HeatmapCard data={center.data} loading={ccLoading} error={center.isError} />
-          <LeaderboardCard data={center.data} loading={ccLoading} error={center.isError} aside={periodAside} />
-        </div>
-      )}
-
-      <div className={canOverview ? 'grid items-start gap-3 lg:grid-cols-[1fr_1.15fr_1.05fr]' : 'grid items-start gap-3 lg:grid-cols-2'}>
-        <ChannelsHub loading={channels.isLoading} error={channels.isError} data={channels.data} />
-        {canOverview && (
-          <DashboardTasksCard tasks={tasks.data} isLoading={tasks.isLoading} error={tasks.error} onRetry={() => void tasks.refetch()} />
+        {canInbox && (
+          <Link href="/inbox?kenh=facebook" className={cn(buttonVariants({ variant: 'ax-primary', size: 'ax' }), 'shrink-0 gap-2')}>
+            <Inbox className="size-4" aria-hidden />
+            {waitingText !== null && sum.waiting > 0 ? `Trả lời ${waitingText} tin chờ` : 'Mở Hộp thư'}
+          </Link>
         )}
-        <AiTimelineView
-          state={timelineState}
-          rows={todayRows}
-          userName={name}
-          canConnect={conns.allowed}
-          hasConnections={connRows.length > 0}
-        />
       </div>
 
-      <div className="grid items-start gap-3 lg:grid-cols-2">
-        <NeedsReviewView loading={!reviewReady} items={reviewItems} total={needReview} />
-        {connState === 'ready' && connRows.length > 0 && <AskAiHint />}
-      </div>
+      {/* Ba ô đầu: `/interactions/stats` chưa lọc theo Page ⇒ ghi rõ là số mọi Fanpage. */}
+      <section aria-label="Chỉ số hôm nay" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi label="Tin nhắn + bình luận" value={s ? nf(s.messages_today + s.comments_today) : '—'} note="hôm nay · mọi Fanpage" />
+        <Kpi label="Tự động trả lời" value={s ? nf(s.auto_handled_today) : '—'} note="hôm nay · mọi Fanpage" />
+        <Kpi label="Chưa trả lời" value={s ? nf(s.unanswered_7d) : '—'} note="7 ngày · mọi Fanpage" />
+        {canOverview ? (
+          <Kpi label="Khách mới" value={ov ? nf(ov.customers.new_this_month) : '—'} note="tháng này" />
+        ) : (
+          <Kpi label="Đang chờ trả lời" value={waitingText ?? '—'} note={page ? page.name : undefined} />
+        )}
+      </section>
 
-      <FeatureSuggestions />
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <section aria-labelledby="xl-t" className="ax-card px-5 py-[18px]">
+          <h2 id="xl-t" className="mb-2 text-base font-semibold">Cần xử lý</h2>
+          {items.length === 0 ? (
+            attnLoading ? (
+              <p className="py-2 text-sm text-ax-ink-3">Đang kiểm…</p>
+            ) : attnError ? (
+              <p className="py-2 text-sm text-ax-ink-2">Chưa kiểm được hết — thử tải lại trang.</p>
+            ) : (
+              <p className="py-2 text-sm text-ax-ink-2">Không có gì cần xử lý lúc này.</p>
+            )
+          ) : (
+            <ul>
+              {items.map((it) => (
+                <li key={it.key} className="flex flex-wrap items-center gap-3 border-t border-ax-divider py-3 first:border-t-0">
+                  <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold', BADGE[it.tone])}>{it.badge}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-ax-ink">{it.title}</p>
+                    {it.sub && <p className="text-xs text-ax-ink-3">{it.sub}</p>}
+                  </div>
+                  <Link href={it.href} className={cn(buttonVariants({ variant: 'ax-secondary', size: 'ax-sm' }), 'max-sm:min-h-11')}>
+                    {it.cta}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {fp.enabled && (
+          <section aria-labelledby="kn-t" className="ax-card px-5 py-[18px]">
+            <div className="mb-2 flex items-center gap-2">
+              <h2 id="kn-t" className="flex-1 text-base font-semibold">Kết nối của Fanpage này</h2>
+              {can('integrations.webhooks') && (
+                <Link href="/connections?muc=facebook" className={cn(buttonVariants({ variant: 'ax-ghost', size: 'ax-sm' }), 'max-sm:min-h-11')}>
+                  Quản lý
+                </Link>
+              )}
+            </div>
+            {fp.isLoading ? (
+              <p className="py-2 text-sm text-ax-ink-3">Đang tải…</p>
+            ) : !page ? (
+              <div className="py-2 text-sm text-ax-ink-2">
+                <p>Chưa nối Fanpage nào. Nối Fanpage để tin nhắn, bình luận và bài đăng chạy về Trinity.</p>
+                <Link href="/connections?muc=facebook" className={cn(buttonVariants({ variant: 'ax-secondary', size: 'ax-sm' }), 'mt-2 max-sm:min-h-11')}>
+                  Nối Fanpage
+                </Link>
+              </div>
+            ) : (
+              <ul>
+                {pageConnectionRows(page).map((r) => (
+                  <li key={r.key} className="flex min-h-11 items-center gap-3 border-t border-ax-divider py-2 first:border-t-0">
+                    <span className="min-w-0 flex-1 text-sm text-ax-ink">{r.label}</span>
+                    <span className="text-xs text-ax-ink-2">{r.note}</span>
+                    <span className={cn('size-2.5 shrink-0 rounded-full', DOT[r.tone])} aria-hidden />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </div>
     </div>
   )
 }

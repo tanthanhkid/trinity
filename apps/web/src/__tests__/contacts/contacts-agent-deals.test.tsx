@@ -23,3 +23,14 @@ describe("Hồ sơ khách — khối Đơn hàng", () => {
     expect(screen.getByText(/1 đã chốt · 2 đơn/)).toBeInTheDocument()
   })
 })
+
+import { reportsAgent } from "@/app/(dashboard)/reports/_components/reports-agent"
+describe("Agent Báo cáo", () => {
+  it("«Làm ngay» chỉ mở bảng người xem thấy", () => {
+    const opened: string[] = []
+    const def = reportsAgent(["customers", "custom"], (t) => opened.push(t))
+    expect(def.actions.map((a) => a.label)).toEqual(["Xem báo cáo khách hàng", "Tạo báo cáo tuỳ chỉnh"])
+    def.actions[1].onClick?.()
+    expect(opened).toEqual(["custom"])
+  })
+})

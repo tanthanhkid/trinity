@@ -15,6 +15,8 @@ import {
   type ReportTabGroup,
 } from "./_components/report-tabs-config"
 import { reportTabAllowed } from "./_components/report-tab-access"
+import { useScreenAgent } from "@/components/fb/screen-agent"
+import { reportsAgent } from "./_components/reports-agent"
 
 function ReportsContent() {
   const { can, grants } = usePermissions()
@@ -54,6 +56,10 @@ function ReportsContent() {
     )
   }, [visibleGroups, tab])
 
+  const visibleKey = visibleGroups.flatMap((g) => g.tabs.map((t) => t.value)).join(",")
+  const agentDef = useMemo(() => (visibleKey ? reportsAgent(visibleKey.split(","), setTab) : null), [visibleKey])
+  useScreenAgent(agentDef)
+
   const activeGroup =
     visibleGroups.find((g) => g.tabs.some((t) => t.value === tab)) ??
     visibleGroups[0]
@@ -69,15 +75,11 @@ function ReportsContent() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-foreground">Trung tâm báo cáo</h1>
+      <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-foreground">Báo cáo</h1>
 
       <Tabs value={tab} onValueChange={(v) => setTab(v ?? tab)} className="space-y-4">
-        {/* Hàng 1: nhóm chủ đề — tab nhanh kiểu giao diện mới (nền xám khi chọn, viền mảnh) */}
-        <div
-          role="group"
-          aria-label="Nhóm báo cáo"
-          className="flex flex-wrap gap-1 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
-        >
+        {/* Hàng 1: nhóm chủ đề — «tab trang» (thiết kế 12/2026: gạch chân màu nhấn, cao 44px, cuộn ngang trên điện thoại) */}
+        <div role="group" aria-label="Nhóm báo cáo" className="fb-page-tabs max-sm:flex-nowrap">
           {visibleGroups.map((g) => {
             const isActive = g.key === activeGroup?.key
             return (
@@ -87,19 +89,13 @@ function ReportsContent() {
                 aria-pressed={isActive}
                 onClick={() => setTab(g.tabs[0].value)}
                 className={cn(
-                  "inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-lg px-3 text-sm font-medium transition max-sm:h-11 max-sm:min-h-11",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]",
-                  isActive
-                    ? "bg-[var(--muted)] text-foreground shadow-[inset_0_0_0_1px_var(--border)]"
-                    : "text-muted-foreground hover:bg-[var(--muted)] hover:text-foreground",
+                  "fb-page-tab shrink-0 whitespace-nowrap max-sm:min-h-11",
+                  "aria-pressed:font-semibold aria-pressed:text-ax-primary-ink",
+                  "aria-pressed:after:absolute aria-pressed:after:inset-x-2 aria-pressed:after:-bottom-px aria-pressed:after:h-[3px] aria-pressed:after:rounded-t-[3px] aria-pressed:after:bg-ax-primary aria-pressed:after:content-['']",
                 )}
               >
                 {g.label}
-                {/* Số báo cáo trong nhóm — chỉ hiện khi nhóm có nhiều hơn 1. Màu token đặc, KHÔNG pha alpha
-                    (alpha là nguồn tụt tương phản nằm ngoài bảng token). */}
-                {g.tabs.length > 1 && (
-                  <span className="ml-1.5 tabular-nums text-muted-foreground">{g.tabs.length}</span>
-                )}
+                {g.tabs.length > 1 && <span className="fb-page-tab-count">{g.tabs.length}</span>}
               </button>
             )
           })}

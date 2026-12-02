@@ -5,11 +5,8 @@ import { DashboardHome } from "./_components/dashboard-home"
 import { DashboardFilterProvider } from "./_components/dashboard-filter-context"
 
 /**
- * Trang chủ "AI đã làm gì hôm nay" (bố cục bản demo): lời chào + tóm tắt → thẻ số →
- * dòng thời gian AI | Cần bạn xem · Trợ lý đang kết nối → khối "Số liệu kinh doanh"
- * (biểu đồ, việc hôm nay, khách gần đây). Thân dưới = widget theo quyền
- * (`_components/widgets.ts`), KHÔNG rẽ nhánh theo vai trò. Nút "Trung tâm báo cáo"
- * nằm ở hàng lời chào (`dashboard-reports-button.tsx` tự ẩn khi không có quyền `reports.*`).
+ * Tổng quan «Tương tác Facebook» (thiết kế 12/2026): lời chào + tin đang chờ → dải chỉ số → Cần xử lý | Kết nối của
+ * Fanpage này (`_components/dashboard-home.tsx`). Số theo đúng quyền người đang xem (server tự giới hạn).
  */
 export default function DashboardPage() {
   return (

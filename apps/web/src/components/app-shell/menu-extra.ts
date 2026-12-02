@@ -27,8 +27,7 @@ import type { MenuItem } from "@/components/nav-config"
  */
 const INBOX_ITEM: MenuItem = {
   key: "inbox",
-  group: "cham_soc",
-  title: "Tương tác",
+  title: "Hộp thư",
   icon: Inbox,
   href: "/inbox",
   iconColor: "text-blue-600 dark:text-blue-400",
@@ -38,7 +37,7 @@ const INBOX_ITEM: MenuItem = {
 
 const PRODUCTS_ITEM: MenuItem = {
   key: "products",
-  group: "ban_hang",
+  group: "khac",
   title: "Sản phẩm",
   icon: Package,
   href: "/products",
@@ -54,7 +53,7 @@ const PRODUCTS_ITEM: MenuItem = {
  */
 const POS_ITEM: MenuItem = {
   key: "pos",
-  group: "ban_hang",
+  group: "khac",
   title: "Bán hàng (POS)",
   icon: Store,
   href: "/pos",

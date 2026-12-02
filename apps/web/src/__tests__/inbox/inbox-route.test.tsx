@@ -40,7 +40,7 @@ describe("Mục sidebar 'Hộp thư'", () => {
     const i = merged.findIndex((m) => m.key === "dashboard")
     expect(merged[i + 1]?.key).toBe("inbox")
     expect(inbox.href).toBe("/inbox")
-    expect(resolveBreadcrumb("/inbox").title).toBe("Tương tác")
+    expect(resolveBreadcrumb("/inbox").title).toBe("Hộp thư")
   })
 
   it("hiện khi có quyền của ít nhất một kênh; ẩn khi không quyền hoặc tắt 'Hộp thư'", () => {

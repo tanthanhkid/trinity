@@ -2,7 +2,7 @@ import {
   Gauge, ContactRound,
   Settings, ChartPie, Newspaper, PlugZap,
   Briefcase,
-  KanbanSquare, Megaphone,
+  KanbanSquare, Workflow, CalendarDays, Megaphone,
 } from "lucide-react"
 import type { OrgFeatureKey, Permission } from "@trinity/rbac"
 
@@ -17,16 +17,23 @@ import type { OrgFeatureKey, Permission } from "@trinity/rbac"
  * Nguồn quyền THẬT (role nào có quyền gì) là dữ liệu do admin cấu hình ở
  * Cài đặt > Vai trò, KHÔNG hardcode trong file này.
  */
-/** Nhóm nghiệp vụ trên sidebar. Mục KHÔNG khai `group` (Tổng quan, Bắt đầu) đứng đầu, ngoài mọi nhóm; Cài đặt ghim ở đáy. */
-export type NavGroupKey = "ban_hang" | "cham_soc" | "van_hanh" | "he_thong"
+/**
+ * Menu xoay quanh vòng Facebook (12/2026): Tổng quan · Hộp thư · Tự động · Khách hàng · Lịch đăng bài · Báo cáo,
+ * chân sidebar Kết nối · Cài đặt — KHÔNG nhãn nhóm. Phân hệ ngoài vòng Facebook (Sản phẩm, POS, Công việc, Bảng tin)
+ * gom vào nhóm «Phân hệ khác» (thu gọn mặc định, chỉ hiện khi tổ chức bật phân hệ đó); bật/tắt ở Cài đặt › Phân hệ khác.
+ */
+export type NavGroupKey = "khac"
 
 /** Thứ tự + tiêu đề các nhóm trên sidebar; `order` = thứ tự mục trong nhóm (mục không liệt kê xếp cuối, giữ thứ tự gốc). */
 export const NAV_GROUPS: readonly { key: NavGroupKey; title: string; order: readonly string[] }[] = [
-  { key: "ban_hang", title: "Bán hàng", order: ["contacts", "products", "pos"] },
-  { key: "cham_soc", title: "Chăm sóc", order: ["inbox", "marketing_hub", "newsfeed"] },
-  { key: "van_hanh", title: "Vận hành", order: ["kanban", "reports"] },
-  { key: "he_thong", title: "Hệ thống", order: ["connections"] },
+  { key: "khac", title: "Phân hệ khác", order: ["products", "pos", "kanban", "newsfeed", "marketing_hub"] },
 ]
+
+/** Nhóm thu gọn mặc định (người dùng mở ra thì nhớ theo `use-nav-group-collapse`). */
+export const NAV_GROUPS_COLLAPSED_BY_DEFAULT: readonly NavGroupKey[] = ["khac"]
+
+/** Mục nằm ở chân sidebar (ngoài vùng cuộn, không ghim), theo thứ tự. */
+export const NAV_FOOTER_KEYS = ["connections", "settings"] as const
 
 export interface MenuItem {
   key: string
@@ -53,6 +60,8 @@ export interface MenuItem {
   hidden?: boolean
   // Link NGOÀI (mở tab mới) thay vì điều hướng nội bộ — href là URL đầy đủ (http...).
   external?: boolean
+  /** Đường dẫn khác cũng làm mục này sáng (vd «Tự động» trỏ `/marketing/tu-dong/binh-luan` nhưng sáng cho cả `/marketing/tu-dong/*`). */
+  activePrefixes?: readonly string[]
 }
 
 export interface ChildMenuItem {
@@ -67,31 +76,40 @@ export interface ChildMenuItem {
 }
 
 export const menuItems: readonly MenuItem[] = [
-  // ── CRM chính ──────────────────────────────────────────────────────────
   { key: "dashboard", title: "Tổng quan", icon: Gauge, href: "/dashboard", iconColor: "text-blue-600 dark:text-blue-400", feature: "dashboard" },
-  { key: "contacts", group: "ban_hang", title: "Khách hàng", icon: ContactRound, href: "/contacts", iconColor: "text-emerald-600 dark:text-emerald-400", permission: "contacts.view", feature: "contacts" },
-  // Menu "Dự án" — ẩn khỏi sidebar để menu gọn hơn. Page /projects vẫn truy cập qua URL trực tiếp.
-  { key: "projects", group: "ban_hang", title: "Dự án", icon: Briefcase, href: "/projects", iconColor: "text-orange-500 dark:text-orange-400", hidden: true, permission: "products.view", feature: "products" },
+  // «Tự động»: tab Bình luận → nhắn riêng · Kịch bản nhắn tin · Thư viện mẫu (route cũ `/marketing/tu-dong/*` giữ nguyên).
   {
-    key: "reports", group: "van_hanh",
+    key: "automation", title: "Tự động", icon: Workflow, href: "/marketing/tu-dong/binh-luan",
+    iconColor: "text-violet-600 dark:text-violet-400",
+    activePrefixes: ["/marketing/tu-dong"],
+    permission: "integrations.webhooks", feature: "facebook_page",
+  },
+  // «Khách hàng»: tab Danh sách khách · Phân khúc & gửi tin (`/marketing/chien-dich/messenger`).
+  { key: "contacts", title: "Khách hàng", icon: ContactRound, href: "/contacts", iconColor: "text-emerald-600 dark:text-emerald-400", permission: "contacts.view", feature: "contacts", activePrefixes: ["/marketing/chien-dich/messenger"] },
+  // «Lịch đăng bài»: bài đăng lên Fanpage đang chọn (route cũ `/marketing/noi-dung/*`).
+  { key: "social", title: "Lịch đăng bài", icon: CalendarDays, href: "/marketing/noi-dung/lich", iconColor: "text-sky-600 dark:text-sky-400", activePrefixes: ["/marketing/noi-dung", "/marketing/hieu-qua/bai-dang"], permission: "social.post", feature: "social_posting" },
+  {
+    key: "reports",
     title: "Báo cáo",
     icon: ChartPie,
     href: "/reports",
     feature: "reports",
     iconColor: "text-rose-600 dark:text-rose-400",
+    activePrefixes: ["/marketing/hieu-qua/khach"],
     anyOf: [
       "reports.overview", "reports.customers", "reports.staff",
       "reports.channels",
     ],
   },
-  // ── Khác ───────────────────────────────────────────────────────────────
+  // ── Phân hệ khác (thu gọn) ──────────────────────────────────────────────
+  // Trung tâm Marketing cũ (ZNS Zalo, khách theo kênh…) — chỉ còn cho tổ chức bật Zalo OA; phần Facebook đã nằm ở các mục trên.
+  { key: "marketing_hub", group: "khac", title: "Marketing", icon: Megaphone, href: "/marketing", iconColor: "text-sky-600 dark:text-sky-400", anyOf: ["contacts.update", "integrations.webhooks"], anyFeature: ["zalo_oa"] },
+  // Menu "Dự án" — ẩn khỏi sidebar để menu gọn hơn. Page /projects vẫn truy cập qua URL trực tiếp.
+  { key: "projects", group: "khac", title: "Dự án", icon: Briefcase, href: "/projects", iconColor: "text-orange-500 dark:text-orange-400", hidden: true, permission: "products.view", feature: "products" },
   // "Bảng tin" — mở cho mọi role đã đăng nhập (mirror @AuthOnly phía BE).
-  { key: "newsfeed", group: "cham_soc", title: "Bảng tin", icon: Newspaper, href: "/newsfeed", iconColor: "text-pink-500 dark:text-pink-400", feature: "newsfeed" },
-  { key: "kanban", group: "van_hanh", title: "Công việc", icon: KanbanSquare, href: "/kanban", iconColor: "text-orange-600 dark:text-orange-400", permission: "kanban.view", feature: "kanban" },
-  // Marketing (thiết kế «Phương án B»): một mục, bên trong là trung tâm 4 nhóm Nội dung · Tự động · Chiến dịch · Hiệu quả
-  // (gộp «Đăng đa kênh», công cụ marketing của Fanpage, ZNS). Hiện khi bật ít nhất một trong các tính năng đăng bài / Fanpage / Zalo OA.
-  { key: "marketing_hub", group: "cham_soc", title: "Marketing", icon: Megaphone, href: "/marketing", iconColor: "text-sky-600 dark:text-sky-400", badgeLabel: "Mới", anyOf: ["social.post", "integrations.webhooks", "contacts.update"], anyFeature: ["social_posting", "facebook_page", "zalo_oa"] },
-  // Kết nối: trợ lý AI, Fanpage, Zalo OA, thanh toán, bán hàng, dữ liệu — tách khỏi Cài đặt cho gọn (nhóm theo loại bên trong).
-  { key: "connections", group: "he_thong", title: "Kết nối", icon: PlugZap, href: "/connections", iconColor: "text-violet-600 dark:text-violet-400", anyOf: ["integrations.webhooks", "integrations.ai_connect", "integrations.ai_admin", "contacts.update", "deals.view", "pos.manage"], feature: "integrations" },
+  { key: "newsfeed", group: "khac", title: "Bảng tin", icon: Newspaper, href: "/newsfeed", iconColor: "text-pink-500 dark:text-pink-400", feature: "newsfeed" },
+  { key: "kanban", group: "khac", title: "Công việc", icon: KanbanSquare, href: "/kanban", iconColor: "text-orange-600 dark:text-orange-400", permission: "kanban.view", feature: "kanban" },
+  // Kết nối: Fanpage Facebook (chọn Page, nối lại, quyền) + Cài đặt nâng cao — chân sidebar.
+  { key: "connections", title: "Kết nối", icon: PlugZap, href: "/connections", iconColor: "text-violet-600 dark:text-violet-400", anyOf: ["integrations.webhooks", "integrations.ai_connect", "integrations.ai_admin", "contacts.update", "deals.view", "pos.manage"], feature: "integrations" },
   { key: "settings", title: "Cài đặt", icon: Settings, href: "/settings", iconColor: "text-slate-600 dark:text-slate-400" },
 ] as const

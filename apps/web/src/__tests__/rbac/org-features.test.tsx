@@ -73,13 +73,11 @@ describe("nav — tính năng AND quyền", () => {
     expect(item("dashboard").feature).toBe("dashboard")
     expect(item("contacts").feature).toBe("contacts")
     expect(menuItems.filter((m) => m.feature || m.anyFeature).length).toBeGreaterThanOrEqual(8)
-    // Marketing gom nhiều tính năng: tắt hết thì ẩn, bật một là hiện.
-    const mk = item("marketing_hub")
-    expect(mk.anyFeature).toEqual(["social_posting", "facebook_page", "zalo_oa"])
-    const off = { ...features, social_posting: false, facebook_page: false, zalo_oa: false }
-    const post = { "social.post": "all" } as never
-    expect(isItemVisible(mk, post, off)).toBe(false)
-    expect(isItemVisible(mk, post, { ...off, zalo_oa: true })).toBe(true)
+    // «Tự động» theo công tắc Fanpage, «Lịch đăng bài» theo công tắc đăng bài.
+    const hooks = { "integrations.webhooks": true, "social.post": "all" } as never
+    expect(isItemVisible(item("automation"), hooks, { ...features, facebook_page: false })).toBe(false)
+    expect(isItemVisible(item("automation"), hooks, features)).toBe(true)
+    expect(isItemVisible(item("social"), hooks, { ...features, social_posting: false })).toBe(false)
   })
 })
 

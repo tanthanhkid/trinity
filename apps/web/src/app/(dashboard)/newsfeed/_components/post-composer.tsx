@@ -457,7 +457,7 @@ export function PostComposer() {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed right-4 bottom-[calc(1.5rem+env(safe-area-inset-bottom))] z-40 flex h-14 cursor-pointer items-center gap-2 rounded-[28px] px-[22px] pl-[18px] text-base font-bold text-white ax-grad-primary shadow-[var(--ax-shadow-primary),0_10px_24px_-8px_rgba(40,86,128,.5)]"
+          className="fixed right-4 bottom-[calc(var(--fb-fab-bottom,1.5rem)+env(safe-area-inset-bottom))] z-40 flex h-14 cursor-pointer items-center gap-2 rounded-[28px] px-[22px] pl-[18px] text-base font-bold text-white ax-grad-primary shadow-[var(--ax-shadow-primary),0_10px_24px_-8px_rgba(40,86,128,.5)]"
         >
           <PenLine className="size-5" strokeWidth={2.4} aria-hidden />
           Viết bài

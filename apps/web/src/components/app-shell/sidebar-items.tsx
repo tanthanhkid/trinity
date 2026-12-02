@@ -88,7 +88,7 @@ export function ShellLeafItem({
   if (!rawHref) return null
   // KHÔNG tự xét tiền tố ở đây: 2 mục độc lập cùng "đúng" sẽ làm 2 mục cùng
   // sáng (xem `nav-active.ts`). Chỉ so bằng.
-  const active = !item.external && isItemActive(activeHref, rawHref)
+  const active = !item.external && isItemActive(activeHref, rawHref, ...(item.activePrefixes ?? []))
 
   return (
     <SidebarMenuItem className="group/item relative" data-pinned={isPinned ? "" : undefined}>

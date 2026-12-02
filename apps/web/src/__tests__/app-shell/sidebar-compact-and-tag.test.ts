@@ -39,7 +39,7 @@ describe("thu gọn sidebar", () => {
     // Giao diện mới: menu chính không còn nút gập "TẤT CẢ" — luôn hiện, kể cả rail.
     expect(sidebar).toContain("<SidebarGroup>\n          <SidebarGroupContent>\n            <SidebarMenu>{ungrouped.map(renderItem)}</SidebarMenu>")
     // nhóm nghiệp vụ: ở rail luôn hiện đủ mục (kể cả nhóm đang thu gọn) — `collapsed` chỉ áp khi không compact.
-    expect(sidebar).toContain("collapsed={!compact && isCollapsed(section.key)}")
+    expect(sidebar).toContain("collapsed={!compact && groupCollapsed(section.key)}")
     expect(read("components/app-shell/sidebar-group-label.tsx")).toContain("group-data-[collapsible=icon]:hidden")
   })
   it("rail vẫn cuộn được khi danh sách dài (SidebarContent không bị overflow-hidden)", () => {

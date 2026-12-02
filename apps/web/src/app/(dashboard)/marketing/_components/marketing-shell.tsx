@@ -6,7 +6,10 @@ import { Megaphone, Plus } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { useOrgFeatures } from "@/hooks/use-org-features"
+import { usePermissions } from "@/lib/rbac"
 import { cn } from "@/lib/utils"
+import { PageTabs } from "@/components/fb/page-tabs"
+import { fbSectionFor, visibleTabs } from "@/components/fb/fb-sections"
 import { MARKETING_GROUPS, MARKETING_HOME, MK, activeItem, visibleItems, type MarketingGroup } from "./marketing-nav"
 
 /** Cột trái desktop: «Tổng quan» + 4 nhóm (Nội dung · Tự động · Chiến dịch · Hiệu quả), mỗi mục một link (Back chạy đúng). */
@@ -69,10 +72,43 @@ function MobileChips({ items, current, group }: { items: ReturnType<typeof visib
 }
 
 /**
- * Khung chung của trung tâm Marketing (`/marketing/**`): thanh tiêu đề (+ «Gửi tin hàng loạt», «Bài mới»), cột nhóm bên trái
- * (desktop ≥1024px) hoặc chip nhóm (điện thoại). Mỗi mục là một URL riêng nên nút Back của trình duyệt quay đúng mục trước.
+ * Khung chung `/marketing/**`. Thiết kế 12/2026: các route này nằm dưới mục menu mới (Tự động · Khách hàng › Phân khúc &
+ * gửi tin · Lịch đăng bài) ⇒ tiêu đề trang + «tab trang» (`FB_SECTIONS`), không còn cột nhóm Marketing. Route ngoài các màn
+ * đó (trang chủ Marketing, Khách theo kênh, ZNS) giữ khung cũ để link cũ vẫn mở được.
  */
 export function MarketingShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname()
+  const { features } = useOrgFeatures()
+  const { can } = usePermissions()
+  const section = fbSectionFor(pathname)
+  if (section) {
+    const path = (pathname ?? "").replace(/\/+$/, "")
+    const canPost = features.social_posting !== false
+    return (
+      <div className="mx-auto w-full max-w-[1440px]" data-fb-section={section.key}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="ax-text-title text-ax-ink">{section.title}</h1>
+          {section.key === "lich-dang" && canPost && path !== MK.compose && (
+            <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "max-lg:hidden")}>
+              <Plus className="size-4" aria-hidden />Tạo bài
+            </Link>
+          )}
+        </div>
+        <PageTabs tabs={visibleTabs(section, features, can)} className="mt-3" />
+        <div className="min-w-0 space-y-4">{children}</div>
+        {section.key === "lich-dang" && canPost && path !== MK.compose && (
+          <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "fixed right-4 bottom-[calc(var(--fb-fab-bottom,1rem)+env(safe-area-inset-bottom))] z-40 h-14 rounded-2xl px-5 text-base shadow-lg lg:hidden")}>
+            <Plus className="size-4" aria-hidden />Tạo bài
+          </Link>
+        )}
+      </div>
+    )
+  }
+  return <LegacyMarketingShell>{children}</LegacyMarketingShell>
+}
+
+/** Khung cũ (cột nhóm + chip) cho trang chủ Marketing và các mục không thuộc màn gộp mới. */
+function LegacyMarketingShell({ children }: { children: ReactNode }) {
   const pathname = usePathname()
   const { features } = useOrgFeatures()
   const items = visibleItems(features)
@@ -111,7 +147,7 @@ export function MarketingShell({ children }: { children: ReactNode }) {
       </div>
       {/* Điện thoại: «Bài mới» là nút nổi như thiết kế — ở trang chủ và các mục Nội dung (trừ màn soạn có thanh đáy riêng). */}
       {canPost && (home || (cur?.group === "noi-dung" && path !== MK.compose)) && (
-        <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-40 h-14 rounded-2xl px-5 text-base shadow-lg lg:hidden")}>
+        <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "fixed right-4 bottom-[calc(var(--fb-fab-bottom,1rem)+env(safe-area-inset-bottom))] z-40 h-14 rounded-2xl px-5 text-base shadow-lg lg:hidden")}>
           <Plus className="size-4" aria-hidden />Bài mới
         </Link>
       )}

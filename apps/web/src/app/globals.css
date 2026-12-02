@@ -8,6 +8,8 @@
 @import "../styles/app-tokens.css";
 /* Dáng cây menu trái v2 — port nguyên CSS sidebar của bản demo (xem đầu file đó). */
 @import "../styles/app-sidebar.css";
+/* Thành phần dùng chung của bản «Tương tác Facebook» (12/2026): tab trang, segmented, khung giả lập, agent thu gọn. */
+@import "../styles/fb.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -212,6 +214,10 @@
   --ax-warn-soft: #fbf3e4;
   --ax-success: #2f7a4f;
   --ax-success-soft: #eaf6ef;
+  /* Tự động hoá (luật, bước kịch bản, nhãn «Tự động») — tím, chỉ cho huy hiệu/chấm, không cho nút chính. */
+  --ax-auto: #5f4bb0;
+  --ax-auto-soft: #f0edfa;
+  --ax-auto-ink: #4f3d99;
   --ax-brand-red: #e02020;
   --ax-toast-action: #bfd6ea;
   --ax-chip-sheen: #ffffff; /* sắc sáng ở đỉnh gradient chip giai đoạn đang chọn */
@@ -334,6 +340,9 @@
   --ax-warn-soft: #2a2114;
   --ax-success: #7fd3a2;
   --ax-success-soft: #15261d;
+  --ax-auto: #a998ec;
+  --ax-auto-soft: #221d38;
+  --ax-auto-ink: #c3b7f3;
   --ax-stage-new-bg: #1b2733;
   --ax-stage-new-ink: #a6cbe8;
   --ax-stage-consult-bg: #2a2114;

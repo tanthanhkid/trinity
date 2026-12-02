@@ -39,16 +39,21 @@ export function useInboxUrl() {
     router[mode](qs ? `${pathname}?${qs}` : pathname, { scroll: false })
   }
 
-  /** Mở / đổi mục đang xem (`key` = tên tham số, vd `hoi_thoai`, `tt`). */
-  const open = (key: string, value: string) => {
-    if (params.get(key)) {
+  /**
+   * Mở / đổi mục đang xem (`key` = tên tham số, vd `hoi_thoai`, `tt`). `siblings` = các khoá cùng chỗ (hội thoại Messenger
+   * `hoi_thoai` và bình luận `tt` cùng chiếm khung giữa): đang mở khoá kia thì đổi tại chỗ và bỏ khoá kia.
+   */
+  const open = (key: string, value: string, siblings: readonly string[] = []) => {
+    const clear = Object.fromEntries(siblings.filter((k) => k !== key).map((k) => [k, null]))
+    const cur = [key, ...siblings].find((k) => params.get(k))
+    if (cur) {
       // Đang mở một mục mà chọn mục khác ⇒ thay tại chỗ; mục lịch sử (nếu do Hộp thư thêm) giờ trỏ mục mới.
-      if (openedByPush === `${key}=${params.get(key)}`) openedByPush = `${key}=${value}`
-      go({ [key]: value })
+      if (openedByPush === `${cur}=${params.get(cur)}`) openedByPush = `${key}=${value}`
+      go({ ...clear, [key]: value })
       return
     }
     openedByPush = `${key}=${value}`
-    go({ [key]: value }, "push")
+    go({ ...clear, [key]: value }, "push")
   }
 
   /** Đóng mục đang xem: lùi lịch sử nếu chính Hộp thư vừa thêm, không thì bỏ tham số tại chỗ. */

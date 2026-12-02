@@ -24,22 +24,16 @@ export function inboxChannels(grants: Grants, features?: OrgFeatures): InboxChan
   return out
 }
 
-export type InboxTab = "interactions" | "all" | InboxChannel
+/**
+ * Màn nào của Hộp thư hiện (thiết kế «Tương tác Facebook»: giao diện chỉ Facebook — một danh sách Messenger + bình luận).
+ * Hộp thư Zalo OA KHÔNG còn tab, chỉ mở bằng link cũ `?kenh=zalo` (hoặc `?hoi_thoai=zalo-<id>` của tab «Tất cả» cũ) — hoặc
+ * khi tổ chức chỉ có Zalo OA. Mọi giá trị cũ khác (`tuong-tac`, `tat-ca`, `facebook`) về màn Facebook.
+ */
+export type InboxView = InboxChannel
 
-/** Tab hiển thị: có từ 2 kênh TIN NHẮN (Zalo, Messenger) thì thêm "Tất cả" đứng đầu. */
-export function inboxTabs(channels: readonly InboxChannel[]): InboxTab[] {
-  const chat = channels
-  // "Tương tác" (bình luận + tin nhắn gộp) đứng đầu, là tab mặc định khi có Facebook hoặc Zalo.
-  const head: InboxTab[] = chat.length > 0 ? ["interactions"] : []
-  return [...head, ...(chat.length > 1 ? ["all" as const] : []), ...channels]
+export function pickInboxView(kenh: string | null, hoiThoai: string | null, channels: readonly InboxChannel[]): InboxView | null {
+  if (channels.length === 0) return null
+  const wantsZalo = kenh === "zalo" || /^zalo-\d{1,10}$/.test(hoiThoai ?? "")
+  if (wantsZalo && channels.includes("zalo")) return "zalo"
+  return channels.includes("facebook") ? "facebook" : channels[0]
 }
-
-/** `?kenh=` trên URL → tab hợp lệ (không có quyền / sai giá trị ⇒ tab đầu). */
-export function pickInboxTab(param: string | null, tabs: readonly InboxTab[]): InboxTab | null {
-  if (tabs.length === 0) return null
-  const wanted: InboxTab | null = param === "zalo" || param === "facebook" ? param : param === "tat-ca" ? "all" : param === "tuong-tac" ? "interactions" : null
-  return wanted && tabs.includes(wanted) ? wanted : tabs[0]
-}
-
-export const INBOX_TAB_LABEL: Record<InboxTab, string> = { interactions: "Tương tác", all: "Tất cả hội thoại", zalo: "Zalo", facebook: "Facebook" }
-export const INBOX_TAB_PARAM: Record<InboxTab, string> = { interactions: "tuong-tac", all: "tat-ca", zalo: "zalo", facebook: "facebook" }

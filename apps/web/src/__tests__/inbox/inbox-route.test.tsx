@@ -6,8 +6,8 @@ import { resolveOrgFeatures } from "@trinity/rbac"
 import { useAuthStore } from "@/store/auth"
 
 /**
- * Hộp thư thành mục riêng `/inbox`: mục sidebar "Hộp thư" theo quyền + công tắc (giống hai hộp thư trong Cài đặt),
- * tab kênh theo quyền từng kênh, tab "Tất cả" gộp hai kênh ở phía client, không gọi API mới.
+ * Hộp thư `/inbox`: mục sidebar "Hộp thư" theo quyền + công tắc; giao diện chỉ Facebook (một danh sách Messenger + bình luận
+ * của Fanpage đang chọn), Zalo OA chỉ còn mở bằng link cũ `?kenh=zalo`; link cũ (`hoi_thoai`, `tt`, `loai`, `chua_tra_loi`) vẫn đúng.
  */
 const mockGet = vi.fn()
 const mockPost = vi.fn()
@@ -21,14 +21,27 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/inbox",
 }))
 
+// Fanpage đang chọn ở thanh bên (lưu theo trình duyệt): giả lập giá trị đã lưu, còn lại dùng hook thật.
+const fanpage = vi.hoisted(() => ({ stored: null as string | null }))
+vi.mock("@/hooks/use-current-fanpage", async (orig) => {
+  const real = await orig<typeof import("@/hooks/use-current-fanpage")>()
+  return {
+    ...real,
+    useCurrentFanpage: () => {
+      const r = real.useCurrentFanpage()
+      return fanpage.stored ? { ...r, current: real.pickCurrentFanpage(r.pages, fanpage.stored) } : r
+    },
+  }
+})
+
 import { EXTRA_MENU_ITEMS, withExtraMenuItems } from "@/components/app-shell/menu-extra"
 import { menuItems } from "@/components/nav-config"
 import { isItemVisible } from "@/components/nav-visibility"
 import { featureForPath } from "@/lib/org-feature-routes"
 import { resolveBreadcrumb } from "@/lib/nav-breadcrumb"
-import { inboxChannels, inboxTabs, pickInboxTab } from "@/app/(dashboard)/inbox/_components/inbox-access"
-import { mergeConversations } from "@/app/(dashboard)/inbox/_components/all-inbox"
-import { InboxScreen } from "@/app/(dashboard)/inbox/_components/inbox-screen"
+import { inboxChannels, pickInboxView } from "@/app/(dashboard)/inbox/_components/inbox-access"
+import { InboxScreen, conversationIdFromUrl } from "@/app/(dashboard)/inbox/_components/inbox-screen"
+import { awaitingReply } from "@/components/inbox/inbox-ui"
 
 const ALL_ON: OrgFeatures = resolveOrgFeatures(undefined)
 const off = (k: keyof OrgFeatures): OrgFeatures => ({ ...ALL_ON, [k]: false })
@@ -68,21 +81,22 @@ describe("inboxChannels / tab", () => {
     expect(inboxChannels(both, off("integrations"))).toEqual(["zalo", "facebook"])
     expect(inboxChannels({}, ALL_ON)).toEqual([])
   })
-  it("'Tất cả' chỉ khi có từ 2 kênh; ?kenh= lạ hoặc không quyền ⇒ tab đầu", () => {
-    expect(inboxTabs(["zalo", "facebook"])).toEqual(["interactions", "all", "zalo", "facebook"])
-    expect(inboxTabs(["zalo"])).toEqual(["interactions", "zalo"])
-    expect(pickInboxTab(null, ["interactions", "zalo"])).toBe("interactions")
-    expect(pickInboxTab("tuong-tac", ["interactions", "zalo"])).toBe("interactions")
-    expect(pickInboxTab("facebook", ["all", "zalo", "facebook"])).toBe("facebook")
-    expect(pickInboxTab("facebook", ["zalo"])).toBe("zalo")
-    expect(pickInboxTab("xyz", ["all", "zalo"])).toBe("all")
-    expect(pickInboxTab(null, [])).toBeNull()
+  it("màn hiện: Facebook mặc định; Zalo OA chỉ bằng link cũ hoặc khi tổ chức chỉ có Zalo", () => {
+    expect(pickInboxView(null, null, ["zalo", "facebook"])).toBe("facebook")
+    for (const k of ["tuong-tac", "tat-ca", "facebook", "xyz", "google"]) expect(pickInboxView(k, null, ["zalo", "facebook"])).toBe("facebook")
+    expect(pickInboxView("zalo", null, ["zalo", "facebook"])).toBe("zalo")
+    expect(pickInboxView("tat-ca", "zalo-3", ["zalo", "facebook"])).toBe("zalo")
+    expect(pickInboxView("zalo", null, ["facebook"])).toBe("facebook")
+    expect(pickInboxView(null, null, ["zalo"])).toBe("zalo")
+    expect(pickInboxView(null, null, [])).toBeNull()
   })
-  it("không còn tab đánh giá Google (G04): chỉ Zalo + Messenger", () => {
-    const g: Grants = { ...both, "social.post": true }
-    expect(inboxChannels(g, ALL_ON)).toEqual(["zalo", "facebook"])
-    expect(inboxTabs(["zalo", "facebook"])).toEqual(["interactions", "all", "zalo", "facebook"])
-    expect(pickInboxTab("google", ["interactions", "zalo"])).toBe("interactions")
+  it("id hội thoại Messenger từ link cũ: ?hoi_thoai=9, ?hoi_thoai=facebook-9 (tab Tất cả), ?tt=fb-conv:9 (Tương tác)", () => {
+    expect(conversationIdFromUrl("9", null)).toBe(9)
+    expect(conversationIdFromUrl("facebook-9", null)).toBe(9)
+    expect(conversationIdFromUrl(null, "fb-conv:9")).toBe(9)
+    expect(conversationIdFromUrl("zalo-9", null)).toBeNull()
+    expect(conversationIdFromUrl(null, "fb-comment:9")).toBeNull()
+    expect(conversationIdFromUrl("0", null)).toBeNull()
   })
 })
 
@@ -95,17 +109,6 @@ const fc = (id: number, at: string, over: Record<string, unknown> = {}) => ({
   last_message_at: at, last_message_preview: `tin fb ${id}`, unread_count: 0, can_reply: true, ...over,
 })
 
-describe("mergeConversations", () => {
-  it("gộp hai kênh, mới nhất lên đầu; tìm lọc Messenger ở client", () => {
-    const rows = mergeConversations(
-      [zt(1, "2026-10-12T02:00:00Z"), zt(2, "2026-10-12T00:00:00Z")],
-      [fc(9, "2026-10-12T01:00:00Z")],
-    )
-    expect(rows.map((r) => r.key)).toEqual(["zalo-1", "facebook-9", "zalo-2"])
-    expect(mergeConversations([], [fc(9, "2026-10-12T01:00:00Z"), fc(8, "2026-10-12T01:00:00Z", { customer_name: "Chị Lan" })], "lan").map((r) => r.key)).toEqual(["facebook-8"])
-  })
-})
-
 describe("<InboxScreen>", () => {
   const INITIAL = useAuthStore.getState()
   const wrap = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><InboxScreen /></QueryClientProvider>)
@@ -116,83 +119,111 @@ describe("<InboxScreen>", () => {
       if (url === "/settings/org-features") return { data: {} }
       if (url === "/zalo-oa/threads") return { data: { data: [zt(1, new Date().toISOString(), { unread_count: 2 })], meta: { next_cursor: null } } }
       if (url === "/facebook/conversations") return { data: { data: [fc(9, new Date(Date.now() - 60_000).toISOString())] } }
+      if (url === "/interactions") return { data: { data: ROWS, next_before: null } }
       return { data: { data: [] } }
     })
   })
   afterEach(() => { useAuthStore.setState(INITIAL, true) })
 
-  it("mặc định mở Tương tác (gộp bình luận + tin nhắn): gọi /interactions, có số hôm nay", async () => {
-    grant({ "contacts.update": "own", "integrations.webhooks": true })
-    wrap()
-    expect(await screen.findByTestId("interactions")).toBeTruthy()
-    await waitFor(() => expect(mockGet.mock.calls.some(([u]) => u === "/interactions")).toBe(true))
-    expect(mockGet.mock.calls.some(([u]) => u === "/interactions/stats")).toBe(true)
-  })
+  const ROWS = [
+    { key: "fb-conv:9", channel: "facebook", type: "message", page_id: "P", channel_name: "Tiệm Hoa", at: new Date().toISOString(), customer_name: "Messenger 9", contact_id: null, text: "tin fb 9", post_url: null, rule_name: null, auto_result: null, hidden: false, status: "unanswered", ref: { conversation_id: 9 } },
+    { key: "fb-comment:5", channel: "facebook", type: "comment", page_id: "P", channel_name: "Tiệm Hoa", at: new Date(Date.now() - 3600_000).toISOString(), customer_name: "Người bình luận", contact_id: null, text: "giá sao shop", post_url: null, rule_name: null, auto_result: null, hidden: false, status: "unanswered", ref: { comment_id: "5" } },
+  ]
+  const interactionsCalls = () => mockGet.mock.calls.filter(([u]) => u === "/interactions").map(([, o]) => o?.params)
 
-  it("đủ hai kênh: tab Tương tác / Tất cả hội thoại / Zalo / Facebook, danh sách gộp; bấm tab ghi ?kenh=", async () => {
-    grant({ "contacts.update": "own", "integrations.webhooks": true })
-    nav.search = new URLSearchParams("kenh=tat-ca")
-    wrap()
-    const tabs = screen.getByRole("tablist", { name: "Kênh" })
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Tương tác", "Tất cả hội thoại", "Zalo", "Facebook"])
-    expect(await screen.findByText("Zalo 1")).toBeTruthy()
-    expect(await screen.findByText("Messenger 9")).toBeTruthy()
-    fireEvent.click(within(tabs).getByRole("tab", { name: "Facebook" }))
-    // Đổi tab = một mục lịch sử (Back về tab trước), tab mới mở sạch.
-    expect(nav.push).toHaveBeenCalledWith("/inbox?kenh=facebook", { scroll: false })
-  })
-
-  it("chọn hội thoại ghi ?hoi_thoai= (thêm lịch sử: Back của máy đóng khung chat); lọc «Chưa trả lời» thay URL tại chỗ", async () => {
-    grant({ "contacts.update": "own", "integrations.webhooks": true })
-    nav.search = new URLSearchParams("kenh=tat-ca")
-    wrap()
-    fireEvent.click(await screen.findByText("Zalo 1"))
-    expect(nav.push).toHaveBeenCalledWith("/inbox?kenh=tat-ca&hoi_thoai=zalo-1", { scroll: false })
-    fireEvent.click(screen.getByTestId("inbox-awaiting"))
-    expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=tat-ca&cho=1", { scroll: false })
-  })
-
-  it("mở thẳng từ link (?hoi_thoai=): hội thoại hiện; «Quay lại» bỏ tham số tại chỗ (không lùi ra khỏi Hộp thư)", async () => {
+  it("tiêu đề «Hộp thư»; một danh sách Messenger + bình luận, không tab kênh / Zalo; chỉ gọi /interactions kênh Facebook", async () => {
     grant({ "contacts.update": "own" })
-    nav.search = new URLSearchParams("kenh=facebook&hoi_thoai=9")
+    wrap()
+    expect(screen.getByRole("heading", { name: "Hộp thư" })).toBeTruthy()
+    expect(await screen.findByText("Messenger 9")).toBeTruthy()
+    expect(screen.getByText("Bình luận: giá sao shop")).toBeTruthy()
+    expect(screen.queryByRole("tablist")).toBeNull()
+    expect(screen.queryByText(/Zalo/)).toBeNull()
+    expect(screen.queryByText("Tương tác")).toBeNull()
+    expect(mockGet.mock.calls.some(([u]) => String(u).startsWith("/zalo-oa"))).toBe(false)
+    expect(mockGet.mock.calls.some(([u]) => u === "/interactions/stats")).toBe(false)
+    // Thành viên không xem được danh sách Page ⇒ không lọc Page ở máy khách (máy chủ vẫn lọc theo quyền), không trống trơn.
+    expect(interactionsCalls()[0]).toEqual({ channel: "facebook", limit: 60 })
+  })
+
+  it("chỉ hội thoại của Fanpage đang chọn ở thanh bên: gửi page_id", async () => {
+    fanpage.stored = "P2"
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/pages") return { data: { data: [{ id: 1, page_id: "P1", name: "A", disconnected: false, is_active: true }, { id: 2, page_id: "P2", name: "B", disconnected: false, is_active: true }] } }
+      if (url === "/interactions") return { data: { data: [], next_before: null } }
+      return { data: { data: [] } }
+    })
+    grant({ "contacts.update": "own", "integrations.webhooks": true })
+    wrap()
+    await waitFor(() => expect(interactionsCalls().some((p) => p?.page_id === "P2")).toBe(true))
+    expect(interactionsCalls().every((p) => p?.page_id === "P2")).toBe(true)
+    fanpage.stored = null
+  })
+
+  it("chip lọc chỉ Tất cả / Tin nhắn / Bình luận + Chưa trả lời; ghi URL tại chỗ và gửi đúng tham số", async () => {
+    grant({ "contacts.update": "own" })
+    nav.search = new URLSearchParams("kenh=tuong-tac&loai=binh-luan&nguon=facebook&chua_tra_loi=1")
+    wrap()
+    await waitFor(() => expect(interactionsCalls().some((p) => p?.type === "comment" && p.status === "unanswered" && p.channel === "facebook")).toBe(true))
+    const group = screen.getByRole("radiogroup", { name: "Loại" })
+    expect(within(group).getAllByRole("radio").map((b) => b.textContent)).toEqual(["Tất cả", "Tin nhắn", "Bình luận"])
+    fireEvent.click(within(group).getByRole("radio", { name: "Tin nhắn" }))
+    expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=tuong-tac&loai=tin-nhan&nguon=facebook&chua_tra_loi=1", { scroll: false })
+    fireEvent.click(screen.getByTestId("inbox-awaiting"))
+    expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=tuong-tac&loai=binh-luan&nguon=facebook", { scroll: false })
+  })
+
+  it("bấm tin nhắn ghi ?hoi_thoai= (thêm lịch sử); bấm bình luận ghi ?tt= và mở chuỗi bình luận", async () => {
+    grant({ "contacts.update": "own" })
+    wrap()
+    fireEvent.click(await screen.findByText("Messenger 9"))
+    expect(nav.push).toHaveBeenCalledWith("/inbox?hoi_thoai=9", { scroll: false })
+    nav.push.mockReset()
+    fireEvent.click(screen.getByText("Bình luận: giá sao shop"))
+    expect(nav.push).toHaveBeenCalledWith("/inbox?tt=fb-comment%3A5", { scroll: false })
+  })
+
+  it("mở bình luận từ link (?tt=fb-comment:5): chuỗi bình luận + ô trả lời; «Nhắn tiếp trong Messenger» đổi sang hội thoại tại chỗ", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/interactions") return { data: { data: ROWS, next_before: null } }
+      if (url === "/interactions/comments/5/thread") return { data: { comments: [{ id: "5", message: "giá sao shop", at: ROWS[1].at, status: "done", hidden: false, can_private_reply: true, actions: {} }], conversation: { id: 9, customer_name: "X" }, messages: [{ id: "1", direction: "out", text: "Chào bạn", at: ROWS[1].at }] } }
+      return { data: { data: [] } }
+    })
+    grant({ "contacts.update": "own" })
+    nav.search = new URLSearchParams("tt=fb-comment:5")
+    wrap()
+    expect(await screen.findByText("Chào bạn")).toBeTruthy()
+    expect(screen.getByTestId("comment-reply-open")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: /Nhắn tiếp trong Messenger/ }))
+    expect(nav.replace).toHaveBeenCalledWith("/inbox?hoi_thoai=9", { scroll: false })
+  })
+
+  it("mở thẳng từ link (?kenh=facebook&hoi_thoai=9): hội thoại hiện; «Quay lại» bỏ tham số tại chỗ (không lùi ra khỏi Hộp thư)", async () => {
+    grant({ "contacts.update": "own" })
+    // id khác hội thoại vừa bấm ở test trước (cờ «mục do Hộp thư thêm» là biến module).
+    nav.search = new URLSearchParams("kenh=facebook&hoi_thoai=10")
     wrap()
     fireEvent.click(await screen.findByRole("button", { name: "Quay lại danh sách" }))
     expect(nav.back).not.toHaveBeenCalled()
     expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=facebook", { scroll: false })
   })
 
-  it("Tương tác: bộ lọc đọc từ URL và gửi đúng tham số API", async () => {
-    grant({ "contacts.update": "own" })
-    nav.search = new URLSearchParams("kenh=tuong-tac&loai=binh-luan&nguon=facebook&chua_tra_loi=1")
-    wrap()
-    await waitFor(() => expect(mockGet.mock.calls.some(([u, o]) => u === "/interactions" && o?.params?.type === "comment" && o.params.channel === "facebook" && o.params.status === "unanswered")).toBe(true))
-    fireEvent.click(screen.getByRole("button", { name: "Tin nhắn" }))
-    expect(nav.replace).toHaveBeenCalledWith("/inbox?kenh=tuong-tac&loai=tin-nhan&nguon=facebook&chua_tra_loi=1", { scroll: false })
-  })
-
   it("không quyền kênh nào: báo chưa có quyền, không gọi API hộp thư", () => {
     grant({ "contacts.view": "all" })
     wrap()
     expect(screen.getByText(/chưa có quyền xem hộp thư/)).toBeTruthy()
-    expect(mockGet.mock.calls.some(([u]) => String(u).startsWith("/zalo-oa") || String(u).startsWith("/facebook"))).toBe(false)
+    expect(mockGet.mock.calls.some(([u]) => String(u).startsWith("/zalo-oa") || String(u).startsWith("/facebook") || u === "/interactions")).toBe(false)
   })
 
-  it("kênh tắt (BE trả 403): trạng thái trống, KHÔNG hiện chữ đỏ, kênh còn lại vẫn hiện", async () => {
-    const forbidden = Object.assign(new Error("Forbidden"), { response: { status: 403 } })
-    mockGet.mockImplementation(async (url: string) => {
-      if (url === "/settings/org-features") return { data: {} }
-      if (url === "/zalo-oa/threads") throw forbidden
-      if (url === "/facebook/conversations") return { data: { data: [fc(9, new Date().toISOString())] } }
-      return { data: { data: [] } }
-    })
-    grant({ "contacts.update": "own", "integrations.webhooks": true })
-    nav.search = new URLSearchParams("kenh=tat-ca")
+  it("link cũ ?kenh=zalo vẫn mở hộp thư Zalo OA (không tab)", async () => {
+    grant({ "contacts.update": "own" })
+    nav.search = new URLSearchParams("kenh=zalo")
     wrap()
-    expect(await screen.findByText("Messenger 9")).toBeTruthy()
-    expect(screen.queryByText(/Không tải được/)).toBeNull()
+    expect(await screen.findByText("Zalo 1")).toBeTruthy()
+    expect(screen.queryByRole("tablist")).toBeNull()
   })
 
-  it("tab Zalo khi Zalo OA tắt (403): báo kênh chưa bật thay vì 'Không tải được danh sách hội thoại'", async () => {
+  it("Zalo OA tắt (403) ở link cũ: báo kênh chưa bật thay vì 'Không tải được danh sách hội thoại'", async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url === "/settings/org-features") return { data: {} }
       throw Object.assign(new Error("Forbidden"), { response: { status: 403 } })
@@ -204,33 +235,31 @@ describe("<InboxScreen>", () => {
     expect(screen.queryByText(/Không tải được/)).toBeNull()
   })
 
-  it("tab Facebook khi Fanpage tắt (403): báo kênh chưa bật, không chữ đỏ", async () => {
+  it("Fanpage tắt (403): báo kênh chưa bật, không chữ đỏ", async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url === "/settings/org-features") return { data: {} }
+      if (url === "/interactions") return { data: { data: [], next_before: null } }
       throw Object.assign(new Error("Forbidden"), { response: { status: 403 } })
     })
     grant({ "contacts.update": "own" })
-    nav.search = new URLSearchParams("kenh=facebook")
     wrap()
     expect(await screen.findByText(/Kênh Fanpage Facebook chưa bật/)).toBeTruthy()
     expect(screen.queryByText(/Không tải được/)).toBeNull()
   })
 
-  it("lỗi thật (500) vẫn báo đỏ như cũ", async () => {
+  it("lỗi thật (500) vẫn báo đỏ", async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url === "/settings/org-features") return { data: {} }
       throw Object.assign(new Error("boom"), { response: { status: 500 } })
     })
     grant({ "contacts.update": "own" })
-    nav.search = new URLSearchParams("kenh=zalo")
     wrap()
-    expect(await screen.findByText("Không tải được danh sách hội thoại.")).toBeTruthy()
+    expect(await screen.findByText("Không tải được hộp thư.")).toBeTruthy()
   })
 })
 
 describe("awaitingReply (lọc Chưa trả lời)", () => {
   it("tin cuối là của khách ⇒ chờ trả lời; đã có tin ra sau đó ⇒ không", async () => {
-    const { awaitingReply } = await import("@/app/(dashboard)/inbox/_components/all-inbox")
     const t = "2026-10-14T09:00:00.000Z"
     expect(awaitingReply({ last_inbound_at: t, last_message_at: t })).toBe(true)
     expect(awaitingReply({ last_inbound_at: t, last_message_at: "2026-10-14T09:00:05.000Z" })).toBe(false)

@@ -2,9 +2,8 @@ import { Suspense } from "react"
 import { InboxScreen } from "./_components/inbox-screen"
 
 /**
- * Hộp thư (Zalo OA + Messenger) — mục riêng trên sidebar. Quyền theo từng kênh do `inboxChannels` quyết
- * (giống hai hộp thư trong Cài đặt > Kết nối & AI, đường cũ vẫn giữ); BE vẫn kiểm quyền từng API.
- * `useSearchParams()` (`?kenh=`) ⇒ bọc Suspense.
+ * Hộp thư — tin nhắn Messenger + bình luận của Fanpage đang chọn (Zalo OA chỉ còn mở bằng link cũ `?kenh=zalo`).
+ * Quyền theo `inboxChannels`; BE vẫn kiểm quyền từng API. `useSearchParams()` ⇒ bọc Suspense.
  */
 export default function InboxPage() {
   return (

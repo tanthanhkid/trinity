@@ -80,7 +80,22 @@ function Counter({ text, limit }: { text: string; limit: number }) {
 }
 
 /** Soạn một lần, chọn kênh, sửa nội dung riêng từng kênh, đăng ngay. */
-export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, draft, onClose, lockAccountId }: { onCreated: (kind?: "recurring") => void; onGoChannels?: () => void; onGoCalendar?: () => void; preset?: { at: string; n: number }; draft?: SocialDraft; onClose?: () => void; /** Bài mới lên đúng một kênh (Fanpage đang chọn): ẩn ô chọn kênh. */ lockAccountId?: number }) {
+export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, draft, onClose, lockAccountId, fullscreen = false }: {
+  onCreated: (kind?: "recurring") => void
+  onGoChannels?: () => void
+  onGoCalendar?: () => void
+  preset?: { at: string; n: number }
+  draft?: SocialDraft
+  /** Có thì hiện nút ✕ (điện thoại). Không có ⇒ không hiện ✕ — màn chứa ô soạn tự lo lối ra. */
+  onClose?: () => void
+  /** Bài mới lên đúng một kênh (Fanpage đang chọn): ẩn ô chọn kênh. */
+  lockAccountId?: number
+  /**
+   * Dưới 1024px phủ TOÀN MÀN (lớp fixed). Chỉ màn soạn riêng (`/marketing/noi-dung/soan`, có `onClose`) bật; ô soạn nhúng
+   * trong màn khác (wizard bắt đầu…) nằm trong dòng chảy trang — phủ toàn màn ở đó che mất nút Bỏ qua/Quay lại của màn cha.
+   */
+  fullscreen?: boolean
+}) {
   const offline = useOffline()
   const accountsQ = useSocialAccounts()
   const { data: accounts = [], isLoading } = accountsQ
@@ -130,6 +145,12 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   const [closeAsk, setCloseAsk] = useState(false)
   /** Vùng cuộn của màn soạn toàn màn (điện thoại) — về đầu khi đổi bước. */
   const bodyRef = useRef<HTMLDivElement>(null)
+  const headRef = useRef<HTMLDivElement>(null)
+  /** Đổi bước (điện thoại): toàn màn ⇒ cuộn thân ô soạn lên đầu; nhúng trong trang ⇒ đưa thanh «Bài mới · Tiếp» vào khung nhìn. */
+  const toStepTop = () => {
+    if (fullscreen) bodyRef.current?.scrollTo?.({ top: 0 })
+    else headRef.current?.scrollIntoView?.({ block: "start" })
+  }
   const nextQ = useQueueNext(1, useQueue || (slotsQ.data?.length ?? 0) > 0)
   const nextSlot = nextQ.data?.[0]
   /** "Lặp lại": tạo lịch lặp (không tạo bài ngay); máy chủ tự hẹn từng bài kế tiếp. */
@@ -317,7 +338,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   const typed = prefillValue.current !== null && content === prefillValue.current ? "" : content.trim()
   const empty = !typed && media.length === 0
   // Nháp được thiếu mọi thứ — chỉ cần có gì đó để lưu, không bị chặn bởi lỗi kiểm tra.
-  const canSaveDraft = !saveDraft.isPending && !uploading && (Boolean(typed) || uploads.some((u) => u.item) || selected.length > 0)
+  const canSaveDraft = !saveDraft.isPending && !uploading && (Boolean(typed) || uploads.some((u) => u.item) || (selected.length > 0 && !lockedAccount) || Object.values(captions).some((c) => c.trim()) || Object.values(fbFirst).some((c) => c.trim()))
   const schedErr = mode === "schedule" ? scheduleError(scheduleAt) : null
   const recurErr = mode === "recurring" ? recurrenceError(recur) : null
   const queueBlock = mode === "queue" && (noSlots || (nextQ.isSuccess && !nextSlot))
@@ -341,10 +362,11 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
     setTriedNext(true)
     if (empty || chosen.length === 0) return
     setStep("review")
-    bodyRef.current?.scrollTo?.({ top: 0 })
+    toStepTop()
   }
   const nextHint = triedNext ? (empty ? "Chưa có nội dung" : chosen.length === 0 ? "Chọn ít nhất một kênh" : null) : null
-  const hasWork = Boolean(typed) || uploads.length > 0 || selected.length > 0 || Object.values(captions).some((c) => c.trim()) || Object.values(fbFirst).some((c) => c.trim())
+  // Kênh tự khoá theo Fanpage đang chọn không tính là «đã soạn» (không thì ✕ trên bài trống vẫn hỏi «Bỏ bài?»).
+  const hasWork = Boolean(typed) || uploads.length > 0 || (selected.length > 0 && !lockedAccount) || Object.values(captions).some((c) => c.trim()) || Object.values(fbFirst).some((c) => c.trim())
   const requestClose = () => {
     if (hasWork) setCloseAsk(true)
     else onClose?.()
@@ -366,20 +388,24 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   const edit = step === "edit"
 
   return (
-    <div className="flex flex-col gap-4 max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:gap-0 max-lg:[background:var(--ax-grad-page-mobile)]">
+    <div className={cn("flex flex-col gap-4 max-lg:gap-0", fullscreen && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:[background:var(--ax-grad-page-mobile)]")} data-fullscreen={fullscreen || undefined}>
       {/* Điện thoại: màn soạn TOÀN MÀN, hai bước «✕ Bài mới · Tiếp» → «‹ Sửa · Xem lại và đăng» (từ 1024px không hiện). */}
-      <div className="flex shrink-0 items-center justify-between border-b border-ax-divider bg-ax-surface px-2 pt-[calc(8px+env(safe-area-inset-top))] pb-1 lg:hidden" data-testid="social-mobile-head">
+      <div ref={headRef} className={cn("flex shrink-0 items-center justify-between border-b border-ax-divider bg-ax-surface px-2 pb-1 lg:hidden", fullscreen ? "pt-[calc(8px+env(safe-area-inset-top))]" : "pt-2")} data-testid="social-mobile-head">
         {edit ? (
           <>
-            <button type="button" aria-label="Đóng, không đăng" onClick={requestClose} className="flex size-11 cursor-pointer items-center justify-center rounded-full text-ax-ink-2 outline-none focus-visible:shadow-[var(--ax-focus-ring)]">
-              <X className="size-[22px]" strokeWidth={1.75} aria-hidden />
-            </button>
+            {onClose ? (
+              <button type="button" aria-label="Đóng, không đăng" onClick={requestClose} className="flex size-11 cursor-pointer items-center justify-center rounded-full text-ax-ink-2 outline-none focus-visible:shadow-[var(--ax-focus-ring)]">
+                <X className="size-[22px]" strokeWidth={1.75} aria-hidden />
+              </button>
+            ) : (
+              <span aria-hidden className="size-11" />
+            )}
             <h2 className="ax-text-subhead text-ax-ink">Bài mới</h2>
             <Button type="button" variant="ax-ghost" size="ax" onClick={tryNext} className="font-bold text-ax-primary-ink">Tiếp</Button>
           </>
         ) : (
           <>
-            <Button type="button" variant="ax-ghost" size="ax" onClick={() => { setStep("edit"); bodyRef.current?.scrollTo?.({ top: 0 }) }} aria-label="Quay lại sửa bài" className="-ml-1 text-ax-primary">
+            <Button type="button" variant="ax-ghost" size="ax" onClick={() => { setStep("edit"); toStepTop() }} aria-label="Quay lại sửa bài" className="-ml-1 text-ax-primary">
               <ChevronLeft className="size-5" aria-hidden /> Sửa
             </Button>
             <h2 className="ax-text-subhead text-ax-ink">Xem lại và đăng</h2>
@@ -655,11 +681,12 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
 
       {/* Thanh hành động = MỘT khối nhấn của màn. Desktop: nổi, tóm tắt + Lưu nháp + nút chính. Điện thoại: đáy màn,
           bước 1 chỉ tóm tắt «N kênh · số ký tự», bước 2 nút chính + «Lưu nháp, đăng sau».
-          Dưới 1024px cả màn là lớp toàn màn (fixed) nên thanh là phần tử cuối của cột flex; từ 1024px thanh `sticky`
+          Dưới 1024px với `fullscreen` cả màn là lớp toàn màn (fixed) nên thanh là phần tử cuối của cột flex, dính đáy màn;
+          nhúng (không `fullscreen`, vd wizard) thì thanh nằm cuối ô soạn trong dòng chảy trang. Từ 1024px thanh `sticky`
           dính đáy khung nhìn (khung `main` được thả `overflow` ở layout khi có thanh này). */}
       <div
         data-slot="social-action-bar"
-        className="ax-grad-hero text-[var(--ax-on-hero-ink)] border border-[var(--ax-hero-border)] shadow-[var(--ax-shadow-hero)] max-lg:shrink-0 max-lg:rounded-t-[22px] max-lg:border-x-0 max-lg:border-b-0 max-lg:px-5 max-lg:pt-4 max-lg:pb-[calc(16px+env(safe-area-inset-bottom))] lg:sticky lg:bottom-3 lg:z-30 lg:rounded-2xl lg:py-3 lg:pr-3 lg:pl-5"
+        className={cn("ax-grad-hero text-[var(--ax-on-hero-ink)] border border-[var(--ax-hero-border)] shadow-[var(--ax-shadow-hero)] max-lg:shrink-0 max-lg:px-5 max-lg:pt-4 lg:sticky lg:bottom-3 lg:z-30 lg:rounded-2xl lg:py-3 lg:pr-3 lg:pl-5", fullscreen ? "max-lg:rounded-t-[22px] max-lg:border-x-0 max-lg:border-b-0 max-lg:pb-[calc(16px+env(safe-area-inset-bottom))]" : "max-lg:rounded-[22px] max-lg:pb-4")}
       >
         <div className="flex flex-col gap-1.5 lg:flex-row lg:items-center lg:justify-between lg:gap-3">
           <div className="min-w-0 text-white">

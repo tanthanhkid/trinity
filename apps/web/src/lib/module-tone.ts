@@ -36,7 +36,8 @@ const MODULE_TONE_KNOWN_EXTRA = {
 
 /**
  * Bảng tông cho mọi phân hệ khác («Phân hệ khác», tính năng tuỳ biến, mục ghim thêm): KHÔNG trùng tông của
- * mười phân hệ chính, chọn theo băm khoá nên cùng một mục luôn ra cùng một màu (không phụ thuộc thứ tự menu).
+ * mười phân hệ chính. Khoá chưa có trong `MODULE_TONE_KNOWN_EXTRA` (bảng tuỳ biến) chọn theo băm khoá nên cùng một mục
+ * luôn ra cùng một màu (không phụ thuộc thứ tự menu); hai bảng tuỳ biến vẫn có thể trùng màu nhau hoặc trùng mục đã biết.
  */
 export const MODULE_TONE_EXTRA = ["sky", "rose", "lime", "fuchsia", "red", "yellow", "purple", "green"] as const
 

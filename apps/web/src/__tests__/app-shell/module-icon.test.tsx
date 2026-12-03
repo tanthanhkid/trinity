@@ -46,9 +46,11 @@ describe("bảng tông theo phân hệ", () => {
     const want: Record<string, [string, string]> = {
       dashboard: ["#2563eb", "#dbeafe"], inbox: ["#0891b2", "#cffafe"], automation: ["#7c3aed", "#ede9fe"],
       social: ["#ea580c", "#ffedd5"], bat_dau: ["#db2777", "#fce7f3"], contacts: ["#059669", "#d1fae5"],
-      reports: ["#b45309", "#fef3c7"], // nét hạ từ #d97706 (2,86:1) cho đạt 3:1; nền đặc khi chọn vẫn #d97706 kanban: ["#4f46e5", "#e0e7ff"], connections: ["#0d9488", "#ccfbf1"],
+      // reports: nét hạ từ #d97706 (2,86:1) cho đạt 3:1; nền đặc khi chọn vẫn #d97706
+      reports: ["#b45309", "#fef3c7"], kanban: ["#4f46e5", "#e0e7ff"], connections: ["#0d9488", "#ccfbf1"],
       settings: ["#475569", "#e2e8f0"],
     }
+    expect(Object.keys(want)).toHaveLength(10)
     for (const [key, [fg, bg]] of Object.entries(want)) {
       const tone = moduleTone(key)
       expect(hex(LIGHT, `--color-app-mod-${tone}`), key).toBe(fg)

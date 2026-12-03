@@ -16,8 +16,8 @@ describe("vùng chạm desktop khung app ≥ 40 px", () => {
     expect(css).toMatch(/\.app-side-theme \{[^}]*height: 40px/)
   })
 
-  it("rail thu gọn: mục menu cao 40 (đè size-8! của shadcn)", () => {
-    expect(css).toMatch(/\[data-collapsible="icon"\]\s*\[data-slot="sidebar-menu-button"\] \{[^}]*height: 40px !important/)
+  it("rail thu gọn: mục menu cao 44 (đè size-8! của shadcn)", () => {
+    expect(css).toMatch(/\[data-collapsible="icon"\]\s*\[data-slot="sidebar-menu-button"\] \{[^}]*height: 44px !important/)
   })
 
   it("sidebar-content tự cuộn khi menu dài hơn màn", () => {

@@ -172,7 +172,7 @@ html:root[data-ui="app"] [data-slot="sidebar-menu"] {
   gap: 1px;
 }
 
-/* ---- 1 mục menu: cao 32px, bo 7px, chữ tối trên nền sáng ----------------- */
+/* ---- 1 mục menu: cao 40px, chữ #1f2937 (`--sidebar-foreground`) trên nền trắng ---------------------- */
 html:root[data-ui="app"] [data-slot="sidebar-menu-button"] {
   display: flex;
   align-items: center;
@@ -193,8 +193,18 @@ html:root[data-ui="app"] [data-slot="sidebar-menu-button"]:hover {
   background: var(--sidebar-accent);
   color: var(--sidebar-foreground);
 }
+/* mục PHÂN HỆ «Ô màu nhạt» (có ô icon `<ModuleIcon>`, `module-icon.css`): cao 44px, ô 30×30 cách chữ 12px, chữ 15px;
+   đang chọn = nền #f3f4f6 + chữ 600 + ô nền đặc icon trắng. Hàng khác (Khách gần đây…) giữ cỡ 40px ở trên. */
+html:root[data-ui="app"] [data-slot="sidebar-menu-button"]:has(> .app-mod-ico) {
+  gap: 12px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 15px;
+}
 
-/* icon mục menu — 16px, xám, đậm hơn khi hover/đang mở. Màu qua
+/* icon TRƠN của hàng menu không có ô phân hệ — 18px, xám, đậm hơn khi hover/đang mở (mục phân hệ dùng ô
+   `.app-mod-ico`, màu ở `module-icon.css`). Màu qua
    `--color-app-sidebar-muted` (`app-tokens.css`) — trước hardcode
    `#787774` trần, cùng hex tại nút "Tìm"/"Thêm khách" từng đo 4,47:1 trên
    trắng (dưới AA chữ, dù đạt AA đồ hoạ 3:1 cho icon thuần) — gom về 1 token
@@ -212,10 +222,10 @@ html:root[data-ui="app"] [data-slot="sidebar-menu-button"]:hover > svg:first-chi
 html:root[data-ui="app"] [data-slot="sidebar-menu-button"][data-active] > svg:first-child {
   color: var(--sidebar-primary-foreground);
 }
-/* Mục đang mở dạng pill xanh nhạt, chữ xanh đậm, đậm hơn một bậc. */
+/* Mục đang mở: nền xám nhạt (`.app-nav-active` ở app-tokens.css), chữ 600, không viền. */
 html:root[data-ui="app"] [data-slot="sidebar-menu-button"][data-active] {
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px var(--sidebar-border);
+  font-weight: 600;
+  box-shadow: none;
 }
 
 /* nhãn đếm/"Mới" cạnh mục menu */
@@ -338,6 +348,7 @@ html:root[data-ui="app"] [data-slot="sidebar-menu-sub"]::before {
   background: var(--sidebar-border);
 }
 html:root[data-ui="app"] [data-slot="sidebar-menu-sub-button"] {
+  gap: 10px;
   height: 40px;
   min-height: 40px;
   padding: 0 8px;
@@ -353,14 +364,12 @@ html:root[data-ui="app"] [data-slot="sidebar-menu-sub-button"]:hover {
 html:root[data-ui="app"] [data-slot="sidebar-menu-sub-button"][data-active] {
   background: var(--sidebar-primary);
   border: none;
-  box-shadow: inset 0 0 0 1px var(--sidebar-border);
+  box-shadow: none;
   color: var(--sidebar-primary-foreground);
-  font-weight: 500;
+  font-weight: 600;
 }
 
-/* icon mục con — CÙNG nguồn lucide 16px của mục cha (xem
-   `sidebar-items.tsx` `NavIcon`), chỉ đổi tông cho khớp chữ nhạt hơn của
-   hàng con. Không có rule này thì `[&>svg]:size-4` của Tailwind (base
+/* icon TRƠN của mục con (mục con phân hệ dùng ô `.app-mod-ico` cỡ sm — `sidebar-items.tsx` `NavIcon`). Không có rule này thì `[&>svg]:size-4` của Tailwind (base
    `sidebar.tsx`) vẫn ra đúng 16px, nhưng KHÔNG đổi màu theo active/hover —
    phải khai tường minh như mục cha (đặc tả specificity ở đầu file). */
 html:root[data-ui="app"] [data-slot="sidebar-menu-sub-button"] > svg:first-child {
@@ -391,7 +400,7 @@ html:root[data-ui="app"]
   [data-slot="sidebar"][data-collapsible="icon"]
   [data-slot="sidebar-menu-button"] {
   width: 100% !important;
-  height: 40px !important;
+  height: 44px !important;
   min-height: 40px;
   justify-content: center;
   padding: 0 !important;
@@ -399,7 +408,7 @@ html:root[data-ui="app"]
 }
 html:root[data-ui="app"]
   [data-slot="sidebar"][data-collapsible="icon"]
-  [data-slot="sidebar-menu-button"] > span,
+  [data-slot="sidebar-menu-button"] > span:not(.app-mod-ico),
 html:root[data-ui="app"]
   [data-slot="sidebar"][data-collapsible="icon"]
   .app-nav-tag,

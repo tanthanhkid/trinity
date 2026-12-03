@@ -129,9 +129,9 @@ describe("app-tokens.css — giá trị KHỚP theme.css", () => {
     ["--radius", "10px"], // demo --radius
     // Sidebar: nền panel trắng, mục đang mở = nền --sunken + chữ --ink (như demo).
     ["--sidebar", "#ffffff"],
-    ["--sidebar-foreground", "#4a4d57"],
-    ["--sidebar-primary", "#f5f5f3"],
-    ["--sidebar-primary-foreground", "#17181c"],
+    ["--sidebar-foreground", "#1f2937"], // «Ô màu nhạt» 12/2026: chữ menu đậm hơn
+    ["--sidebar-primary", "#f3f4f6"],
+    ["--sidebar-primary-foreground", "#1f2937"],
     ["--sidebar-border", "#ebebe8"],
     ["--sidebar-ring", "#3f7fb3"],
   ])("%s = %s", (token, value) => {

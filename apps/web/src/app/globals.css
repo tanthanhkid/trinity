@@ -8,6 +8,7 @@
 @import "../styles/app-tokens.css";
 /* Dáng cây menu trái v2 — port nguyên CSS sidebar của bản demo (xem đầu file đó). */
 @import "../styles/app-sidebar.css";
+@import "../styles/module-icon.css";
 /* Thành phần dùng chung của bản «Tương tác Facebook» (12/2026): tab trang, segmented, khung giả lập, agent thu gọn. */
 @import "../styles/fb.css";
 

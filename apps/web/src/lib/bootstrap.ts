@@ -81,14 +81,14 @@ function load(): Load | null {
   }
   // Phiên «chưa có công ty» (/chua-co-cong-ty): bootstrap là API công ty, chắc chắn 401 ⇒ không gọi.
   if (!token || isNoOrgToken(token)) return null
+  // Màn đăng nhập/đăng ký xoá token ngay khi mount: lượt bootstrap của token cũ sẽ đi trần (401 đỏ console) và vô ích.
+  if (typeof window !== 'undefined' && /^\/(login|register)(\/|$)/.test(window.location.pathname)) return null
   if (current && current.token === token) return current
   if (Date.now() - failedAt < RETRY_AFTER_FAIL_MS) return null
   const state: Load = { token, promise: Promise.resolve(null), loadedAt: 0, used: new Set() }
   state.promise = (async () => {
     try {
-      // Gắn đúng token đã chụp: màn /login, /register xoá token NGAY sau khi các hook gọi bootstrap — interceptor đọc kho lúc
-      // gửi thì thấy rỗng ⇒ gửi không token ⇒ 401 đỏ console. Token cũ vẫn hợp lệ; kết quả gắn với `state.token` nên không lẫn phiên.
-      const res = await apiClient.get<unknown>(buildUrl(), { headers: { Authorization: `Bearer ${token}` } })
+      const res = await apiClient.get<unknown>(buildUrl())
       const d = res?.data
       if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('bootstrap: body lạ')
       state.loadedAt = Date.now()

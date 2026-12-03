@@ -144,6 +144,8 @@ async fn teardown() {
     exec(
         "DELETE FROM facebook_broadcast_recipients WHERE broadcast_id IN (SELECT id FROM facebook_broadcasts WHERE page_id LIKE 'xrf%');
          DELETE FROM facebook_broadcasts WHERE page_id LIKE 'xrf%';
+         DELETE FROM facebook_flow_runs WHERE flow_id IN (SELECT id FROM facebook_flows WHERE page_id LIKE 'xrf%');
+         DELETE FROM facebook_flows WHERE page_id LIKE 'xrf%';
          DELETE FROM facebook_chat_links WHERE page_id LIKE 'xrf%';
          DELETE FROM facebook_comment_rules WHERE name LIKE 'xrf%';
          DELETE FROM facebook_pages WHERE page_id LIKE 'xrf%';
@@ -181,9 +183,17 @@ async fn danh_sach_kich_ban_boc_data() {
     let r = call(&a, Method::GET, &format!("{B}/flows"), Some(ADMIN), None).await;
     assert_eq!(r.status, 200);
     assert!(r.body["data"].is_array(), "{}", r.body);
-    // Lượt chạy của một kịch bản cũng bọc `data` (kịch bản không tồn tại ⇒ 404, không phải mảng trần).
-    let r = call(&a, Method::GET, &format!("{B}/flows/999999/runs"), Some(ADMIN), None).await;
-    assert!(r.status == 404 || r.body["data"].is_array(), "{} {}", r.status, r.body);
+    // Lượt chạy của một kịch bản thật cũng bọc `data`.
+    let body = json!({ "name": "xrf kịch bản", "page_id": "xrfp", "trigger": "keyword", "keywords": ["chào"],
+        "steps": [{ "type": "text", "text": "Xin chào" }], "is_active": false });
+    let c = call(&a, Method::POST, &format!("{B}/flows"), Some(ADMIN), Some(body)).await;
+    assert_eq!(c.status, 201, "{}", c.body);
+    let id = c.body["id"].as_i64().expect("id kịch bản");
+    let r = call(&a, Method::GET, &format!("{B}/flows/{id}/runs"), Some(ADMIN), None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body["data"].is_array(), "{}", r.body);
+    let d = call(&a, Method::DELETE, &format!("{B}/flows/{id}"), Some(ADMIN), None).await;
+    assert_eq!(d.status, 204, "{}", d.body);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

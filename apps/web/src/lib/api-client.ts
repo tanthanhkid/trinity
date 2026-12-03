@@ -265,33 +265,49 @@ const apiClient: AxiosInstance = axios.create({
  * vòng. Làm mới lỗi ⇒ gửi bằng token cũ, nhánh 401 bên dưới quyết định như trước (không tự đăng xuất ở đây).
  */
 const EXPIRY_SKEW_MS = 5_000
-async function freshAccessToken(): Promise<string | null> {
+const PROACTIVE_COOLDOWN_MS = 30_000
+let proactiveBlockedUntil = 0
+// Đồng hồ máy chạy nhanh hơn máy chủ: token vừa làm mới đã "hết hạn" theo đồng hồ máy ⇒ tắt hẳn đường làm mới trước
+// (không thì mọi request đều làm mới); nhánh 401 vẫn lo như cũ.
+let proactiveDisabled = false
+async function freshAccessToken(url: string): Promise<string | null> {
   const token = getAccessToken()
-  if (!token || !getRefreshToken()) return token
+  // Mọi /auth/* (đăng xuất, đăng nhập email, nhận lời mời…) không làm mới trước: đăng xuất mà xoay refresh token thì gửi
+  // nhầm token cũ, các luồng còn lại không cần token phiên.
+  if (proactiveDisabled || url.includes('/auth/') || !token || !getRefreshToken()) return token
+  if (Date.now() < proactiveBlockedUntil) return token
   const exp = decodeJwtExpMs(token)
   if (exp == null || exp - Date.now() > EXPIRY_SKEW_MS) return token
   try {
-    return await performTokenRefresh()
+    const fresh = await performTokenRefresh()
+    const freshExp = decodeJwtExpMs(fresh)
+    if (freshExp != null && freshExp - Date.now() <= EXPIRY_SKEW_MS) proactiveDisabled = true
+    return fresh
   } catch {
+    proactiveBlockedUntil = Date.now() + PROACTIVE_COOLDOWN_MS
     return getAccessToken()
   }
+}
+
+function abortedConfig(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
+  const controller = new AbortController()
+  controller.abort()
+  config.signal = controller.signal
+  return config
 }
 
 apiClient.interceptors.request.use(
   async (config: InternalAxiosRequestConfig): Promise<InternalAxiosRequestConfig> => {
     // Block all requests once logout is triggered
-    if (isLoggingOut) {
-      const controller = new AbortController()
-      controller.abort()
-      config.signal = controller.signal
-      return config
-    }
+    if (isLoggingOut) return abortedConfig(config)
     // Mặc định JSON khiến axios biến FormData thành JSON (máy chủ báo "Thiếu tệp"): tệp luôn đi multipart, trình duyệt tự gắn boundary.
     if (typeof FormData !== 'undefined' && config.data instanceof FormData) config.headers.set('Content-Type', 'multipart/form-data')
     const url = config.url ?? ''
     const isAuthSkip = AUTH_SKIP_URLS.some((skip) => url.includes(skip))
     if (!isAuthSkip) {
-      const token = await freshAccessToken()
+      const token = await freshAccessToken(url)
+      // Trong lúc chờ làm mới mà phiên bị đăng xuất / đổi tổ chức ⇒ không gửi (tránh ghi dữ liệu vào nhầm tổ chức).
+      if (isLoggingOut) return abortedConfig(config)
       if (token) {
         config.headers.set('Authorization', `Bearer ${token}`)
       }

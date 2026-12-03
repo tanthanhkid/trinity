@@ -22,15 +22,25 @@ vi.mock("@/lib/token-storage", () => ({
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url")
 const jwt = (expSec: number) => `${b64({ alg: "HS256" })}.${b64({ sub: 1, exp: expSec })}.sig`
 
-import "@/lib/api-client"
-const interceptor = (): Interceptor => reqUse.mock.calls[0][0] as Interceptor
+// Mỗi test nạp lại module: trạng thái trong module (hạn chờ sau lỗi, cờ tắt vì lệch đồng hồ, cờ đăng xuất) không dính sang test sau.
+let interceptor: () => Interceptor
+async function loadClient() {
+  vi.resetModules()
+  reqUse.mockClear()
+  await import("@/lib/api-client")
+  const fn = reqUse.mock.calls[0][0] as Interceptor
+  interceptor = () => fn
+}
+const nowSec = () => Math.floor(Date.now() / 1000)
 
 function cfg(url: string) {
   const headers: Record<string, string> = {}
   return { url, headers: { set: (k: string, v: string) => { headers[k] = v } }, sent: headers }
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.restoreAllMocks()
+  await loadClient()
   postMock.mockReset()
   store.access = null
   store.refresh = null
@@ -67,5 +77,45 @@ describe("request interceptor — làm mới token TRƯỚC khi gửi", () => {
     const c = cfg("/contacts")
     await interceptor()(c)
     expect(c.sent.Authorization).toBe(`Bearer ${old}`)
+  })
+
+  it("/auth/* (đăng xuất…) không làm mới trước dù token hết hạn", async () => {
+    store.access = jwt(nowSec() - 60)
+    store.refresh = "rt"
+    await interceptor()(cfg("/auth/logout"))
+    expect(postMock).not.toHaveBeenCalled()
+  })
+
+  it("làm mới lỗi ⇒ 30 giây sau mới thử lại, không làm mới ở mọi request", async () => {
+    store.access = jwt(nowSec() - 60)
+    store.refresh = "rt"
+    postMock.mockRejectedValue(Object.assign(new Error("401"), { isAxiosError: true, response: { status: 401 } }))
+    await interceptor()(cfg("/contacts"))
+    expect(postMock).toHaveBeenCalledTimes(1)
+    await interceptor()(cfg("/deals"))
+    expect(postMock).toHaveBeenCalledTimes(1)
+    const t = Date.now() + 31_000
+    vi.spyOn(Date, "now").mockReturnValue(t)
+    await interceptor()(cfg("/deals"))
+    expect(postMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("đồng hồ máy nhanh hơn máy chủ (token mới vẫn «hết hạn») ⇒ tắt làm mới trước, không làm mới mỗi request", async () => {
+    store.access = jwt(nowSec() - 60)
+    store.refresh = "rt"
+    postMock.mockResolvedValue({ data: { access_token: jwt(nowSec() - 30), refresh_token: "rt2" } })
+    await interceptor()(cfg("/contacts"))
+    expect(postMock).toHaveBeenCalledTimes(1)
+    await interceptor()(cfg("/deals"))
+    expect(postMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("đang chờ làm mới thì phiên chuyển tổ chức ⇒ request bị huỷ, không gửi", async () => {
+    store.access = jwt(nowSec() - 60)
+    store.refresh = "rt"
+    postMock.mockResolvedValueOnce({ data: { access_token: jwt(nowSec() + 900), refresh_token: "rt2", org_switched: true } })
+    const c = cfg("/contacts") as ReturnType<typeof cfg> & { signal?: AbortSignal }
+    await interceptor()(c)
+    expect(c.signal?.aborted).toBe(true)
   })
 })

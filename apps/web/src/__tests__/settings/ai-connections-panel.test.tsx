@@ -13,6 +13,8 @@ const mockPatch = vi.fn()
 vi.mock("@/lib/api-client", () => ({ default: { get: (...a: unknown[]) => mockGet(...a), delete: (...a: unknown[]) => mockDelete(...a), patch: (...a: unknown[]) => mockPatch(...a) } }))
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock("sonner", () => ({ toast }))
+// Máy chủ bật Kết nối AI (badge/đề xuất chỉ gọi khi `/setup/status` có `mcp_url`).
+vi.mock("@/hooks/use-setup-status", () => ({ useSetupStatus: () => ({ data: { mcp_url: "https://crm.example.vn/mcp" } }) }))
 
 import { AiConnectionsPanel } from "@/app/(dashboard)/settings/_components/integrations/ai-connections-panel"
 

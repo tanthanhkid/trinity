@@ -4,6 +4,7 @@ import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
+import { useActiveTabInView } from "@/hooks/use-active-tab-in-view"
 
 function Tabs({
   className,
@@ -49,8 +50,11 @@ function TabsList({
   layout = "compact",
   ...props
 }: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+  // Dải tab cuộn ngang trên điện thoại ⇒ tab đang chọn tự cuộn vào tầm nhìn.
+  const ref = useActiveTabInView<HTMLDivElement>()
   return (
     <TabsPrimitive.List
+      ref={ref}
       data-slot="tabs-list"
       data-variant={variant}
       className={cn(tabsListVariants({ variant, layout }), className)}

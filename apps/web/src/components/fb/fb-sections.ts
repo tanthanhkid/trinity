@@ -47,7 +47,7 @@ export const FB_SECTIONS: readonly FbSection[] = [
     title: "Lịch đăng bài",
     routes: ["/marketing/noi-dung", "/marketing/hieu-qua/bai-dang"],
     tabs: [
-      { href: "/marketing/noi-dung/lich", label: "Lịch", feature: "social_posting", permission: "social.post", match: ["/marketing/noi-dung/bai-dang", "/marketing/noi-dung/soan", "/marketing/noi-dung/kenh"] },
+      { href: "/marketing/noi-dung/lich", label: "Lịch", feature: "social_posting", permission: "social.post", match: ["/marketing/noi-dung/bai-dang", "/marketing/noi-dung/kenh"] },
       { href: "/marketing/noi-dung/nhap", label: "Bản nháp", feature: "social_posting", permission: "social.post" },
       { href: "/marketing/noi-dung/thu-vien", label: "Ảnh & mẫu câu", feature: "social_posting", permission: "social.post" },
       { href: "/marketing/hieu-qua/bai-dang", label: "Thống kê", feature: "social_posting", permission: "social.post" },

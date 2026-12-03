@@ -84,12 +84,12 @@ export function BulkTransferContactsDialog({
     <Dialog open={open} onOpenChange={(o) => { if (!o) handleClose() }}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Chuyển {contactIds.length} khách hàng cho sale khác</DialogTitle>
+          <DialogTitle>Chuyển {contactIds.length} khách hàng cho người phụ trách khác</DialogTitle>
         </DialogHeader>
         <div className="space-y-3">
           <Input
             autoFocus
-            placeholder={isLoading ? "Đang tải..." : "Tìm sale..."}
+            placeholder={isLoading ? "Đang tải..." : "Tìm người phụ trách..."}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -110,7 +110,7 @@ export function BulkTransferContactsDialog({
               ))
             ) : (
               <div className="px-3 py-4 text-center text-sm text-muted-foreground">
-                {isLoading ? "Đang tải..." : "Không tìm thấy sale phù hợp trong phạm vi quản lý."}
+                {isLoading ? "Đang tải..." : "Không tìm thấy người phụ trách phù hợp trong phạm vi quản lý."}
               </div>
             )}
           </div>

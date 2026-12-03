@@ -50,7 +50,7 @@ export function WebhookSourceCard({
         </div>
 
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <dt>Sale nhận khách</dt><dd className="text-right text-foreground">{assigneeName}</dd>
+          <dt>Người nhận khách</dt><dd className="text-right text-foreground">{assigneeName}</dd>
           <dt>Nguồn khách</dt><dd className="text-right text-foreground">{sourceLabel}</dd>
           <dt>Nhận lần gần nhất</dt><dd className="text-right">{s.last_received_at ? formatDateTimeVn(s.last_received_at) : "Chưa nhận"}</dd>
         </dl>

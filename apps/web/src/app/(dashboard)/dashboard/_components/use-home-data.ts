@@ -16,7 +16,7 @@ import { usePermissions } from '@/lib/rbac'
 import { todayVn } from '@/lib/format'
 import { useUnreadCount } from '@/hooks/use-unread-count'
 import { fromBootstrap } from '@/lib/bootstrap'
-import { AI_ACTIONS_KEY, useAiActionsPendingCount } from '@/hooks/ai-actions/use-ai-actions'
+import { AI_ACTIONS_KEY, useAiActionsAvailable, useAiActionsPendingCount } from '@/hooks/ai-actions/use-ai-actions'
 import type { AiActionPage } from '@/lib/ai-actions'
 import { useAiConnections } from '@/app/(dashboard)/settings/_components/integrations/use-ai-connections'
 import type { NotificationsPage } from '@/hooks/use-notifications-list'
@@ -33,8 +33,10 @@ async function fetchAiActions(
 
 /** 50 hoạt động AI mới nhất của mình (mới nhất trước) — trang chủ lọc lấy phần của hôm nay. */
 export function useRecentAiActions() {
+  const available = useAiActionsAvailable()
   return useQuery<AiActionPage>({
     queryKey: [...AI_ACTIONS_KEY, 'home', todayVn()],
+    enabled: available,
     queryFn: () => fetchAiActions({ limit: HOME_LIMIT }, 'ai_actions_home'),
     staleTime: 30_000,
     refetchInterval: 60_000,
@@ -45,8 +47,10 @@ export function useRecentAiActions() {
 
 /** Đề xuất AI đang chờ chính mình duyệt (chỉ có khi quản trị bật "Yêu cầu duyệt", hoặc còn đề xuất cũ). */
 export function usePendingAiActions() {
+  const available = useAiActionsAvailable()
   return useQuery<AiActionPage>({
     queryKey: [...AI_ACTIONS_KEY, 'home', 'pending'],
+    enabled: available,
     queryFn: () => fetchAiActions({ limit: 5, status: 'pending' }, 'ai_actions_pending'),
     staleTime: 30_000,
     retry: false,

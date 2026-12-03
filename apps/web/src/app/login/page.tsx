@@ -13,6 +13,7 @@ import { ArrowLeft, CircleAlert, Eye, EyeOff, Loader2, Mail } from "lucide-react
 import { useQueryClient } from "@tanstack/react-query"
 import {
   getLoginMethods,
+  getMe,
   googleStartUrl,
   isSignupEnabled,
   login,
@@ -21,7 +22,7 @@ import {
   type LoginMethods,
   type LoginResult,
 } from "@/lib/auth-api"
-import { landingPath } from "@/lib/landing"
+import { NO_ORG_PATH, landingPath } from "@/lib/landing"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { OtpInput, isCompleteCode } from "@/components/auth/otp-input"
 import { GoogleMark } from "@/components/auth/google-mark"
@@ -32,7 +33,7 @@ import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { resetLogoutState } from "@/lib/api-client"
 import { describeError, serverSentence } from "@/lib/error-messages"
 import { logFrontendError } from "@/lib/fe-logger"
-import { setAccessToken, setRefreshToken, clearTokens } from "@/lib/token-storage"
+import { setAccessToken, setRefreshToken, clearTokens, getAccessToken, getRefreshToken } from "@/lib/token-storage"
 import { useAuthStore } from "@/store/auth"
 import { useAppDocumentTheme } from "@/hooks/use-app-shell"
 import { appFont } from "@/lib/app-font"
@@ -134,16 +135,29 @@ export default function LoginPage() {
   // `(dashboard)` để token và phần vá tương phản áp nhất quán ở cả hai.
   useAppDocumentTheme(appFont.variable)
 
-  // LUÔN clear (không check accessToken) vì stale trinity_access_token /
-  // trinity_refresh_token trong
-  // localStorage có thể còn tồn tại dù Zustand store đã null (race giữa logout
+  /** Lượt kiểm phiên cũ; đăng nhập mới (`finish`) tăng số ⇒ kết quả kiểm cũ về muộn bị bỏ (không xoá token vừa cấp). */
+  const sessionCheck = useRef(0)
+  // Đã đăng nhập (store có người dùng + đủ token trong máy) ⇒ hỏi `/auth/me` (api-client tự làm mới token hết hạn):
+  // còn phiên thì vào thẳng Tổng quan (hoặc `next`), không thì dọn như cũ. Còn lại LUÔN clear vì stale
+  // trinity_access_token / trinity_refresh_token trong localStorage có thể còn dù Zustand store đã null (race giữa logout
   // flow và persist rehydrate). `clearTokens()` xoá cả 4 key.
   useEffect(() => {
     if (!hasHydrated) return
     resetLogoutState()
-    queryClient.clear()
-    clearTokens()
-    clearAuth()
+    const reset = () => {
+      queryClient.clear()
+      clearTokens()
+      clearAuth()
+    }
+    if (!getAccessToken() || !getRefreshToken()) return reset()
+    const st = useAuthStore.getState()
+    if (!st.user && !st.noOrg) return reset()
+    if (st.noOrg) return router.replace(NO_ORG_PATH)
+    const gen = ++sessionCheck.current
+    getMe().then(
+      () => { if (gen === sessionCheck.current) router.replace(landingPath({}, readNext())) },
+      () => { if (gen === sessionCheck.current) reset() },
+    )
   }, [hasHydrated]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cách đăng nhập máy chủ bật + đăng ký công ty + lỗi Google trên URL.
@@ -193,6 +207,7 @@ export default function LoginPage() {
   }
 
   function finish(res: LoginResult) {
+    sessionCheck.current++
     setAccessToken(res.tokens.accessToken)
     setRefreshToken(res.tokens.refreshToken)
     setAuth(res, res.tokens)

@@ -8,6 +8,7 @@ import { buttonVariants } from "@/components/ui/button-variants"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { usePermissions } from "@/lib/rbac"
 import { cn } from "@/lib/utils"
+import { useActiveTabInView } from "@/hooks/use-active-tab-in-view"
 import { PageTabs } from "@/components/fb/page-tabs"
 import { fbSectionFor, visibleTabs } from "@/components/fb/fb-sections"
 import { MARKETING_GROUPS, MARKETING_HOME, MK, activeItem, visibleItems, type MarketingGroup } from "./marketing-nav"
@@ -46,6 +47,7 @@ function MobileChips({ items, current, group }: { items: ReturnType<typeof visib
   const groups = MARKETING_GROUPS.filter((g) => items.some((i) => i.group === g.key))
   const [picked, setPicked] = useState<MarketingGroup | undefined>(undefined)
   const on = picked ?? group ?? groups[0]?.key
+  const chipsRef = useActiveTabInView<HTMLElement>()
   if (!groups.length) return null
   return (
     <div className="space-y-2 lg:hidden">
@@ -58,7 +60,7 @@ function MobileChips({ items, current, group }: { items: ReturnType<typeof visib
           </button>
         ))}
       </div>
-      <nav aria-label="Mục trong nhóm" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
+      <nav ref={chipsRef} aria-label="Mục trong nhóm" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1">
         {items.filter((i) => i.group === on).map((i) => (
           <Link key={i.href} href={i.href} aria-current={i.href === current ? "page" : undefined}
             className={cn("inline-flex min-h-11 shrink-0 items-center rounded-[10px] px-3 text-sm font-medium",

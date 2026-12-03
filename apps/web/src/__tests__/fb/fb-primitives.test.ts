@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { pickCurrentFanpage, fanpageNeedsReconnect } from "@/hooks/use-current-fanpage"
 import { activePageTab } from "@/components/fb/page-tabs"
+import { FB_SECTIONS } from "@/components/fb/fb-sections"
 import { fanpageInitials } from "@/components/app-shell/fanpage-switcher"
 import { collectMenuHrefs, resolveActiveHref, isItemActive } from "@/components/app-shell/nav-active"
 import { menuItems } from "@/components/nav-config"
@@ -36,6 +37,12 @@ describe("Tab trang", () => {
     expect(activePageTab("/marketing/tu-dong/kich-ban", tabs)).toBe("/marketing/tu-dong/kich-ban")
     expect(activePageTab("/marketing/tu-dong/mau/chao-khach", tabs)).toBe("/marketing/tu-dong/mau")
     expect(activePageTab("/contacts", tabs)).toBeNull()
+  })
+  it("màn soạn bài không tô sáng tab «Lịch» (Bài đã đăng, Kênh vẫn thuộc Lịch)", () => {
+    const lich = FB_SECTIONS.find((s) => s.key === "lich-dang")!.tabs
+    expect(activePageTab("/marketing/noi-dung/soan", lich)).toBeNull()
+    expect(activePageTab("/marketing/noi-dung/bai-dang", lich)).toBe("/marketing/noi-dung/lich")
+    expect(activePageTab("/marketing/noi-dung/kenh", lich)).toBe("/marketing/noi-dung/lich")
   })
 })
 

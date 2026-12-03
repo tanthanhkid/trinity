@@ -482,7 +482,7 @@ async fn sample_data(tx: &mut TenantTx, admin_id: i32, password: &str) -> Result
             sale1_id,
         ),
         ("Hợp đồng năm - Phạm Gia Huy", 80_000_000, "won", 3, sale1_id),
-        ("Đào tạo đội sale - Ngô Đức Mạnh", 25_000_000, "open", 6, sale2_id),
+        ("Đào tạo đội bán hàng - Ngô Đức Mạnh", 25_000_000, "open", 6, sale2_id),
     ];
     let mut new_deals = 0;
     for (title, value, status, contact_idx, owner) in deals {

@@ -19,7 +19,7 @@ import { getApiErrorMessage } from "@/lib/api-client"
 import { usePermissions } from "@/lib/rbac"
 import { useTransferContact, useAssignableContactSales } from "@/hooks/use-contact-transfer"
 
-const DEFAULT_REASON = "Chuyển khách hàng cho sale khác"
+const DEFAULT_REASON = "Chuyển khách hàng cho người phụ trách khác"
 
 /** Option sale; luôn có người đang phụ trách dù họ không nằm trong danh sách được phép nhận. */
 export function buildSaleOptions(
@@ -80,7 +80,7 @@ export function ReassignContactSaleButton({
       { new_assigned_to: target, reason: note.trim() || DEFAULT_REASON },
       {
         onSuccess: () => {
-          toast.success("Đã chuyển khách hàng cho sale mới")
+          toast.success("Đã chuyển khách hàng cho người phụ trách mới")
           setOpen(false)
         },
         onError: (e) => toast.error(getApiErrorMessage(e, "Không thể chuyển khách hàng. Vui lòng thử lại.")),
@@ -95,7 +95,7 @@ export function ReassignContactSaleButton({
         variant="outline"
         size="sm"
         onClick={openDialog}
-        title="Chuyển khách hàng cho sale khác"
+        title="Chuyển khách hàng cho người phụ trách khác"
         className="h-9 text-sm"
       >
         <ArrowRightLeft className="mr-1.5 h-4 w-4" />
@@ -109,7 +109,7 @@ export function ReassignContactSaleButton({
           <div className="space-y-3">
             <div>
               <label htmlFor="reassign-contact-sale" className="mb-1 block text-sm font-medium text-muted-foreground">
-                Sale phụ trách
+                Người phụ trách
               </label>
               <InlineSelect<number>
                 id="reassign-contact-sale"
@@ -118,8 +118,8 @@ export function ReassignContactSaleButton({
                 onChange={setTarget}
                 loading={isLoading && options.length === 0}
                 searchable
-                placeholder="Chọn sale…"
-                emptyText="Không có sale phù hợp trong phạm vi quản lý"
+                placeholder="Chọn người phụ trách…"
+                emptyText="Không có người phụ trách phù hợp trong phạm vi quản lý"
               />
               <p className="mt-1 text-sm text-muted-foreground">
                 Mặc định là sale đang phụ trách khách hàng này. Chọn sale khác để chuyển.

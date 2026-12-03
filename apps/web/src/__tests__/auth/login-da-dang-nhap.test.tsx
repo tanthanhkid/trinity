@@ -1,19 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, waitFor } from '@testing-library/react'
 
-/** `/login` khi máy còn phiên: hỏi `/auth/me` rồi vào thẳng Tổng quan; phiên chết thì dọn token như cũ. */
+/** `/login` khi máy còn phiên: vào thẳng Tổng quan (phiên chết thì màn đích tự dọn rồi đưa về đây); không thì dọn như cũ. */
 const h = vi.hoisted(() => ({
   replace: vi.fn(),
-  getMe: vi.fn(),
-  setAuth: vi.fn(),
   clearTokens: vi.fn(),
   clearAuth: vi.fn(),
   state: { user: { id: 1 } as unknown, noOrg: false },
   tokens: { at: 'at' as string | null, rt: 'rt' as string | null },
+  search: '',
 }))
 
 vi.mock('@/lib/auth-api', () => ({
-  getMe: h.getMe,
   login: vi.fn(),
   isSignupEnabled: () => Promise.resolve(false),
   getLoginMethods: () =>
@@ -32,10 +30,10 @@ vi.mock('@/lib/token-storage', () => ({
 vi.mock('@/store/auth', () => {
   const useAuthStore = Object.assign(
     vi.fn((sel?: (s: unknown) => unknown) => {
-      const s = { _hasHydrated: true, setAuth: h.setAuth, clearAuth: h.clearAuth }
+      const s = { _hasHydrated: true, setAuth: vi.fn(), clearAuth: h.clearAuth }
       return sel ? sel(s) : s
     }),
-    { getState: () => h.state, setState: vi.fn() },
+    { getState: () => h.state },
   )
   return { useAuthStore }
 })
@@ -54,65 +52,26 @@ describe('/login khi đã đăng nhập', () => {
     vi.clearAllMocks()
     h.state = { user: { id: 1 }, noOrg: false }
     h.tokens = { at: 'at', rt: 'rt' }
+    window.history.replaceState(null, '', '/login')
   })
 
   it('còn phiên ⇒ vào Tổng quan, không xoá token', async () => {
-    h.getMe.mockResolvedValue({ user: { id: 1 } })
     await renderLogin()
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith('/dashboard'))
     expect(h.clearTokens).not.toHaveBeenCalled()
-    expect(h.setAuth).toHaveBeenCalled()
   })
 
-  it('mất mạng (không phản hồi) ⇒ giữ phiên, hiện form', async () => {
-    h.getMe.mockRejectedValue(Object.assign(new Error('Network Error'), { isAxiosError: true }))
-    const { findByRole } = await renderLogin()
-    expect(await findByRole('button', { name: /^đăng nhập$/i })).toBeTruthy()
-    expect(h.clearTokens).not.toHaveBeenCalled()
-    expect(h.replace).not.toHaveBeenCalled()
-  })
-
-  it('refresh token đã hết hạn ⇒ dọn ngay, không gọi máy chủ', async () => {
-    const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '')
-    h.tokens = { at: 'at', rt: `${b64({ alg: 'HS256' })}.${b64({ exp: Math.floor(Date.now() / 1000) - 60 })}.sig` }
+  it('giữ `next` của luồng cấp quyền AI', async () => {
+    window.history.replaceState(null, '', `/login?next=${encodeURIComponent('/oauth/authorize?client_id=x')}`)
     await renderLogin()
-    await waitFor(() => expect(h.clearTokens).toHaveBeenCalled())
-    expect(h.getMe).not.toHaveBeenCalled()
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith('/oauth/authorize?client_id=x'))
   })
 
-  it('lỗi khác (vd lời gọi bị huỷ vì api-client đang đăng xuất) ⇒ dọn, không vào Tổng quan', async () => {
-    h.getMe.mockRejectedValue(new Error('canceled'))
-    await renderLogin()
-    await waitFor(() => expect(h.clearTokens).toHaveBeenCalled())
-    expect(h.replace).not.toHaveBeenCalled()
-  })
-
-  it('/auth/me báo phiên chưa có công ty ⇒ màn riêng', async () => {
-    h.getMe.mockResolvedValue({ no_org: true })
-    await renderLogin()
-    await waitFor(() => expect(h.replace).toHaveBeenCalledWith('/chua-co-cong-ty'))
-  })
-
-  it('đang kiểm phiên ⇒ form bị thay bằng vòng chờ', async () => {
-    h.getMe.mockReturnValue(new Promise(() => {}))
-    const { findByRole, queryByRole } = await renderLogin()
-    expect(await findByRole('status', { name: /đang kiểm phiên/i })).toBeTruthy()
-    expect(queryByRole('button', { name: /^đăng nhập$/i })).toBeNull()
-  })
-
-  it('phiên chết (/auth/me 401) ⇒ ở lại đăng nhập, dọn token', async () => {
-    h.getMe.mockRejectedValue({ response: { status: 401 } })
-    await renderLogin()
-    await waitFor(() => expect(h.clearTokens).toHaveBeenCalled())
-    expect(h.clearAuth).toHaveBeenCalled()
-    expect(h.replace).not.toHaveBeenCalled()
-  })
-
-  it('token sót trong máy nhưng store không có người dùng ⇒ dọn, không hỏi máy chủ', async () => {
+  it('token sót trong máy nhưng store không có người dùng ⇒ dọn, ở lại', async () => {
     h.state = { user: null, noOrg: false }
     await renderLogin()
     await waitFor(() => expect(h.clearTokens).toHaveBeenCalled())
-    expect(h.getMe).not.toHaveBeenCalled()
+    expect(h.clearAuth).toHaveBeenCalled()
     expect(h.replace).not.toHaveBeenCalled()
   })
 
@@ -120,13 +79,12 @@ describe('/login khi đã đăng nhập', () => {
     h.tokens = { at: 'at', rt: null }
     await renderLogin()
     await waitFor(() => expect(h.clearTokens).toHaveBeenCalled())
-    expect(h.getMe).not.toHaveBeenCalled()
+    expect(h.replace).not.toHaveBeenCalled()
   })
 
   it('phiên «chưa có công ty» ⇒ màn riêng', async () => {
     h.state = { user: null, noOrg: true }
     await renderLogin()
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith('/chua-co-cong-ty'))
-    expect(h.getMe).not.toHaveBeenCalled()
   })
 })

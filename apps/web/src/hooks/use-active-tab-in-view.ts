@@ -29,23 +29,37 @@ export function useActiveTabInView<T extends HTMLElement>(): (el: T | null) => v
   useEffect(() => {
     if (!list) return
     let last: { el: HTMLElement; left: number; width: number } | null = null
+    /** Tab đang chọn còn nằm trọn trong tầm nhìn (người dùng chưa vuốt nó ra ngoài). */
+    let followed = true
+    const visible = (item: HTMLElement) => {
+      const b = list.getBoundingClientRect(), r = item.getBoundingClientRect()
+      return r.left >= b.left - 1 && r.right <= b.right + 1
+    }
     const reveal = (force: boolean) => {
       const item = list.querySelector<HTMLElement>(ACTIVE)
       if (!item) return
-      // Chỉ cuộn khi tab đang chọn ĐỔI hoặc bị dời chỗ/đổi cỡ (tab trước nó ẩn đi…), khi mở màn, khi đổi cỡ dải: badge số
-      // đếm của tab KHÁC hiện ra không kéo dải về khi người dùng đang vuốt.
       const box = { el: item, left: item.offsetLeft, width: item.offsetWidth }
-      const same = last && last.el === box.el && last.left === box.left && last.width === box.width
+      const changed = !last || last.el !== item
+      const moved = !changed && (last!.left !== box.left || last!.width !== box.width)
       last = box
-      if (!force && same) return
+      // Cuộn khi: mở màn / đổi cỡ dải (force), đổi tab, hoặc tab đang chọn bị dời chỗ (tab trước nó ẩn đi…) MÀ người dùng
+      // chưa vuốt nó ra ngoài — badge hiện ra lúc đang vuốt xem tab khác thì không kéo dải về.
+      if (!force && !changed && !(moved && followed)) return
       revealInList(list, item)
+      followed = true
     }
+    const onScroll = () => {
+      const item = list.querySelector<HTMLElement>(ACTIVE)
+      followed = !item || visible(item)
+    }
+    list.addEventListener("scroll", onScroll, { passive: true })
     reveal(true)
     const mo = new MutationObserver(() => reveal(false))
     mo.observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-active", "aria-current"] })
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => reveal(true))
     ro?.observe(list)
     return () => {
+      list.removeEventListener("scroll", onScroll)
       mo.disconnect()
       ro?.disconnect()
     }

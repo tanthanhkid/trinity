@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import axios from "axios"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
@@ -14,7 +13,6 @@ import { ArrowLeft, CircleAlert, Eye, EyeOff, Loader2, Mail } from "lucide-react
 import { useQueryClient } from "@tanstack/react-query"
 import {
   getLoginMethods,
-  getMe,
   googleStartUrl,
   isSignupEnabled,
   login,
@@ -23,7 +21,7 @@ import {
   type LoginMethods,
   type LoginResult,
 } from "@/lib/auth-api"
-import { NO_ORG_PATH, landingPath } from "@/lib/landing"
+import { landingPath } from "@/lib/landing"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { OtpInput, isCompleteCode } from "@/components/auth/otp-input"
 import { GoogleMark } from "@/components/auth/google-mark"
@@ -39,8 +37,6 @@ import { useAuthStore } from "@/store/auth"
 import { useAppDocumentTheme } from "@/hooks/use-app-shell"
 import { appFont } from "@/lib/app-font"
 import { safeNextPath } from "@/lib/oauth-authorize"
-import { decodeJwtExpMs } from "@/lib/jwt-exp"
-import type { AuthMe } from "@/types/auth"
 import { LoginBrandPanel } from "./_components/login-brand-panel"
 
 const loginSchema = z.object({
@@ -138,62 +134,22 @@ export default function LoginPage() {
   // `(dashboard)` để token và phần vá tương phản áp nhất quán ở cả hai.
   useAppDocumentTheme(appFont.variable)
 
-  /** Lượt kiểm phiên cũ; đăng nhập mới (`finish`) tăng số ⇒ kết quả kiểm cũ về muộn bị bỏ (không xoá token vừa cấp). */
-  const sessionCheck = useRef(0)
-  /** Đang hỏi `/auth/me` cho phiên còn trong máy ⇒ hiện vòng chờ thay form. */
-  const [checkingSession, setCheckingSession] = useState(false)
-  // Đã đăng nhập (store có người dùng + đủ token trong máy) ⇒ hỏi `/auth/me` (api-client tự làm mới token hết hạn):
-  // còn phiên thì vào thẳng Tổng quan (hoặc `next`), không thì dọn như cũ. Còn lại LUÔN clear vì stale
-  // trinity_access_token / trinity_refresh_token trong localStorage có thể còn dù Zustand store đã null (race giữa logout
-  // flow và persist rehydrate). `clearTokens()` xoá cả 4 key.
+  // Đã đăng nhập (store có người dùng + đủ token trong máy) ⇒ vào thẳng Tổng quan (hoặc `next`), không gọi máy chủ ở đây:
+  // phiên chết thì api-client ở màn đích làm mới thất bại ⇒ dọn token rồi đưa về /login (không lặp vì token đã xoá).
+  // Không kiểm ngay tại /login để khỏi chạy song song lượt làm mới token của phiên cũ với lượt đăng nhập mới.
+  // Còn lại LUÔN clear vì stale trinity_access_token / trinity_refresh_token trong localStorage có thể còn dù Zustand
+  // store đã null (race giữa logout flow và persist rehydrate). `clearTokens()` xoá cả 4 key.
   useEffect(() => {
     if (!hasHydrated) return
     resetLogoutState()
-    const reset = () => {
-      queryClient.clear()
-      clearTokens()
-      clearAuth()
+    const st = getAccessToken() && getRefreshToken() ? useAuthStore.getState() : null
+    if (st && (st.user || st.noOrg)) {
+      router.replace(landingPath({ noOrg: st.noOrg }, readNext()))
+      return
     }
-    const access = getAccessToken()
-    if (!access) return reset()
-    const refresh = getRefreshToken()
-    if (!refresh) return reset()
-    // Refresh token đã hết hạn ⇒ phiên chết chắc chắn: dọn ngay, không gọi máy chủ (giữ `?next=`).
-    const refreshExp = decodeJwtExpMs(refresh)
-    if (refreshExp != null && refreshExp <= Date.now()) return reset()
-    const st = useAuthStore.getState()
-    if (!st.user && !st.noOrg) return reset()
-    if (st.noOrg) return router.replace(NO_ORG_PATH)
-    const gen = ++sessionCheck.current
-    // Khoá form trong lúc kiểm: api-client có thể đang làm mới token của phiên cũ — đăng nhập tài khoản khác cùng lúc
-    // thì token cũ ghi đè token mới. Máy chủ treo quá 10 giây ⇒ trả form (kết quả về muộn bị bỏ).
-    queueMicrotask(() => setCheckingSession(true))
-    const giveUp = setTimeout(() => {
-      if (gen !== sessionCheck.current) return
-      sessionCheck.current++
-      setCheckingSession(false)
-    }, 10_000)
-    getMe().then(
-      (me) => {
-        clearTimeout(giveUp)
-        if (gen !== sessionCheck.current) return
-        const raw = me as AuthMe & { no_org?: boolean; locked_org?: string | null }
-        const noOrg = raw.noOrg === true || raw.no_org === true
-        // Ghi kết quả vào store trước khi chuyển (màn «chưa có công ty» đọc `noOrg` của store).
-        if (noOrg) useAuthStore.setState({ noOrg: true, lockedOrg: raw.lockedOrg ?? raw.locked_org ?? null })
-        else setAuth(me, { accessToken: getAccessToken() ?? access, refreshToken: getRefreshToken() ?? refresh })
-        router.replace(landingPath({ noOrg }, readNext()))
-      },
-      (err) => {
-        clearTimeout(giveUp)
-        if (gen !== sessionCheck.current) return
-        setCheckingSession(false)
-        // Mất mạng (không có phản hồi, không phải lời huỷ của api-client) ⇒ giữ phiên, chỉ hiện form. Còn lại (401/403,
-        // làm mới bị từ chối, lời gọi bị huỷ vì api-client đang đăng xuất) ⇒ dọn như cũ.
-        if (!axios.isCancel(err) && axios.isAxiosError(err) && !err.response) return
-        reset()
-      },
-    )
+    queryClient.clear()
+    clearTokens()
+    clearAuth()
   }, [hasHydrated]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Cách đăng nhập máy chủ bật + đăng ký công ty + lỗi Google trên URL.
@@ -243,7 +199,6 @@ export default function LoginPage() {
   }
 
   function finish(res: LoginResult) {
-    sessionCheck.current++
     setAccessToken(res.tokens.accessToken)
     setRefreshToken(res.tokens.refreshToken)
     setAuth(res, res.tokens)
@@ -254,14 +209,6 @@ export default function LoginPage() {
   }
 
   const shownError = loginError ?? urlError
-
-  if (checkingSession) {
-    return (
-      <div className="grid min-h-dvh place-items-center bg-background" role="status" aria-label="Đang kiểm phiên đăng nhập">
-        <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden />
-      </div>
-    )
-  }
 
   return (
     <div className="grid min-h-dvh lg:grid-cols-2">

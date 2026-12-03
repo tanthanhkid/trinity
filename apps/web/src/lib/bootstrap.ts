@@ -86,7 +86,9 @@ function load(): Load | null {
   const state: Load = { token, promise: Promise.resolve(null), loadedAt: 0, used: new Set() }
   state.promise = (async () => {
     try {
-      const res = await apiClient.get<unknown>(buildUrl())
+      // Gắn đúng token đã chụp: màn /login, /register xoá token NGAY sau khi các hook gọi bootstrap — interceptor đọc kho lúc
+      // gửi thì thấy rỗng ⇒ gửi không token ⇒ 401 đỏ console. Token cũ vẫn hợp lệ; kết quả gắn với `state.token` nên không lẫn phiên.
+      const res = await apiClient.get<unknown>(buildUrl(), { headers: { Authorization: `Bearer ${token}` } })
       const d = res?.data
       if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('bootstrap: body lạ')
       state.loadedAt = Date.now()

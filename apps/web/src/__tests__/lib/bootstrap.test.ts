@@ -66,4 +66,16 @@ describe("fromBootstrap", () => {
     expect(await fromBootstrap("me", fb)).toBe("net")
     expect(get).not.toHaveBeenCalled()
   })
+
+  it("token bị xoá ngay sau khi gọi (màn /login) ⇒ /bootstrap vẫn gửi bằng token đã chụp, không đi trần ⇒ 401", async () => {
+    let release: (v: unknown) => void = () => {}
+    get.mockImplementation(() => new Promise((r) => { release = r }))
+    const p = fromBootstrap("pinned_menu", async () => "net")
+    token = null // clearTokens() của màn đăng nhập
+    await Promise.resolve()
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(get.mock.calls[0][1]).toEqual({ headers: { Authorization: "Bearer t1" } })
+    release({ data: { pinned_menu: { keys: [] } } })
+    await p
+  })
 })

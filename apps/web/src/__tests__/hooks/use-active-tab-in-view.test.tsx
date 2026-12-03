@@ -65,4 +65,17 @@ describe("useActiveTabInView", () => {
     await act(async () => { list.appendChild(document.createElement("span")) })
     expect(list.scrollLeft).toBe(0)
   })
+
+  it("tab đang chọn bị dời chỗ (tab trước nó ẩn đi) ⇒ cuộn lại", async () => {
+    const { getByTestId } = render(<Strip active={5} />)
+    const list = getByTestId("strip")
+    const tabs = Array.from(list.children) as HTMLElement[]
+    fakeLayout(list, tabs)
+    let left = 750
+    Object.defineProperty(tabs[5], "offsetLeft", { configurable: true, get: () => left })
+    list.scrollLeft = 0
+    left = 600
+    await act(async () => { list.appendChild(document.createElement("span")) })
+    expect(list.scrollLeft).toBeGreaterThan(0)
+  })
 })

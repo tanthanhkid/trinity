@@ -5,6 +5,7 @@ import { render, waitFor } from '@testing-library/react'
 const h = vi.hoisted(() => ({
   replace: vi.fn(),
   getMe: vi.fn(),
+  setAuth: vi.fn(),
   clearTokens: vi.fn(),
   clearAuth: vi.fn(),
   state: { user: { id: 1 } as unknown, noOrg: false },
@@ -31,10 +32,10 @@ vi.mock('@/lib/token-storage', () => ({
 vi.mock('@/store/auth', () => {
   const useAuthStore = Object.assign(
     vi.fn((sel?: (s: unknown) => unknown) => {
-      const s = { _hasHydrated: true, setAuth: vi.fn(), clearAuth: h.clearAuth }
+      const s = { _hasHydrated: true, setAuth: h.setAuth, clearAuth: h.clearAuth }
       return sel ? sel(s) : s
     }),
-    { getState: () => h.state },
+    { getState: () => h.state, setState: vi.fn() },
   )
   return { useAuthStore }
 })
@@ -60,13 +61,30 @@ describe('/login khi đã đăng nhập', () => {
     await renderLogin()
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith('/dashboard'))
     expect(h.clearTokens).not.toHaveBeenCalled()
+    expect(h.setAuth).toHaveBeenCalled()
   })
 
-  it('máy chủ lỗi tạm (5xx/mạng) ⇒ giữ phiên, vẫn vào Tổng quan', async () => {
-    h.getMe.mockRejectedValue({ response: { status: 502 } })
-    await renderLogin()
-    await waitFor(() => expect(h.replace).toHaveBeenCalledWith('/dashboard'))
+  it('mất mạng (không phản hồi) ⇒ giữ phiên, hiện form', async () => {
+    h.getMe.mockRejectedValue(Object.assign(new Error('Network Error'), { isAxiosError: true }))
+    const { findByRole } = await renderLogin()
+    expect(await findByRole('button', { name: /^đăng nhập$/i })).toBeTruthy()
     expect(h.clearTokens).not.toHaveBeenCalled()
+    expect(h.replace).not.toHaveBeenCalled()
+  })
+
+  it('refresh token đã hết hạn ⇒ dọn ngay, không gọi máy chủ', async () => {
+    const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, '')
+    h.tokens = { at: 'at', rt: `${b64({ alg: 'HS256' })}.${b64({ exp: Math.floor(Date.now() / 1000) - 60 })}.sig` }
+    await renderLogin()
+    await waitFor(() => expect(h.clearTokens).toHaveBeenCalled())
+    expect(h.getMe).not.toHaveBeenCalled()
+  })
+
+  it('lỗi khác (vd lời gọi bị huỷ vì api-client đang đăng xuất) ⇒ dọn, không vào Tổng quan', async () => {
+    h.getMe.mockRejectedValue(new Error('canceled'))
+    await renderLogin()
+    await waitFor(() => expect(h.clearTokens).toHaveBeenCalled())
+    expect(h.replace).not.toHaveBeenCalled()
   })
 
   it('/auth/me báo phiên chưa có công ty ⇒ màn riêng', async () => {

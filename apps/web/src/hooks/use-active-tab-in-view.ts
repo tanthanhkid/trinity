@@ -28,12 +28,16 @@ export function useActiveTabInView<T extends HTMLElement>(): (el: T | null) => v
   const [list, setList] = useState<T | null>(null)
   useEffect(() => {
     if (!list) return
-    let last: HTMLElement | null = null
+    let last: { el: HTMLElement; left: number; width: number } | null = null
     const reveal = (force: boolean) => {
       const item = list.querySelector<HTMLElement>(ACTIVE)
-      // Chỉ cuộn khi tab đang chọn ĐỔI (hoặc mở màn / đổi cỡ): badge số đếm hiện ra không kéo dải về khi người dùng đang vuốt.
-      if (!item || (!force && item === last)) return
-      last = item
+      if (!item) return
+      // Chỉ cuộn khi tab đang chọn ĐỔI hoặc bị dời chỗ/đổi cỡ (tab trước nó ẩn đi…), khi mở màn, khi đổi cỡ dải: badge số
+      // đếm của tab KHÁC hiện ra không kéo dải về khi người dùng đang vuốt.
+      const box = { el: item, left: item.offsetLeft, width: item.offsetWidth }
+      const same = last && last.el === box.el && last.left === box.left && last.width === box.width
+      last = box
+      if (!force && same) return
       revealInList(list, item)
     }
     reveal(true)

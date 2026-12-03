@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import axios from "axios"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
@@ -38,6 +39,8 @@ import { useAuthStore } from "@/store/auth"
 import { useAppDocumentTheme } from "@/hooks/use-app-shell"
 import { appFont } from "@/lib/app-font"
 import { safeNextPath } from "@/lib/oauth-authorize"
+import { decodeJwtExpMs } from "@/lib/jwt-exp"
+import type { AuthMe } from "@/types/auth"
 import { LoginBrandPanel } from "./_components/login-brand-panel"
 
 const loginSchema = z.object({
@@ -151,28 +154,44 @@ export default function LoginPage() {
       clearTokens()
       clearAuth()
     }
-    if (!getAccessToken() || !getRefreshToken()) return reset()
+    const access = getAccessToken()
+    if (!access) return reset()
+    const refresh = getRefreshToken()
+    if (!refresh) return reset()
+    // Refresh token đã hết hạn ⇒ phiên chết chắc chắn: dọn ngay, không gọi máy chủ (giữ `?next=`).
+    const refreshExp = decodeJwtExpMs(refresh)
+    if (refreshExp != null && refreshExp <= Date.now()) return reset()
     const st = useAuthStore.getState()
     if (!st.user && !st.noOrg) return reset()
     if (st.noOrg) return router.replace(NO_ORG_PATH)
     const gen = ++sessionCheck.current
     // Khoá form trong lúc kiểm: api-client có thể đang làm mới token của phiên cũ — đăng nhập tài khoản khác cùng lúc
-    // thì token cũ ghi đè token mới.
+    // thì token cũ ghi đè token mới. Máy chủ treo quá 10 giây ⇒ trả form (kết quả về muộn bị bỏ).
     queueMicrotask(() => setCheckingSession(true))
+    const giveUp = setTimeout(() => {
+      if (gen !== sessionCheck.current) return
+      sessionCheck.current++
+      setCheckingSession(false)
+    }, 10_000)
     getMe().then(
       (me) => {
+        clearTimeout(giveUp)
         if (gen !== sessionCheck.current) return
-        const raw = me as { noOrg?: boolean; no_org?: boolean }
-        router.replace(landingPath({ noOrg: raw.noOrg === true || raw.no_org === true }, readNext()))
+        const raw = me as AuthMe & { no_org?: boolean; locked_org?: string | null }
+        const noOrg = raw.noOrg === true || raw.no_org === true
+        // Ghi kết quả vào store trước khi chuyển (màn «chưa có công ty» đọc `noOrg` của store).
+        if (noOrg) useAuthStore.setState({ noOrg: true, lockedOrg: raw.lockedOrg ?? raw.locked_org ?? null })
+        else setAuth(me, { accessToken: getAccessToken() ?? access, refreshToken: getRefreshToken() ?? refresh })
+        router.replace(landingPath({ noOrg }, readNext()))
       },
       (err) => {
+        clearTimeout(giveUp)
         if (gen !== sessionCheck.current) return
-        const status = (err as { response?: { status?: number } })?.response?.status
-        // Chỉ phiên bị từ chối (401/403) mới dọn; mạng/5xx thì giữ phiên, vào Tổng quan (màn đó tự báo lỗi tải).
-        if (status === 401 || status === 403) {
-          reset()
-          setCheckingSession(false)
-        } else router.replace(landingPath({}, readNext()))
+        setCheckingSession(false)
+        // Mất mạng (không có phản hồi, không phải lời huỷ của api-client) ⇒ giữ phiên, chỉ hiện form. Còn lại (401/403,
+        // làm mới bị từ chối, lời gọi bị huỷ vì api-client đang đăng xuất) ⇒ dọn như cũ.
+        if (!axios.isCancel(err) && axios.isAxiosError(err) && !err.response) return
+        reset()
       },
     )
   }, [hasHydrated]) // eslint-disable-line react-hooks/exhaustive-deps

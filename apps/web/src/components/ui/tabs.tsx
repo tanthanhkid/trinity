@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback } from "react"
+import { useCallback, type Ref, type RefObject } from "react"
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -45,6 +45,12 @@ const tabsListVariants = cva(
   }
 )
 
+/** Gán phần tử cho ref của nơi gọi (hàm hoặc object); trả hàm dọn nếu callback ref trả về. */
+function setRef<T>(ref: Ref<T> | undefined, value: T | null): void | (() => void) {
+  if (typeof ref === "function") return ref(value) as void | (() => void)
+  if (ref) (ref as RefObject<T | null>).current = value
+}
+
 function TabsList({
   className,
   variant = "default",
@@ -57,8 +63,13 @@ function TabsList({
   const ref = useCallback(
     (el: HTMLDivElement | null) => {
       inView(el)
-      if (typeof outerRef === "function") outerRef(el)
-      else if (outerRef) (outerRef as { current: HTMLDivElement | null }).current = el
+      const cleanup = setRef(outerRef, el)
+      // React 19: callback ref trả hàm dọn ⇒ React gọi hàm này thay vì gọi lại với null.
+      return () => {
+        inView(null)
+        if (typeof cleanup === "function") cleanup()
+        else setRef(outerRef, null)
+      }
     },
     [inView, outerRef],
   )

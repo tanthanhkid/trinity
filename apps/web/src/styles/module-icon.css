@@ -28,10 +28,11 @@
 .app-mod-ico[data-size="sm"] { --mod-box: 24px; --mod-glyph: 14px; --mod-radius: 7px; }
 .app-mod-ico[data-size="lg"] { --mod-box: 36px; --mod-glyph: 20px; --mod-radius: 9px; }
 .app-mod-ico[data-size="xl"] { --mod-box: 48px; --mod-glyph: 24px; --mod-radius: 12px; }
-/* đang chọn: tự đặt `active`, HOẶC nằm trong nút menu/tab đang chọn (`data-active` của shadcn/Base UI) */
+/* đang chọn: tự đặt `active`, HOẶC nằm trong nút menu/tab đang chọn (`data-active` của shadcn/Base UI, tab ARIA).
+   KHÔNG bắt `[aria-selected]` trần: dòng đang rê trong ⌘K cũng mang nó, mà nền đặc ở đây nghĩa là «phân hệ đang mở». */
 .app-mod-ico[data-active],
 [data-active] > .app-mod-ico,
-[aria-selected="true"] > .app-mod-ico {
+[role="tab"][aria-selected="true"] > .app-mod-ico {
   background: var(--mod-solid, #475569);
   color: #ffffff;
 }

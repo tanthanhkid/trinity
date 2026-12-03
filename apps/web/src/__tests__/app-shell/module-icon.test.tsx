@@ -38,6 +38,7 @@ const contrast = (a: string, b: string) => {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+const SNAPSHOT_CUSTOM = ["rose", "yellow", "yellow"]
 const ALL_TONES = [...new Set([...Object.values(MODULE_TONE_BY_KEY), ...MODULE_TONE_EXTRA])]
 
 describe("bảng tông theo phân hệ", () => {
@@ -45,7 +46,7 @@ describe("bảng tông theo phân hệ", () => {
     const want: Record<string, [string, string]> = {
       dashboard: ["#2563eb", "#dbeafe"], inbox: ["#0891b2", "#cffafe"], automation: ["#7c3aed", "#ede9fe"],
       social: ["#ea580c", "#ffedd5"], bat_dau: ["#db2777", "#fce7f3"], contacts: ["#059669", "#d1fae5"],
-      reports: ["#d97706", "#fef3c7"], kanban: ["#4f46e5", "#e0e7ff"], connections: ["#0d9488", "#ccfbf1"],
+      reports: ["#b45309", "#fef3c7"], // nét hạ từ #d97706 (2,86:1) cho đạt 3:1; nền đặc khi chọn vẫn #d97706 kanban: ["#4f46e5", "#e0e7ff"], connections: ["#0d9488", "#ccfbf1"],
       settings: ["#475569", "#e2e8f0"],
     }
     for (const [key, [fg, bg]] of Object.entries(want)) {
@@ -59,10 +60,15 @@ describe("bảng tông theo phân hệ", () => {
     expect(MODULE_TONE_EXTRA.length).toBeGreaterThanOrEqual(8)
     const main = new Set<string>(Object.values(MODULE_TONE_BY_KEY))
     for (const t of MODULE_TONE_EXTRA) expect(main.has(t)).toBe(false)
-    for (const key of ["products", "pos", "newsfeed", "marketing_hub", "custom_don_hang", "custom_kho"]) {
-      expect(MODULE_TONE_EXTRA as readonly string[]).toContain(moduleTone(key))
-      expect(moduleTone(key)).toBe(moduleTone(key))
-    }
+    // khoá «Phân hệ khác» đã biết: tông cố định, đôi một khác nhau
+    const known = { products: "sky", pos: "rose", newsfeed: "purple", marketing_hub: "fuchsia", projects: "lime", briefings: "yellow" }
+    for (const [key, tone] of Object.entries(known)) expect(moduleTone(key), key).toBe(tone)
+    // khoá tuỳ biến: băm cố định — đổi thuật toán / thứ tự bảng là đổi màu của người dùng ⇒ test đỏ
+    expect(["custom_don_hang", "custom_kho", "custom_hop_dong"].map(moduleTone)).toEqual(SNAPSHOT_CUSTOM)
+    for (const key of ["custom_don_hang", "custom_kho"]) expect(MODULE_TONE_EXTRA as readonly string[]).toContain(moduleTone(key))
+    // không lẫn thuộc tính của Object.prototype
+    expect(moduleTone("constructor")).toMatch(/^[a-z]+$/)
+    expect(moduleTone("toString")).toMatch(/^[a-z]+$/)
     // nhiều khoá khác nhau trải ra nhiều tông, không dồn về một màu
     const spread = new Set(Array.from({ length: 40 }, (_, i) => moduleTone(`custom_k${i}`)))
     expect(spread.size).toBeGreaterThanOrEqual(6)
@@ -75,11 +81,11 @@ describe("bảng tông theo phân hệ", () => {
     expect(iconCss).toContain(`.app-mod-ico[data-tone="${tone}"]`)
   })
 
-  it.each(ALL_TONES)("tông %s: icon trắng trên nền đặc ≥ 3:1 (sáng + tối); bản tối nét trên nền ô ≥ 3:1", (tone) => {
+  it.each(ALL_TONES)("tông %s: icon trắng trên nền đặc ≥ 3:1; nét trên nền ô ≥ 3:1 — cả sáng lẫn tối (WCAG 1.4.11)", (tone) => {
     for (const src of [LIGHT, DARK]) {
       expect(contrast("#ffffff", hex(src, `--color-app-mod-${tone}-solid`))).toBeGreaterThanOrEqual(3)
+      expect(contrast(hex(src, `--color-app-mod-${tone}`), hex(src, `--color-app-mod-${tone}-soft`))).toBeGreaterThanOrEqual(3)
     }
-    expect(contrast(hex(DARK, `--color-app-mod-${tone}`), hex(DARK, `--color-app-mod-${tone}-soft`))).toBeGreaterThanOrEqual(3)
   })
 })
 

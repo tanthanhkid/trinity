@@ -22,6 +22,19 @@ export const MODULE_TONE_BY_KEY = {
 } as const satisfies Record<string, string>
 
 /**
+ * Phân hệ khác đã biết (nhóm «Phân hệ khác», mục ẩn) — gán tông cố định, không trùng nhau, để hai mục cạnh nhau không
+ * cùng màu do băm trùng.
+ */
+const MODULE_TONE_KNOWN_EXTRA = {
+  products: "sky",
+  pos: "rose",
+  newsfeed: "purple",
+  marketing_hub: "fuchsia",
+  projects: "lime",
+  briefings: "yellow",
+} as const
+
+/**
  * Bảng tông cho mọi phân hệ khác («Phân hệ khác», tính năng tuỳ biến, mục ghim thêm): KHÔNG trùng tông của
  * mười phân hệ chính, chọn theo băm khoá nên cùng một mục luôn ra cùng một màu (không phụ thuộc thứ tự menu).
  */
@@ -41,7 +54,7 @@ function hashKey(key: string): number {
 
 /** Tông màu của một phân hệ (khoá mục menu: `dashboard`, `contacts`, `custom_…`). */
 export function moduleTone(key: string): ModuleTone {
-  const fixed = (MODULE_TONE_BY_KEY as Record<string, ModuleTone>)[key]
-  if (fixed) return fixed
+  if (Object.hasOwn(MODULE_TONE_BY_KEY, key)) return MODULE_TONE_BY_KEY[key as keyof typeof MODULE_TONE_BY_KEY]
+  if (Object.hasOwn(MODULE_TONE_KNOWN_EXTRA, key)) return MODULE_TONE_KNOWN_EXTRA[key as keyof typeof MODULE_TONE_KNOWN_EXTRA]
   return MODULE_TONE_EXTRA[hashKey(key) % MODULE_TONE_EXTRA.length]
 }

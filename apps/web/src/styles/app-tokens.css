@@ -83,18 +83,15 @@ html:root[data-ui="app"] {
   --shadow-pop: 0 0 0 1px rgba(23, 24, 28, 0.06), 0 12px 32px -8px rgba(23, 24, 28, 0.18), 0 2px 6px rgba(23, 24, 28, 0.06); /* = --ax-shadow-float */
   --shadow-brand-glow: none;
 
-  /* ---- sidebar kiểu Notion — nền sáng ấm, KHÔNG dùng
-     gradient tối. Mục "đang mở" là nền phẳng
-     `--sidebar-primary` + chữ/icon `--sidebar-primary-foreground` — 2 giá trị
-     này CỐ Ý trùng `--color-app-primary-soft`/`--color-app-primary-ink` (đo
-     AA sẵn có, xem `contrast.test.ts`), KHÔNG khai lại số đo riêng. ---- */
-  /* «Ô màu nhạt» (12/2026): chữ menu đậm hơn (#1f2937, phụ #6b7280); mục đang chọn nền xám nhạt #f3f4f6,
-     rê chuột nhạt hơn một bậc để còn phân biệt với mục đang chọn. */
+  /* ---- sidebar kiểu Notion — nền trắng, KHÔNG gradient. Mục "đang mở" là nền phẳng `--sidebar-primary` + chữ
+     `--sidebar-primary-foreground` (đo AA ở `contrast.test.ts`); màu ô icon phân hệ ở `--color-app-mod-*` bên dưới. ---- */
+  /* «Ô màu nhạt» (12/2026): chữ menu đậm hơn (#1f2937, phụ #6b7280); mục đang chọn VÀ rê chuột cùng nền xám nhạt
+     #f3f4f6 — mục đang chọn phân biệt bằng chữ 600 + ô icon nền đặc. */
   --sidebar: #ffffff;
   --sidebar-foreground: #1f2937;
   --sidebar-primary: #f3f4f6;
   --sidebar-primary-foreground: #1f2937;
-  --sidebar-accent: #f7f8f9;
+  --sidebar-accent: #f3f4f6;
   --sidebar-accent-foreground: #1f2937;
   --sidebar-border: #ebebe8;
   --sidebar-ring: #3f7fb3;
@@ -119,7 +116,7 @@ html:root[data-ui="app"] {
   /* ---- Icon PHÂN HỆ «Ô màu nhạt» (12/2026, chủ dự án chọn): mỗi tông 3 giá trị —
      `--color-app-mod-<tông>` nét icon · `-soft` nền ô · `-solid` nền đặc khi đang chọn (icon trắng).
      Tông nào cho phân hệ nào: `lib/module-tone.ts`; dáng ô: `styles/module-icon.css`. 10 tông đầu là 10 phân hệ
-     chính, 8 tông sau là bảng cho phân hệ khác (chọn theo băm khoá). Test khoá: `__tests__/app-shell/module-icon.test.ts`
+     chính, 8 tông sau là bảng cho phân hệ khác (chọn theo băm khoá). Test khoá: `__tests__/app-shell/module-icon.test.tsx`
      (icon trắng trên nền đặc ≥ 3:1 ở cả hai chế độ). ---- */
   --color-app-mod-blue: #2563eb; --color-app-mod-blue-soft: #dbeafe; --color-app-mod-blue-solid: #2563eb;
   --color-app-mod-cyan: #0891b2; --color-app-mod-cyan-soft: #cffafe; --color-app-mod-cyan-solid: #0891b2;
@@ -127,7 +124,8 @@ html:root[data-ui="app"] {
   --color-app-mod-orange: #ea580c; --color-app-mod-orange-soft: #ffedd5; --color-app-mod-orange-solid: #ea580c;
   --color-app-mod-pink: #db2777; --color-app-mod-pink-soft: #fce7f3; --color-app-mod-pink-solid: #db2777;
   --color-app-mod-emerald: #059669; --color-app-mod-emerald-soft: #d1fae5; --color-app-mod-emerald-solid: #059669;
-  --color-app-mod-amber: #d97706; --color-app-mod-amber-soft: #fef3c7; --color-app-mod-amber-solid: #d97706;
+  /* amber/green: nét hạ một bậc (700) cho đạt 3:1 trên nền ô; nền đặc giữ màu đã duyệt */
+  --color-app-mod-amber: #b45309; --color-app-mod-amber-soft: #fef3c7; --color-app-mod-amber-solid: #d97706;
   --color-app-mod-indigo: #4f46e5; --color-app-mod-indigo-soft: #e0e7ff; --color-app-mod-indigo-solid: #4f46e5;
   --color-app-mod-teal: #0d9488; --color-app-mod-teal-soft: #ccfbf1; --color-app-mod-teal-solid: #0d9488;
   --color-app-mod-slate: #475569; --color-app-mod-slate-soft: #e2e8f0; --color-app-mod-slate-solid: #475569;
@@ -138,7 +136,7 @@ html:root[data-ui="app"] {
   --color-app-mod-red: #dc2626; --color-app-mod-red-soft: #fee2e2; --color-app-mod-red-solid: #dc2626;
   --color-app-mod-yellow: #a16207; --color-app-mod-yellow-soft: #fef9c3; --color-app-mod-yellow-solid: #a16207;
   --color-app-mod-purple: #9333ea; --color-app-mod-purple-soft: #f3e8ff; --color-app-mod-purple-solid: #9333ea;
-  --color-app-mod-green: #16a34a; --color-app-mod-green-soft: #dcfce7; --color-app-mod-green-solid: #16a34a;
+  --color-app-mod-green: #15803d; --color-app-mod-green-soft: #dcfce7; --color-app-mod-green-solid: #16a34a;
 
   /* ---- font: Inter (subset vietnamese) nạp qua next/font ở lib/app-font.ts; biến
      `--font-inter` do class của next/font gắn lên <html> định nghĩa. Fallback
@@ -611,10 +609,8 @@ html:root[data-ui="app"] [data-slot="sidebar-container"] {
   border-color: var(--sidebar-border);
 }
 
-/* Mục menu đang mở: nền PHẲNG `--sidebar-primary` (#e8f4f2) +
-   chữ/icon `--sidebar-primary-foreground` (#046b60, trùng `--color-app-primary-ink`
-   đã đo AA — xem `contrast.test.ts`). Thay cho gradient chéo + glow của bản
-   sidebar tối  cũ. */
+/* Mục menu đang mở: nền PHẲNG `--sidebar-primary` + chữ `--sidebar-primary-foreground` (đã đo AA — xem
+   `contrast.test.ts`). Ô icon phân hệ trong mục tự đổi sang nền đặc ở `module-icon.css`. */
 html:root[data-ui="app"] .app-nav-active {
   background-color: var(--sidebar-primary);
   color: var(--sidebar-primary-foreground);

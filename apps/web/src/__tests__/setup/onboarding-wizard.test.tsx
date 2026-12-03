@@ -1,5 +1,7 @@
 /** Wizard bắt đầu: toàn màn hình, mỗi lần một bước; chọn ngành → chọn phân hệ → Dựng hệ thống (không AI); máy chủ chưa xác nhận thì không qua được bước. */
 import { beforeEach, describe, expect, it, vi } from "vitest"
+// Máy chủ bật AI agent (INTEGRATIONS_MCP_ENABLED) — giữ nguyên các ca có thẻ/nút AI.
+vi.mock("@/hooks/use-ai-agent", () => ({ useAiAgentEnabled: () => true }))
 import { fireEvent, render, screen } from "@testing-library/react"
 import type { BuildSystemResult, WizardConfirmResult, WizardStep, WizardView } from "@/hooks/use-onboarding-wizard"
 

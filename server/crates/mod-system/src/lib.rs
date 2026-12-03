@@ -4,7 +4,7 @@
 //!   `AuthModule` đứng đầu nên bản TS thực sự trả `service: "auth-service"`; giữ nguyên.
 //! - `GET /api/v1/telemetry/config` (public) và `/identity` (đăng nhập): giữ hình dạng của `telemetry-config.ts`; `identity` trả mã
 //!   người dùng băm HMAC (không bao giờ id thật; id công ty khác 1 băm kèm công ty như `tenantKey`).
-//! - `GET /api/v1/site-config` (public, **chỉ có ở Rust**): thông tin pháp lý và cờ lúc chạy (`realtime_mode`, `ds_v2`) để một binary
+//! - `GET /api/v1/site-config` (public, **chỉ có ở Rust**): thông tin pháp lý và cờ lúc chạy (`realtime_mode`, `ds_v2`, `ai_agent`) để một binary
 //!   dùng được cho nhiều bản cài (W03 đọc từ đây thay cho biến lúc build). Route này thuộc đợt a trong tệp sở hữu
 //!   (`server/contracts/ownership-wave-a.json`, chỉ các route dưới `/api/v1`; `/api/build-id` còn do Next và `/docs` do Node phục vụ tới khi nhả); không có trong `routes.json` nên được liệt kê ở `trinity_http::router::check::RUST_ONLY_ROUTES`.
 //! - `POST /api/fe-logging` (public, ngoài `/api/v1`): nhận lỗi frontend, xem [`fe_logging`].
@@ -85,6 +85,15 @@ fn json_number(x: f64) -> Value {
 }
 
 impl SystemConfig {
+    /// Tính năng AI agent (Kết nối AI / MCP) có bật không — truyền đúng `trinity_integrations::status::oauth_enabled`
+    /// (`INTEGRATIONS_MCP_ENABLED` + `INTEGRATIONS_PUBLIC_BASE_URL` hợp lệ), cùng điều kiện với `mcp_url` của
+    /// `/setup/status`. Hiện ở `site-config.ai_agent` (công khai) để màn chưa đăng nhập biết có nói về trợ lý AI không.
+    #[must_use]
+    pub fn with_ai_agent(mut self, on: bool) -> Self {
+        self.site["ai_agent"] = Value::Bool(on);
+        self
+    }
+
     pub fn from_env() -> Self {
         Self::from_lookup(|k| std::env::var(k).ok())
     }
@@ -142,6 +151,8 @@ impl SystemConfig {
             },
             "realtime_mode": if realtime == "poll" { "poll" } else { "socket" },
             "ds_v2": ds_v2,
+            // Đặt thật bằng [`SystemConfig::with_ai_agent`] (trinity-bin, theo `oauth_enabled`); mặc định tắt.
+            "ai_agent": false,
         });
 
         let build_id = trimmed(&get, "TRINITY_BUILD_ID")

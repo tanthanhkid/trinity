@@ -7,6 +7,7 @@ import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { Skeleton } from "@/components/ui/skeleton"
 import { usePermissions } from "@/lib/rbac"
 import { useOrgFeatures } from "@/hooks/use-org-features"
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { SettingsIntegrations } from "@/app/(dashboard)/settings/_components/settings-integrations"
 import { INTEGRATION_SECTIONS } from "@/app/(dashboard)/settings/_components/integrations/integrations-meta"
 import { connectionsView } from "./_components/fanpage-status"
@@ -20,13 +21,15 @@ const FacebookPanel = dynamic(() => import("@/app/(dashboard)/settings/_componen
 function useVisibleSections() {
   const { canAny } = usePermissions()
   const { features, isLoading } = useOrgFeatures()
-  const visible = INTEGRATION_SECTIONS.filter((s) => canAny(...s.anyOf) && (!s.feature || features[s.feature] !== false)).map((s) => s.value)
+  const aiOn = useAiAgentEnabled()
+  const visible = INTEGRATION_SECTIONS.filter((s) => canAny(...s.anyOf) && (!s.feature || features[s.feature] !== false) && (s.value !== "ai" || aiOn)).map((s) => s.value)
   return { visible, loading: isLoading }
 }
 
 function ConnectionsContent() {
   const params = useSearchParams()
   const { visible, loading } = useVisibleSections()
+  const aiOn = useAiAgentEnabled()
   // Chưa biết công tắc tính năng ⇒ chưa chọn màn (tránh gọi API Facebook khi tính năng Fanpage đang tắt).
   if (loading) return <Loading />
   const facebookVisible = visible.includes("facebook")
@@ -43,7 +46,7 @@ function ConnectionsContent() {
           </div>
         )}
         <h1 className="ax-text-title flex items-center gap-3"><ModuleIcon module="connections" size="lg" />{facebookVisible ? "Cài đặt nâng cao" : "Kết nối"}</h1>
-        <p className="mt-1 text-sm text-ax-ink-2">Trợ lý AI, webhook, trang bán hàng và nhật ký kết nối. Thường chỉ cần cài một lần.</p>
+        <p className="mt-1 text-sm text-ax-ink-2">{aiOn ? "Trợ lý AI, webhook" : "Webhook"}, trang bán hàng và nhật ký kết nối. Thường chỉ cần cài một lần.</p>
       </div>
       <SettingsIntegrations />
     </div>

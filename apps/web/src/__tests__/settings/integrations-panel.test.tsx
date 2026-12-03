@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+// Máy chủ bật AI agent (INTEGRATIONS_MCP_ENABLED) — giữ nguyên các ca có thẻ/nút AI.
+vi.mock("@/hooks/use-ai-agent", () => ({ useAiAgentEnabled: () => true }))
+vi.mock("@/hooks/use-setup-status", () => ({ useSetupStatus: () => ({ data: { mcp_url: "https://crm.example.vn/api/v1/mcp" }, isLoading: false }) }))
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useAuthStore } from "@/store/auth"

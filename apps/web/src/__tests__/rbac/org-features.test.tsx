@@ -4,6 +4,8 @@
  * tab Cài đặt gate `settings.features`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+// Máy chủ bật AI agent (INTEGRATIONS_MCP_ENABLED) — nhãn phân hệ giữ nguyên bản gốc.
+vi.mock("@/hooks/use-ai-agent", () => ({ useAiAgentEnabled: () => true }))
 import { fireEvent, render, screen } from "@testing-library/react"
 import { isOrgFeatureOn, resolveOrgFeatures, type OrgFeatures } from "@trinity/rbac"
 import { useAuthStore } from "@/store/auth"

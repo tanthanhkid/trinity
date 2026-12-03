@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { Suspense, useEffect, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import dynamic from "next/dynamic"
@@ -81,7 +82,6 @@ const SettingsBriefings = dynamic(
   { loading: TabSkeleton },
 )
 
-
 // Exported để test đọc trực tiếp mức truy cập từng tab mà không cần render component client.
 // `access: "admin"` = chỉ Quản trị viên / Chủ sở hữu thấy (Thành viên không thấy tab, mở thẳng URL thì gặp
 // "Chỉ Quản trị viên chỉnh được mục này"). Không khai `access` = mọi thành viên (Hồ sơ, Thông báo, Tổ chức, Thành viên).
@@ -96,6 +96,9 @@ export const ALL_TABS = [
   { value: "briefings", label: "Bản tin sáng/chiều", icon: Newspaper, description: "Bản tin số liệu tự động gửi trong app; trợ lý AI của bạn có thể viết thay", access: "admin" as const, feature: "ai_briefing" as OrgFeatureKey },
   { value: "notifications", label: "Thông báo", icon: Bell, description: "Cài đặt thông báo" },
 ] as const
+
+/** Mô tả «Bản tin sáng/chiều» khi máy chủ tắt AI agent (không nhắc trợ lý AI). */
+const BRIEFINGS_DESC_NO_AI = "Bản tin số liệu tự động gửi trong app"
 
 type TabValue = (typeof ALL_TABS)[number]["value"]
 
@@ -184,13 +187,14 @@ function SettingsPageContent() {
   // Không khai `permission`/`anyOf` → mở cho mọi người đã đăng nhập (vd "Hồ sơ cá nhân", "Thông báo").
   // hệ thống chưa dựng quy trình ⇒ Cài đặt tối giản (tài khoản, người dùng, vai trò, team, kết nối AI, thông báo).
   const { status: setupStatus } = useSetupStatus()
+  const aiOn = useAiAgentEnabled()
   // Hệ thống chưa dựng: mọi module đang tắt, nhưng các tab dựng ban đầu (vd Team) vẫn phải dùng được ⇒ bỏ qua công tắc tính năng cho chúng.
   const settingsTabs = ALL_TABS.filter(
     (t) =>
       (setupStatus === "chua_dung"
         ? (SETUP_SETTINGS_TABS as readonly string[]).includes(t.value) && isSettingsTabVisible(t, isAdmin)
         : isSettingsTabVisible(t, isAdmin, features)),
-  )
+  ).map((t) => (!aiOn && t.value === "briefings" ? { ...t, description: BRIEFINGS_DESC_NO_AI } : t))
 
   // Mục cũ đã gộp: link cũ (?tab=contact-sources…) vẫn mở đúng chỗ mới.
   const rawTab = searchParams.get("tab")

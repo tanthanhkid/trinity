@@ -170,7 +170,7 @@ export function IntegrationsOverview({ visible, status, statusError, open, audit
               testId="conn-audit"
               logo={<ConnectionLogo color="#64748b" icon={<History />} />}
               title="Nhật ký tích hợp"
-              description="Mọi lần AI và webhook đọc, ghi dữ liệu"
+              description={visible.has("ai") ? "Mọi lần AI và webhook đọc, ghi dữ liệu" : "Mọi lần webhook đọc, ghi dữ liệu"}
               action={<Button variant="outline" onClick={() => open("audit")}>Xem</Button>}
             />
           )}

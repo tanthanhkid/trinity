@@ -1,5 +1,7 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
+import { useSetupStatus } from "@/hooks/use-setup-status"
 import { useState } from "react"
 import dynamic from "next/dynamic"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
@@ -48,7 +50,10 @@ export function sectionFromParams(params: URLSearchParams): IntegrationSection |
 export function SettingsIntegrations() {
   const { can, canAny } = usePermissions()
   const { features } = useOrgFeatures()
-  const visible = INTEGRATION_SECTIONS.filter((s) => canAny(...s.anyOf) && (!s.feature || features[s.feature] !== false))
+  // Mục «Trợ lý AI» chỉ có khi máy chủ bật AI agent (`INTEGRATIONS_MCP_ENABLED`); tắt ⇒ không có trong cột trái/tổng quan (`?muc=ai` gõ thẳng ⇒ AiAgentGate chuyển về Tổng quan).
+  const aiOn = useAiAgentEnabled()
+  const aiKnownOff = useSetupStatus().data !== undefined && !aiOn
+  const visible = INTEGRATION_SECTIONS.filter((s) => canAny(...s.anyOf) && (!s.feature || features[s.feature] !== false) && (s.value !== "ai" || aiOn))
   const params = useSearchParams()
   const router = useRouter()
   const pathname = usePathname()
@@ -66,7 +71,9 @@ export function SettingsIntegrations() {
   const target = INTEGRATION_SECTIONS.find((s) => s.value === active)
   if (target && !canAny(...target.anyOf)) return <AdminRequired />
   if (visible.length === 0) {
-    return <EmptyState module="connections" icon={PlugZap} message="Bạn chưa có quyền xem mục này." />
+    // Chỉ còn quyền của mục «Trợ lý AI» mà máy chủ tắt AI agent ⇒ không phải thiếu quyền, chỉ là chưa có kết nối nào cho bạn.
+    const onlyAi = aiKnownOff && INTEGRATION_SECTIONS.some((s) => s.value === "ai" && canAny(...s.anyOf))
+    return <EmptyState module="connections" icon={PlugZap} message={onlyAi ? "Chưa có kết nối nào dành cho bạn." : "Bạn chưa có quyền xem mục này."} />
   }
   const found = visible.find((s) => s.value === active)
   const overview = !found

@@ -26,6 +26,10 @@ interface Step {
   permission?: Permission
   feature?: OrgFeatureKey
   actions: readonly Action[]
+  /** Bước chỉ có nghĩa khi máy chủ bật AI agent (nối trợ lý, nhờ AI dựng). */
+  ai?: boolean
+  /** Lời khi AI agent tắt (thiếu ⇒ `body`); nút «Chép câu mẫu» cũng bị bỏ khi tắt. */
+  bodyNoAi?: string
 }
 
 const promptText = (key: string) => SETUP_PROMPTS.find((p) => p.key === key)?.text ?? ""
@@ -36,6 +40,7 @@ const STEPS: readonly Step[] = [
     title: "Kết nối Claude với Trinity",
     body: "Nối Claude với Trinity, mất khoảng hai phút. Từ đó bạn ra lệnh cho Trinity ngay trong khung chat quen thuộc.",
     done: (p) => p.ai_connected,
+    ai: true,
     actions: [{ kind: "link", href: "#ket-noi-ai", label: "Xem cách kết nối" }],
   },
   {
@@ -44,6 +49,7 @@ const STEPS: readonly Step[] = [
     body: "Làm sau bước 1. Chép câu mẫu, dán vào khung chat với trợ lý AI. AI hỏi bạn vài câu về cách công ty đang làm rồi dựng danh sách, màn hình và các bước xử lý cho bạn.",
     done: (p) => p.workspace_built,
     shared: true,
+    ai: true,
     permission: "custom_objects.manage",
     actions: [{ kind: "copy", prompt: promptText("build"), label: "Chép câu mẫu" }],
   },
@@ -51,6 +57,7 @@ const STEPS: readonly Step[] = [
     key: "data",
     title: "Đưa dữ liệu đang có vào",
     body: "Đang theo dõi khách bằng Google Sheet hay Excel? Gửi file cho trợ lý AI, AI xếp từng cột vào đúng chỗ rồi nhập giúp bạn. Cũng có thể thêm khách tay. Dữ liệu chỉ người trong công ty bạn xem được.",
+    bodyNoAi: "Thêm những khách đang theo dõi vào Trinity. Dữ liệu chỉ người trong công ty bạn xem được.",
     done: (p) => p.has_data,
     shared: true,
     actions: [
@@ -73,6 +80,7 @@ const STEPS: readonly Step[] = [
     key: "post",
     title: "Đăng bài đầu tiên",
     body: "Soạn một bài, chọn kênh, bấm Đăng ngay. Hoặc nhờ trợ lý AI soạn và đăng giúp, AI cho bạn xem trước rồi mới đăng.",
+    bodyNoAi: "Soạn một bài, chọn kênh, bấm Đăng ngay.",
     done: (p) => p.first_post,
     shared: true,
     permission: "social.post",
@@ -91,11 +99,13 @@ async function copyPrompt(text: string) {
 }
 
 /** Danh sách việc cần làm tiếp. Dấu xong lấy từ dữ liệu thật (`GET /setup/onboarding`), mỗi bước có nút đi thẳng tới chỗ làm. */
-export function OnboardingChecklist({ progress }: { progress: OnboardingProgress | undefined }) {
+export function OnboardingChecklist({ progress, ai = true }: { progress: OnboardingProgress | undefined; ai?: boolean }) {
   const { features } = useOrgFeatures()
   const { can } = usePermissions()
   const actionOk = (a: Action) => a.kind === "copy" || ((!a.feature || features[a.feature] !== false) && (!a.permission || can(a.permission)))
-  const steps = STEPS.filter((s) => (!s.feature || features[s.feature] !== false) && s.actions.some((a) => a.kind === "copy" || !a.feature || features[a.feature] !== false))
+  // Máy chủ tắt AI agent ⇒ bỏ bước AI, bỏ nút chép câu mẫu cho trợ lý AI, dùng lời không nhắc AI.
+  const source = ai ? STEPS : STEPS.filter((s) => !s.ai).map((s) => ({ ...s, body: s.bodyNoAi ?? s.body, actions: s.actions.filter((a) => a.kind !== "copy") }))
+  const steps = source.filter((s) => (!s.feature || features[s.feature] !== false) && s.actions.some((a) => a.kind === "copy" || !a.feature || features[a.feature] !== false))
   const doneCount = progress ? steps.filter((s) => s.done(progress)).length : 0
 
   return (

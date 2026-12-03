@@ -8,6 +8,10 @@ interface Feature {
   icon: LucideIcon
   title: string
   body: string
+  /** Lời khi máy chủ tắt AI agent (thiếu ⇒ dùng `body`). */
+  bodyNoAi?: string
+  /** Chỉ hiện khi AI agent bật. */
+  ai?: boolean
   show?: (f: ReturnType<typeof useOrgFeatures>["features"]) => boolean
 }
 
@@ -15,6 +19,7 @@ interface Feature {
 const FEATURES: readonly Feature[] = [
   {
     key: "ai",
+    ai: true,
     icon: Bot,
     title: "Điều hành bằng trợ lý AI (tuỳ chọn)",
     body: "Muốn thì nối Claude với Trinity để hỏi tình hình, thêm khách, giao việc bằng lời. Không nối vẫn dùng đủ mọi tính năng.",
@@ -24,6 +29,7 @@ const FEATURES: readonly Feature[] = [
     icon: Shapes,
     title: "Hệ thống may theo cách công ty bạn làm",
     body: "Muốn thêm danh sách riêng (học viên, đơn hàng, lịch hẹn, kho…) thì tạo ở Cài đặt, hoặc nhờ trợ lý AI nếu bạn đã nối. Không cần lập trình.",
+    bodyNoAi: "Muốn thêm danh sách riêng (học viên, đơn hàng, lịch hẹn, kho…) thì tạo ở Cài đặt. Không cần lập trình.",
   },
   {
     key: "social",
@@ -41,9 +47,9 @@ const FEATURES: readonly Feature[] = [
   },
 ]
 
-export function OnboardingIntro() {
+export function OnboardingIntro({ ai = true }: { ai?: boolean }) {
   const { features } = useOrgFeatures()
-  const items = FEATURES.filter((x) => !x.show || x.show(features))
+  const items = FEATURES.filter((x) => (!x.ai || ai) && (!x.show || x.show(features))).map((x) => (ai || !x.bodyNoAi ? x : { ...x, body: x.bodyNoAi }))
   return (
     <section aria-labelledby="trinity-co-gi" className="space-y-3">
       <h2 id="trinity-co-gi" className="text-sm font-semibold text-foreground">Trinity làm được gì cho bạn</h2>

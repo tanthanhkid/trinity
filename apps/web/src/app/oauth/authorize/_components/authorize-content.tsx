@@ -114,7 +114,13 @@ export function AuthorizeContent() {
     if (errorTarget) window.location.replace(errorTarget)
   }, [errorTarget])
 
-  if (ctx.isLoading) {
+  // Máy chủ tắt AI agent (`INTEGRATIONS_MCP_ENABLED`) ⇒ mọi route OAuth 404: gõ thẳng URL thì về Tổng quan, không hiện màn kết nối AI.
+  const featureOff = ctx.isError && errorText(ctx.error).status === 404
+  useEffect(() => {
+    if (featureOff) window.location.replace("/dashboard")
+  }, [featureOff])
+
+  if (ctx.isLoading || featureOff) {
     return (
       <Shell>
         <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang kiểm tra yêu cầu...</div>

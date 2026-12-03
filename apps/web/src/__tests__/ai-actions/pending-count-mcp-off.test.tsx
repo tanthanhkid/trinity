@@ -41,9 +41,11 @@ describe("Hoạt động AI khi máy chủ tắt Kết nối AI", () => {
     expect(h.get).toHaveBeenCalledWith("/integrations/ai-actions/pending-count")
   })
 
-  it("/setup/status lỗi ⇒ không biết, vẫn gọi như trước (badge không biến mất khi đang bật)", async () => {
+  it("/setup/status lỗi ⇒ chưa biết máy chủ bật ⇒ coi như tắt (ẩn mọi chỗ AI, không gọi)", async () => {
     h.statusError = true
     const a = renderHook(() => useAiActionsPendingCount(), { wrapper })
-    await waitFor(() => expect(a.result.current.data).toBe(3))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(h.get).not.toHaveBeenCalled()
+    expect(a.result.current.data).toBeUndefined()
   })
 })

@@ -236,7 +236,11 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     // ── Router các module
     let mut app = Router::new().fallback(not_found);
 
-    let system_cfg = Arc::new(mod_system::SystemConfig::from_lookup(lookup));
+    // `site-config.ai_agent`: cùng điều kiện bật OAuth/MCP (`mcp_url` của `/setup/status`) — một cờ `INTEGRATIONS_MCP_ENABLED`.
+    let system_cfg = Arc::new(
+        mod_system::SystemConfig::from_lookup(lookup)
+            .with_ai_agent(trinity_integrations::status::oauth_enabled(&lookup)),
+    );
     let bootstrap_slot = mod_system::bootstrap::new_slot();
     app = mount(
         app,
@@ -582,8 +586,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         }),
     );
     // AI actions: bộ thực thi `McpExecutor` (M42: tool ghi của mod-mcp; M43 thêm tool cấu trúc); chỉ bật khi OAuth/MCP bật như `oauth_enabled`.
-    let ai_enabled = lookup("INTEGRATIONS_MCP_ENABLED").is_some_and(|v| v.trim() == "true")
-        && lookup("INTEGRATIONS_PUBLIC_BASE_URL").is_some_and(|v| !v.trim().is_empty());
+    let ai_enabled = trinity_integrations::status::oauth_enabled(&lookup);
     app = mount(
         app,
         mod_ai_actions::api_router(deps.clone()),

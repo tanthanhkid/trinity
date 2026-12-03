@@ -117,8 +117,11 @@ async fn site_config_phap_ly_va_co_luc_chay() {
     assert_eq!(
         get_json(&r, "/api/v1/site-config").await.2,
         json!({"legal": {"contact_email": null, "company_name": null, "company_name_en": null, "company_tax_id": null,
-                          "company_address": null, "company_phone": null}, "realtime_mode": "socket", "ds_v2": false})
+                          "company_address": null, "company_phone": null}, "realtime_mode": "socket", "ds_v2": false, "ai_agent": false})
     );
+    // AI agent: mặc định tắt; trinity-bin bật theo `oauth_enabled` qua `with_ai_agent`.
+    let r = full(SystemConfig::from_lookup(env(&[])).with_ai_agent(true));
+    assert_eq!(get_json(&r, "/api/v1/site-config").await.2["ai_agent"], json!(true));
     let r = full(SystemConfig::from_lookup(env(&[
         ("LEGAL_COMPANY_NAME", "  Công ty A "),
         ("LEGAL_CONTACT_EMAIL", "a@example.com"),

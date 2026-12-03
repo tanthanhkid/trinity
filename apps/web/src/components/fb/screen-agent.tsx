@@ -10,6 +10,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { usePermissions } from "@/lib/rbac"
 import { useAiConnections } from "@/app/(dashboard)/settings/_components/integrations/use-ai-connections"
 import { cn } from "@/lib/utils"
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 
 /**
  * «Nhờ Agent …» — mỗi màn một agent chuyên biệt, THU GỌN mặc định (thiết kế 12/2026): chỉ một nút trên thanh trên
@@ -56,8 +57,10 @@ export const useAgentStore = create<AgentStore>((set) => ({
   setOpen: (open) => set({ open }),
 }))
 
-/** Màn khai agent của mình; rời màn ⇒ gỡ (màn không có agent riêng thì không có nút). */
-export function useScreenAgent(def: ScreenAgentDef | null) {
+/** Màn khai agent của mình; rời màn ⇒ gỡ (màn không có agent riêng thì không có nút). Máy chủ tắt AI agent ⇒ như không khai. */
+export function useScreenAgent(screenDef: ScreenAgentDef | null) {
+  const on = useAiAgentEnabled()
+  const def = on ? screenDef : null
   const setDef = useAgentStore((s) => s.setDef)
   // Cập nhật nội dung mỗi lần đổi (không đóng ngăn đang mở); chỉ gỡ + đóng khi rời màn / đổi sang agent khác.
   useEffect(() => {

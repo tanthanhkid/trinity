@@ -1,5 +1,7 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
+import { orgFeatureText } from "@/lib/org-feature-text"
 import { AlarmClock, ArrowRight, Loader2, MessageCircle, Newspaper, ShoppingBag, Target, type LucideIcon } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { toast } from "sonner"
@@ -55,6 +57,7 @@ export const MODULE_HREF: Partial<Record<OrgFeatureKey, string>> = {
  * Chia theo nhóm (`ORG_FEATURE_GROUPS`). Tab này chỉ hiện với quyền `settings.features`.
  */
 export function SettingsFeatures() {
+  const aiOn = useAiAgentEnabled()
   const { features, isLoading } = useOrgFeatures()
   const update = useUpdateOrgFeatures()
   const { can } = usePermissions()
@@ -64,7 +67,7 @@ export function SettingsFeatures() {
       { [key]: next },
       {
         onSuccess: () =>
-          toast.success(`Đã ${next ? "BẬT" : "TẮT"} “${ORG_FEATURES[key].label}”`),
+          toast.success(`Đã ${next ? "BẬT" : "TẮT"} “${orgFeatureText(key, aiOn).label}”`),
         onError: (err) => toast.error(errorMessage(err, "Không lưu được, vui lòng thử lại")),
       },
     )
@@ -99,7 +102,7 @@ export function SettingsFeatures() {
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               {keys.map((key) => {
-                const { label, description } = ORG_FEATURES[key]
+                const { label, description } = orgFeatureText(key, aiOn)
                 const basic = (BASIC_FEATURES as readonly string[]).includes(key)
                 return (
                   <Card key={key} className={cn("rounded-2xl shadow-none transition-colors", features[key] && "border-[var(--ring)]/40 bg-[var(--accent)]/30")}>

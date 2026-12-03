@@ -76,7 +76,7 @@ export function ShellTopbar() {
   }
 
   return (
-    <header className="sticky top-0 z-50 flex h-14 flex-none items-center gap-2.5 border-b border-[var(--color-app-line)] bg-white/95 px-5 backdrop-blur-md dark:bg-card/95 max-sm:gap-1 max-sm:px-3">
+    <header className="@container/topbar sticky top-0 z-50 flex h-14 flex-none items-center gap-2.5 border-b border-[var(--color-app-line)] bg-white/95 px-5 backdrop-blur-md dark:bg-card/95 max-sm:gap-1 max-sm:px-3">
       <button
         type="button"
         onClick={toggleSidebar}
@@ -97,13 +97,13 @@ export function ShellTopbar() {
         >
           <Home className="size-4" />
         </Link>
-        <span className="hidden text-[var(--color-app-line)] sm:inline" aria-hidden>|</span>
-        <span className="hidden text-muted-foreground sm:inline">Trinity CRM</span>
-        <ChevronRight className="hidden size-3.5 flex-none text-muted-foreground sm:block" aria-hidden />
+        <span className="hidden text-[var(--color-app-line)] @5xl/topbar:inline" aria-hidden>|</span>
+        <span className="hidden whitespace-nowrap text-muted-foreground @5xl/topbar:inline">Trinity CRM</span>
+        <ChevronRight className="hidden size-3.5 flex-none text-muted-foreground @5xl/topbar:block" aria-hidden />
         {parentTitle ? (
           <>
-            <span className="hidden text-muted-foreground md:inline">{parentTitle}</span>
-            <ChevronRight className="hidden size-3.5 flex-none text-muted-foreground md:block" aria-hidden />
+            <span className="hidden whitespace-nowrap text-muted-foreground @3xl/topbar:inline">{parentTitle}</span>
+            <ChevronRight className="hidden size-3.5 flex-none text-muted-foreground @3xl/topbar:block" aria-hidden />
           </>
         ) : null}
         <h1 className="truncate text-sm font-semibold text-foreground">{title}</h1>
@@ -141,13 +141,13 @@ export function ShellTopbar() {
               {initials}
             </AvatarFallback>
           </Avatar>
-          <span className="hidden text-left leading-tight sm:block">
+          <span className="hidden whitespace-nowrap text-left leading-tight @4xl/topbar:block">
             <span className="block text-sm font-medium">{displayName}</span>
             <span className="block text-sm text-muted-foreground">
               {roleNames}
             </span>
           </span>
-          <ChevronDown className="hidden size-4 text-muted-foreground sm:block" aria-hidden />
+          <ChevronDown className="hidden size-4 text-muted-foreground @4xl/topbar:block" aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-60">
           <OrgMenuItems setDialog={setDialog} />

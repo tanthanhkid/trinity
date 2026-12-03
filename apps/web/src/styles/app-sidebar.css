@@ -411,6 +411,14 @@ html:root[data-ui="app"]
   .app-side-me > button > span:last-child,
 html:root[data-ui="app"]
   [data-slot="sidebar"][data-collapsible="icon"]
-  .app-nav-chev {
+  .app-nav-chev,
+/* `group-data-[collapsible=icon]:hidden` của Tailwind nằm trong @layer nên thua `display` ở trên (không layer): ẩn lại ở đây,
+   không thì rail 64px hiện tiêu đề nhóm rớt từng chữ và nút sáng/tối đè avatar. */
+html:root[data-ui="app"]
+  [data-slot="sidebar"][data-collapsible="icon"]
+  .app-nav-group-head,
+html:root[data-ui="app"]
+  [data-slot="sidebar"][data-collapsible="icon"]
+  .app-side-theme {
   display: none;
 }

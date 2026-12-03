@@ -131,6 +131,11 @@
   white-space: nowrap;
 }
 .fb-agent-btn:hover { background: var(--ax-primary-soft-2); }
+/* Thanh trên hẹp (iPad, máy 1024 mở menu): chỉ còn biểu tượng, chữ và ⌘J ẩn để khỏi đẩy tên người dùng rớt từng chữ. */
+@container topbar (max-width: 899px) {
+  .fb-agent-btn { padding: 0 10px; }
+  .fb-agent-btn > span, .fb-agent-btn > .fb-kbd { display: none; }
+}
 .fb-agent-btn:focus-visible { outline: none; box-shadow: var(--ax-focus-ring); }
 .fb-kbd { padding: 0 5px; border: 1px solid currentColor; border-radius: 5px; font: inherit; font-size: 12px; font-weight: 500; opacity: .8; }
 .fb-agent-fab {
@@ -202,7 +207,11 @@
 }
 /* Thanh đáy đang hiện (điện thoại) ⇒ mọi nút nổi dời lên trên nó. */
 @media (max-width: 639px) {
-  html[data-bnav] { --fb-fab-bottom: 4.75rem; }
+  html[data-bnav] {
+    --fb-fab-bottom: 4.75rem;
+    /* Chiều cao thanh đáy (4 + 52 + 4px + vùng an toàn): thanh hành động dính đáy (`MobileActionBar`) đứng NGAY TRÊN nó. */
+    --fb-bnav-h: calc(3.75rem + env(safe-area-inset-bottom));
+  }
 }
 @media (max-width: 639px) {
   .fb-agent-btn { display: none; }

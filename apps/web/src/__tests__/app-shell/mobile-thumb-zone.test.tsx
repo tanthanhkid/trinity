@@ -37,7 +37,9 @@ describe("MobileActionBar", () => {
     expect(bar.className).toContain("env(safe-area-inset-bottom)")
     // mọi class "vị trí cố định" chỉ ở max-sm
     expect(bar.className.split(" ").filter((c) => /(^|:)fixed$/.test(c) && !c.startsWith("max-sm:"))).toEqual([])
-    expect(container.querySelector('[data-slot="mobile-action-bar-spacer"]')?.className).toContain("max-sm:h-24")
+    // Đứng trên thanh đáy điện thoại (không đè «Tổng quan · Hộp thư · …»), spacer cao thêm đúng chiều cao thanh đó.
+    expect(bar.className).toContain("max-sm:bottom-[var(--fb-bnav-h,0px)]")
+    expect(container.querySelector('[data-slot="mobile-action-bar-spacer"]')?.className).toContain("max-sm:h-[calc(6rem+var(--fb-bnav-h,0px))]")
     expect(screen.getByText("Lưu")).toBeTruthy()
   })
 })

@@ -108,18 +108,19 @@ export function SettingsMembers() {
         <table className="w-full text-sm">
           <thead className="border-b text-left text-xs text-muted-foreground">
             <tr>
-              <th className="px-4 py-2.5 font-medium">Thành viên</th>
-              <th className="px-4 py-2.5 font-medium">Vai trò</th>
-              <th className="px-4 py-2.5 font-medium">Ngày tham gia</th>
+              <th className="w-full px-4 py-2.5 font-medium">Thành viên</th>
+              <th className="whitespace-nowrap px-4 py-2.5 font-medium">Vai trò</th>
+              <th className="whitespace-nowrap px-4 py-2.5 font-medium">Ngày tham gia</th>
               <th className="w-12 px-2 py-2.5"><span className="sr-only">Thao tác</span></th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {data.members.map((m) => (
               <tr key={m.id} data-testid="member-row">
-                <td className="px-4 py-3"><MemberIdentity m={m} self={m.id === meId} /></td>
-                <td className="px-4 py-3"><RoleBadge role={m.role} />{m.status === "locked" && <Badge variant="destructive" className="ml-1.5">Tạm khoá</Badge>}</td>
-                <td className="px-4 py-3 text-muted-foreground">{fmtDate(m.joined_at)}</td>
+                {/* max-w-0 + w-full: cột tên co lại cho `truncate` cắt email dài, bảng không vượt khung (1024px mở menu từng tràn ngang). */}
+                <td className="w-full max-w-0 px-4 py-3"><MemberIdentity m={m} self={m.id === meId} /></td>
+                <td className="whitespace-nowrap px-4 py-3"><RoleBadge role={m.role} />{m.status === "locked" && <Badge variant="destructive" className="ml-1.5">Tạm khoá</Badge>}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">{fmtDate(m.joined_at)}</td>
                 <td className="px-2 py-3 text-right"><RowMenu m={m} meId={meId} isAdmin={isAdmin} onPick={(kind) => setDialog({ kind, member: m })} /></td>
               </tr>
             ))}

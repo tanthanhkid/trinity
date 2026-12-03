@@ -54,12 +54,12 @@ describe("cờ AI agent phía web", () => {
     const at = (p: string, q = "") => isAiAgentLocation(p, new URLSearchParams(q))
     expect(at("/connections", "muc=ai")).toBe(true)
     expect(at("/dashboard", "ai_action=12")).toBe(true)
-    expect(at("/ai-actions")).toBe(true)
     expect(at("/connections", "muc=facebook")).toBe(false)
     expect(at("/ai-actions-x")).toBe(false)
     expect(at("/dashboard")).toBe(false)
     expect(aiAgentFallback("/connections", new URLSearchParams("muc=ai"))).toBe("/dashboard")
     expect(aiAgentFallback("/contacts", new URLSearchParams("ai_action=3"))).toBe("/contacts")
+    expect(aiAgentFallback("/bat-dau", new URLSearchParams("ai_action=3&a=1"), "#ket-noi")).toBe("/bat-dau?a=1#ket-noi")
   })
 })
 
@@ -118,5 +118,17 @@ describe("«Nhờ Agent…» và onboarding khi tắt", () => {
     expect(screen.getByTestId("step-data")).toBeTruthy()
     expect(screen.queryByRole("button", { name: /Chép câu mẫu/ })).toBeNull()
     expect(container.textContent ?? "").not.toMatch(/\bAI\b|Claude/)
+  })
+})
+
+describe("tên/mô tả phân hệ khi tắt", () => {
+  it("không còn nhắc trợ lý AI; bật thì giữ bản gốc", async () => {
+    const { orgFeatureText } = await import("@/lib/org-feature-text")
+    const { ORG_FEATURE_KEYS, ORG_FEATURES } = await import("@trinity/rbac")
+    for (const k of ORG_FEATURE_KEYS) {
+      const t = orgFeatureText(k, false)
+      expect(`${t.label} ${t.description}`, k).not.toMatch(/\bAI\b/)
+      expect(orgFeatureText(k, true)).toEqual({ label: ORG_FEATURES[k].label, description: ORG_FEATURES[k].description })
+    }
   })
 })

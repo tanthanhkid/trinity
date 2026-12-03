@@ -586,8 +586,7 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
         }),
     );
     // AI actions: bộ thực thi `McpExecutor` (M42: tool ghi của mod-mcp; M43 thêm tool cấu trúc); chỉ bật khi OAuth/MCP bật như `oauth_enabled`.
-    let ai_enabled = lookup("INTEGRATIONS_MCP_ENABLED").is_some_and(|v| v.trim() == "true")
-        && lookup("INTEGRATIONS_PUBLIC_BASE_URL").is_some_and(|v| !v.trim().is_empty());
+    let ai_enabled = trinity_integrations::status::oauth_enabled(&lookup);
     app = mount(
         app,
         mod_ai_actions::api_router(deps.clone()),

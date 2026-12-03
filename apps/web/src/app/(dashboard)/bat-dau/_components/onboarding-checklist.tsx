@@ -57,7 +57,7 @@ const STEPS: readonly Step[] = [
     key: "data",
     title: "Đưa dữ liệu đang có vào",
     body: "Đang theo dõi khách bằng Google Sheet hay Excel? Gửi file cho trợ lý AI, AI xếp từng cột vào đúng chỗ rồi nhập giúp bạn. Cũng có thể thêm khách tay. Dữ liệu chỉ người trong công ty bạn xem được.",
-    bodyNoAi: "Thêm khách tay hoặc nhập từ danh sách bạn đang có. Dữ liệu chỉ người trong công ty bạn xem được.",
+    bodyNoAi: "Thêm những khách đang theo dõi vào Trinity. Dữ liệu chỉ người trong công ty bạn xem được.",
     done: (p) => p.has_data,
     shared: true,
     actions: [

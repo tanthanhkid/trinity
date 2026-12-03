@@ -7,23 +7,23 @@ import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useSetupStatus } from "@/hooks/use-setup-status"
 import { isUnderRoute } from "@/lib/route-match"
 
-/** Địa chỉ chỉ thuộc tính năng AI agent: khay `?ai_action=`, `/connections?muc=ai`, trang cũ `/ai-actions`. */
+/** Địa chỉ chỉ thuộc tính năng AI agent: khay `?ai_action=`, `/connections?muc=ai`. */
 export function isAiAgentLocation(pathname: string, params: URLSearchParams): boolean {
   return aiAgentFallback(pathname, params) !== null
 }
 
 /**
- * Chỗ chuyển tới khi tính năng AI tắt mà URL thuộc tính năng AI, hoặc null nếu URL không dính AI. Trang AI riêng
- * (`/ai-actions`, `/connections?muc=ai`) ⇒ Tổng quan; trang khác chỉ mang `?ai_action=` ⇒ ở lại trang đó, bỏ tham số.
+ * Chỗ chuyển tới khi tính năng AI tắt mà URL thuộc tính năng AI, hoặc null nếu URL không dính AI. Mục AI riêng
+ * (`/connections?muc=ai`) ⇒ Tổng quan; trang khác chỉ mang `?ai_action=` ⇒ ở lại trang đó (giữ `#hash`), bỏ tham số.
+ * (Trang cũ `/ai-actions` không còn route: máy chủ trả trang 404 tĩnh, ngoài layout này.)
  */
-export function aiAgentFallback(pathname: string, params: URLSearchParams): string | null {
-  if (isUnderRoute(pathname, "/ai-actions")) return "/dashboard"
+export function aiAgentFallback(pathname: string, params: URLSearchParams, hash = ""): string | null {
   if (isUnderRoute(pathname, "/connections") && params.get("muc") === "ai") return "/dashboard"
   if (!params.has(AI_ACTION_PARAM)) return null
   const rest = new URLSearchParams(params)
   rest.delete(AI_ACTION_PARAM)
   const q = rest.toString()
-  return q ? `${pathname}?${q}` : pathname
+  return `${pathname}${q ? `?${q}` : ""}${hash}`
 }
 
 /**
@@ -38,7 +38,9 @@ export function AiAgentGate() {
   const params = useSearchParams()
   const router = useRouter()
   const knownOff = data !== undefined && !data.mcp_url
-  const target = knownOff ? aiAgentFallback(pathname, new URLSearchParams(params.toString())) : null
+  const target = knownOff
+    ? aiAgentFallback(pathname, new URLSearchParams(params.toString()), typeof window === "undefined" ? "" : window.location.hash)
+    : null
   useEffect(() => {
     if (target) router.replace(target)
   }, [target, router])

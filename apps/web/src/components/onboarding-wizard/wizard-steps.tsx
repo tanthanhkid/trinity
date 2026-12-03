@@ -1,5 +1,6 @@
 "use client"
 
+import { orgFeatureText } from "@/lib/org-feature-text"
 import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useState, type ReactNode } from "react"
 import { Briefcase, Building2, GraduationCap, Loader2, Stethoscope, Store, type LucideIcon } from "lucide-react"
@@ -66,6 +67,7 @@ function StepIndustry({ industry, onSelect, built }: { industry: IndustryKey | n
 
 /** Bước 2: chọn phân hệ (tick sẵn theo ngành), bộ cơ bản luôn bật. */
 function StepModules({ industry, features, onChange, built }: { industry: IndustryKey | null; features: OrgFeatureKey[]; onChange: (f: OrgFeatureKey[]) => void; built: boolean }) {
+  const aiOn = useAiAgentEnabled()
   const preset = industry ? INDUSTRY_PRESETS[industry] : null
   const toggle = (key: OrgFeatureKey, next: boolean) => onChange(next ? [...new Set([...features, key])] : features.filter((k) => k !== key))
   return (
@@ -94,10 +96,10 @@ function StepModules({ industry, features, onChange, built }: { industry: Indust
                   >
                     <span className="min-w-0">
                       <span className="block text-sm font-medium">
-                        {ORG_FEATURES[key].label}
+                        {orgFeatureText(key, aiOn).label}
                         {locked && <span className="ml-2 rounded-full bg-muted px-2 py-0.5 align-middle text-[11px] font-normal text-muted-foreground">Cơ bản</span>}
                       </span>
-                      <span className="block text-xs text-muted-foreground">{ORG_FEATURES[key].description}</span>
+                      <span className="block text-xs text-muted-foreground">{orgFeatureText(key, aiOn).description}</span>
                     </span>
                     <Switch id={`wiz-feature-${key}`} checked={on} disabled={locked || built} onCheckedChange={(v) => toggle(key, v)} />
                   </label>

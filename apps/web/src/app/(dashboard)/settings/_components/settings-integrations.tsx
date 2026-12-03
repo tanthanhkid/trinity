@@ -69,7 +69,9 @@ export function SettingsIntegrations() {
   const target = INTEGRATION_SECTIONS.find((s) => s.value === active)
   if (target && !canAny(...target.anyOf)) return <AdminRequired />
   if (visible.length === 0) {
-    return <EmptyState module="connections" icon={PlugZap} message="Bạn chưa có quyền xem mục này." />
+    // Chỉ còn quyền của mục «Trợ lý AI» mà máy chủ tắt AI agent ⇒ không phải thiếu quyền, chỉ là chưa có kết nối nào cho bạn.
+    const onlyAi = !aiOn && INTEGRATION_SECTIONS.some((s) => s.value === "ai" && canAny(...s.anyOf))
+    return <EmptyState module="connections" icon={PlugZap} message={onlyAi ? "Chưa có kết nối nào dành cho bạn." : "Bạn chưa có quyền xem mục này."} />
   }
   const found = visible.find((s) => s.value === active)
   const overview = !found

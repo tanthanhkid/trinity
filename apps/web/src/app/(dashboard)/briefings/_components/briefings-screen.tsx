@@ -37,7 +37,7 @@ export function BriefingsScreen() {
         </div>
       )}
       {isError && <p className="text-sm text-destructive">Không tải được bản tin.</p>}
-      {data && data.length === 0 && <EmptyState module="dashboard" icon={Newspaper} message="Chưa có bản tin nào. Bản tin được gửi tự động mỗi sáng và chiều khi công ty bật tính năng này." />}
+      {data && data.length === 0 && <EmptyState module="briefings" icon={Newspaper} message="Chưa có bản tin nào. Bản tin được gửi tự động mỗi sáng và chiều khi công ty bật tính năng này." />}
       <div className="space-y-3">
         {data?.map((b) => <BriefingCard key={b.id} b={b} open={b.id === idParam} />)}
       </div>

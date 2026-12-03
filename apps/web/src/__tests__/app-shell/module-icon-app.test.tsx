@@ -10,8 +10,13 @@ import { ShellEmptyState } from "@/components/app-shell/empty-state"
 import { ShellPageHeader } from "@/components/app-shell/page-header"
 import { moduleIconFor } from "@/components/module-registry"
 import { menuItems } from "@/components/nav-config"
+import { moduleTone } from "@/lib/module-tone"
 
 describe("ModuleIcon dùng ngoài menu", () => {
+  it("view ghim của bảng tuỳ biến cùng màu với bảng (menu ↔ tiêu đề trang)", () => {
+    expect(moduleTone("custom_don_hang__kanban")).toBe(moduleTone("custom_don_hang"))
+  })
+
   it("không truyền icon ⇒ lấy đúng icon của phân hệ trên menu trái", () => {
     expect(moduleIconFor("dashboard")).toBe(menuItems.find((i) => i.key === "dashboard")!.icon)
     expect(moduleIconFor("inbox")).toBeTruthy()

@@ -100,8 +100,12 @@ export const ALL_TABS = [
 type TabValue = (typeof ALL_TABS)[number]["value"]
 
 /** Khoá màu ô icon của từng mục Cài đặt (`<ModuleIcon>`): mục thuộc hẳn một phân hệ dùng màu phân hệ đó, còn lại màu riêng ổn định theo khoá. */
-const tabModule = (value: TabValue): string =>
-  value === "customer-lists" || value === "sales-assistant" ? "contacts" : `settings.${value}`
+const TAB_MODULE: Partial<Record<TabValue, string>> = {
+  "customer-lists": "contacts",
+  "sales-assistant": "contacts",
+  briefings: "briefings",
+}
+const tabModule = (value: TabValue): string => TAB_MODULE[value] ?? `settings.${value}`
 
 // Nhóm các tab theo chủ đề (thiết kế «Tương tác Facebook»: Cửa hàng · Gửi tin · Khác); «Phân hệ khác» = công tắc tính năng.
 // Exported để test khoá việc 1 tab bị gỡ khỏi nav mà không cần render component client.

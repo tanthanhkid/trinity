@@ -38,11 +38,10 @@ export function AiAgentGate() {
   const params = useSearchParams()
   const router = useRouter()
   const knownOff = data !== undefined && !data.mcp_url
-  const target = knownOff
-    ? aiAgentFallback(pathname, new URLSearchParams(params.toString()), typeof window === "undefined" ? "" : window.location.hash)
-    : null
+  const target = knownOff ? aiAgentFallback(pathname, new URLSearchParams(params.toString())) : null
   useEffect(() => {
-    if (target) router.replace(target)
+    // `#hash` đọc trong effect (URL đã cập nhật xong), chỉ giữ khi ở lại trang cũ.
+    if (target) router.replace(target === "/dashboard" ? target : `${target}${window.location.hash}`)
   }, [target, router])
   return on ? <AiActionSheet /> : null
 }

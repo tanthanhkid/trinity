@@ -24,7 +24,7 @@ vi.mock("@/hooks/use-org-features", async () => {
   return { useOrgFeatures: () => ({ features: resolveOrgFeatures(undefined), isResolved: true, isLoading: false }) }
 })
 
-import { AiAgentGate, isAiAgentLocation } from "@/components/ai-agent-gate"
+import { AiAgentGate, aiAgentFallback, isAiAgentLocation } from "@/components/ai-agent-gate"
 import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useAgentStore, useScreenAgent, type ScreenAgentDef } from "@/components/fb/screen-agent"
 import { OnboardingChecklist } from "@/app/(dashboard)/bat-dau/_components/onboarding-checklist"
@@ -58,6 +58,8 @@ describe("cờ AI agent phía web", () => {
     expect(at("/connections", "muc=facebook")).toBe(false)
     expect(at("/ai-actions-x")).toBe(false)
     expect(at("/dashboard")).toBe(false)
+    expect(aiAgentFallback("/connections", new URLSearchParams("muc=ai"))).toBe("/dashboard")
+    expect(aiAgentFallback("/contacts", new URLSearchParams("ai_action=3"))).toBe("/contacts")
   })
 })
 
@@ -74,6 +76,13 @@ describe("<AiAgentGate>", () => {
     h.search = "ai_action=5"
     render(<AiAgentGate />)
     expect(h.replace).toHaveBeenCalledWith("/dashboard")
+  })
+
+  it("tắt + trang thường mang ?ai_action= ⇒ ở lại trang, chỉ bỏ tham số", () => {
+    h.pathname = "/contacts"
+    h.search = "ai_action=5&q=an"
+    render(<AiAgentGate />)
+    expect(h.replace).toHaveBeenCalledWith("/contacts?q=an")
   })
 
   it("còn đang đọc /setup/status ⇒ không chuyển (máy chủ có thể đang bật)", () => {

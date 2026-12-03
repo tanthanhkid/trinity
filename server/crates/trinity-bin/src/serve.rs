@@ -236,7 +236,11 @@ async fn serve(args: ServeArgs) -> Result<(), String> {
     // ── Router các module
     let mut app = Router::new().fallback(not_found);
 
-    let system_cfg = Arc::new(mod_system::SystemConfig::from_lookup(lookup));
+    // `site-config.ai_agent`: cùng điều kiện bật OAuth/MCP (`mcp_url` của `/setup/status`) — một cờ `INTEGRATIONS_MCP_ENABLED`.
+    let system_cfg = Arc::new(
+        mod_system::SystemConfig::from_lookup(lookup)
+            .with_ai_agent(trinity_integrations::status::oauth_enabled(&lookup)),
+    );
     let bootstrap_slot = mod_system::bootstrap::new_slot();
     app = mount(
         app,

@@ -1,7 +1,9 @@
 # AI connection (OAuth 2.1 + MCP; writes run directly within the user's role)
 
 Lets ChatGPT / Claude read CRM data **with exactly the role of the user who connected** (Owner/Admin/Member of the organisation), and (scope `crm.write`) **write** data **directly, within that same role** — no approval screen. An admin can switch on *Require approval for AI changes* (menu Kết nối › AI connections; default off) to get the draft-then-approve flow instead (see the "Actions via AI" section at the end).
-Default **OFF** (invariant #4): needs both `INTEGRATIONS_MCP_ENABLED=true` and `INTEGRATIONS_PUBLIC_BASE_URL=https://<domain>`; if either is missing ⇒ every route `/api/v1/oauth/*`, `/api/v1/mcp`, `/integrations/ai-connections` returns 404.
+Default **OFF** (invariant #4): needs both `INTEGRATIONS_MCP_ENABLED=true` and `INTEGRATIONS_PUBLIC_BASE_URL=https://<domain>`; if either is missing ⇒ every route `/api/v1/oauth/*`, `/api/v1/mcp`, `/integrations/ai-connections` returns 404 (also `/integrations/ai-actions/*` and `/setup/connect-prompt`), and the AI-action expiry / OAuth purge jobs are not registered.
+
+When the flag is off the web app hides the whole AI agent feature: no AI connection section under *Kết nối › Cài đặt nâng cao*, no *Nhờ Agent …* (⌘J) button, no AI badge / AI activity sheet / AI signals on Tổng quan and Khách hàng, no AI steps or sample prompts on *Bắt đầu* and in the setup wizard, no AI intent toggle in *Trợ lý bán hàng*; it does not call any AI endpoint. Typing an AI URL directly (`/connections?muc=ai`, `/ai-actions`, `/oauth/authorize`) redirects to `/dashboard`; `?ai_action=` on any page is dropped. The signal is `mcp_url` from `GET /setup/status` (in the app) and the public `ai_agent` field of `GET /api/v1/site-config` (login screen) — both follow the same condition. To turn the feature on, set both variables and restart `trinity`.
 
 ## URLs (replace `<domain>` with the real domain, e.g. `crm.example.com`)
 

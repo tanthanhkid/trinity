@@ -49,7 +49,7 @@ export function sectionFromParams(params: URLSearchParams): IntegrationSection |
 export function SettingsIntegrations() {
   const { can, canAny } = usePermissions()
   const { features } = useOrgFeatures()
-  // Mục «Trợ lý AI» chỉ có khi máy chủ bật AI agent (`INTEGRATIONS_MCP_ENABLED`); tắt ⇒ không có trong cột trái/tổng quan, `?muc=ai` về tổng quan.
+  // Mục «Trợ lý AI» chỉ có khi máy chủ bật AI agent (`INTEGRATIONS_MCP_ENABLED`); tắt ⇒ không có trong cột trái/tổng quan (`?muc=ai` gõ thẳng ⇒ AiAgentGate chuyển về Tổng quan).
   const aiOn = useAiAgentEnabled()
   const visible = INTEGRATION_SECTIONS.filter((s) => canAny(...s.anyOf) && (!s.feature || features[s.feature] !== false) && (s.value !== "ai" || aiOn))
   const params = useSearchParams()

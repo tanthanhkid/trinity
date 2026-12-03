@@ -82,13 +82,9 @@ const SettingsBriefings = dynamic(
   { loading: TabSkeleton },
 )
 
-
 // Exported để test đọc trực tiếp mức truy cập từng tab mà không cần render component client.
 // `access: "admin"` = chỉ Quản trị viên / Chủ sở hữu thấy (Thành viên không thấy tab, mở thẳng URL thì gặp
 // "Chỉ Quản trị viên chỉnh được mục này"). Không khai `access` = mọi thành viên (Hồ sơ, Thông báo, Tổ chức, Thành viên).
-/** Mô tả «Bản tin sáng/chiều» khi máy chủ tắt AI agent (không nhắc trợ lý AI). */
-const BRIEFINGS_DESC_NO_AI = "Bản tin số liệu tự động gửi trong app"
-
 export const ALL_TABS = [
   { value: "profile", label: "Hồ sơ cá nhân", icon: User, description: "Thông tin tài khoản, mật khẩu" },
   { value: "org", label: "Tổ chức", icon: Building2, description: "Tên, logo; chuyển chủ sở hữu hoặc xoá tổ chức (Chủ sở hữu)" },
@@ -100,6 +96,9 @@ export const ALL_TABS = [
   { value: "briefings", label: "Bản tin sáng/chiều", icon: Newspaper, description: "Bản tin số liệu tự động gửi trong app; trợ lý AI của bạn có thể viết thay", access: "admin" as const, feature: "ai_briefing" as OrgFeatureKey },
   { value: "notifications", label: "Thông báo", icon: Bell, description: "Cài đặt thông báo" },
 ] as const
+
+/** Mô tả «Bản tin sáng/chiều» khi máy chủ tắt AI agent (không nhắc trợ lý AI). */
+const BRIEFINGS_DESC_NO_AI = "Bản tin số liệu tự động gửi trong app"
 
 type TabValue = (typeof ALL_TABS)[number]["value"]
 

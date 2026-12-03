@@ -85,6 +85,15 @@ fn json_number(x: f64) -> Value {
 }
 
 impl SystemConfig {
+    /// Tính năng AI agent (Kết nối AI / MCP) có bật không — truyền đúng `trinity_integrations::status::oauth_enabled`
+    /// (`INTEGRATIONS_MCP_ENABLED` + `INTEGRATIONS_PUBLIC_BASE_URL` hợp lệ), cùng điều kiện với `mcp_url` của
+    /// `/setup/status`. Hiện ở `site-config.ai_agent` (công khai) để màn chưa đăng nhập biết có nói về trợ lý AI không.
+    #[must_use]
+    pub fn with_ai_agent(mut self, on: bool) -> Self {
+        self.site["ai_agent"] = Value::Bool(on);
+        self
+    }
+
     pub fn from_env() -> Self {
         Self::from_lookup(|k| std::env::var(k).ok())
     }
@@ -131,12 +140,6 @@ impl SystemConfig {
         let ds_v2 = trimmed(&get, "DS_V2_ENABLED")
             .or_else(|| trimmed(&get, "NEXT_PUBLIC_DS_V2"))
             .is_some_and(|v| v == "true");
-        // Tính năng AI agent (Kết nối AI / MCP): cùng cờ với `trinity_integrations::status::oauth_enabled`
-        // (`INTEGRATIONS_MCP_ENABLED` = true/1 + `INTEGRATIONS_PUBLIC_BASE_URL`). Công khai để màn đăng nhập (chưa có phiên)
-        // biết có nói về trợ lý AI hay không; trong ứng dụng, web dựa vào `mcp_url` của `/setup/status`.
-        let ai_agent = get("INTEGRATIONS_MCP_ENABLED")
-            .is_some_and(|v| matches!(v.trim().to_lowercase().as_str(), "true" | "1"))
-            && trimmed(&get, "INTEGRATIONS_PUBLIC_BASE_URL").is_some();
         let site = json!({
             "legal": {
                 "contact_email": legal("LEGAL_CONTACT_EMAIL"),
@@ -148,7 +151,8 @@ impl SystemConfig {
             },
             "realtime_mode": if realtime == "poll" { "poll" } else { "socket" },
             "ds_v2": ds_v2,
-            "ai_agent": ai_agent,
+            // Đặt thật bằng [`SystemConfig::with_ai_agent`] (trinity-bin, theo `oauth_enabled`); mặc định tắt.
+            "ai_agent": false,
         });
 
         let build_id = trimmed(&get, "TRINITY_BUILD_ID")

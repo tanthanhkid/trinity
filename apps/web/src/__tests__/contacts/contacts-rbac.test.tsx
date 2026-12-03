@@ -121,6 +121,15 @@ describe("/contacts/new — theo contacts.create + deals.manage", () => {
     expect(screen.queryByText("Gán thương vụ cho sale phụ trách")).toBeNull()
   })
 
+  it("lưu khi chưa chọn nguồn → câu tiếng Việt, không lộ lỗi zod tiếng Anh", async () => {
+    grant({ "contacts.create": "own" })
+    renderNew()
+    fireEvent.change(screen.getByPlaceholderText("0900000001"), { target: { value: "0900000002" } })
+    fireEvent.click(screen.getByRole("button", { name: /Lưu khách hàng/ }))
+    expect(await screen.findByText("Vui lòng chọn nguồn")).toBeInTheDocument()
+    expect(screen.queryByText(/Invalid input/)).toBeNull()
+  })
+
   it("có deals.manage → hiện ô tìm người nhận thương vụ (không còn cascade theo cấp quản lý)", () => {
     grant({ "contacts.create": "own", "deals.manage": "subtree" })
     renderNew()

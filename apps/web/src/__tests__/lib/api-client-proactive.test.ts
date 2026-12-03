@@ -81,10 +81,31 @@ describe("request interceptor — làm mới token TRƯỚC khi gửi", () => {
     expect(store.access).toBeNull() // forceLogout xoá token
   })
 
-  it("/auth/logout không làm mới trước dù token hết hạn; /auth/me thì có", async () => {
+  it("lỗi tạm khi làm mới (mạng/5xx) ⇒ giữ phiên, gửi bằng token cũ", async () => {
+    vi.useFakeTimers()
+    try {
+      const old = jwt(nowSec() - 60)
+      store.access = old
+      store.refresh = "rt"
+      postMock.mockRejectedValue(Object.assign(new Error("502"), { isAxiosError: true, response: { status: 502 } }))
+      const c = cfg("/contacts") as ReturnType<typeof cfg> & { signal?: AbortSignal }
+      const p = interceptor()(c)
+      await vi.runAllTimersAsync() // bỏ qua chờ giữa các lần thử lại
+      await p
+      expect(c.signal).toBeUndefined()
+      expect(c.sent.Authorization).toBe(`Bearer ${old}`)
+      expect(store.refresh).toBe("rt")
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("route công khai / đăng xuất (/auth/logout, /auth/methods, /auth/register, /auth/no-org/logout) không làm mới trước; /auth/me thì có", async () => {
     store.access = jwt(nowSec() - 60)
     store.refresh = "rt"
-    await interceptor()(cfg("/auth/logout"))
+    for (const u of ["/auth/logout", "/auth/methods", "/auth/register", "/auth/signup-enabled", "/auth/no-org/logout", "/auth/invitations/send-code"]) {
+      await interceptor()(cfg(u))
+    }
     expect(postMock).not.toHaveBeenCalled()
     postMock.mockResolvedValueOnce({ data: { access_token: jwt(nowSec() + 900), refresh_token: "rt2" } })
     await interceptor()(cfg("/auth/me"))

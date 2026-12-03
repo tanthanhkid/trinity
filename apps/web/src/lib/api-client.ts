@@ -33,7 +33,7 @@ const BASE_URL = typeof window !== 'undefined' ? '/api/v1' : resolveServerBaseUr
 const AUTH_SKIP_URLS = ['/auth/login', '/auth/refresh']
 // Đăng nhập không mật khẩu (#675): 401 ở đây (tài khoản khoá, sai Wi-Fi văn phòng) là câu trả lời cho người đang đăng nhập,
 // KHÔNG phải token hết hạn ⇒ không làm mới token / không đăng xuất cưỡng bức.
-const NO_REFRESH_URLS = ['/auth/email/', '/auth/ticket', '/auth/invitations/accept']
+const NO_REFRESH_URLS = ['/auth/email/', '/auth/ticket', '/auth/invitations/accept', '/auth/logout']
 
 // 🔴 RBAC quyền + phạm vi — `/auth/refresh` nay trả THÊM
 // `user`/`roles`/`permissions`/`isAdmin` (spec §5.2, cùng shape login/`/auth/me`)
@@ -205,8 +205,8 @@ function processQueue(error: unknown, token: string | null): void {
  * lần gọi `/auth/refresh` thực sự chạy; bên còn lại chờ qua hàng đợi (tránh race
  * xoay refresh token → đăng xuất oan).
  *
- * KHÔNG tự `forceLogout` — caller (scheduler) NUỐT lỗi. Việc đăng xuất khi refresh
- * token thật sự hết hạn vẫn do interceptor reactive quyết định.
+ * KHÔNG tự `forceLogout`: scheduler NUỐT lỗi; request interceptor (làm mới trước khi gửi) chỉ đăng xuất khi máy chủ
+ * từ chối refresh token (401/403), còn lại để interceptor reactive quyết định.
  *
  * Mục đích: request KHÔNG đi qua axios interceptor (vd `fetch()` thô)
  * luôn đọc được token còn hiệu lực → diệt lỗi 401 "Token hết hạn" rải rác.
@@ -265,11 +265,19 @@ const apiClient: AxiosInstance = axios.create({
 /**
  * Access token đã (hoặc sắp, trong 5 giây) hết hạn lúc gửi ⇒ làm mới TRƯỚC rồi mới gửi. Mở lại tab sau hơn 15 phút, mọi lời
  * gọi đầu trang (bootstrap, /auth/me…) từng đi bằng token cũ ⇒ 401 rồi mới làm mới: chạy đúng nhưng console đỏ và chậm một
- * vòng. Làm mới lỗi ⇒ gửi bằng token cũ, nhánh 401 bên dưới quyết định như trước (không tự đăng xuất ở đây).
+ * vòng. Làm mới bị máy chủ từ chối (401/403: refresh token hết hạn/thu hồi) ⇒ đăng xuất như nhánh 401; lỗi tạm (mạng, 5xx)
+ * ⇒ gửi bằng token cũ, nhánh 401 bên dưới quyết định như trước.
  */
 const EXPIRY_SKEW_MS = 5_000
-/** Các /auth/* không làm mới trước: đăng xuất (xoay refresh token rồi gửi token cũ), đăng nhập, luồng email/lời mời. */
-const NO_PROACTIVE_URLS = ['/auth/logout', ...NO_REFRESH_URLS]
+/**
+ * Trong nhóm /auth/* chỉ các route CẦN phiên công ty mới làm mới trước. Route công khai (methods, register, signup-enabled,
+ * lời mời, email…), đăng xuất và nhóm no-org thì không: token cũ nằm lại trong máy không được làm chúng đá sang /login.
+ */
+const AUTH_SESSION_ROUTE = /^\/auth\/(me|account|profile|password|google\/link)(\/|\?|$)/
+function needsProactiveRefresh(url: string): boolean {
+  const path = url.startsWith(BASE_URL) ? url.slice(BASE_URL.length) : url
+  return !path.startsWith('/auth/') || AUTH_SESSION_ROUTE.test(path)
+}
 /**
  * Giờ máy chủ − giờ máy (ms), học từ `iat` của token vừa cấp. Đồng hồ máy lệch (nhanh hay chậm bao nhiêu cũng vậy) thì so
  * hạn token theo giờ máy chủ ước được — không thì đồng hồ nhanh làm mọi request đều đi làm mới.
@@ -281,10 +289,9 @@ function learnServerClock(token: string): void {
 }
 async function freshAccessToken(url: string): Promise<string | null> {
   const token = getAccessToken()
-  if (!token || !getRefreshToken() || NO_PROACTIVE_URLS.some((u) => url.includes(u))) return token
+  if (!token || !getRefreshToken() || !needsProactiveRefresh(url)) return token
   const exp = decodeJwtExpMs(token)
   if (exp == null || exp - (Date.now() + serverClockOffsetMs) > EXPIRY_SKEW_MS) return token
-  // Lỗi (refresh token hỏng, hết lượt thử): để nơi gọi đăng xuất như nhánh 401 — không gửi tiếp bằng token chắc chắn hết hạn.
   return performTokenRefresh()
 }
 
@@ -308,12 +315,16 @@ apiClient.interceptors.request.use(
       try {
         token = await freshAccessToken(url)
       } catch (refreshError) {
-        // Giống nhánh 401: làm mới hỏng (đã thử lại lỗi tạm) ⇒ ghi lỗi, đăng xuất, không gửi request này.
-        if (!isLoggingOut) {
-          logFrontendError(refreshError, { component: 'api-client', context: 'token-refresh-proactive', originalUrl: url })
+        if (isLoggingOut) return abortedConfig(config)
+        logFrontendError(refreshError, { component: 'api-client', context: 'token-refresh-proactive', originalUrl: url })
+        const status = axios.isAxiosError(refreshError) ? refreshError.response?.status : undefined
+        // Máy chủ từ chối refresh token ⇒ phiên hết thật: đăng xuất như nhánh 401, không gửi request này.
+        if (status === 401 || status === 403) {
           forceLogout()
+          return abortedConfig(config)
         }
-        return abortedConfig(config)
+        // Lỗi tạm (mạng vừa nối lại, máy chủ đang khởi động lại): giữ phiên, gửi bằng token cũ như trước khi có đường này.
+        token = getAccessToken()
       }
       // Trong lúc chờ làm mới mà phiên bị đăng xuất / đổi tổ chức ⇒ không gửi (tránh ghi dữ liệu vào nhầm tổ chức).
       if (isLoggingOut) return abortedConfig(config)

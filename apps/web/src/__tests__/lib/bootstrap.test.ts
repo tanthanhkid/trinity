@@ -58,4 +58,12 @@ describe("fromBootstrap", () => {
     await fromBootstrap("me", async () => 1)
     expect(get.mock.calls[0][0]).toBe("/bootstrap")
   })
+
+  it("phiên «chưa có công ty» (token type no_org) ⇒ không gọi /bootstrap (chắc chắn 401)", async () => {
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url")
+    token = `${b64({ alg: "HS256" })}.${b64({ sub: 38, type: "no_org", exp: 4102444800 })}.sig`
+    const fb = vi.fn(async () => "net")
+    expect(await fromBootstrap("me", fb)).toBe("net")
+    expect(get).not.toHaveBeenCalled()
+  })
 })

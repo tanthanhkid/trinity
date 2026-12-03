@@ -7,14 +7,30 @@
  * hoặc không có `exp` dạng số.
  */
 export function decodeJwtExpMs(token: string | null): number | null {
+  const payload = decodePayload(token)
+  return typeof payload?.exp === 'number' ? payload.exp * 1000 : null
+}
+
+/**
+ * `type` của access token: `null` = token công ty thường; `"no_org"` = phiên «chưa có công ty» (chỉ dùng được nhóm
+ * `/auth/no-org/*`, mọi API công ty trả 401). Không decode được ⇒ `null`.
+ */
+export function decodeJwtType(token: string | null): string | null {
+  const t = decodePayload(token)?.type
+  return typeof t === 'string' ? t : null
+}
+
+/** Token «chưa có công ty»: gọi API công ty (bootstrap, telemetry…) chắc chắn 401 ⇒ đừng gọi. */
+export function isNoOrgToken(token: string | null): boolean {
+  return decodeJwtType(token) === 'no_org'
+}
+
+function decodePayload(token: string | null): { exp?: unknown; type?: unknown } | null {
   if (!token) return null
   const parts = token.split('.')
   if (parts.length !== 3) return null
   try {
-    const payload = JSON.parse(
-      atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')),
-    ) as { exp?: number }
-    return typeof payload.exp === 'number' ? payload.exp * 1000 : null
+    return JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))) as { exp?: unknown; type?: unknown }
   } catch {
     return null
   }

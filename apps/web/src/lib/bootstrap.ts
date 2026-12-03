@@ -1,5 +1,6 @@
 import apiClient from './api-client'
 import { getAccessToken } from './token-storage'
+import { isNoOrgToken } from './jwt-exp'
 import { todayVn } from './format'
 import { periodRange } from '@/app/(dashboard)/dashboard/_components/command-center-utils'
 
@@ -78,7 +79,8 @@ function load(): Load | null {
   } catch {
     // Kho trình duyệt bị chặn: coi như chưa có phiên, các queryFn tự gọi endpoint gốc.
   }
-  if (!token) return null
+  // Phiên «chưa có công ty» (/chua-co-cong-ty): bootstrap là API công ty, chắc chắn 401 ⇒ không gọi.
+  if (!token || isNoOrgToken(token)) return null
   if (current && current.token === token) return current
   if (Date.now() - failedAt < RETRY_AFTER_FAIL_MS) return null
   const state: Load = { token, promise: Promise.resolve(null), loadedAt: 0, used: new Set() }

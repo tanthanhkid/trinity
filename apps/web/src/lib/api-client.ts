@@ -13,6 +13,7 @@ import {
   clearTokens,
 } from './token-storage'
 import { logFrontendError } from './fe-logger'
+import { decodeJwtExpMs } from './jwt-exp'
 import { isNoOrgAllowedPath } from './landing'
 import type { AuthMe, Company, OrgSummary, Role, User } from '../types/auth'
 
@@ -258,8 +259,26 @@ const apiClient: AxiosInstance = axios.create({
   headers: { 'Content-Type': 'application/json' },
 })
 
+/**
+ * Access token đã (hoặc sắp, trong 5 giây) hết hạn lúc gửi ⇒ làm mới TRƯỚC rồi mới gửi. Mở lại tab sau hơn 15 phút, mọi lời
+ * gọi đầu trang (bootstrap, /auth/me…) từng đi bằng token cũ ⇒ 401 rồi mới làm mới: chạy đúng nhưng console đỏ và chậm một
+ * vòng. Làm mới lỗi ⇒ gửi bằng token cũ, nhánh 401 bên dưới quyết định như trước (không tự đăng xuất ở đây).
+ */
+const EXPIRY_SKEW_MS = 5_000
+async function freshAccessToken(): Promise<string | null> {
+  const token = getAccessToken()
+  if (!token || !getRefreshToken()) return token
+  const exp = decodeJwtExpMs(token)
+  if (exp == null || exp - Date.now() > EXPIRY_SKEW_MS) return token
+  try {
+    return await performTokenRefresh()
+  } catch {
+    return getAccessToken()
+  }
+}
+
 apiClient.interceptors.request.use(
-  (config: InternalAxiosRequestConfig): InternalAxiosRequestConfig => {
+  async (config: InternalAxiosRequestConfig): Promise<InternalAxiosRequestConfig> => {
     // Block all requests once logout is triggered
     if (isLoggingOut) {
       const controller = new AbortController()
@@ -272,7 +291,7 @@ apiClient.interceptors.request.use(
     const url = config.url ?? ''
     const isAuthSkip = AUTH_SKIP_URLS.some((skip) => url.includes(skip))
     if (!isAuthSkip) {
-      const token = getAccessToken()
+      const token = await freshAccessToken()
       if (token) {
         config.headers.set('Authorization', `Bearer ${token}`)
       }

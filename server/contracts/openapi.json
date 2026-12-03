@@ -7624,7 +7624,22 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "{ data: [...] }",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -7782,7 +7797,22 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "{ data: [...] }",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "security": [

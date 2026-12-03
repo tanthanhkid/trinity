@@ -104,10 +104,12 @@ async fn flows_runs(
 ) -> Response {
     let company = company!(u);
     match flow_id(&id) {
+        // Như danh sách kịch bản: `{ data: [...] }` (web đọc `.data.data`).
         Ok(id) => ok(s
             .ingest
             .flow_runs(company, id, q.get("limit").map(String::as_str))
-            .await),
+            .await
+            .map(|data| serde_json::json!({ "data": data }))),
         Err(e) => fail(e),
     }
 }

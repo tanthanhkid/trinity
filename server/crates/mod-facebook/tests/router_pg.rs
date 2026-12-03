@@ -181,6 +181,9 @@ async fn danh_sach_kich_ban_boc_data() {
     let r = call(&a, Method::GET, &format!("{B}/flows"), Some(ADMIN), None).await;
     assert_eq!(r.status, 200);
     assert!(r.body["data"].is_array(), "{}", r.body);
+    // Lượt chạy của một kịch bản cũng bọc `data` (kịch bản không tồn tại ⇒ 404, không phải mảng trần).
+    let r = call(&a, Method::GET, &format!("{B}/flows/999999/runs"), Some(ADMIN), None).await;
+    assert!(r.status == 404 || r.body["data"].is_array(), "{} {}", r.status, r.body);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

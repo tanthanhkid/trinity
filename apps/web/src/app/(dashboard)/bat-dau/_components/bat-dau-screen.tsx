@@ -19,6 +19,7 @@ import { OnboardingChecklist } from "./onboarding-checklist"
 import { OnboardingIntro } from "./onboarding-intro"
 import { SETUP_PROMPTS } from "./setup-prompts"
 import { aiActionHref } from "@/components/ai-actions/ai-action-sheet"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 const STATUS_TEXT = {
   chua_dung: { badge: "Hệ thống còn trống", body: "Hệ thống đang trống. Quản trị viên chọn loại doanh nghiệp và các phân hệ ở màn bắt đầu để dựng hệ thống. Nối trợ lý AI ở bên dưới là tuỳ chọn." },
@@ -46,7 +47,10 @@ export function BatDauScreen() {
     <div className="mx-auto max-w-3xl space-y-5 py-4">
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-foreground">Chào mừng bạn đến với Trinity</h1>
+          <h1 className="flex items-center gap-3 text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+            <ModuleIcon module="bat_dau" size="lg" />
+            Chào mừng bạn đến với Trinity
+          </h1>
           <Badge variant={status === "da_dung" ? "secondary" : "outline"} data-testid="setup-status">{t.badge}</Badge>
         </div>
         <p className="text-sm text-muted-foreground">

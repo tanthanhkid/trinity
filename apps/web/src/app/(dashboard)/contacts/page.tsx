@@ -50,6 +50,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   DropdownMenuRadioGroup, DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 /** Kết quả thất bại khi xoá contact — dùng trong handleBulkDelete. */
 interface ContactDeleteFailure {
@@ -514,6 +515,7 @@ function ContactsPageContent() {
     <div className="space-y-4">
       {/* Thanh trên: tiêu đề gọn (breadcrumb đã nằm ở topbar) + Xuất Excel / Thêm khách */}
       <div className="flex flex-wrap items-center gap-3">
+        <ModuleIcon module="contacts" size="lg" />
         <h1 className="flex min-w-0 items-baseline gap-2 text-[22px] font-semibold leading-tight tracking-tight text-foreground">
           Khách hàng
           <span className="text-[15px] font-normal tabular-nums text-muted-foreground">
@@ -672,14 +674,14 @@ function ContactsPageContent() {
           />
         ) : contacts.length === 0 ? (
           hasFilters ? (
-            <EmptyState
+            <EmptyState module="contacts"
               className="m-4"
               title="Không có khách nào khớp bộ lọc"
               message="Thử bỏ bớt điều kiện hoặc tìm bằng tên, số điện thoại khác."
               action={<Button variant="outline" onClick={handleReset}>Xoá bộ lọc</Button>}
             />
           ) : (
-            <EmptyState
+            <EmptyState module="contacts"
               className="m-4"
               title="Chưa có khách hàng nào"
               message="Thêm khách đầu tiên, hoặc nối Fanpage để khách nhắn tin tự vào danh sách."

@@ -21,6 +21,7 @@ import { CustomFieldValue } from "./custom-field-value"
 import { RecordCode } from "./record-code"
 import { ViewTabs } from "./view-tabs"
 import { LoadingBlock } from "@/components/ui/loading-block"
+import { customIcon } from "@/lib/custom-objects/icons"
 
 const PER_COLUMN = 50
 const CARD_FRAME = "space-y-1 rounded-[var(--radius)] border bg-card p-3 text-sm shadow-sm"
@@ -154,10 +155,10 @@ export function CustomKanbanBoard({ def, view }: { def: CustomObjectDef; view: C
 
   return (
     <div className="space-y-4">
-      <ShellPageHeader icon={KanbanSquare} title={view.label} description={`${def.label_plural}${group ? ` · theo ${group.label}` : ""}`} />
+      <ShellPageHeader module={`custom_${def.key}`} icon={customIcon(def.icon)} title={view.label} description={`${def.label_plural}${group ? ` · theo ${group.label}` : ""}`} />
       <ViewTabs objectKey={def.key} active={view.key} />
       {!group ? (
-        <Card className="rounded-2xl"><ShellEmptyState icon={KanbanSquare} title="Kanban chưa dùng được" description="Trường chia cột không còn (hoặc không còn là trường lựa chọn). Hãy nhờ AI sửa màn này." /></Card>
+        <Card className="rounded-2xl"><ShellEmptyState module={`custom_${def.key}`} icon={KanbanSquare} title="Kanban chưa dùng được" description="Trường chia cột không còn (hoặc không còn là trường lựa chọn). Hãy nhờ AI sửa màn này." /></Card>
       ) : (
         <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => { stopDrag(); setActive(null) }}>
           <MotionConfig reducedMotion="user">

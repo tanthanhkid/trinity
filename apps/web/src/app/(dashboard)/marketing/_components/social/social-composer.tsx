@@ -680,7 +680,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
                 }}
               />
             ) : (
-              <EmptyState variant="ax" message="Chọn ít nhất một kênh để xem trước. Điểm “Xem thêm” là ước lượng, Facebook hiển thị khác nhau tuỳ thiết bị." />
+              <EmptyState module="social" variant="ax" message="Chọn ít nhất một kênh để xem trước. Điểm “Xem thêm” là ước lượng, Facebook hiển thị khác nhau tuỳ thiết bị." />
             )}
           </div>
         </aside>

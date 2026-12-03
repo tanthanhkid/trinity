@@ -18,6 +18,7 @@ import type { CustomFieldDef, CustomObjectDef, CustomRecord, CustomViewDef } fro
 import { CustomFieldValue } from "./custom-field-value"
 import { RecordCode } from "./record-code"
 import { ViewTabs } from "./view-tabs"
+import { customIcon } from "@/lib/custom-objects/icons"
 
 const MAX_RECORDS = 100
 const PER_DAY_MONTH = 3
@@ -59,10 +60,10 @@ export function CustomCalendarView({ def, view }: { def: CustomObjectDef; view: 
 
   return (
     <div className="space-y-4">
-      <ShellPageHeader icon={CalendarDays} title={view.label} description={`${def.label_plural}${field ? ` · theo ${field.label}` : ""}`} />
+      <ShellPageHeader module={`custom_${def.key}`} icon={customIcon(def.icon)} title={view.label} description={`${def.label_plural}${field ? ` · theo ${field.label}` : ""}`} />
       <ViewTabs objectKey={def.key} active={view.key} />
       {!field ? (
-        <Card className="rounded-2xl"><ShellEmptyState icon={CalendarDays} title="Lịch chưa dùng được" description="Trường ngày của lịch không còn (hoặc không còn là trường ngày/ngày giờ). Hãy nhờ AI sửa màn này." /></Card>
+        <Card className="rounded-2xl"><ShellEmptyState module={`custom_${def.key}`} icon={CalendarDays} title="Lịch chưa dùng được" description="Trường ngày của lịch không còn (hoặc không còn là trường ngày/ngày giờ). Hãy nhờ AI sửa màn này." /></Card>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">

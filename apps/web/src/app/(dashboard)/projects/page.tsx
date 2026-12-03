@@ -86,6 +86,7 @@ function ProjectsScreen() {
     <div className="space-y-4">
       <ShellPageHeader
         title="Quản lý dự án"
+        module="projects"
         icon={FolderOpen}
         actions={
           canEdit && (

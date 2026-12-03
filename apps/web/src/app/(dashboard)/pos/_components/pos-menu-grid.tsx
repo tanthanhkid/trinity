@@ -70,7 +70,7 @@ export function PosMenuGrid({ menu, onPick, lines = [], onDec }: Props) {
         ))}
       </div>
       {products.length === 0 ? (
-        <EmptyState variant="ax" icon={Receipt} title="Không có món phù hợp." message="Thử gõ ngắn hơn hoặc chọn Tất cả." />
+        <EmptyState module="pos" variant="ax" icon={Receipt} title="Không có món phù hợp." message="Thử gõ ngắn hơn hoặc chọn Tất cả." />
       ) : isPhone ? (
         <ul className="-mx-4 flex-1 overflow-y-auto border-y border-ax-divider bg-ax-surface">
           {products.map((p) => {

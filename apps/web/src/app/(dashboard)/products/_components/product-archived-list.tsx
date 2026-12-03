@@ -39,7 +39,7 @@ export function ProductArchivedList() {
           ) : archived.isError && !archived.data ? (
             <ErrorState compact title="Không tải được sản phẩm đã xoá" error={archived.error} onRetry={() => void archived.refetch()} retrying={archived.isFetching} />
           ) : rows.length === 0 ? (
-            <EmptyState message="Không có sản phẩm nào trong mục đã xoá." />
+            <EmptyState module="products" message="Không có sản phẩm nào trong mục đã xoá." />
           ) : (
             <ul className="divide-y rounded-xl border bg-card" data-testid="products-archived">
               {rows.map((p) => (

@@ -941,7 +941,7 @@ export function KanbanCardPage({ cardId }: { cardId: number | null }) {
 
 function NotFound() {
   return (
-    <EmptyState
+    <EmptyState module="kanban"
       variant="ax"
       title="Không mở được công việc này"
       message="Việc có thể đã bị xoá hoặc bạn không có quyền xem."

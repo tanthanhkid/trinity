@@ -24,7 +24,7 @@ export function NoChannelState({ onGoChannels }: { onGoChannels: () => void }) {
   if (noPost.length > 0) {
     const names = noPost.map((p) => p.name).join(", ")
     return (
-      <EmptyState
+      <EmptyState module="social"
         variant="ax"
         title="Page đã nối nhưng chưa đăng bài được"
         message={`${names}: đang nhận tin nhắn nhưng chưa có quyền đăng bài. Nối lại Page, đồng ý quyền đăng bài khi Facebook hỏi, và người nối cần là quản trị hoặc người tạo nội dung của Page.`}
@@ -33,7 +33,7 @@ export function NoChannelState({ onGoChannels }: { onGoChannels: () => void }) {
     )
   }
   return (
-    <EmptyState
+    <EmptyState module="social"
       variant="ax"
       title="Chưa có kênh nào được liên kết"
       message="Liên kết Fanpage Facebook trước, rồi quay lại soạn bài."

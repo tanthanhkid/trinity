@@ -26,6 +26,7 @@ import { useSetupStatus } from "@/hooks/use-setup-status"
 import { SETUP_SETTINGS_TABS } from "@/lib/setup-routes"
 import { cn } from "@/lib/utils"
 import { SettingsSectionHeader } from "./_components/settings-section-header"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 /** Cuộn lên đầu: vùng cuộn thật là `<main>` (overflow-auto) hoặc window tuỳ layout. */
 function scrollToTop() {
@@ -97,6 +98,10 @@ export const ALL_TABS = [
 ] as const
 
 type TabValue = (typeof ALL_TABS)[number]["value"]
+
+/** Khoá màu ô icon của từng mục Cài đặt (`<ModuleIcon>`): mục thuộc hẳn một phân hệ dùng màu phân hệ đó, còn lại màu riêng ổn định theo khoá. */
+const tabModule = (value: TabValue): string =>
+  value === "customer-lists" || value === "sales-assistant" ? "contacts" : `settings.${value}`
 
 // Nhóm các tab theo chủ đề (thiết kế «Tương tác Facebook»: Cửa hàng · Gửi tin · Khác); «Phân hệ khác» = công tắc tính năng.
 // Exported để test khoá việc 1 tab bị gỡ khỏi nav mà không cần render component client.
@@ -273,7 +278,10 @@ function SettingsPageContent() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-foreground max-sm:sr-only">Cài đặt</h1>
+      <h1 className="flex items-center gap-3 text-[22px] font-semibold leading-tight tracking-tight text-foreground max-sm:sr-only">
+        <ModuleIcon module="settings" size="lg" />
+        Cài đặt
+      </h1>
 
       {adminOnlyBlocked && <AdminRequired />}
 
@@ -332,7 +340,7 @@ function SettingsPageContent() {
                                 : "text-[var(--color-app-ink-2)] hover:bg-[var(--muted)] hover:text-foreground",
                             )}
                           >
-                            <tab.icon className={cn("size-4 shrink-0", isActive ? "text-foreground" : "text-muted-foreground")} />
+                            <ModuleIcon module={tabModule(tab.value)} icon={tab.icon} size="sm" active={isActive} />
                             <span className="truncate">{tab.label}</span>
                           </button>
                         </li>
@@ -351,6 +359,7 @@ function SettingsPageContent() {
             <SettingsSectionHeader
               key={activeTabMeta.value}
               icon={activeTabMeta.icon}
+              module={tabModule(activeTabMeta.value)}
               title={activeTabMeta.label}
               description={activeTabMeta.description}
             >
@@ -384,9 +393,7 @@ function SettingsPageContent() {
                         // Giao diện mới: thẻ viền 1px `--border` như mọi khung `.box` của bản demo.
                         className="flex w-full items-center gap-3 rounded-[var(--radius)] border border-[var(--border)] bg-card p-3.5 text-left shadow-[var(--shadow-card)] transition-colors active:bg-muted"
                       >
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[var(--muted)] text-foreground">
-                          <tab.icon className="size-5" />
-                        </div>
+                        <ModuleIcon module={tabModule(tab.value)} icon={tab.icon} size="lg" />
                         <div className="flex-1 min-w-0">
                           <p className="text-sm font-semibold">{tab.label}</p>
                           <p className="line-clamp-2 text-xs text-muted-foreground">{tab.description}</p>
@@ -415,6 +422,7 @@ function SettingsPageContent() {
               <SettingsSectionHeader
                 key={mobileTab}
                 icon={activeMobileMeta?.icon}
+                module={activeMobileMeta ? tabModule(activeMobileMeta.value) : undefined}
                 title={activeMobileLabel ?? ""}
                 description={activeMobileMeta?.description}
               >

@@ -114,6 +114,7 @@ export function CustomRecordsScreen({ def, view }: { def: CustomObjectDef; view?
   return (
     <div className="space-y-4">
       <ShellPageHeader
+        module={`custom_${def.key}`}
         icon={Icon}
         title={view?.label ?? def.label_plural}
         description={def.description ?? undefined}
@@ -170,7 +171,7 @@ export function CustomRecordsScreen({ def, view }: { def: CustomObjectDef; view?
       </Card>
 
       {query.isError ? (
-        <Card><ShellEmptyState icon={Icon} title="Không tải được dữ liệu" description={getApiErrorMessage(query.error, "Vui lòng thử lại sau")} /></Card>
+        <Card><ShellEmptyState module={`custom_${def.key}`} icon={Icon} title="Không tải được dữ liệu" description={getApiErrorMessage(query.error, "Vui lòng thử lại sau")} /></Card>
       ) : (
         <ShellResponsiveList
           table={
@@ -225,7 +226,7 @@ export function CustomRecordsScreen({ def, view }: { def: CustomObjectDef; view?
             <div className="space-y-3">
               {query.isLoading && <LoadingBlock variant="cards" count={3} className="p-3" />}
               {!query.isLoading && rows.length === 0 && (
-                <Card><ShellEmptyState icon={Icon} title={q || filterCount ? "Không có kết quả" : `Chưa có ${def.label.toLowerCase()} nào`} /></Card>
+                <Card><ShellEmptyState module={`custom_${def.key}`} icon={Icon} title={q || filterCount ? "Không có kết quả" : `Chưa có ${def.label.toLowerCase()} nào`} /></Card>
               )}
               {rows.map((r) => (
                 <ShellListCard key={r.id} onClick={() => router.push(`/x/${def.key}/${r.id}`)}>

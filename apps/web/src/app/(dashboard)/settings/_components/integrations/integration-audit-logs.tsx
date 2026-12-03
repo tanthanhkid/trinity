@@ -82,7 +82,7 @@ export function IntegrationAuditLogs({ enabled }: { enabled: boolean }) {
       )}
 
       {!q.isLoading && !q.isError && rows.length === 0 && (
-        <EmptyState icon={ScrollText} message="Chưa có dòng nhật ký nào khớp bộ lọc." />
+        <EmptyState module="connections" icon={ScrollText} message="Chưa có dòng nhật ký nào khớp bộ lọc." />
       )}
 
       {rows.length > 0 && <IntegrationAuditRows rows={rows} />}

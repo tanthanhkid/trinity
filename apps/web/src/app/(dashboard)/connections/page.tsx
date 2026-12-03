@@ -10,6 +10,7 @@ import { useOrgFeatures } from "@/hooks/use-org-features"
 import { SettingsIntegrations } from "@/app/(dashboard)/settings/_components/settings-integrations"
 import { INTEGRATION_SECTIONS } from "@/app/(dashboard)/settings/_components/integrations/integrations-meta"
 import { connectionsView } from "./_components/fanpage-status"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 const Loading = () => <Skeleton className="h-64 w-full rounded-2xl" />
 const FacebookPages = dynamic(() => import("./_components/facebook-pages").then((m) => ({ default: m.FacebookPages })), { loading: Loading })
@@ -41,7 +42,7 @@ function ConnectionsContent() {
             <Link href="/connections" className="hover:underline">Kết nối Facebook</Link><span aria-hidden>/</span><span className="text-ax-ink">Cài đặt nâng cao</span>
           </div>
         )}
-        <h1 className="ax-text-title">{facebookVisible ? "Cài đặt nâng cao" : "Kết nối"}</h1>
+        <h1 className="ax-text-title flex items-center gap-3"><ModuleIcon module="connections" size="lg" />{facebookVisible ? "Cài đặt nâng cao" : "Kết nối"}</h1>
         <p className="mt-1 text-sm text-ax-ink-2">Trợ lý AI, webhook, trang bán hàng và nhật ký kết nối. Thường chỉ cần cài một lần.</p>
       </div>
       <SettingsIntegrations />

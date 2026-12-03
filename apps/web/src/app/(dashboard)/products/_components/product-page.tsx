@@ -49,7 +49,7 @@ export function ProductPage() {
   }
   if (!product) {
     return (
-      <EmptyState
+      <EmptyState module="products"
         variant="ax"
         title="Không tìm thấy sản phẩm"
         message="Sản phẩm có thể đã bị xoá hoặc bạn không có quyền xem."

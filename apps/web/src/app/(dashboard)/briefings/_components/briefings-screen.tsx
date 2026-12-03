@@ -30,14 +30,14 @@ export function BriefingsScreen() {
   const { data, isLoading, isError } = useMyBriefings()
   return (
     <div className="space-y-4">
-      <ShellPageHeader title="Bản tin" icon={Newspaper} description="Tổng hợp số liệu sáng và chiều theo phạm vi quyền của bạn" />
+      <ShellPageHeader module="briefings" title="Bản tin" icon={Newspaper} description="Tổng hợp số liệu sáng và chiều theo phạm vi quyền của bạn" />
       {isLoading && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin" /> Đang tải...
         </div>
       )}
       {isError && <p className="text-sm text-destructive">Không tải được bản tin.</p>}
-      {data && data.length === 0 && <EmptyState icon={Newspaper} message="Chưa có bản tin nào. Bản tin được gửi tự động mỗi sáng và chiều khi công ty bật tính năng này." />}
+      {data && data.length === 0 && <EmptyState module="dashboard" icon={Newspaper} message="Chưa có bản tin nào. Bản tin được gửi tự động mỗi sáng và chiều khi công ty bật tính năng này." />}
       <div className="space-y-3">
         {data?.map((b) => <BriefingCard key={b.id} b={b} open={b.id === idParam} />)}
       </div>

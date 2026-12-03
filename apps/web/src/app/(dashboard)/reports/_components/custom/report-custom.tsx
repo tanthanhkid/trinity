@@ -66,7 +66,7 @@ export function ReportCustom() {
   if (!reports.length) {
     return (
       <>
-        <EmptyState
+        <EmptyState module="reports"
           icon={FileBarChart}
           title="Chưa có báo cáo"
           message={canManage
@@ -125,7 +125,7 @@ export function ReportCustom() {
       </div>
 
       {result.isError ? (
-        <EmptyState icon={FileBarChart} message="Không chạy được báo cáo này — bảng hoặc trường có thể đã bị đổi. Quản trị viên mở Sửa để chọn lại." />
+        <EmptyState module="reports" icon={FileBarChart} message="Không chạy được báo cáo này — bảng hoặc trường có thể đã bị đổi. Quản trị viên mở Sửa để chọn lại." />
       ) : !data ? (
         <div className="grid gap-4 sm:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24" />)}</div>
       ) : (

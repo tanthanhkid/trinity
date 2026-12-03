@@ -1,5 +1,7 @@
+import { createElement } from "react"
 import type { LucideIcon } from "lucide-react"
 import { moduleTone } from "@/lib/module-tone"
+import { moduleIconFor } from "@/components/module-registry"
 import { cn } from "@/lib/utils"
 
 /**
@@ -15,14 +17,15 @@ export type ModuleIconSize = "sm" | "md" | "lg" | "xl"
 
 export function ModuleIcon({
   module,
-  icon: Icon,
+  icon,
   size = "md",
   active,
   className,
 }: {
   /** Khoá phân hệ (= khoá mục menu): `dashboard`, `inbox`, `contacts`, `custom_<key>`… */
   module: string
-  icon: LucideIcon
+  /** Bỏ trống = icon của phân hệ đó trong menu trái (`components/module-registry.ts`). */
+  icon?: LucideIcon
   /** sm 24 · md 30 (menu) · lg 36 (tiêu đề/thẻ) · xl 48 (empty state). */
   size?: ModuleIconSize
   active?: boolean
@@ -36,7 +39,7 @@ export function ModuleIcon({
       data-active={active ? "" : undefined}
       aria-hidden
     >
-      <Icon />
+      {createElement(icon ?? moduleIconFor(module))}
     </span>
   )
 }

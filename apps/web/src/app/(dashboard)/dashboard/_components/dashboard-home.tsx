@@ -22,6 +22,7 @@ import { useDashboardFilter } from './dashboard-filter-context'
 import { useCanSeeOverview, useDashboardOverview } from './use-dashboard-overview'
 import { AWAITING_LIMIT, useAwaitingConversations, useRecentPostsForPage } from './use-fb-home'
 import { attentionItems, awaitingSummary, countFailedPosts, pageConnectionRows, type ConnTone } from './fb-home-utils'
+import { ModuleIcon } from '@/components/ui/module-icon'
 
 const nf = (n: number) => n.toLocaleString('vi-VN')
 const noopSubscribe = () => () => {}
@@ -29,10 +30,14 @@ const noopSubscribe = () => () => {}
 const DOT: Record<ConnTone, string> = { ok: 'bg-ax-success', warn: 'bg-ax-warn', bad: 'bg-ax-danger', off: 'bg-ax-ink-3' }
 const BADGE: Record<'warn' | 'bad', string> = { warn: 'bg-ax-warn-soft text-ax-ink', bad: 'bg-ax-danger-soft text-ax-ink' }
 
-function Kpi({ label, value, note }: { label: string; value: string; note?: string }) {
+/** Ô chỉ số; `module` = phân hệ nguồn của số (ô icon cùng màu menu trái). */
+function Kpi({ label, value, note, module }: { label: string; value: string; note?: string; module: string }) {
   return (
     <div className="ax-card flex flex-col gap-1 px-4 py-3.5">
-      <span className="text-sm text-ax-ink-2">{label}</span>
+      <span className="flex items-center gap-2 text-sm text-ax-ink-2">
+        <ModuleIcon module={module} size="sm" />
+        {label}
+      </span>
       <span className="ax-amount text-2xl font-bold leading-tight text-ax-ink">{value}</span>
       {note && <span className="text-xs text-ax-ink-3">{note}</span>}
     </div>
@@ -82,20 +87,23 @@ export function DashboardHome() {
   return (
     <div className="flex flex-col gap-5 md:gap-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.01em] text-ax-ink">
-            {hour === null ? 'Xin chào' : greetingForHour(hour)}
-            {name ? `, ${name}` : ''}
-          </h1>
-          <p className="mt-1 text-sm text-ax-ink-2" aria-live="polite">
-            {now !== null && formatLongDateVn(new Date(now))}
-            {waitingText !== null && (
-              <>
-                {' · '}
-                <b className="ax-amount text-ax-ink">{waitingText}</b> tin đang chờ trả lời{page ? ` ở ${page.name}` : ''}.
-              </>
-            )}
-          </p>
+        <div className="flex min-w-0 items-center gap-3">
+          <ModuleIcon module="dashboard" size="lg" className="max-sm:hidden" />
+          <div className="min-w-0">
+            <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.01em] text-ax-ink">
+              {hour === null ? 'Xin chào' : greetingForHour(hour)}
+              {name ? `, ${name}` : ''}
+            </h1>
+            <p className="mt-1 text-sm text-ax-ink-2" aria-live="polite">
+              {now !== null && formatLongDateVn(new Date(now))}
+              {waitingText !== null && (
+                <>
+                  {' · '}
+                  <b className="ax-amount text-ax-ink">{waitingText}</b> tin đang chờ trả lời{page ? ` ở ${page.name}` : ''}.
+                </>
+              )}
+            </p>
+          </div>
         </div>
         {canInbox && (
           <Link href="/inbox?kenh=facebook" className={cn(buttonVariants({ variant: 'ax-primary', size: 'ax' }), 'shrink-0 gap-2')}>
@@ -107,19 +115,22 @@ export function DashboardHome() {
 
       {/* Ba ô đầu: `/interactions/stats` chưa lọc theo Page ⇒ ghi rõ là số mọi Fanpage. */}
       <section aria-label="Chỉ số hôm nay" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label="Tin nhắn + bình luận" value={s ? nf(s.messages_today + s.comments_today) : '—'} note="hôm nay · mọi Fanpage" />
-        <Kpi label="Tự động trả lời" value={s ? nf(s.auto_handled_today) : '—'} note="hôm nay · mọi Fanpage" />
-        <Kpi label="Chưa trả lời" value={s ? nf(s.unanswered_7d) : '—'} note="7 ngày · mọi Fanpage" />
+        <Kpi module="inbox" label="Tin nhắn + bình luận" value={s ? nf(s.messages_today + s.comments_today) : '—'} note="hôm nay · mọi Fanpage" />
+        <Kpi module="automation" label="Tự động trả lời" value={s ? nf(s.auto_handled_today) : '—'} note="hôm nay · mọi Fanpage" />
+        <Kpi module="inbox" label="Chưa trả lời" value={s ? nf(s.unanswered_7d) : '—'} note="7 ngày · mọi Fanpage" />
         {canOverview ? (
-          <Kpi label="Khách mới" value={ov ? nf(ov.customers.new_this_month) : '—'} note="tháng này" />
+          <Kpi module="contacts" label="Khách mới" value={ov ? nf(ov.customers.new_this_month) : '—'} note="tháng này" />
         ) : (
-          <Kpi label="Đang chờ trả lời" value={waitingText ?? '—'} note={page ? page.name : undefined} />
+          <Kpi module="inbox" label="Đang chờ trả lời" value={waitingText ?? '—'} note={page ? page.name : undefined} />
         )}
       </section>
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <section aria-labelledby="xl-t" className="ax-card px-5 py-[18px]">
-          <h2 id="xl-t" className="mb-2 text-base font-semibold">Cần xử lý</h2>
+          <h2 id="xl-t" className="mb-2 flex items-center gap-2.5 text-base font-semibold">
+            <ModuleIcon module="dashboard" size="sm" />
+            Cần xử lý
+          </h2>
           {items.length === 0 ? (
             attnLoading ? (
               <p className="py-2 text-sm text-ax-ink-3">Đang kiểm…</p>
@@ -149,7 +160,10 @@ export function DashboardHome() {
         {fp.enabled && (
           <section aria-labelledby="kn-t" className="ax-card px-5 py-[18px]">
             <div className="mb-2 flex items-center gap-2">
-              <h2 id="kn-t" className="flex-1 text-base font-semibold">Kết nối của Fanpage này</h2>
+              <h2 id="kn-t" className="flex flex-1 items-center gap-2.5 text-base font-semibold">
+                <ModuleIcon module="connections" size="sm" />
+                Kết nối của Fanpage này
+              </h2>
               {can('integrations.webhooks') && (
                 <Link href="/connections?muc=facebook" className={cn(buttonVariants({ variant: 'ax-ghost', size: 'ax-sm' }), 'max-sm:min-h-11')}>
                   Quản lý

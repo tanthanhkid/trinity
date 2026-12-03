@@ -60,16 +60,17 @@ export function CustomRecordDetail({ def, id }: { def: CustomObjectDef; id: numb
 
   if (q.isLoading) return <LoadingBlock className="mx-auto max-w-3xl p-6" count={4} avatar />
   if (q.isError && (q.error as { response?: { status?: number } })?.response?.status !== 404) {
-    return <ShellEmptyState icon={TriangleAlert} title="Không tải được bản ghi" description={getApiErrorMessage(q.error, "Vui lòng thử lại sau")} action={<Button variant="outline" onClick={() => void q.refetch()}>Thử lại</Button>} />
+    return <ShellEmptyState module={`custom_${def.key}`} icon={TriangleAlert} title="Không tải được bản ghi" description={getApiErrorMessage(q.error, "Vui lòng thử lại sau")} action={<Button variant="outline" onClick={() => void q.refetch()}>Thử lại</Button>} />
   }
   if (q.isError || !q.data) {
-    return <ShellEmptyState icon={SearchX} title="Không tìm thấy bản ghi" description="Bản ghi không tồn tại hoặc nằm ngoài phạm vi của bạn." action={back} />
+    return <ShellEmptyState module={`custom_${def.key}`} icon={SearchX} title="Không tìm thấy bản ghi" description="Bản ghi không tồn tại hoặc nằm ngoài phạm vi của bạn." action={back} />
   }
   const rec = q.data
 
   return (
     <div className="space-y-4">
       <ShellPageHeader
+        module={`custom_${def.key}`}
         icon={Icon}
         title={rec.code ? `${rec.code} · ${rec.title}` : rec.title}
         description={`${def.label} · Phụ trách: ${rec.owner_name ?? "—"} · Cập nhật ${formatDateTimeVn(rec.updated_at)}`}

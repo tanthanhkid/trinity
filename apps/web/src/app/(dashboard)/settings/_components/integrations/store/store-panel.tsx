@@ -213,7 +213,7 @@ function StoreOrders() {
       <h3 className="px-1 text-[13px] font-medium text-muted-foreground">Đơn từ trang bán hàng</h3>
       {orders.isLoading ? <div className="flex items-center gap-2 px-1 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải…</div>
         : orders.isError ? <ErrorState compact className="px-1" title="Không tải được đơn" error={orders.error} onRetry={() => void orders.refetch()} retrying={orders.isFetching} />
-        : !orders.data?.length ? <EmptyState icon={StoreIcon} title="Chưa có đơn nào" message="Mở bán và gửi địa chỉ trang cho khách — đơn mới hiện ở đây và trong lịch sử khách." />
+        : !orders.data?.length ? <EmptyState module="connections" icon={StoreIcon} title="Chưa có đơn nào" message="Mở bán và gửi địa chỉ trang cho khách — đơn mới hiện ở đây và trong lịch sử khách." />
         : (
           <ul className="divide-y divide-border overflow-hidden rounded-xl bg-card ring-1 ring-foreground/8 shadow-[var(--shadow-card)]">
             {orders.data.map((o) => (

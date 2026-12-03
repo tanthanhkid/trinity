@@ -62,7 +62,7 @@ export function SocialPostsList({ highlight, onCompose }: { highlight?: number; 
 
   if (isLoading) return <LoadingBlock count={4} label="Đang tải danh sách bài…" />
   if (isError && !data) return <ErrorState title="Không tải được danh sách bài" error={error} onRetry={() => void refetch()} retrying={isFetching} />
-  if (!data?.data.length) return <EmptyState icon={CalendarClock} title="Chưa có bài nào" message="Viết một lần, đăng cùng lúc lên mọi kênh đã liên kết." action={onCompose ? <Button variant="outline" onClick={onCompose}>Soạn bài đầu tiên</Button> : undefined} />
+  if (!data?.data.length) return <EmptyState module="social" icon={CalendarClock} title="Chưa có bài nào" message="Viết một lần, đăng cùng lúc lên mọi kênh đã liên kết." action={onCompose ? <Button variant="outline" onClick={onCompose}>Soạn bài đầu tiên</Button> : undefined} />
 
   return (
     <div className="flex flex-col gap-3">

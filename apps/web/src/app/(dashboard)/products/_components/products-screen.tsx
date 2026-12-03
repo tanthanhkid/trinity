@@ -148,6 +148,7 @@ export function ProductsScreen() {
   return (
     <div className="space-y-4">
       <ShellPageHeader
+        module="products"
         title="Sản phẩm"
         actions={
           canManage && (
@@ -183,7 +184,7 @@ export function ProductsScreen() {
         // Lỗi tải ≠ chưa có sản phẩm.
         <ErrorState title="Không tải được danh sách sản phẩm" error={error} onRetry={() => void refetch()} retrying={isFetching} />
       ) : products.length === 0 ? (
-        <EmptyState
+        <EmptyState module="products"
           variant="ax"
           icon={Package}
           title="Chưa có sản phẩm nào"
@@ -195,7 +196,7 @@ export function ProductsScreen() {
           ) : undefined}
         />
       ) : filtered.length === 0 ? (
-        <EmptyState
+        <EmptyState module="products"
           variant="ax"
           title="Không có sản phẩm nào khớp bộ lọc"
           message="Thử bỏ bớt điều kiện hoặc tìm bằng tên khác."

@@ -37,6 +37,7 @@ import {
   type FanpageTone,
   type GrantState,
 } from "./fanpage-status"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 const TONE_TEXT: Record<FanpageTone, string> = { ok: "text-ax-ink-2", warn: "text-ax-warn", bad: "text-ax-danger", off: "text-ax-ink-3" }
 const TONE_DOT: Record<FanpageTone, string> = { ok: "bg-ax-success", warn: "bg-ax-warn", bad: "bg-ax-danger", off: "bg-ax-ink-3" }
@@ -286,7 +287,7 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
   return (
     <div className="mx-auto max-w-[1000px] space-y-5" data-testid="fb-pages">
       <header>
-        <h1 className="ax-text-title">Kết nối Facebook</h1>
+        <h1 className="ax-text-title flex items-center gap-3"><ModuleIcon module="connections" size="lg" />Kết nối Facebook</h1>
         <p className="mt-1 text-sm text-ax-ink-2">Trinity làm việc trên Fanpage Facebook: tin nhắn Messenger, bình luận, đăng bài.</p>
       </header>
 
@@ -316,7 +317,7 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
       {pages.isLoading && <div className="flex items-center gap-2 text-sm text-ax-ink-2"><Loader2 className="size-4 animate-spin" aria-hidden />Đang tải danh sách Fanpage…</div>}
       {pages.isError && <ErrorState compact title="Không tải được danh sách Fanpage" error={pages.error} onRetry={() => void pages.refetch()} retrying={pages.isFetching} />}
       {pages.isSuccess && all.length === 0 && (
-        <EmptyState variant="ax" icon={SlidersHorizontal} title="Chưa nối Fanpage nào" message="Đăng nhập Facebook rồi chọn Fanpage trong hộp thoại Facebook. Tin nhắn và bình luận của Fanpage sẽ về Hộp thư."
+        <EmptyState module="connections" variant="ax" icon={SlidersHorizontal} title="Chưa nối Fanpage nào" message="Đăng nhập Facebook rồi chọn Fanpage trong hộp thoại Facebook. Tin nhắn và bình luận của Fanpage sẽ về Hộp thư."
           action={<Button variant="ax-primary" size="ax" onClick={connect} disabled={connectDisabled}><Plus className="size-4" aria-hidden />Nối Facebook và chọn Fanpage</Button>} />
       )}
       {[

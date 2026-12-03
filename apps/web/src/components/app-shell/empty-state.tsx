@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 /**
  * Trạng thái rỗng dùng chung: icon 56×56 bo góc 18, nền `--blue-soft`, chữ
@@ -18,8 +19,11 @@ export function ShellEmptyState({
   description,
   action,
   className,
+  module,
 }: {
   icon: LucideIcon
+  /** Khoá phân hệ của màn: có thì icon nằm trong ô màu của phân hệ đó (`<ModuleIcon>`), đồng bộ menu trái. */
+  module?: string
   title?: ReactNode
   description?: ReactNode
   action?: ReactNode
@@ -32,9 +36,13 @@ export function ShellEmptyState({
         className,
       )}
     >
-      <span className="empty-enter-icon flex size-14 items-center justify-center rounded-[18px] bg-accent text-accent-foreground">
-        <Icon className="size-6" aria-hidden />
-      </span>
+      {module ? (
+        <ModuleIcon module={module} icon={Icon} size="xl" className="empty-enter-icon" />
+      ) : (
+        <span className="empty-enter-icon flex size-14 items-center justify-center rounded-[18px] bg-accent text-accent-foreground">
+          <Icon className="size-6" aria-hidden />
+        </span>
+      )}
       {title && <h4 className="empty-enter-copy text-sm font-semibold text-foreground">{title}</h4>}
       {description && (
         <p className="empty-enter-copy max-w-[280px] text-balance text-xs text-muted-foreground">{description}</p>

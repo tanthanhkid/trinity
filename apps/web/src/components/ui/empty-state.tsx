@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 /**
  * Khung "trạng thái rỗng" dùng chung — icon minh hoạ + thông điệp + (tuỳ chọn) hành động.
@@ -18,7 +19,10 @@ export function EmptyState({
   action,
   className,
   variant = "default",
+  module,
 }: {
+  /** Khoá phân hệ của màn: có thì icon nằm trong ô màu của phân hệ đó (`<ModuleIcon>`), đồng bộ menu trái. */
+  module?: string
   /** `"ax"` = dáng «Ánh xanh» (khối lõm có quầng xanh nhạt, icon nét 20px, tiêu đề 15/600).
    *  Mặc định giữ dáng cũ. */
   variant?: "default" | "ax"
@@ -39,7 +43,11 @@ export function EmptyState({
           className,
         )}
       >
-        {Icon ? <Icon className="empty-enter-icon size-5 text-ax-ink-3" strokeWidth={1.75} aria-hidden /> : null}
+        {module ? (
+          <ModuleIcon module={module} icon={Icon} size="lg" className="empty-enter-icon" />
+        ) : Icon ? (
+          <Icon className="empty-enter-icon size-5 text-ax-ink-3" strokeWidth={1.75} aria-hidden />
+        ) : null}
         <div className="empty-enter-copy flex max-w-md flex-col gap-1 text-balance">
           {title ? <p className="text-[15px] font-semibold tracking-[-0.011em] text-ax-ink">{title}</p> : null}
           <p className="text-[13px] leading-5 text-ax-ink-2">{message}</p>
@@ -55,7 +63,9 @@ export function EmptyState({
         className,
       )}
     >
-      {Icon ? (
+      {module ? (
+        <ModuleIcon module={module} icon={Icon} size="xl" className="empty-enter-icon" />
+      ) : Icon ? (
         <span className="empty-enter-icon flex size-12 items-center justify-center rounded-full bg-muted">
           <Icon className="size-6" aria-hidden />
         </span>

@@ -13,7 +13,7 @@ import { useOrgRole } from "@/lib/rbac"
 export function NeedChannel({ channel, href, what }: { channel: string; href: string; what: string }) {
   const { isAdmin } = useOrgRole()
   return (
-    <EmptyState
+    <EmptyState module="social"
       variant="ax"
       icon={PlugZap}
       title={`Chưa nối ${channel}`}

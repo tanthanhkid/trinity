@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowRight, Loader2 } from "lucide-react"
+import { AlarmClock, ArrowRight, Loader2, MessageCircle, Newspaper, ShoppingBag, Target, type LucideIcon } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { toast } from "sonner"
 import { BASIC_FEATURES, ORG_FEATURE_GROUPS, ORG_FEATURES, ORG_FEATURE_KEYS } from "@trinity/rbac"
@@ -13,6 +13,28 @@ import { usePermissions } from "@/lib/rbac"
 import { SettingsChannelLimits } from "./settings-channel-limits"
 import { CustomObjectsSection } from "./custom-objects/custom-objects-section"
 import { errorMessage } from "@/lib/error-messages"
+import { ModuleIcon } from "@/components/ui/module-icon"
+
+/** Ô icon «Ô màu nhạt» cho từng công tắc: phân hệ có trên menu dùng đúng khoá menu (cùng màu + icon menu trái),
+ *  công tắc không có mục menu riêng thì khoá riêng + icon riêng. */
+const FEATURE_MODULE: Record<OrgFeatureKey, { module: string; icon?: LucideIcon }> = {
+  dashboard: { module: "dashboard" },
+  contacts: { module: "contacts" },
+  kanban: { module: "kanban" },
+  reports: { module: "reports" },
+  inbox: { module: "inbox" },
+  facebook_page: { module: "automation" },
+  zalo_oa: { module: "zalo_oa", icon: MessageCircle },
+  social_posting: { module: "social" },
+  products: { module: "products" },
+  pos: { module: "pos" },
+  online_store: { module: "online_store", icon: ShoppingBag },
+  newsfeed: { module: "newsfeed" },
+  integrations: { module: "connections" },
+  ai_briefing: { module: "briefings", icon: Newspaper },
+  lead_scoring: { module: "lead_scoring", icon: Target },
+  stale_reminders: { module: "stale_reminders", icon: AlarmClock },
+}
 
 /**
  * Phân hệ ngoài vòng Facebook (menu chính không còn liệt kê): đang bật thì có nút mở thẳng. Exported để test.
@@ -82,8 +104,9 @@ export function SettingsFeatures() {
                 return (
                   <Card key={key} className={cn("rounded-2xl shadow-none transition-colors", features[key] && "border-[var(--ring)]/40 bg-[var(--accent)]/30")}>
                     <CardContent className="p-0">
-                      <label htmlFor={`feature-switch-${key}`} className="flex min-h-16 cursor-pointer items-start justify-between gap-4 px-4 py-3.5">
-                        <div className="min-w-0">
+                      <label htmlFor={`feature-switch-${key}`} className="flex min-h-16 cursor-pointer items-start gap-3 px-4 py-3.5">
+                        <ModuleIcon module={FEATURE_MODULE[key].module} icon={FEATURE_MODULE[key].icon} />
+                        <div className="min-w-0 flex-1">
                           <p className="font-medium">
                             <span id={`feature-${key}`}>{label}</span>
                             {basic && <span className="ml-2 rounded-full bg-muted px-2 py-0.5 align-middle text-[11px] font-normal text-muted-foreground">Cơ bản</span>}

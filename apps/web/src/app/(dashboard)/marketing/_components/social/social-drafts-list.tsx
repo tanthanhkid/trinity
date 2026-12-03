@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { FileText, Trash2 } from "lucide-react"
@@ -28,6 +29,7 @@ export function draftLabel(d: Pick<SocialDraft, "title" | "content">): string {
 
 /** Bài nháp chưa đăng: mới sửa trước; Mở (vào ô soạn) / Xoá. */
 export function SocialDraftsList({ highlight, onOpen, onCompose }: { highlight?: number; onOpen: (d: SocialDraft) => void; onCompose?: () => void }) {
+  const aiOn = useAiAgentEnabled()
   const { data, isLoading, isError, error, refetch, isFetching } = useSocialDrafts()
   const { data: accounts = [] } = useSocialAccounts()
   const queryClient = useQueryClient()
@@ -41,7 +43,7 @@ export function SocialDraftsList({ highlight, onOpen, onCompose }: { highlight?:
       <EmptyState module="social"
         icon={FileText}
         title="Chưa có bài nháp"
-        message="Soạn dở thì bấm Lưu nháp ở màn Soạn bài — bài được giữ lại ở đây để sửa và đăng sau. Bài AI soạn giúp cũng nằm ở đây."
+        message={`Soạn dở thì bấm Lưu nháp ở màn Soạn bài — bài được giữ lại ở đây để sửa và đăng sau.${aiOn ? " Bài AI soạn giúp cũng nằm ở đây." : ""}`}
         action={onCompose ? <Button variant="outline" onClick={onCompose}>Soạn bài</Button> : undefined}
       />
     )
@@ -68,7 +70,7 @@ export function SocialDraftsList({ highlight, onOpen, onCompose }: { highlight?:
                 <span>· Sửa {fmt(d.updated_at)}</span>
                 {d.scheduled_at && <span>· Hẹn {fmt(d.scheduled_at)}</span>}
                 {d.media.length > 0 && <span>· {d.media.length} tệp</span>}
-                {d.source !== "web" && <span>· qua AI</span>}
+                {aiOn && d.source !== "web" && <span>· qua AI</span>}
               </div>
             </div>
             <div className="flex shrink-0 gap-1.5">

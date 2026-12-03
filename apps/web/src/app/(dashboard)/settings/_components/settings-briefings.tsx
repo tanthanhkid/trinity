@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { Loader2, Play } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -31,6 +32,7 @@ const ROWS: Row[] = [
 
 /** Cài đặt › Bản tin sáng/chiều: bật/tắt, giờ gửi (giờ VN), kênh. Trinity không tự chạy AI. Quyền `settings.integrations`. */
 export function SettingsBriefings() {
+  const aiOn = useAiAgentEnabled()
   const { data, isLoading, isError } = useBriefingConfig()
   const update = useUpdateBriefingConfig()
   const runNow = useRunBriefingNow()
@@ -62,10 +64,10 @@ export function SettingsBriefings() {
         Mỗi sáng và chiều hệ thống tự tổng hợp số liệu rồi gửi cho người có quyền xem Báo cáo Tổng quan.
         Giám đốc/quản trị thấy số liệu cả công ty, trưởng nhóm chỉ thấy số liệu của nhóm mình.
       </p>
-      <p className="text-sm text-muted-foreground">
+      {aiOn && <p className="text-sm text-muted-foreground">
         Bản tin tự động là bản mẫu dựng từ số liệu. Muốn bản tin do AI viết, hãy kết nối ChatGPT/Claude/agent khác của bạn
         (Cài đặt › Kết nối &amp; AI) rồi giao việc định kỳ: agent đọc dữ liệu bằng công cụ <code>get_briefing_data</code> và lưu bằng <code>save_briefing</code>.
-      </p>
+      </p>}
       {!available.feature && (
         <p className="text-sm text-amber-600">Tính năng “Bản tin” đang bị tắt ở gói của công ty — bản tin sẽ không chạy.</p>
       )}

@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Check, EyeOff, ImagePlus, Images, Loader2, Search, Video } from "lucide-react"
@@ -39,6 +40,7 @@ function Thumb({ m }: { m: SocialLibraryItem }) {
  * ẩn khỏi thư viện (ẩn không xoá tệp — bài cũ vẫn dùng).
  */
 export function SocialLibrary({ pick, highlight, initialType }: { pick?: { selected: string[]; onToggle: (m: SocialLibraryItem) => void }; highlight?: number; initialType?: "image" | "video" }) {
+  const aiOn = useAiAgentEnabled()
   const qc = useQueryClient()
   const [type, setType] = useState<"image" | "video" | undefined>(initialType)
   const [q, setQ] = useState("")
@@ -118,7 +120,7 @@ export function SocialLibrary({ pick, highlight, initialType }: { pick?: { selec
                 <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium" title={m.name}>{m.name}</p>
-                    <p className="text-muted-foreground">{kb(m.size)} · {day(m.created_at)}{m.source === "mcp" ? " · AI" : ""}</p>
+                    <p className="text-muted-foreground">{kb(m.size)} · {day(m.created_at)}{aiOn && m.source === "mcp" ? " · AI" : ""}</p>
                   </div>
                   {!pick && (
                     <button type="button" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={`Ẩn ${m.name} khỏi thư viện`} title="Ẩn khỏi thư viện" onClick={() => setHiding(m)}>

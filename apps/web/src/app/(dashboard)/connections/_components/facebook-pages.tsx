@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { deferWithUndo, flushUndoables } from "@/lib/undo"
 import { useScreenAgent, type ScreenAgentDef } from "@/components/fb/screen-agent"
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import apiClient, { sendKeepalive } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/store/auth"
@@ -209,6 +210,7 @@ async function settleRemovals() {
  * Cài đặt nhận khách từng Page (công tắc, người nhận, nguồn) mở ở `?muc=facebook&page=<id>`. Mục khác ở «Cài đặt nâng cao».
  */
 export function FacebookPages({ advancedVisible }: { advancedVisible: boolean }) {
+  const aiOn = useAiAgentEnabled()
   const isAdmin = useAuthStore((s) => s.isAdmin)
   const status = useFacebookStatus(true)
   const pages = useFacebookPages(true)
@@ -356,7 +358,7 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
           <SlidersHorizontal className="size-5 shrink-0 text-ax-ink-2" aria-hidden />
           <span className="min-w-0 flex-1">
             <b className="block text-[15px] font-semibold text-ax-ink">Cài đặt nâng cao</b>
-            <small className="block text-[13px] text-ax-ink-2">Trợ lý AI, webhook, trang bán hàng, nhật ký kết nối</small>
+            <small className="block text-[13px] text-ax-ink-2">{aiOn ? "Trợ lý AI, webhook" : "Webhook"}, trang bán hàng, nhật ký kết nối</small>
           </span>
         </Link>
       )}

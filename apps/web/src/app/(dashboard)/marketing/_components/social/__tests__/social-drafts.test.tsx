@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+// Máy chủ bật AI agent (INTEGRATIONS_MCP_ENABLED) — giữ nguyên các ca có thẻ/nút AI.
+vi.mock("@/hooks/use-ai-agent", () => ({ useAiAgentEnabled: () => true }))
 import { act, fireEvent, render, screen } from "@testing-library/react"
 import type { ReactElement } from "react"
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"

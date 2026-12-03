@@ -1,5 +1,7 @@
 /** /reports: không có quyền xem báo cáo nào → <Forbidden/>, KHÔNG render tab (không gọi API). */
 import { afterEach, describe, expect, it, vi } from "vitest"
+// Máy chủ bật AI agent (INTEGRATIONS_MCP_ENABLED) — giữ nguyên các ca có thẻ/nút AI.
+vi.mock("@/hooks/use-ai-agent", () => ({ useAiAgentEnabled: () => true }))
 import { render, screen } from "@testing-library/react"
 
 const probe = vi.fn()

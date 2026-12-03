@@ -117,8 +117,41 @@ async fn site_config_phap_ly_va_co_luc_chay() {
     assert_eq!(
         get_json(&r, "/api/v1/site-config").await.2,
         json!({"legal": {"contact_email": null, "company_name": null, "company_name_en": null, "company_tax_id": null,
-                          "company_address": null, "company_phone": null}, "realtime_mode": "socket", "ds_v2": false})
+                          "company_address": null, "company_phone": null}, "realtime_mode": "socket", "ds_v2": false, "ai_agent": false})
     );
+    // AI agent: cần cả cờ MCP lẫn URL gốc công khai (như `oauth_enabled`); thiếu một ⇒ tắt.
+    for (vars, want) in [
+        (&[("INTEGRATIONS_MCP_ENABLED", "true")][..], false),
+        (&[("INTEGRATIONS_PUBLIC_BASE_URL", "https://crm.example.vn")][..], false),
+        (
+            &[
+                ("INTEGRATIONS_MCP_ENABLED", "false"),
+                ("INTEGRATIONS_PUBLIC_BASE_URL", "https://crm.example.vn"),
+            ][..],
+            false,
+        ),
+        (
+            &[
+                ("INTEGRATIONS_MCP_ENABLED", " TRUE "),
+                ("INTEGRATIONS_PUBLIC_BASE_URL", "https://crm.example.vn"),
+            ][..],
+            true,
+        ),
+        (
+            &[
+                ("INTEGRATIONS_MCP_ENABLED", "1"),
+                ("INTEGRATIONS_PUBLIC_BASE_URL", "https://crm.example.vn"),
+            ][..],
+            true,
+        ),
+    ] {
+        let r = full(SystemConfig::from_lookup(env(vars)));
+        assert_eq!(
+            get_json(&r, "/api/v1/site-config").await.2["ai_agent"],
+            json!(want),
+            "{vars:?}"
+        );
+    }
     let r = full(SystemConfig::from_lookup(env(&[
         ("LEGAL_COMPANY_NAME", "  Công ty A "),
         ("LEGAL_CONTACT_EMAIL", "a@example.com"),

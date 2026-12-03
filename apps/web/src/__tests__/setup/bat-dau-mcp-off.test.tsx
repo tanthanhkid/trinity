@@ -16,19 +16,20 @@ vi.mock("@/app/(dashboard)/bat-dau/_components/onboarding-checklist", () => ({ O
 
 import { BatDauScreen } from "@/app/(dashboard)/bat-dau/_components/bat-dau-screen"
 
-describe("Bắt đầu khi MCP tắt", () => {
+describe("Bắt đầu khi máy chủ tắt AI agent (INTEGRATIONS_MCP_ENABLED)", () => {
   beforeEach(() => { canAdmin = true })
-  it("admin: nêu tên biến + nhắc deploy lại, không bảo nhờ quản trị viên", () => {
-    render(<BatDauScreen />)
-    const el = screen.getByTestId("mcp-off-admin")
-    expect(el.textContent).toMatch(/INTEGRATIONS_MCP_ENABLED=true/)
-    expect(el.textContent).toMatch(/INTEGRATIONS_SECRET_KEY/)
-    expect(el.textContent).toMatch(/deploy lại/)
-    expect(screen.queryByText(/nhờ quản trị viên/i)).toBeNull()
+  it("không còn khối Kết nối AI, câu mẫu cho trợ lý AI, link Hoạt động AI — kể cả quản trị viên", () => {
+    const { container } = render(<BatDauScreen />)
+    expect(container.querySelector("#ket-noi-ai")).toBeNull()
+    expect(screen.queryByTestId("mcp-off-admin")).toBeNull()
+    expect(screen.queryByTestId("mcp-off-user")).toBeNull()
+    const text = container.textContent ?? ""
+    expect(text).not.toMatch(/\bAI\b|Claude|INTEGRATIONS_/)
+    expect(text).toContain("Hệ thống đang trống")
   })
-  it("người dùng thường: vẫn nhờ quản trị viên", () => {
+  it("người dùng thường: cũng không thấy gì về AI", () => {
     canAdmin = false
-    render(<BatDauScreen />)
-    expect(screen.getByTestId("mcp-off-user").textContent).toMatch(/nhờ quản trị viên/)
+    const { container } = render(<BatDauScreen />)
+    expect(container.textContent ?? "").not.toMatch(/\bAI\b/)
   })
 })

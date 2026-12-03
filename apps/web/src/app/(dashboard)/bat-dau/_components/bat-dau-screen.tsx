@@ -9,8 +9,8 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { CopyButton } from "@/app/(dashboard)/settings/_components/integrations/secret-reveal-dialog"
 import { useAiActionsPendingCount } from "@/hooks/ai-actions/use-ai-actions"
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { formatDateTimeVn } from "@/lib/format"
-import { usePermissions } from "@/lib/rbac"
 import { useCompleteSetup, useSetupStatus } from "@/hooks/use-setup-status"
 import { useMarkOnboardingSeen, useOnboarding } from "@/hooks/use-onboarding"
 import { cn } from "@/lib/utils"
@@ -27,12 +27,18 @@ const STATUS_TEXT = {
   da_dung: { badge: "Công ty đã có quy trình", body: "Mỗi ngày: mở Tổng quan xem việc hôm nay, hoặc hỏi trợ lý AI \"hôm nay có gì mới\". Muốn thêm hay đổi gì, cứ nói với AI. AI chỉ làm được trong phạm vi quyền của bạn, và mọi việc AI làm đều ghi lại ở mục Hoạt động AI để bạn xem lại. Dữ liệu chỉ người trong công ty bạn xem được, theo quyền từng người." },
 } as const
 
+/** Lời khi máy chủ tắt AI agent (`INTEGRATIONS_MCP_ENABLED`): không nhắc trợ lý AI / Hoạt động AI. */
+const STATUS_TEXT_NO_AI = {
+  chua_dung: { badge: "Hệ thống còn trống", body: "Hệ thống đang trống. Quản trị viên chọn loại doanh nghiệp và các phân hệ ở màn bắt đầu để dựng hệ thống." },
+  dang_dung: { badge: "Đang dựng", body: "Menu và màn hình đã có. Đưa dữ liệu từ Google Sheet hoặc Excel bạn đang dùng vào. Xong thì bấm Hoàn tất." },
+  da_dung: { badge: "Công ty đã có quy trình", body: "Mỗi ngày: mở Tổng quan xem việc hôm nay. Dữ liệu chỉ người trong công ty bạn xem được, theo quyền từng người." },
+} as const
+
 export function BatDauScreen() {
   const { data, status, isLoading } = useSetupStatus()
-  const pending = useAiActionsPendingCount(!!data?.mcp_url).data ?? 0
+  const aiOn = useAiAgentEnabled()
+  const pending = useAiActionsPendingCount(aiOn).data ?? 0
   const complete = useCompleteSetup()
-  const { can } = usePermissions()
-  const isAdmin = can("integrations.ai_admin")
   const onboarding = useOnboarding()
   const markSeen = useMarkOnboardingSeen()
   const unseen = onboarding.data && !onboarding.data.seen
@@ -40,7 +46,7 @@ export function BatDauScreen() {
     if (unseen && markSeen.isIdle) markSeen.mutate()
   }, [unseen, markSeen])
   if (isLoading) return <div className="flex items-center gap-2 p-6 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải…</div>
-  const t = STATUS_TEXT[status]
+  const t = (aiOn ? STATUS_TEXT : STATUS_TEXT_NO_AI)[status]
   const canBuild = data?.can_build ?? false
 
   return (
@@ -54,20 +60,23 @@ export function BatDauScreen() {
           <Badge variant={status === "da_dung" ? "secondary" : "outline"} data-testid="setup-status">{t.badge}</Badge>
         </div>
         <p className="text-sm text-muted-foreground">
-          Trinity là nơi công ty bạn làm việc cùng trợ lý AI: bạn nói việc cần làm bằng lời, Trinity lưu lại và sắp xếp gọn để cả công ty cùng theo dõi.
+          {aiOn
+            ? "Trinity là nơi công ty bạn làm việc cùng trợ lý AI: bạn nói việc cần làm bằng lời, Trinity lưu lại và sắp xếp gọn để cả công ty cùng theo dõi."
+            : "Trinity là nơi công ty bạn làm việc cùng nhau: khách hàng, tin nhắn, bài đăng và công việc được lưu lại, sắp xếp gọn để cả công ty cùng theo dõi."}{" "}
           Trang này giới thiệu nhanh Trinity có gì và việc nên làm tiếp. Mở lại bất cứ lúc nào ở mục <strong>Bắt đầu</strong> trên menu.
         </p>
       </div>
 
-      <OnboardingIntro />
+      <OnboardingIntro ai={aiOn} />
 
-      <OnboardingChecklist progress={onboarding.data} />
+      <OnboardingChecklist progress={onboarding.data} ai={aiOn} />
       <p className="text-sm text-muted-foreground">{t.body}</p>
 
       {!canBuild && status !== "da_dung" && (
         <Card><CardContent className="py-4 text-sm">Hệ thống đang chờ quản trị viên dựng quy trình. Khi xong, menu sẽ tự hiện.</CardContent></Card>
       )}
 
+      {aiOn && (<>
       <Card id="ket-noi-ai" className="scroll-mt-20">
         <CardContent className="space-y-3 py-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -87,26 +96,13 @@ export function BatDauScreen() {
               <span className="inline-flex items-center gap-1 text-sm text-muted-foreground" data-testid="ai-not-connected"><CircleDashed className="size-4" /> Bạn chưa kết nối AI{data?.ai_connected_anyone ? " (đã có người khác trong công ty kết nối)" : ""}</span>
             )}
           </div>
-          {data?.mcp_url ? (
-            <p className="text-sm text-muted-foreground">Chọn nơi bạn dùng Claude rồi bấm Copy prompt, dán vào Claude là Claude tự nối với Trinity. Cần dán tay địa chỉ kết nối của công ty thì chép ở dòng dưới.</p>
-          ) : null}
-          {data?.mcp_url ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all" data-testid="connect-url">{data.mcp_url}</code>
-              <CopyButton value={data.mcp_url} label="địa chỉ kết nối" />
-            </div>
-          ) : (
-            isAdmin ? (
-            <p className="text-sm text-amber-700" data-testid="mcp-off-admin">
-              Kết nối AI chưa được bật trên máy chủ. Đặt biến môi trường <code className="rounded bg-muted px-1">INTEGRATIONS_MCP_ENABLED=true</code> và{" "}
-              <code className="rounded bg-muted px-1">INTEGRATIONS_SECRET_KEY</code> (tạo bằng <code className="rounded bg-muted px-1">openssl rand -base64 32</code>), rồi <strong>deploy lại / khởi động lại</strong> để có hiệu lực.
-              Cần thêm <code className="rounded bg-muted px-1">INTEGRATIONS_PUBLIC_BASE_URL</code> (địa chỉ công khai của hệ thống).
-            </p>
-          ) : (
-            <p className="text-sm text-amber-700" data-testid="mcp-off-user">Tính năng Kết nối AI chưa được bật cho công ty bạn. Hãy nhờ quản trị viên Trinity bật tính năng này.</p>
-          )
-          )}
-          {data?.mcp_url ? <AgentConnect /> : null}
+          {/* Khối này chỉ hiện khi AI agent bật (`aiOn` = có `mcp_url`). */}
+          <p className="text-sm text-muted-foreground">Chọn nơi bạn dùng Claude rồi bấm Copy prompt, dán vào Claude là Claude tự nối với Trinity. Cần dán tay địa chỉ kết nối của công ty thì chép ở dòng dưới.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <code className="min-w-0 flex-1 rounded-md bg-muted px-2 py-1.5 font-mono text-xs break-all" data-testid="connect-url">{data?.mcp_url}</code>
+            <CopyButton value={data?.mcp_url ?? ""} label="địa chỉ kết nối" />
+          </div>
+          <AgentConnect />
         </CardContent>
       </Card>
 
@@ -125,6 +121,7 @@ export function BatDauScreen() {
           ))}
         </CardContent>
       </Card>
+      </>)}
 
       <div className="flex flex-wrap items-center gap-3">
         {status !== "chua_dung" && (
@@ -132,9 +129,11 @@ export function BatDauScreen() {
             Vào trang Tổng quan <ArrowRight aria-hidden />
           </Link>
         )}
-        <Link href={aiActionHref(pending > 0 ? "cho-duyet" : "tat-ca", "/bat-dau")} className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline">
-          {pending > 0 ? `Có ${pending} thay đổi của AI đang chờ bạn duyệt` : "Xem hoạt động của AI"}
-        </Link>
+        {aiOn && (
+          <Link href={aiActionHref(pending > 0 ? "cho-duyet" : "tat-ca", "/bat-dau")} className="inline-flex min-h-11 items-center text-sm font-medium text-primary underline">
+            {pending > 0 ? `Có ${pending} thay đổi của AI đang chờ bạn duyệt` : "Xem hoạt động của AI"}
+          </Link>
+        )}
         {status === "dang_dung" && canBuild && (
           <Button type="button" disabled={complete.isPending} onClick={() => complete.mutate(undefined, { onSuccess: () => toast.success("Đã hoàn tất dựng quy trình") })}>
             {complete.isPending && <Loader2 className="animate-spin" aria-hidden />} Hoàn tất dựng

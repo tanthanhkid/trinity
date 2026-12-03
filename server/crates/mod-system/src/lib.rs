@@ -4,7 +4,7 @@
 //!   `AuthModule` đứng đầu nên bản TS thực sự trả `service: "auth-service"`; giữ nguyên.
 //! - `GET /api/v1/telemetry/config` (public) và `/identity` (đăng nhập): giữ hình dạng của `telemetry-config.ts`; `identity` trả mã
 //!   người dùng băm HMAC (không bao giờ id thật; id công ty khác 1 băm kèm công ty như `tenantKey`).
-//! - `GET /api/v1/site-config` (public, **chỉ có ở Rust**): thông tin pháp lý và cờ lúc chạy (`realtime_mode`, `ds_v2`) để một binary
+//! - `GET /api/v1/site-config` (public, **chỉ có ở Rust**): thông tin pháp lý và cờ lúc chạy (`realtime_mode`, `ds_v2`, `ai_agent`) để một binary
 //!   dùng được cho nhiều bản cài (W03 đọc từ đây thay cho biến lúc build). Route này thuộc đợt a trong tệp sở hữu
 //!   (`server/contracts/ownership-wave-a.json`, chỉ các route dưới `/api/v1`; `/api/build-id` còn do Next và `/docs` do Node phục vụ tới khi nhả); không có trong `routes.json` nên được liệt kê ở `trinity_http::router::check::RUST_ONLY_ROUTES`.
 //! - `POST /api/fe-logging` (public, ngoài `/api/v1`): nhận lỗi frontend, xem [`fe_logging`].
@@ -131,6 +131,12 @@ impl SystemConfig {
         let ds_v2 = trimmed(&get, "DS_V2_ENABLED")
             .or_else(|| trimmed(&get, "NEXT_PUBLIC_DS_V2"))
             .is_some_and(|v| v == "true");
+        // Tính năng AI agent (Kết nối AI / MCP): cùng cờ với `trinity_integrations::status::oauth_enabled`
+        // (`INTEGRATIONS_MCP_ENABLED` = true/1 + `INTEGRATIONS_PUBLIC_BASE_URL`). Công khai để màn đăng nhập (chưa có phiên)
+        // biết có nói về trợ lý AI hay không; trong ứng dụng, web dựa vào `mcp_url` của `/setup/status`.
+        let ai_agent = get("INTEGRATIONS_MCP_ENABLED")
+            .is_some_and(|v| matches!(v.trim().to_lowercase().as_str(), "true" | "1"))
+            && trimmed(&get, "INTEGRATIONS_PUBLIC_BASE_URL").is_some();
         let site = json!({
             "legal": {
                 "contact_email": legal("LEGAL_CONTACT_EMAIL"),
@@ -142,6 +148,7 @@ impl SystemConfig {
             },
             "realtime_mode": if realtime == "poll" { "poll" } else { "socket" },
             "ds_v2": ds_v2,
+            "ai_agent": ai_agent,
         });
 
         let build_id = trimmed(&get, "TRINITY_BUILD_ID")

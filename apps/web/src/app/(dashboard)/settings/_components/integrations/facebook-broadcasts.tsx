@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useEffect, useState } from "react"
 import { Ban, CalendarClock, Loader2, Megaphone, Pencil, Send, Trash2, Users } from "lucide-react"
 import { toast } from "sonner"
@@ -288,6 +289,7 @@ function RecipientsList({ id }: { id: number }) {
 }
 
 function BroadcastCard({ b, pages, sources, highlight }: { b: Broadcast; pages: FacebookPageView[]; sources: SimpleOption[]; highlight: boolean }) {
+  const aiOn = useAiAgentEnabled()
   const m = useBroadcastMutations()
   const [edit, setEdit] = useState(false)
   const [del, setDel] = useState(false)
@@ -301,7 +303,7 @@ function BroadcastCard({ b, pages, sources, highlight }: { b: Broadcast; pages: 
         <div className="flex flex-wrap items-center gap-2">
           <p className="font-semibold">{b.name}</p>
           <Badge variant={b.status === "done" ? "success" : b.status === "sending" || b.status === "scheduled" ? "soft" : "secondary"}>{BROADCAST_STATUS[b.status]}</Badge>
-          {b.source === "mcp" && <Badge variant="outline">Tạo qua trợ lý AI</Badge>}
+          {aiOn && b.source === "mcp" && <Badge variant="outline">Tạo qua trợ lý AI</Badge>}
         </div>
         <p className="text-xs text-muted-foreground">
           Fanpage {b.page_name ?? b.page_id}

@@ -22,6 +22,8 @@ export interface SiteConfig {
   legal: SiteConfigLegal
   realtime_mode: "socket" | "poll"
   ds_v2: boolean
+  /** Máy chủ bật tính năng AI agent (`INTEGRATIONS_MCP_ENABLED`); thiếu (máy chủ cũ) ⇒ tắt. Dùng cho màn chưa đăng nhập. */
+  ai_agent: boolean
 }
 
 const LEGAL_KEYS: (keyof SiteConfigLegal)[] = [
@@ -43,7 +45,7 @@ export function parseSiteConfig(raw: unknown): SiteConfig | null {
     const v = l[k]
     legal[k] = typeof v === "string" && v.trim() ? v.trim() : null
   }
-  return { legal, realtime_mode: o.realtime_mode === "poll" ? "poll" : "socket", ds_v2: o.ds_v2 === true }
+  return { legal, realtime_mode: o.realtime_mode === "poll" ? "poll" : "socket", ds_v2: o.ds_v2 === true, ai_agent: o.ai_agent === true }
 }
 
 /** Cấu hình do script `<head>` nạp sẵn; `null` ở server hoặc khi chưa/không nạp được. */

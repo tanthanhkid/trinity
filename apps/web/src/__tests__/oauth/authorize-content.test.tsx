@@ -142,7 +142,7 @@ describe("<AuthorizeContent>", () => {
     expect(replace).not.toHaveBeenCalled()
   })
 
-  it("403 thiếu quyền / 404 chưa bật ⇒ thông báo rõ nguyên nhân", async () => {
+  it("403 thiếu quyền ⇒ thông báo rõ nguyên nhân; 404 (máy chủ tắt AI agent) ⇒ về Tổng quan, không hiện màn kết nối AI", async () => {
     mockPost.mockRejectedValue({ response: { status: 403, data: { message: "Bạn không có quyền" } } })
     const { unmount } = renderIt()
     await screen.findByText(/integrations\.ai_connect/)
@@ -150,7 +150,8 @@ describe("<AuthorizeContent>", () => {
     mockPost.mockReset()
     mockPost.mockRejectedValue({ response: { status: 404, data: {} } })
     renderIt()
-    await screen.findByText(/chưa được bật/)
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"))
+    expect(screen.queryByText(/chưa được bật/)).toBeNull()
   })
 
   it("ok:false (PKCE/scope/resource sai) ⇒ báo lỗi về client qua redirect an toàn; redirect lạ bị bỏ", async () => {

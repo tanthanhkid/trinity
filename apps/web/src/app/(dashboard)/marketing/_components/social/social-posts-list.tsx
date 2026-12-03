@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useState } from "react"
 import { ExternalLink, RefreshCw, RotateCcw, Trash2 } from "lucide-react"
 import { toast } from "sonner"
@@ -50,6 +51,7 @@ const fmt = (iso: string) => formatDateTime(iso)
 
 /** Bài đã đăng: mới nhất trước, trạng thái từng kênh, Huỷ / Thử lại / Gỡ khỏi mạng. */
 export function SocialPostsList({ highlight, onCompose }: { highlight?: number; onCompose?: () => void }) {
+  const aiOn = useAiAgentEnabled()
   const { data, isLoading, isError, error, refetch, isFetching } = useSocialPosts()
   useSyncPublishedPosts(Boolean(data?.data.some((p) => p.targets.some((t) => t.status === "published"))))
   const m = useSocialMutations()
@@ -82,7 +84,7 @@ export function SocialPostsList({ highlight, onCompose }: { highlight?: number; 
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
                   <StatusPill tone={TONE[s.variant]}>{s.label}</StatusPill>
                   <span>{p.scheduled_at ? `Hẹn ${fmt(p.scheduled_at)}` : `Tạo ${fmt(p.created_at)}`}</span>
-                  {p.source !== "web" && <span>· qua AI</span>}
+                  {aiOn && p.source !== "web" && <span>· qua AI</span>}
                   {p.media.length > 0 && <span>· {p.media.length} tệp</span>}
                 </div>
               </div>

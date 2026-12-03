@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useState, type ReactNode } from "react"
 import { Briefcase, Building2, GraduationCap, Loader2, Stethoscope, Store, type LucideIcon } from "lucide-react"
 import {
@@ -117,6 +118,7 @@ export function normalizePhoneInput(v: string): string {
 }
 
 function StepData({ canSkip, hasSamples }: { canSkip: boolean; hasSamples: boolean }) {
+  const aiOn = useAiAgentEnabled()
   const { can } = usePermissions()
   const canCreate = can("contacts.create")
   const sources = useSettingsOptions("contact_source")
@@ -175,7 +177,7 @@ function StepData({ canSkip, hasSamples }: { canSkip: boolean; hasSamples: boole
       </Button>
       </>
       )}
-      {canSkip && can("contacts.create") && <p className="text-sm text-muted-foreground" data-testid="import-hint">Có sẵn danh sách trong Excel hoặc Google Sheet? Bấm “Bỏ qua bước này”, rồi gửi file cho trợ lý AI để nhập vào Trinity.</p>}
+      {aiOn && canSkip && can("contacts.create") && <p className="text-sm text-muted-foreground" data-testid="import-hint">Có sẵn danh sách trong Excel hoặc Google Sheet? Bấm “Bỏ qua bước này”, rồi gửi file cho trợ lý AI để nhập vào Trinity.</p>}
     </div>
   )
 }

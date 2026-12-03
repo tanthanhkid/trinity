@@ -8,6 +8,8 @@ vi.mock("@/hooks/use-setup-status", () => ({
   useSetupStatus: () => ({ status: "chua_dung", isLoading: false, data: { mcp_url: "https://crm.example.vn/mcp", can_build: true, ai_connected: false, ai_connected_anyone: false } }),
   useCompleteSetup: () => ({ isPending: false, mutate: vi.fn() }),
 }))
+let siteAi = true
+vi.mock("@/lib/use-site-config", () => ({ useSiteConfig: () => ({ legal: {}, realtime_mode: "socket", ds_v2: false, ai_agent: siteAi }) }))
 vi.mock("@/hooks/ai-actions/use-ai-actions", () => ({ useAiActionsPendingCount: () => ({ data: 0 }) }))
 vi.mock("@/hooks/use-onboarding", () => ({ useOnboarding: () => ({ data: { seen: true, ai_connected: false, workspace_built: false, has_data: false, channel_linked: false, first_post: false } }), useMarkOnboardingSeen: () => ({ mutate: vi.fn(), isIdle: true }) }))
 vi.mock("@/hooks/use-org-features", async () => { const { resolveOrgFeatures } = await import("@trinity/rbac"); return { useOrgFeatures: () => ({ features: resolveOrgFeatures(undefined), isResolved: true, isLoading: false }) } })
@@ -18,6 +20,16 @@ import { BatDauScreen } from "@/app/(dashboard)/bat-dau/_components/bat-dau-scre
 const TECH = /\b(MCP|API|OAuth|token|plugin|server)\b/i
 
 describe("chữ hướng ra khách", () => {
+  it("/login khi máy chủ tắt AI agent (site-config.ai_agent=false): không nhắc AI", () => {
+    siteAi = false
+    const { container } = render(<LoginBrandPanel />)
+    siteAi = true
+    const text = container.textContent ?? ""
+    expect(text).toContain("Quản lý toàn bộ doanh nghiệp")
+    expect(text).not.toMatch(/\bAI\b/)
+    expect(text).not.toMatch(TECH)
+  })
+
   it("/login: định vị mới, không còn Zalo và Email, không thuật ngữ kỹ thuật", () => {
     const { container } = render(<LoginBrandPanel />)
     const text = container.textContent ?? ""

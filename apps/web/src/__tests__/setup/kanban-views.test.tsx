@@ -1,5 +1,7 @@
 /** kanban cho bảng động: cột theo trường lựa chọn, kéo thả đổi trạng thái; menu trỏ tới view. */
 import { beforeEach, describe, expect, it, vi } from "vitest"
+// Máy chủ bật AI agent (INTEGRATIONS_MCP_ENABLED) — giữ nguyên các ca có thẻ/nút AI.
+vi.mock("@/hooks/use-ai-agent", () => ({ useAiAgentEnabled: () => true }))
 import { fireEvent, render, screen } from "@testing-library/react"
 import type { CustomObjectDef, CustomViewDef } from "@/types/custom-objects"
 

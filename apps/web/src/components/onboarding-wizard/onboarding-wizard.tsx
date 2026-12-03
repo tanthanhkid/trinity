@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
@@ -18,6 +19,7 @@ import { STEP_TEXT, StepBody } from "./wizard-steps"
  * chưa đạt thì hiện việc còn thiếu và đứng yên ở bước đó. Bước công ty đã đạt hiện dấu xong, bấm Tiếp tục là qua.
  */
 export function OnboardingWizard({ wizard: initial }: { wizard: WizardView }) {
+  const aiOn = useAiAgentEnabled()
   const router = useRouter()
   const qc = useQueryClient()
   const { clearAuth } = useAuthStore()
@@ -122,7 +124,7 @@ export function OnboardingWizard({ wizard: initial }: { wizard: WizardView }) {
             <PartyPopper className="mx-auto size-10 text-primary" aria-hidden />
             <h1 className="text-2xl font-semibold">Xong rồi! Trinity đã sẵn sàng</h1>
             <p className="text-sm text-muted-foreground">
-              Menu và danh sách đã dựng theo công ty bạn. Dữ liệu mẫu sẽ tự mất khi bạn thêm khách hoặc dòng dữ liệu thật đầu tiên. Muốn dùng thêm trợ lý AI thì nối ở Kết nối › Cài đặt nâng cao, không bắt buộc.
+              Menu và danh sách đã dựng theo công ty bạn. Dữ liệu mẫu sẽ tự mất khi bạn thêm khách hoặc dòng dữ liệu thật đầu tiên.{aiOn && " Muốn dùng thêm trợ lý AI thì nối ở Kết nối › Cài đặt nâng cao, không bắt buộc."}
             </p>
             <Button type="button" size="lg" onClick={enterApp} data-testid="wizard-enter">
               Vào Trinity <ArrowRight aria-hidden />

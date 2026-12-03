@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useEffect, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2 } from "lucide-react"
@@ -41,6 +42,7 @@ function NumField({ id, label, value, onChange, hint }: { id: string; label: str
  * Chỉ hiện với quyền `contacts.catalog` (cùng quyền BE `PUT /lead-scoring/rules`, `PUT /stale-work/config`).
  */
 export function SettingsSalesAssistant() {
+  const aiOn = useAiAgentEnabled()
   const qc = useQueryClient()
   // Từng thẻ theo cờ tổ chức/gói riêng của nó: `lead_scoring`, `stale_reminders`.
   const scoringOn = useOrgFeature("lead_scoring")
@@ -116,6 +118,7 @@ export function SettingsSalesAssistant() {
             <NumField id="th-hot" label="Ngưỡng Nóng (từ điểm)" value={rules.thresholds.hot} onChange={(n) => editRules({ ...rules, thresholds: { ...rules.thresholds, hot: n } })} />
             <NumField id="th-warm" label="Ngưỡng Ấm (từ điểm)" value={rules.thresholds.warm} onChange={(n) => editRules({ ...rules, thresholds: { ...rules.thresholds, warm: n } })} />
           </div>
+          {aiOn && (
           <div className="flex items-center gap-3">
             <Switch checked={rules.ai_intent.enabled} onCheckedChange={(v) => editRules({ ...rules, ai_intent: { ...rules.ai_intent, enabled: v } })} aria-label="Cộng điểm ý định do agent AI chấm" />
             <div>
@@ -123,6 +126,7 @@ export function SettingsSalesAssistant() {
               <p className="text-xs text-muted-foreground">Trinity không tự chạy AI. Agent của bạn (ChatGPT/Claude… đã kết nối với Trinity) đọc ghi chú bằng <code>list_leads_to_score</code> và ghi điểm bằng <code>set_lead_intent</code>; điểm đó cộng tối đa {rules.ai_intent.max_points} điểm.</p>
             </div>
           </div>
+          )}
           <details className="rounded-lg border p-3">
             <summary className="cursor-pointer text-sm font-medium">Quy tắc chi tiết (JSON)</summary>
             <Textarea value={json} onChange={(e) => setJson(e.target.value)} rows={14} className="mt-2 font-mono text-xs" aria-label="Quy tắc chấm điểm dạng JSON" />

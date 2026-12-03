@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useEffect, useState } from "react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { DndContext, DragOverlay, PointerSensor, useDraggable, useSensor, useSensors, type DragStartEvent } from "@dnd-kit/core"
@@ -111,6 +112,7 @@ function KanbanColumn({ def, view, choice, groupKey, cardFields, canMove, hidden
  * vẫn theo cách sắp của view — thẻ vừa thả nằm ở chỗ thả tới khi cột tải lại.
  */
 export function CustomKanbanBoard({ def, view }: { def: CustomObjectDef; view: CustomViewDef }) {
+  const aiOn = useAiAgentEnabled()
   const { can } = usePermissions()
   const canMove = can("custom_records.manage")
   const { update } = useCustomRecordMutations(def.key)
@@ -158,7 +160,7 @@ export function CustomKanbanBoard({ def, view }: { def: CustomObjectDef; view: C
       <ShellPageHeader module={`custom_${def.key}`} icon={customIcon(def.icon)} title={view.label} description={`${def.label_plural}${group ? ` · theo ${group.label}` : ""}`} />
       <ViewTabs objectKey={def.key} active={view.key} />
       {!group ? (
-        <Card className="rounded-2xl"><ShellEmptyState module={`custom_${def.key}`} icon={KanbanSquare} title="Kanban chưa dùng được" description="Trường chia cột không còn (hoặc không còn là trường lựa chọn). Hãy nhờ AI sửa màn này." /></Card>
+        <Card className="rounded-2xl"><ShellEmptyState module={`custom_${def.key}`} icon={KanbanSquare} title="Kanban chưa dùng được" description={`Trường chia cột không còn (hoặc không còn là trường lựa chọn).${aiOn ? " Hãy nhờ AI sửa màn này." : ""}`} /></Card>
       ) : (
         <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => { stopDrag(); setActive(null) }}>
           <MotionConfig reducedMotion="user">

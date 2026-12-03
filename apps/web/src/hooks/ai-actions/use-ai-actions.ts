@@ -3,27 +3,26 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import apiClient from "@/lib/api-client"
 import { fromBootstrap } from "@/lib/bootstrap"
-import { useSetupStatus } from "@/hooks/use-setup-status"
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import type { AiAction, AiActionPage } from "@/lib/ai-actions"
 
 const BASE = "/integrations/ai-actions"
 export const AI_ACTIONS_KEY = ["integrations", "ai-actions"] as const
 
 /**
- * Máy chủ có bật Kết nối AI không (route `/integrations/ai-actions/*` chỉ gắn khi bật; tắt ⇒ 404). Dấu hiệu: `mcp_url` của
- * `/setup/status` (cùng điều kiện bật phía máy chủ, đã có trong bootstrap). Chưa tải xong ⇒ chờ (không gọi); `/setup/status`
- * lỗi ⇒ không biết ⇒ vẫn gọi như trước (chịu 404 nếu tắt) để badge/danh sách không biến mất khi Kết nối AI đang bật.
+ * Máy chủ có bật tính năng AI agent (Kết nối AI) không — route `/integrations/ai-actions/*` chỉ gắn khi bật; tắt ⇒ 404.
+ * Một nguồn duy nhất: [`useAiAgentEnabled`] (chưa biết / lỗi ⇒ coi như tắt, không gọi).
  */
 export function useAiActionsAvailable(): boolean {
-  const { data, isError } = useSetupStatus()
-  return data ? !!data.mcp_url : isError
+  return useAiAgentEnabled()
 }
 
 /** Lịch sử hoạt động AI CỦA MÌNH ('pending' = chỉ chờ duyệt, 'done' = tất cả) (BE chỉ trả của chính người đăng nhập). Lỗi → throw. Phân trang: component PHẢI gọi `fetchNextPage()`. */
 export function useAiActions(status: "pending" | "done", enabled = true) {
+  const available = useAiActionsAvailable()
   return useInfiniteQuery<AiActionPage>({
     queryKey: [...AI_ACTIONS_KEY, "list", status],
-    enabled,
+    enabled: enabled && available,
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     queryFn: async ({ pageParam }) => {
@@ -38,9 +37,10 @@ export function useAiActions(status: "pending" | "done", enabled = true) {
 
 /** Một đề xuất theo id (mở thẳng từ link `?id=` / thông báo, kể cả khi không nằm ở trang đầu). */
 export function useAiAction(id: number | null) {
+  const available = useAiActionsAvailable()
   return useQuery<AiAction>({
     queryKey: [...AI_ACTIONS_KEY, "one", id],
-    enabled: id !== null,
+    enabled: id !== null && available,
     retry: false,
     // `executing` (đã nhận duyệt, chưa có kết quả) — tự làm mới tới khi xong.
     refetchInterval: (q) => (q.state.data?.status === "executing" ? 3000 : false),
@@ -50,9 +50,10 @@ export function useAiAction(id: number | null) {
 
 /** Cài đặt "Yêu cầu duyệt thay đổi do AI" (mặc định TẮT = AI ghi thẳng). Mọi người đăng nhập đọc được; chỉ quản trị đổi. */
 export function useAiActionSettings(enabled = true) {
+  const available = useAiActionsAvailable()
   return useQuery<{ require_approval: boolean }>({
     queryKey: [...AI_ACTIONS_KEY, "settings"],
-    enabled,
+    enabled: enabled && available,
     retry: false,
     staleTime: 30_000,
     queryFn: async () => ({ require_approval: (await apiClient.get<{ require_approval?: boolean }>(`${BASE}/settings`)).data?.require_approval === true }),

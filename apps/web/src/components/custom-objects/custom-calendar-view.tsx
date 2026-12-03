@@ -1,5 +1,6 @@
 "use client"
 
+import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useState } from "react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { CalendarDays, ChevronLeft, ChevronRight, Loader2 } from "lucide-react"
@@ -42,6 +43,7 @@ function Entry({ def, r, field, cardFields }: { def: CustomObjectDef; r: CustomR
  * Tải tối đa 100 bản ghi trong khoảng đang xem (lọc ở BE theo phạm vi của người xem), quá thì báo rõ.
  */
 export function CustomCalendarView({ def, view }: { def: CustomObjectDef; view: CustomViewDef }) {
+  const aiOn = useAiAgentEnabled()
   const today = todayVn()
   const [mode, setMode] = useState<CalendarMode>(view.config.mode === "week" ? "week" : "month")
   const [anchor, setAnchor] = useState(today)
@@ -63,7 +65,7 @@ export function CustomCalendarView({ def, view }: { def: CustomObjectDef; view: 
       <ShellPageHeader module={`custom_${def.key}`} icon={customIcon(def.icon)} title={view.label} description={`${def.label_plural}${field ? ` · theo ${field.label}` : ""}`} />
       <ViewTabs objectKey={def.key} active={view.key} />
       {!field ? (
-        <Card className="rounded-2xl"><ShellEmptyState module={`custom_${def.key}`} icon={CalendarDays} title="Lịch chưa dùng được" description="Trường ngày của lịch không còn (hoặc không còn là trường ngày/ngày giờ). Hãy nhờ AI sửa màn này." /></Card>
+        <Card className="rounded-2xl"><ShellEmptyState module={`custom_${def.key}`} icon={CalendarDays} title="Lịch chưa dùng được" description={`Trường ngày của lịch không còn (hoặc không còn là trường ngày/ngày giờ).${aiOn ? " Hãy nhờ AI sửa màn này." : ""}`} /></Card>
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">

@@ -21,6 +21,7 @@ vi.mock("@/lib/token-storage", () => ({
 
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url")
 const jwt = (expSec: number) => `${b64({ alg: "HS256" })}.${b64({ sub: 1, exp: expSec })}.sig`
+const jwtIat = (iatSec: number, expSec: number) => `${b64({ alg: "HS256" })}.${b64({ sub: 1, iat: iatSec, exp: expSec })}.sig`
 
 // Mỗi test nạp lại module: trạng thái trong module (hạn chờ sau lỗi, cờ tắt vì lệch đồng hồ, cờ đăng xuất) không dính sang test sau.
 let interceptor: () => Interceptor
@@ -69,44 +70,37 @@ describe("request interceptor — làm mới token TRƯỚC khi gửi", () => {
     expect(c.sent.Authorization).toBe(`Bearer ${fresh}`)
   })
 
-  it("làm mới lỗi ⇒ vẫn gửi bằng token cũ (nhánh 401 quyết định như trước)", async () => {
-    const old = jwt(Math.floor(Date.now() / 1000) - 60)
-    store.access = old
+  it("làm mới lỗi (refresh token hỏng) ⇒ đăng xuất như nhánh 401, request bị huỷ — không gửi bằng token đã hết hạn", async () => {
+    store.access = jwt(nowSec() - 60)
     store.refresh = "rt"
     postMock.mockRejectedValue(Object.assign(new Error("401"), { isAxiosError: true, response: { status: 401 } }))
-    const c = cfg("/contacts")
+    const c = cfg("/contacts") as ReturnType<typeof cfg> & { signal?: AbortSignal }
     await interceptor()(c)
-    expect(c.sent.Authorization).toBe(`Bearer ${old}`)
+    expect(c.signal?.aborted).toBe(true)
+    expect(c.sent.Authorization).toBeUndefined()
+    expect(store.access).toBeNull() // forceLogout xoá token
   })
 
-  it("/auth/* (đăng xuất…) không làm mới trước dù token hết hạn", async () => {
+  it("/auth/logout không làm mới trước dù token hết hạn; /auth/me thì có", async () => {
     store.access = jwt(nowSec() - 60)
     store.refresh = "rt"
     await interceptor()(cfg("/auth/logout"))
     expect(postMock).not.toHaveBeenCalled()
+    postMock.mockResolvedValueOnce({ data: { access_token: jwt(nowSec() + 900), refresh_token: "rt2" } })
+    await interceptor()(cfg("/auth/me"))
+    expect(postMock).toHaveBeenCalledTimes(1)
   })
 
-  it("làm mới lỗi ⇒ 30 giây sau mới thử lại, không làm mới ở mọi request", async () => {
-    store.access = jwt(nowSec() - 60)
+  it("đồng hồ máy nhanh hơn máy chủ 14 phút ⇒ học lệch từ iat, không làm mới ở mọi request", async () => {
+    const skew = 14 * 60 // máy chủ chậm hơn máy 14 phút
+    const serverNow = nowSec() - skew
+    store.access = jwt(serverNow - 60)
     store.refresh = "rt"
-    postMock.mockRejectedValue(Object.assign(new Error("401"), { isAxiosError: true, response: { status: 401 } }))
+    postMock.mockResolvedValue({ data: { access_token: jwtIat(serverNow, serverNow + 900), refresh_token: "rt2" } })
     await interceptor()(cfg("/contacts"))
     expect(postMock).toHaveBeenCalledTimes(1)
     await interceptor()(cfg("/deals"))
-    expect(postMock).toHaveBeenCalledTimes(1)
-    const t = Date.now() + 31_000
-    vi.spyOn(Date, "now").mockReturnValue(t)
-    await interceptor()(cfg("/deals"))
-    expect(postMock).toHaveBeenCalledTimes(2)
-  })
-
-  it("đồng hồ máy nhanh hơn máy chủ (token mới vẫn «hết hạn») ⇒ tắt làm mới trước, không làm mới mỗi request", async () => {
-    store.access = jwt(nowSec() - 60)
-    store.refresh = "rt"
-    postMock.mockResolvedValue({ data: { access_token: jwt(nowSec() - 30), refresh_token: "rt2" } })
-    await interceptor()(cfg("/contacts"))
-    expect(postMock).toHaveBeenCalledTimes(1)
-    await interceptor()(cfg("/deals"))
+    await interceptor()(cfg("/tasks"))
     expect(postMock).toHaveBeenCalledTimes(1)
   })
 

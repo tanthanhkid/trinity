@@ -13,7 +13,7 @@ import {
   clearTokens,
 } from './token-storage'
 import { logFrontendError } from './fe-logger'
-import { decodeJwtExpMs } from './jwt-exp'
+import { decodeJwtExpMs, decodeJwtIatMs } from './jwt-exp'
 import { isNoOrgAllowedPath } from './landing'
 import type { AuthMe, Company, OrgSummary, Role, User } from '../types/auth'
 
@@ -224,11 +224,14 @@ async function performTokenRefresh(): Promise<string> {
     const currentRefreshToken = getRefreshToken()
     if (!currentRefreshToken) throw new Error('No refresh token')
     const data = await refreshTokens(currentRefreshToken)
+    // Đăng xuất / đổi tổ chức trong lúc chờ: không ghi token mới (ghi lại là hồi sinh phiên vừa đăng xuất).
+    if (isLoggingOut) throw new Error('Đang đăng xuất')
     const newAccessToken =
       data.accessToken ?? (data as unknown as Record<string, string>).access_token
     const newRefreshToken =
       data.refreshToken ?? (data as unknown as Record<string, string>).refresh_token
     if (!newAccessToken) throw new Error('Invalid refresh response')
+    learnServerClock(newAccessToken)
     setAccessToken(newAccessToken)
     if (newRefreshToken) setRefreshToken(newRefreshToken)
     const { useAuthStore } = await import('../store/auth')
@@ -265,28 +268,24 @@ const apiClient: AxiosInstance = axios.create({
  * vòng. Làm mới lỗi ⇒ gửi bằng token cũ, nhánh 401 bên dưới quyết định như trước (không tự đăng xuất ở đây).
  */
 const EXPIRY_SKEW_MS = 5_000
-const PROACTIVE_COOLDOWN_MS = 30_000
-let proactiveBlockedUntil = 0
-// Đồng hồ máy chạy nhanh hơn máy chủ: token vừa làm mới đã "hết hạn" theo đồng hồ máy ⇒ tắt hẳn đường làm mới trước
-// (không thì mọi request đều làm mới); nhánh 401 vẫn lo như cũ.
-let proactiveDisabled = false
+/** Các /auth/* không làm mới trước: đăng xuất (xoay refresh token rồi gửi token cũ), đăng nhập, luồng email/lời mời. */
+const NO_PROACTIVE_URLS = ['/auth/logout', ...NO_REFRESH_URLS]
+/**
+ * Giờ máy chủ − giờ máy (ms), học từ `iat` của token vừa cấp. Đồng hồ máy lệch (nhanh hay chậm bao nhiêu cũng vậy) thì so
+ * hạn token theo giờ máy chủ ước được — không thì đồng hồ nhanh làm mọi request đều đi làm mới.
+ */
+let serverClockOffsetMs = 0
+function learnServerClock(token: string): void {
+  const iat = decodeJwtIatMs(token)
+  if (iat != null) serverClockOffsetMs = iat - Date.now()
+}
 async function freshAccessToken(url: string): Promise<string | null> {
   const token = getAccessToken()
-  // Mọi /auth/* (đăng xuất, đăng nhập email, nhận lời mời…) không làm mới trước: đăng xuất mà xoay refresh token thì gửi
-  // nhầm token cũ, các luồng còn lại không cần token phiên.
-  if (proactiveDisabled || url.includes('/auth/') || !token || !getRefreshToken()) return token
-  if (Date.now() < proactiveBlockedUntil) return token
+  if (!token || !getRefreshToken() || NO_PROACTIVE_URLS.some((u) => url.includes(u))) return token
   const exp = decodeJwtExpMs(token)
-  if (exp == null || exp - Date.now() > EXPIRY_SKEW_MS) return token
-  try {
-    const fresh = await performTokenRefresh()
-    const freshExp = decodeJwtExpMs(fresh)
-    if (freshExp != null && freshExp - Date.now() <= EXPIRY_SKEW_MS) proactiveDisabled = true
-    return fresh
-  } catch {
-    proactiveBlockedUntil = Date.now() + PROACTIVE_COOLDOWN_MS
-    return getAccessToken()
-  }
+  if (exp == null || exp - (Date.now() + serverClockOffsetMs) > EXPIRY_SKEW_MS) return token
+  // Lỗi (refresh token hỏng, hết lượt thử): để nơi gọi đăng xuất như nhánh 401 — không gửi tiếp bằng token chắc chắn hết hạn.
+  return performTokenRefresh()
 }
 
 function abortedConfig(config: InternalAxiosRequestConfig): InternalAxiosRequestConfig {
@@ -305,7 +304,17 @@ apiClient.interceptors.request.use(
     const url = config.url ?? ''
     const isAuthSkip = AUTH_SKIP_URLS.some((skip) => url.includes(skip))
     if (!isAuthSkip) {
-      const token = await freshAccessToken(url)
+      let token: string | null
+      try {
+        token = await freshAccessToken(url)
+      } catch (refreshError) {
+        // Giống nhánh 401: làm mới hỏng (đã thử lại lỗi tạm) ⇒ ghi lỗi, đăng xuất, không gửi request này.
+        if (!isLoggingOut) {
+          logFrontendError(refreshError, { component: 'api-client', context: 'token-refresh-proactive', originalUrl: url })
+          forceLogout()
+        }
+        return abortedConfig(config)
+      }
       // Trong lúc chờ làm mới mà phiên bị đăng xuất / đổi tổ chức ⇒ không gửi (tránh ghi dữ liệu vào nhầm tổ chức).
       if (isLoggingOut) return abortedConfig(config)
       if (token) {
@@ -359,11 +368,16 @@ apiClient.interceptors.response.use(
         throw new Error('No refresh token')
       }
       const data = await refreshTokens(currentRefreshToken)
+      if (isLoggingOut) {
+        processQueue(error, null)
+        return Promise.reject(error)
+      }
       const newAccessToken = data.accessToken ?? (data as unknown as Record<string, string>).access_token
       const newRefreshToken = data.refreshToken ?? (data as unknown as Record<string, string>).refresh_token
       if (!newAccessToken) {
         throw new Error('Invalid refresh response')
       }
+      learnServerClock(newAccessToken)
       setAccessToken(newAccessToken)
       if (newRefreshToken) setRefreshToken(newRefreshToken)
       // Sync refreshed tokens to Zustand store so UI stays in sync

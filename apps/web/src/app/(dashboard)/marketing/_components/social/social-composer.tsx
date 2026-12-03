@@ -384,11 +384,19 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
       },
     )
   const SECTION = "rounded-ax-card border border-ax-line ax-grad-card shadow-ax-card max-lg:rounded-ax-sheet"
+  /**
+   * Hai cột «soạn | xem trước» theo CHIỀU RỘNG KHUNG của ô soạn (container `composer`), không theo khung nhìn: ô soạn nhúng
+   * trong khung hẹp (wizard bắt đầu ~600px) trên màn 1440px vẫn một cột — chia 2 cột ở đó ép cột soạn còn ~160px, xem
+   * trước đè lên, thẻ «Khi nào đăng» chồng nhau. Lưới giãn cột xem trước tới 460px TRƯỚC khi chia phần `fr`, nên ngưỡng
+   * 800px = cột soạn 320px (sàn `minmax(320px,1fr)`) + khe 16px + xem trước 460px (+4).
+   * Dưới 1024px khung nhìn vẫn là bố cục điện thoại hai bước (`max-lg:`) như cũ.
+   */
+  const TWO_COL = "lg:@min-[800px]/composer:grid-cols-[minmax(320px,1fr)_minmax(380px,460px)] lg:@min-[800px]/composer:items-start"
   const H2 = "text-[15px] font-semibold tracking-[-0.011em] text-ax-ink max-lg:text-[11px] max-lg:font-semibold max-lg:tracking-[0.06em] max-lg:uppercase max-lg:text-ax-ink-3"
   const edit = step === "edit"
 
   return (
-    <div className={cn("flex flex-col gap-4 max-lg:gap-0", fullscreen && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:[background:var(--ax-grad-page-mobile)]")} data-fullscreen={fullscreen || undefined}>
+    <div className={cn("flex flex-col gap-4 max-lg:gap-0", fullscreen && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:[background:var(--ax-grad-page-mobile)]")} data-slot="social-composer" data-fullscreen={fullscreen || undefined}>
       {/* Điện thoại: màn soạn TOÀN MÀN, hai bước «✕ Bài mới · Tiếp» → «‹ Sửa · Xem lại và đăng» (từ 1024px không hiện). */}
       <div ref={headRef} className={cn("flex shrink-0 items-center justify-between border-b border-ax-divider bg-ax-surface px-2 pb-1 lg:hidden", fullscreen ? "pt-[calc(8px+env(safe-area-inset-top))]" : "pt-2")} data-testid="social-mobile-head">
         {edit ? (
@@ -414,8 +422,8 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
         )}
       </div>
 
-      <div ref={bodyRef} className="max-lg:min-h-0 max-lg:flex-1 max-lg:overflow-y-auto max-lg:px-4 max-lg:pt-3.5 max-lg:pb-4">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(380px,460px)] lg:items-start">
+      <div ref={bodyRef} className="@container/composer max-lg:min-h-0 max-lg:flex-1 max-lg:overflow-y-auto max-lg:px-4 max-lg:pt-3.5 max-lg:pb-4">
+      <div className={cn("grid gap-4", TWO_COL)}>
         <div className="flex min-w-0 flex-col gap-4">
           <section aria-label="Nội dung bài" className={cn("flex flex-col gap-3.5 lg:rounded-ax-card lg:border lg:border-ax-line lg:ax-grad-composer lg:px-6 lg:py-[22px] lg:shadow-ax-card lg:focus-within:shadow-[var(--ax-field-focus)]", !edit && "max-lg:hidden")}>
             <Textarea value={content} onChange={(e) => setContent(e.target.value)} placeholder="Viết nội dung bài đăng. Xuống dòng, link và hashtag giữ nguyên." rows={8} className="min-h-48 resize-none border-0 bg-transparent p-0 text-base leading-[1.6] text-ax-ink shadow-none placeholder:text-[var(--ax-placeholder)] focus-visible:ring-0 max-lg:order-1 max-lg:min-h-44 max-lg:rounded-ax-sheet max-lg:border max-lg:border-ax-line max-lg:ax-grad-composer max-lg:p-4 max-lg:text-[17px] max-lg:leading-[1.55] max-lg:shadow-ax-card max-lg:focus-visible:shadow-[var(--ax-field-focus)]" aria-label="Nội dung bài đăng" />
@@ -485,7 +493,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
             <div className={lockedAccount ? "hidden" : "flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:gap-2.5"}>
               {accounts.map((a) => (
                 <label key={a.id} className={cn(
-                  "relative flex min-h-14 cursor-pointer items-center gap-3 rounded-ax-field border-[1.5px] border-ax-line bg-ax-surface py-1.5 pr-3.5 pl-2 transition-colors duration-150 hover:bg-ax-hover lg:min-h-[52px] lg:gap-2.5",
+                  "relative flex min-h-14 max-w-full min-w-0 cursor-pointer items-center gap-3 rounded-ax-field border-[1.5px] border-ax-line bg-ax-surface py-1.5 pr-3.5 pl-2 transition-colors duration-150 hover:bg-ax-hover lg:min-h-[52px] lg:gap-2.5",
                   "has-checked:border-ax-primary has-checked:bg-ax-primary-soft has-focus-visible:shadow-[var(--ax-focus-ring)] has-disabled:cursor-not-allowed has-disabled:opacity-60",
                 )}>
                   <input type="checkbox" className="peer sr-only" checked={selected.includes(a.id)} disabled={a.status !== "active"} onChange={() => toggle(a)} />
@@ -537,9 +545,9 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
             )}
           </section>
 
-          <section aria-label="Thời điểm đăng" className={cn(SECTION, "flex flex-col gap-3.5 px-6 py-5 max-lg:p-0 max-lg:overflow-hidden", edit && "max-lg:hidden")}>
+          <section aria-label="Thời điểm đăng" className={cn(SECTION, "@container/when flex flex-col gap-3.5 px-6 py-5 max-lg:p-0 max-lg:overflow-hidden", edit && "max-lg:hidden")}>
             <h2 className={cn(H2, "max-lg:sr-only")}>Khi nào đăng</h2>
-            <div role="radiogroup" aria-label="Thời điểm đăng" className="grid grid-cols-2 gap-2 xl:grid-cols-4 max-lg:grid-cols-1 max-lg:gap-0 max-lg:divide-y max-lg:divide-ax-divider">
+            <div role="radiogroup" aria-label="Thời điểm đăng" className="grid grid-cols-2 gap-2 lg:@min-[640px]/when:grid-cols-4 max-lg:grid-cols-1 max-lg:gap-0 max-lg:divide-y max-lg:divide-ax-divider">
               {([
                 ["now", "Đăng ngay", chosen.length > 0 ? `Lên ${chosen.length} kênh trong ít giây` : "Lên kênh trong ít giây"],
                 ["schedule", "Hẹn giờ", scheduleAt && !scheduleError(scheduleAt) ? formatDateTime(new Date(scheduleAt).toISOString()) : "Chọn ngày và giờ"],
@@ -549,7 +557,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
                 const off = m === "queue" && noSlots
                 return (
                   <div key={m} className={cn(
-                    "relative flex min-h-16 flex-col justify-center gap-0.5 rounded-ax-field border-[1.5px] border-ax-line bg-ax-surface px-3.5 py-2.5 transition-colors duration-150 hover:bg-ax-hover",
+                    "relative flex min-h-16 min-w-0 flex-col justify-center gap-0.5 rounded-ax-field border-[1.5px] border-ax-line bg-ax-surface px-3.5 py-2.5 transition-colors duration-150 hover:bg-ax-hover",
                     "has-checked:border-ax-primary has-checked:ax-grad-soft has-focus-visible:shadow-[var(--ax-focus-ring)]",
                     "max-lg:min-h-14 max-lg:flex-row max-lg:items-center max-lg:gap-3 max-lg:rounded-none max-lg:border-0 max-lg:px-4 max-lg:py-0",
                     off && "cursor-not-allowed opacity-60",
@@ -653,8 +661,8 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
           </section>
         </div>
 
-        {/* Xem trước: desktop = cột phải dính; điện thoại = đầu bước «Xem lại và đăng». */}
-        <aside aria-label="Xem trước" className={cn("flex min-w-0 flex-col gap-3 lg:sticky lg:top-4 max-lg:order-first", edit && "max-lg:hidden")}>
+        {/* Xem trước: desktop khung rộng = cột phải dính; desktop khung hẹp = dưới cột soạn; điện thoại = đầu bước «Xem lại và đăng». */}
+        <aside aria-label="Xem trước" className={cn("flex min-w-0 flex-col gap-3 lg:@min-[800px]/composer:sticky lg:@min-[800px]/composer:top-4 max-lg:order-first", edit && "max-lg:hidden")}>
           <div className={cn(SECTION, "flex flex-col gap-3.5 px-5 py-[18px] max-lg:gap-2.5 max-lg:border-0 max-lg:p-0 max-lg:shadow-none max-lg:[background:none]")}>
             <div className="flex items-baseline justify-between gap-2 max-lg:sr-only">
               <h2 className="text-[15px] font-semibold tracking-[-0.011em] text-ax-ink">Xem trước</h2>

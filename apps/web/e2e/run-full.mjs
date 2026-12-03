@@ -22,14 +22,14 @@ const started = Date.now()
 const run = (args, phase) =>
   spawnSync('npx', ['playwright', 'test', ...args], { cwd: webDir, env: { ...env, ...(phase ? { E2E_PHASE: phase } : {}) }, stdio: 'inherit' })
 
-// Pha 1 (read): seed + smoke/rbac-ui/rbac-api/design-* — chạy song song tối đa E2E_WORKERS.
+// Pha 1 (read): seed + smoke/rbac-ui/rbac-api/design-*/composer-layout — chạy song song tối đa E2E_WORKERS.
 // Pha 2 (flows): luồng GHI một worker, SAU pha 1 (có flow đổi công tắc tính năng nên không được song song với smoke;
 //   và project đọc đỏ không được chặn flows — Playwright bỏ qua project phụ thuộc khi dependency có ca đỏ).
 // Pha 3 (cleanup): LUÔN chạy, cả khi pha 1/2 đỏ hoặc chết.
 fs.mkdirSync(path.join(webDir, 'test-results'), { recursive: true })
 for (const f of ['read', 'flows']) fs.rmSync(path.join(webDir, 'test-results', `report-${f}.json`), { force: true })
 const phases = []
-phases.push(run(['--project=setup', '--project=seed', '--project=smoke', '--project=rbac-ui', '--project=rbac-api', '--project=design-mobile', '--project=design-tablet', '--project=design-desktop', ...extra], 'read').status)
+phases.push(run(['--project=setup', '--project=seed', '--project=smoke', '--project=rbac-ui', '--project=rbac-api', '--project=design-mobile', '--project=design-tablet', '--project=design-desktop', '--project=composer-layout', ...extra], 'read').status)
 phases.push(run(['--project=flows', ...extra], 'flows').status)
 console.log('\n[e2e:full] Dọn dữ liệu thử (cleanup)')
 const cleanup = run(['--project=cleanup'], 'cleanup')

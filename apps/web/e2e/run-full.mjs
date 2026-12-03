@@ -29,7 +29,7 @@ const run = (args, phase) =>
 fs.mkdirSync(path.join(webDir, 'test-results'), { recursive: true })
 for (const f of ['read', 'flows']) fs.rmSync(path.join(webDir, 'test-results', `report-${f}.json`), { force: true })
 const phases = []
-phases.push(run(['--project=setup', '--project=seed', '--project=smoke', '--project=rbac-ui', '--project=rbac-api', '--project=design-mobile', '--project=design-tablet', '--project=design-desktop', ...extra], 'read').status)
+phases.push(run(['--project=setup', '--project=seed', '--project=smoke', '--project=rbac-ui', '--project=rbac-api', '--project=design-mobile', '--project=design-tablet', '--project=design-desktop', '--project=composer-layout', ...extra], 'read').status)
 phases.push(run(['--project=flows', ...extra], 'flows').status)
 console.log('\n[e2e:full] Dọn dữ liệu thử (cleanup)')
 const cleanup = run(['--project=cleanup'], 'cleanup')

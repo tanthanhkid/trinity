@@ -17,6 +17,8 @@ import { hasRole, missingEnvReason, storageStatePath } from './helpers/roles'
 const SIZES = [
   { name: '1440', viewport: { width: 1440, height: 900 } },
   { name: '1280', viewport: { width: 1280, height: 800 } },
+  // /soan: khung ô soạn ~810px — sát ngưỡng 2 cột (800px), cột soạn phải vẫn ≥ 320px.
+  { name: '1160', viewport: { width: 1160, height: 800 } },
   { name: '1024', viewport: { width: 1024, height: 768 } },
   { name: '768', viewport: { width: 768, height: 1024 }, touch: true },
   { name: 'iphone-390', viewport: { width: 390, height: 844 }, touch: true, mobile: true, dpr: 3 },
@@ -44,9 +46,9 @@ async function mockApi(page: Page, wizard: boolean) {
   })
   await page.route(/\/api\/v1\/setup\/wizard$/, (route) => route.fulfill({ json: wizardView(wizard) }))
   await page.route(/\/api\/v1\/social\/accounts$/, (route) => route.fulfill({ json: { data: [ACCOUNT] } }))
-  await page.route(/\/api\/v1\/social\/posts\/preview$/, (route) => {
+  await page.route(/\/api\/v1\/social\/posts\/preview$/, async (route) => {
     const body = route.request().postDataJSON() as { content: string }
-    route.fulfill({
+    await route.fulfill({
       json: {
         data: {
           scheduled_at: null,

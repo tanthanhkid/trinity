@@ -387,10 +387,11 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
   /**
    * Hai cột «soạn | xem trước» theo CHIỀU RỘNG KHUNG của ô soạn (container `composer`), không theo khung nhìn: ô soạn nhúng
    * trong khung hẹp (wizard bắt đầu ~600px) trên màn 1440px vẫn một cột — chia 2 cột ở đó ép cột soạn còn ~160px, xem
-   * trước đè lên, thẻ «Khi nào đăng» chồng nhau. 760px = cột soạn ≥ 320px + khe 16px + cột xem trước tối thiểu 380px (+44).
+   * trước đè lên, thẻ «Khi nào đăng» chồng nhau. Lưới giãn cột xem trước tới 460px TRƯỚC khi chia phần `fr`, nên ngưỡng
+   * 800px = cột soạn 320px (sàn `minmax(320px,1fr)`) + khe 16px + xem trước 460px (+4).
    * Dưới 1024px khung nhìn vẫn là bố cục điện thoại hai bước (`max-lg:`) như cũ.
    */
-  const TWO_COL = "lg:@min-[760px]/composer:grid-cols-[minmax(0,1fr)_minmax(380px,460px)] lg:@min-[760px]/composer:items-start"
+  const TWO_COL = "lg:@min-[800px]/composer:grid-cols-[minmax(320px,1fr)_minmax(380px,460px)] lg:@min-[800px]/composer:items-start"
   const H2 = "text-[15px] font-semibold tracking-[-0.011em] text-ax-ink max-lg:text-[11px] max-lg:font-semibold max-lg:tracking-[0.06em] max-lg:uppercase max-lg:text-ax-ink-3"
   const edit = step === "edit"
 
@@ -661,7 +662,7 @@ export function SocialComposer({ onCreated, onGoChannels, onGoCalendar, preset, 
         </div>
 
         {/* Xem trước: desktop khung rộng = cột phải dính; desktop khung hẹp = dưới cột soạn; điện thoại = đầu bước «Xem lại và đăng». */}
-        <aside aria-label="Xem trước" className={cn("flex min-w-0 flex-col gap-3 lg:@min-[760px]/composer:sticky lg:@min-[760px]/composer:top-4 max-lg:order-first", edit && "max-lg:hidden")}>
+        <aside aria-label="Xem trước" className={cn("flex min-w-0 flex-col gap-3 lg:@min-[800px]/composer:sticky lg:@min-[800px]/composer:top-4 max-lg:order-first", edit && "max-lg:hidden")}>
           <div className={cn(SECTION, "flex flex-col gap-3.5 px-5 py-[18px] max-lg:gap-2.5 max-lg:border-0 max-lg:p-0 max-lg:shadow-none max-lg:[background:none]")}>
             <div className="flex items-baseline justify-between gap-2 max-lg:sr-only">
               <h2 className="text-[15px] font-semibold tracking-[-0.011em] text-ax-ink">Xem trước</h2>

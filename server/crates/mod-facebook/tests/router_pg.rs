@@ -73,6 +73,33 @@ async fn app(feature_on: bool) -> Router {
     router.with_state(state)
 }
 
+/// Router kịch bản (`flows_routes`), cùng state/quyền như [`app`].
+async fn app_flows() -> Router {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let db = Db::connect(&DbConfig::new(url())).await.unwrap();
+    let platform = Platform::new(&db);
+    let security = Security::new(db.clone(), platform.clone(), false);
+    let env: Env = Arc::new(|k| match k {
+        "JWT_SECRET" => Some(JWT.to_owned()),
+        _ => None,
+    });
+    let features: Arc<dyn OrgFeatureGate> = Arc::new(Gate(true));
+    let state = Arc::new(FacebookState::new(
+        db.clone(),
+        platform.clone(),
+        env,
+        ChannelGuard::new(db, platform),
+        features.clone(),
+    ));
+    let deps = Arc::new(AccessDeps {
+        auth: Arc::new(Authenticator::new(security, JWT, &[])),
+        features: Some(features),
+        guards: Default::default(),
+    });
+    let (router, _) = mod_facebook::flows_routes::api_router(deps).into_parts();
+    router.with_state(state)
+}
+
 fn token(user: i32) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -117,6 +144,8 @@ async fn teardown() {
     exec(
         "DELETE FROM facebook_broadcast_recipients WHERE broadcast_id IN (SELECT id FROM facebook_broadcasts WHERE page_id LIKE 'xrf%');
          DELETE FROM facebook_broadcasts WHERE page_id LIKE 'xrf%';
+         DELETE FROM facebook_flow_runs WHERE flow_id IN (SELECT id FROM facebook_flows WHERE page_id LIKE 'xrf%');
+         DELETE FROM facebook_flows WHERE page_id LIKE 'xrf%';
          DELETE FROM facebook_chat_links WHERE page_id LIKE 'xrf%';
          DELETE FROM facebook_comment_rules WHERE name LIKE 'xrf%';
          DELETE FROM facebook_pages WHERE page_id LIKE 'xrf%';
@@ -143,6 +172,28 @@ async fn setup() {
          SELECT 'xrfp', 'Quán XRF', 'x', true, 'active', true, 9701, id, 9701, now() FROM setting_options WHERE value = 'xrf_fb'",
     )
     .await;
+}
+
+/// Danh sách kịch bản bọc `{ data: [...] }` như mọi danh sách khác: mảng trần làm màn Kịch bản báo «Không tải được».
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "cần Postgres"]
+async fn danh_sach_kich_ban_boc_data() {
+    setup().await;
+    let a = app_flows().await;
+    let r = call(&a, Method::GET, &format!("{B}/flows"), Some(ADMIN), None).await;
+    assert_eq!(r.status, 200);
+    assert!(r.body["data"].is_array(), "{}", r.body);
+    // Lượt chạy của một kịch bản thật cũng bọc `data`.
+    let body = json!({ "name": "xrf kịch bản", "page_id": "xrfp", "trigger": "keyword", "keywords": ["chào"],
+        "steps": [{ "type": "text", "text": "Xin chào" }], "is_active": false });
+    let c = call(&a, Method::POST, &format!("{B}/flows"), Some(ADMIN), Some(body)).await;
+    assert_eq!(c.status, 201, "{}", c.body);
+    let id = c.body["id"].as_i64().expect("id kịch bản");
+    let r = call(&a, Method::GET, &format!("{B}/flows/{id}/runs"), Some(ADMIN), None).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(r.body["data"].is_array(), "{}", r.body);
+    let d = call(&a, Method::DELETE, &format!("{B}/flows/{id}"), Some(ADMIN), None).await;
+    assert_eq!(d.status, 204, "{}", d.body);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

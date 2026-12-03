@@ -121,10 +121,11 @@ describe('Facebook: luật bình luận, link mở chat, kịch bản, gửi hà
       201,
       'tạo kịch bản',
     )
-    ok(await api.get('/facebook/flows', t()), 200, 'danh sách kịch bản')
+    // Danh sách bọc `{ data: [...] }` (web đọc `.data.data`; mảng trần từng làm màn Kịch bản báo lỗi).
+    expect(Array.isArray(ok<{ data: unknown }>(await api.get('/facebook/flows', t()), 200, 'danh sách kịch bản').data)).toBe(true)
     ok(await api.get(`/facebook/flows/${flow.id}`, t()), 200, 'xem kịch bản')
     ok(await api.patch(`/facebook/flows/${flow.id}`, { ...t(), body: { name: 'Đã sửa' } }), 200, 'sửa kịch bản')
-    ok(await api.get(`/facebook/flows/${flow.id}/runs`, t()), 200, 'lượt chạy')
+    expect(Array.isArray(ok<{ data: unknown }>(await api.get(`/facebook/flows/${flow.id}/runs`, t()), 200, 'lượt chạy').data)).toBe(true)
     ok(await api.del(`/facebook/flows/${flow.id}`, t()), 204, 'xoá kịch bản')
   })
 

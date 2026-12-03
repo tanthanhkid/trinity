@@ -53,8 +53,9 @@ const baseSchema = z.object({
     .optional()
     .or(z.literal("")),
   full_name: z.string().optional(),
+  // Chưa chọn nguồn = undefined: zod 4 mặc định báo "Invalid input: expected number, received undefined" (tiếng Anh, lộ kỹ thuật).
   source_id: z
-    .number()
+    .number({ error: "Vui lòng chọn nguồn" })
     .int()
     .positive("Vui lòng chọn nguồn"),
   stage_id: z.number().int().positive().optional(),

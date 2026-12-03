@@ -28,9 +28,14 @@ fn flow_id(raw: &str) -> Result<i32, AppError> {
     id_of(raw, "kịch bản")
 }
 
+/// `GET /facebook/flows`: `{ data: [...] }` như mọi danh sách khác của mod-facebook (comment-rules, chat-links, pages). Trả mảng
+/// trần thì web (`.data.data`) nhận `undefined` và màn Kịch bản hiện «Không tải được danh sách kịch bản» dù không có lỗi.
 async fn flows_list(State(s): State<Arc<FacebookState>>, Extension(u): Extension<CurrentUser>) -> Response {
     let company = company!(u);
-    ok(s.ingest.list_flows(company).await)
+    ok(s.ingest
+        .list_flows(company)
+        .await
+        .map(|data| serde_json::json!({ "data": data })))
 }
 
 async fn flows_get(
@@ -99,10 +104,12 @@ async fn flows_runs(
 ) -> Response {
     let company = company!(u);
     match flow_id(&id) {
+        // Như danh sách kịch bản: `{ data: [...] }` (web đọc `.data.data`).
         Ok(id) => ok(s
             .ingest
             .flow_runs(company, id, q.get("limit").map(String::as_str))
-            .await),
+            .await
+            .map(|data| serde_json::json!({ "data": data }))),
         Err(e) => fail(e),
     }
 }

@@ -140,15 +140,20 @@ describe("NavIcon render ĐÚNG icon đã khai ở nav-config, không hardcode t
   })
 })
 
-describe("'Đã ghim' + command palette vẫn render icon lucide trực tiếp (KHÔNG đổi hành vi, chỉ 'Tất cả'/mục con thay đổi)", () => {
-  it("sidebar-pinned-group.tsx render thẳng `entry.icon`", () => {
+describe("'Đã ghim', chân sidebar, command palette dùng CÙNG ô icon phân hệ (`<ModuleIcon>`) với 'Tất cả'", () => {
+  it("sidebar-pinned-group.tsx render `entry.icon` qua ModuleIcon theo khoá mục", () => {
     const src = stripComments(read("components/app-shell/sidebar-pinned-group.tsx"))
-    expect(src).toMatch(/<entry\.icon\s*\/>/)
+    expect(src).toMatch(/<ModuleIcon module=\{entry\.key\} icon=\{entry\.icon\}/)
   })
 
-  it("sidebar-command-palette.tsx render thẳng `n.icon`", () => {
+  it("sidebar-command-palette.tsx render `n.icon` qua ModuleIcon theo khoá mục", () => {
     const src = stripComments(read("components/app-shell/sidebar-command-palette.tsx"))
-    expect(src).toMatch(/<n\.icon\b/)
+    expect(src).toMatch(/<ModuleIcon module=\{n\.key\} icon=\{n\.icon\}/)
+  })
+
+  it("chân sidebar (Kết nối · Cài đặt) cũng dùng ModuleIcon", () => {
+    const src = stripComments(read("components/app-shell/sidebar.tsx"))
+    expect(src).toMatch(/<ModuleIcon module=\{item\.key\} icon=\{item\.icon\}/)
   })
 })
 

@@ -1,0 +1,55 @@
+/* ============================================================================
+   ICON PHÂN HỆ «Ô màu nhạt» — `<ModuleIcon>` (`components/ui/module-icon.tsx`).
+   Ô vuông bo góc nền pastel + icon nét màu theo phân hệ; đang chọn = nền đặc + icon trắng.
+   Màu: token `--color-app-mod-*` (`app-tokens.css`, có bản tối) — file này CHỈ giữ dáng + nối tông → token.
+   Không bọc trong `[data-ui="app"]` cho dáng (kích thước) để dùng được ở mọi trang; màu vẫn đọc token của app.
+   ========================================================================== */
+.app-mod-ico {
+  --mod-box: 30px;
+  --mod-glyph: 17px;
+  --mod-radius: 8px;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: var(--mod-box);
+  height: var(--mod-box);
+  border-radius: var(--mod-radius);
+  background: var(--mod-bg, #f3f4f6);
+  color: var(--mod-fg, #475569);
+  transition: background-color 0.15s, color 0.15s;
+}
+.app-mod-ico > svg {
+  width: var(--mod-glyph);
+  height: var(--mod-glyph);
+  flex: none;
+  stroke-width: 2;
+  color: inherit;
+}
+.app-mod-ico[data-size="sm"] { --mod-box: 24px; --mod-glyph: 14px; --mod-radius: 7px; }
+.app-mod-ico[data-size="lg"] { --mod-box: 36px; --mod-glyph: 20px; --mod-radius: 9px; }
+.app-mod-ico[data-size="xl"] { --mod-box: 48px; --mod-glyph: 24px; --mod-radius: 12px; }
+/* đang chọn: tự đặt `active`, HOẶC nằm trong nút menu/tab đang chọn (`data-active` của shadcn/Base UI) */
+.app-mod-ico[data-active],
+[data-active] > .app-mod-ico,
+[aria-selected="true"] > .app-mod-ico {
+  background: var(--mod-solid, #475569);
+  color: #ffffff;
+}
+.app-mod-ico[data-tone="blue"] { --mod-fg: var(--color-app-mod-blue); --mod-bg: var(--color-app-mod-blue-soft); --mod-solid: var(--color-app-mod-blue-solid); }
+.app-mod-ico[data-tone="cyan"] { --mod-fg: var(--color-app-mod-cyan); --mod-bg: var(--color-app-mod-cyan-soft); --mod-solid: var(--color-app-mod-cyan-solid); }
+.app-mod-ico[data-tone="violet"] { --mod-fg: var(--color-app-mod-violet); --mod-bg: var(--color-app-mod-violet-soft); --mod-solid: var(--color-app-mod-violet-solid); }
+.app-mod-ico[data-tone="orange"] { --mod-fg: var(--color-app-mod-orange); --mod-bg: var(--color-app-mod-orange-soft); --mod-solid: var(--color-app-mod-orange-solid); }
+.app-mod-ico[data-tone="pink"] { --mod-fg: var(--color-app-mod-pink); --mod-bg: var(--color-app-mod-pink-soft); --mod-solid: var(--color-app-mod-pink-solid); }
+.app-mod-ico[data-tone="emerald"] { --mod-fg: var(--color-app-mod-emerald); --mod-bg: var(--color-app-mod-emerald-soft); --mod-solid: var(--color-app-mod-emerald-solid); }
+.app-mod-ico[data-tone="amber"] { --mod-fg: var(--color-app-mod-amber); --mod-bg: var(--color-app-mod-amber-soft); --mod-solid: var(--color-app-mod-amber-solid); }
+.app-mod-ico[data-tone="indigo"] { --mod-fg: var(--color-app-mod-indigo); --mod-bg: var(--color-app-mod-indigo-soft); --mod-solid: var(--color-app-mod-indigo-solid); }
+.app-mod-ico[data-tone="teal"] { --mod-fg: var(--color-app-mod-teal); --mod-bg: var(--color-app-mod-teal-soft); --mod-solid: var(--color-app-mod-teal-solid); }
+.app-mod-ico[data-tone="slate"] { --mod-fg: var(--color-app-mod-slate); --mod-bg: var(--color-app-mod-slate-soft); --mod-solid: var(--color-app-mod-slate-solid); }
+.app-mod-ico[data-tone="sky"] { --mod-fg: var(--color-app-mod-sky); --mod-bg: var(--color-app-mod-sky-soft); --mod-solid: var(--color-app-mod-sky-solid); }
+.app-mod-ico[data-tone="rose"] { --mod-fg: var(--color-app-mod-rose); --mod-bg: var(--color-app-mod-rose-soft); --mod-solid: var(--color-app-mod-rose-solid); }
+.app-mod-ico[data-tone="lime"] { --mod-fg: var(--color-app-mod-lime); --mod-bg: var(--color-app-mod-lime-soft); --mod-solid: var(--color-app-mod-lime-solid); }
+.app-mod-ico[data-tone="fuchsia"] { --mod-fg: var(--color-app-mod-fuchsia); --mod-bg: var(--color-app-mod-fuchsia-soft); --mod-solid: var(--color-app-mod-fuchsia-solid); }
+.app-mod-ico[data-tone="red"] { --mod-fg: var(--color-app-mod-red); --mod-bg: var(--color-app-mod-red-soft); --mod-solid: var(--color-app-mod-red-solid); }
+.app-mod-ico[data-tone="yellow"] { --mod-fg: var(--color-app-mod-yellow); --mod-bg: var(--color-app-mod-yellow-soft); --mod-solid: var(--color-app-mod-yellow-solid); }
+.app-mod-ico[data-tone="purple"] { --mod-fg: var(--color-app-mod-purple); --mod-bg: var(--color-app-mod-purple-soft); --mod-solid: var(--color-app-mod-purple-solid); }
+.app-mod-ico[data-tone="green"] { --mod-fg: var(--color-app-mod-green); --mod-bg: var(--color-app-mod-green-soft); --mod-solid: var(--color-app-mod-green-solid); }

@@ -13,6 +13,7 @@ import {
 import type { ChildMenuItem, MenuItem } from "@/components/nav-config"
 import { isChildVisible } from "@/components/nav-visibility"
 import { cn } from "@/lib/utils"
+import { ModuleIcon } from "@/components/ui/module-icon"
 import { isItemActive } from "@/components/app-shell/nav-active"
 import { AiActionsNavBadge } from "@/components/app-shell/ai-actions-nav-badge"
 
@@ -29,14 +30,13 @@ import { AiActionsNavBadge } from "@/components/app-shell/ai-actions-nav-badge"
  * MỘT nguồn icon duy nhất cho mọi mục menu — icon lucide khai ở
  * chính `item.icon`/`child.icon` của `nav-config.ts` (+ `menu-extra.ts` cho mục chèn thêm), render Y HỆT ở "Đã ghim"
  * (`sidebar-pinned-group.tsx`), "Tất cả" (leaf + mục cha ở đây), mục con
- * (`ShellGroupItem` bên dưới) và command palette (`sidebar-command-palette.tsx`).
+ * (`ShellGroupItem` bên dưới), chân sidebar và command palette (`sidebar-command-palette.tsx`).
  *
- * Mọi nhóm dùng icon lucide 16px xám, nét viền — ĐỪNG thêm một bộ icon thứ 2
+ * Icon nằm trong ô màu theo phân hệ («Ô màu nhạt», `<ModuleIcon>`) — ĐỪNG thêm một bộ icon thứ 2
  * song song với `nav-config.ts`, vì cùng một mục sẽ hiện 2 kiểu vẽ khác nhau.
  */
-function NavIcon({ item }: { item: MenuItem | ChildMenuItem }) {
-  const Icon = item.icon
-  return <Icon />
+function NavIcon({ item, size }: { item: MenuItem | ChildMenuItem; size?: "sm" | "md" }) {
+  return <ModuleIcon module={item.key} icon={item.icon} size={size} />
 }
 
 /**
@@ -171,7 +171,7 @@ export function ShellGroupItem({
                   render={<Link href={href} onClick={onNavigate} />}
                   isActive={isItemActive(activeHref, href, child.href)}
                 >
-                  <NavIcon item={child} />
+                  <NavIcon item={child} size="sm" />
                   <span className="truncate">{child.title}</span>
                 </SidebarMenuSubButton>
                 {onToggleChildPin && (

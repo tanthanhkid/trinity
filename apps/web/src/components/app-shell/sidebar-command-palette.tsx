@@ -14,6 +14,7 @@ import { useOrgFeature } from "@/hooks/use-org-features"
 import { useTheme } from "@/lib/theme"
 import type { FlatMenuEntry } from "@/components/app-shell/menu-resolve"
 import { motionTokens } from "@/lib/motion-tokens"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 interface ContactSearchHit {
   id: number
@@ -203,7 +204,7 @@ export function ShellCommandPalette({
                     className={ITEM}
                   >
                     <Highlight show={selected === `nav-${n.key}`} />
-                    <n.icon aria-hidden />
+                    <ModuleIcon module={n.key} icon={n.icon} size="sm" />
                     <span className="truncate">{n.title}</span>
                   </Command.Item>
                 ))}

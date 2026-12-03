@@ -43,6 +43,7 @@ import { useSetupStatus } from "@/hooks/use-setup-status"
 import { withSetupMenu } from "@/components/app-shell/menu-setup"
 import { usePermissions } from "@/lib/rbac"
 import { cn } from "@/lib/utils"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 /**
  * Sidebar theo demo giao diện mới (`trinity-giao-dien-demo`): nền panel, viền 1px.
@@ -255,7 +256,7 @@ export function ShellSidebar() {
                     tooltip={item.title}
                     className={cn(active && "app-nav-active")}
                   >
-                    <item.icon />
+                    <ModuleIcon module={item.key} icon={item.icon} />
                     <span className="truncate">{item.title}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>

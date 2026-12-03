@@ -13,6 +13,7 @@ import { ShellGroupLabel } from "@/components/app-shell/sidebar-group-label"
 import { resolvePinnedEntries, type FlatMenuEntry } from "@/components/app-shell/menu-resolve"
 import { isItemActive } from "@/components/app-shell/nav-active"
 import { cn } from "@/lib/utils"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 /**
  * Nhóm "Đã ghim". `visibleFlatEntries` PHẢI là danh sách đã lọc
@@ -51,7 +52,7 @@ export function ShellPinnedGroup({
                   tooltip={entry.title}
                   className={cn(active && "app-nav-active")}
                 >
-                  <entry.icon />
+                  <ModuleIcon module={entry.key} icon={entry.icon} />
                   <span className="truncate">{entry.title}</span>
                 </SidebarMenuButton>
                 {/* Nút ghim là SIBLING của SidebarMenuButton/Link ở trên (không

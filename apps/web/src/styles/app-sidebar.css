@@ -172,18 +172,19 @@ html:root[data-ui="app"] [data-slot="sidebar-menu"] {
   gap: 1px;
 }
 
-/* ---- 1 mục menu: cao 32px, bo 7px, chữ tối trên nền sáng ----------------- */
+/* ---- 1 mục menu «Ô màu nhạt»: cao 44px, ô icon 30×30 (`<ModuleIcon>`, `module-icon.css`) cách chữ 12px,
+   chữ 15px #1f2937; đang chọn = nền #f3f4f6 + chữ 600 + ô nền đặc icon trắng. ---- */
 html:root[data-ui="app"] [data-slot="sidebar-menu-button"] {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-height: 40px;
-  height: 40px;
-  padding: 0 10px;
+  height: 44px;
+  padding: 0 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   color: var(--sidebar-foreground);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 400;
   white-space: nowrap;
   position: relative;
@@ -212,10 +213,10 @@ html:root[data-ui="app"] [data-slot="sidebar-menu-button"]:hover > svg:first-chi
 html:root[data-ui="app"] [data-slot="sidebar-menu-button"][data-active] > svg:first-child {
   color: var(--sidebar-primary-foreground);
 }
-/* Mục đang mở dạng pill xanh nhạt, chữ xanh đậm, đậm hơn một bậc. */
+/* Mục đang mở: nền xám nhạt (`.app-nav-active` ở app-tokens.css), chữ 600, không viền. */
 html:root[data-ui="app"] [data-slot="sidebar-menu-button"][data-active] {
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px var(--sidebar-border);
+  font-weight: 600;
+  box-shadow: none;
 }
 
 /* nhãn đếm/"Mới" cạnh mục menu */
@@ -338,6 +339,7 @@ html:root[data-ui="app"] [data-slot="sidebar-menu-sub"]::before {
   background: var(--sidebar-border);
 }
 html:root[data-ui="app"] [data-slot="sidebar-menu-sub-button"] {
+  gap: 10px;
   height: 40px;
   min-height: 40px;
   padding: 0 8px;
@@ -353,9 +355,9 @@ html:root[data-ui="app"] [data-slot="sidebar-menu-sub-button"]:hover {
 html:root[data-ui="app"] [data-slot="sidebar-menu-sub-button"][data-active] {
   background: var(--sidebar-primary);
   border: none;
-  box-shadow: inset 0 0 0 1px var(--sidebar-border);
+  box-shadow: none;
   color: var(--sidebar-primary-foreground);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 /* icon mục con — CÙNG nguồn lucide 16px của mục cha (xem
@@ -391,7 +393,7 @@ html:root[data-ui="app"]
   [data-slot="sidebar"][data-collapsible="icon"]
   [data-slot="sidebar-menu-button"] {
   width: 100% !important;
-  height: 40px !important;
+  height: 44px !important;
   min-height: 40px;
   justify-content: center;
   padding: 0 !important;
@@ -399,7 +401,7 @@ html:root[data-ui="app"]
 }
 html:root[data-ui="app"]
   [data-slot="sidebar"][data-collapsible="icon"]
-  [data-slot="sidebar-menu-button"] > span,
+  [data-slot="sidebar-menu-button"] > span:not(.app-mod-ico),
 html:root[data-ui="app"]
   [data-slot="sidebar"][data-collapsible="icon"]
   .app-nav-tag,

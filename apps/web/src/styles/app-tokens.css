@@ -88,12 +88,14 @@ html:root[data-ui="app"] {
      `--sidebar-primary` + chữ/icon `--sidebar-primary-foreground` — 2 giá trị
      này CỐ Ý trùng `--color-app-primary-soft`/`--color-app-primary-ink` (đo
      AA sẵn có, xem `contrast.test.ts`), KHÔNG khai lại số đo riêng. ---- */
+  /* «Ô màu nhạt» (12/2026): chữ menu đậm hơn (#1f2937, phụ #6b7280); mục đang chọn nền xám nhạt #f3f4f6,
+     rê chuột nhạt hơn một bậc để còn phân biệt với mục đang chọn. */
   --sidebar: #ffffff;
-  --sidebar-foreground: #4a4d57;
-  --sidebar-primary: #f5f5f3;
-  --sidebar-primary-foreground: #17181c;
-  --sidebar-accent: #f5f5f3;
-  --sidebar-accent-foreground: #17181c;
+  --sidebar-foreground: #1f2937;
+  --sidebar-primary: #f3f4f6;
+  --sidebar-primary-foreground: #1f2937;
+  --sidebar-accent: #f7f8f9;
+  --sidebar-accent-foreground: #1f2937;
   --sidebar-border: #ebebe8;
   --sidebar-ring: #3f7fb3;
 
@@ -111,8 +113,32 @@ html:root[data-ui="app"] {
                                    ~1,1:1 trên `--sidebar` → 3,27:1 (chuẩn ĐỒ
                                    HOẠ 1.4.11, KHÔNG phải chuẩn chữ 4,5:1).
      Test khoá: `__tests__/app-shell/contrast.test.ts`. */
-  --color-app-sidebar-muted: #6b6f7b;
+  --color-app-sidebar-muted: #6b7280;
   --color-app-sidebar-edge: #8a8d96;
+
+  /* ---- Icon PHÂN HỆ «Ô màu nhạt» (12/2026, chủ dự án chọn): mỗi tông 3 giá trị —
+     `--color-app-mod-<tông>` nét icon · `-soft` nền ô · `-solid` nền đặc khi đang chọn (icon trắng).
+     Tông nào cho phân hệ nào: `lib/module-tone.ts`; dáng ô: `styles/module-icon.css`. 10 tông đầu là 10 phân hệ
+     chính, 8 tông sau là bảng cho phân hệ khác (chọn theo băm khoá). Test khoá: `__tests__/app-shell/module-icon.test.ts`
+     (icon trắng trên nền đặc ≥ 3:1 ở cả hai chế độ). ---- */
+  --color-app-mod-blue: #2563eb; --color-app-mod-blue-soft: #dbeafe; --color-app-mod-blue-solid: #2563eb;
+  --color-app-mod-cyan: #0891b2; --color-app-mod-cyan-soft: #cffafe; --color-app-mod-cyan-solid: #0891b2;
+  --color-app-mod-violet: #7c3aed; --color-app-mod-violet-soft: #ede9fe; --color-app-mod-violet-solid: #7c3aed;
+  --color-app-mod-orange: #ea580c; --color-app-mod-orange-soft: #ffedd5; --color-app-mod-orange-solid: #ea580c;
+  --color-app-mod-pink: #db2777; --color-app-mod-pink-soft: #fce7f3; --color-app-mod-pink-solid: #db2777;
+  --color-app-mod-emerald: #059669; --color-app-mod-emerald-soft: #d1fae5; --color-app-mod-emerald-solid: #059669;
+  --color-app-mod-amber: #d97706; --color-app-mod-amber-soft: #fef3c7; --color-app-mod-amber-solid: #d97706;
+  --color-app-mod-indigo: #4f46e5; --color-app-mod-indigo-soft: #e0e7ff; --color-app-mod-indigo-solid: #4f46e5;
+  --color-app-mod-teal: #0d9488; --color-app-mod-teal-soft: #ccfbf1; --color-app-mod-teal-solid: #0d9488;
+  --color-app-mod-slate: #475569; --color-app-mod-slate-soft: #e2e8f0; --color-app-mod-slate-solid: #475569;
+  --color-app-mod-sky: #0284c7; --color-app-mod-sky-soft: #e0f2fe; --color-app-mod-sky-solid: #0284c7;
+  --color-app-mod-rose: #e11d48; --color-app-mod-rose-soft: #ffe4e6; --color-app-mod-rose-solid: #e11d48;
+  --color-app-mod-lime: #4d7c0f; --color-app-mod-lime-soft: #ecfccb; --color-app-mod-lime-solid: #4d7c0f;
+  --color-app-mod-fuchsia: #c026d3; --color-app-mod-fuchsia-soft: #fae8ff; --color-app-mod-fuchsia-solid: #c026d3;
+  --color-app-mod-red: #dc2626; --color-app-mod-red-soft: #fee2e2; --color-app-mod-red-solid: #dc2626;
+  --color-app-mod-yellow: #a16207; --color-app-mod-yellow-soft: #fef9c3; --color-app-mod-yellow-solid: #a16207;
+  --color-app-mod-purple: #9333ea; --color-app-mod-purple-soft: #f3e8ff; --color-app-mod-purple-solid: #9333ea;
+  --color-app-mod-green: #16a34a; --color-app-mod-green-soft: #dcfce7; --color-app-mod-green-solid: #16a34a;
 
   /* ---- font: Inter (subset vietnamese) nạp qua next/font ở lib/app-font.ts; biến
      `--font-inter` do class của next/font gắn lên <html> định nghĩa. Fallback
@@ -413,7 +439,7 @@ html:root[data-ui="app"].dark {
   --shadow-brand-glow: none;
 
   --sidebar: #131418;
-  --sidebar-foreground: #b4b8c2;
+  --sidebar-foreground: #d6d9e0;
   --sidebar-primary: #1d1f24;
   --sidebar-primary-foreground: #eceef2;
   --sidebar-accent: #18191e;
@@ -422,6 +448,26 @@ html:root[data-ui="app"].dark {
   --sidebar-ring: #7fb2da;
   --color-app-sidebar-muted: #8d919c;
   --color-app-sidebar-edge: #676b75;
+
+  /* Icon phân hệ, bản tối: nét SÁNG (bậc 300), nền ô = tông 24% trộn trên nền sidebar, nền đặc giữ bậc 600. */
+  --color-app-mod-blue: #93c5fd; --color-app-mod-blue-soft: #17274b; --color-app-mod-blue-solid: #2563eb;
+  --color-app-mod-cyan: #67e8f9; --color-app-mod-cyan-soft: #10323d; --color-app-mod-cyan-solid: #0891b2;
+  --color-app-mod-violet: #c4b5fd; --color-app-mod-violet-soft: #2c1d4b; --color-app-mod-violet-solid: #7c3aed;
+  --color-app-mod-orange: #fdba74; --color-app-mod-orange-soft: #472415; --color-app-mod-orange-solid: #ea580c;
+  --color-app-mod-pink: #f9a8d4; --color-app-mod-pink-soft: #43192f; --color-app-mod-pink-solid: #db2777;
+  --color-app-mod-emerald: #6ee7b7; --color-app-mod-emerald-soft: #10332b; --color-app-mod-emerald-solid: #059669;
+  --color-app-mod-amber: #fcd34d; --color-app-mod-amber-soft: #432c14; --color-app-mod-amber-solid: #d97706;
+  --color-app-mod-indigo: #a5b4fc; --color-app-mod-indigo-soft: #212049; --color-app-mod-indigo-solid: #4f46e5;
+  --color-app-mod-teal: #5eead4; --color-app-mod-teal-soft: #123333; --color-app-mod-teal-solid: #0d9488;
+  --color-app-mod-slate: #cbd5e1; --color-app-mod-slate-soft: #1f242b; --color-app-mod-slate-solid: #475569;
+  --color-app-mod-sky: #7dd3fc; --color-app-mod-sky-soft: #0f2f42; --color-app-mod-sky-solid: #0284c7;
+  --color-app-mod-rose: #fda4af; --color-app-mod-rose-soft: #441624; --color-app-mod-rose-solid: #e11d48;
+  --color-app-mod-lime: #bef264; --color-app-mod-lime-soft: #212d16; --color-app-mod-lime-solid: #4d7c0f;
+  --color-app-mod-fuchsia: #f0abfc; --color-app-mod-fuchsia-soft: #3d1845; --color-app-mod-fuchsia-solid: #c026d3;
+  --color-app-mod-red: #fca5a5; --color-app-mod-red-soft: #43181b; --color-app-mod-red-solid: #dc2626;
+  --color-app-mod-yellow: #fde047; --color-app-mod-yellow-soft: #352714; --color-app-mod-yellow-solid: #a16207;
+  --color-app-mod-purple: #d8b4fe; --color-app-mod-purple-soft: #321b4a; --color-app-mod-purple-solid: #9333ea;
+  --color-app-mod-green: #86efac; --color-app-mod-green-soft: #143624; --color-app-mod-green-solid: #16a34a;
 
   /* nền ĐẶC có chữ trắng giữ tông sáng (4,91:1); chữ/viền nhấn chuyển sang bậc sáng */
   --color-app-primary: #3a75a6;
@@ -575,7 +621,8 @@ html:root[data-ui="app"] .app-nav-active {
   border-color: transparent;
   box-shadow: none;
 }
-html:root[data-ui="app"] .app-nav-active svg {
+/* icon TRƠN (không bọc ô) trong mục đang mở; icon phân hệ trong ô `.app-mod-ico` tự đổi màu ở `module-icon.css`. */
+html:root[data-ui="app"] .app-nav-active > svg {
   color: var(--color-app-primary);
 }
 

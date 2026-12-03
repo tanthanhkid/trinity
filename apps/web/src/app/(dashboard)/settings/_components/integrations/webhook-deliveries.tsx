@@ -80,7 +80,7 @@ export function WebhookDeliveries({ endpoints, endpointId, onEndpointChange }: {
         <Card><CardContent className="flex items-center gap-2 py-4 text-sm text-red-600"><AlertTriangle className="size-4" /> Không tải được nhật ký gửi.</CardContent></Card>
       )}
       {q.isLoading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải...</div>}
-      {!q.isLoading && !q.isError && rows.length === 0 && <EmptyState icon={ScrollText} message="Chưa có lượt gửi nào khớp bộ lọc." />}
+      {!q.isLoading && !q.isError && rows.length === 0 && <EmptyState module="connections" icon={ScrollText} message="Chưa có lượt gửi nào khớp bộ lọc." />}
 
       {rows.length > 0 && (
         <ShellResponsiveList

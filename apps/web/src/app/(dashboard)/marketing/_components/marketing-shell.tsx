@@ -12,6 +12,7 @@ import { useActiveTabInView } from "@/hooks/use-active-tab-in-view"
 import { PageTabs } from "@/components/fb/page-tabs"
 import { fbSectionFor, visibleTabs } from "@/components/fb/fb-sections"
 import { MARKETING_GROUPS, MARKETING_HOME, MK, activeItem, visibleItems, type MarketingGroup } from "./marketing-nav"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 /** Cột trái desktop: «Tổng quan» + 4 nhóm (Nội dung · Tự động · Chiến dịch · Hiệu quả), mỗi mục một link (Back chạy đúng). */
 function SubNav({ items, current, home }: { items: ReturnType<typeof visibleItems>; current?: string; home: boolean }) {
@@ -73,6 +74,9 @@ function MobileChips({ items, current, group }: { items: ReturnType<typeof visib
   )
 }
 
+/** Tab trang «Tương tác Facebook» → khoá phân hệ trên menu trái (màu ô icon tiêu đề). */
+const SECTION_MODULE = { "tu-dong": "automation", "khach-hang": "contacts", "lich-dang": "social" } as const
+
 /**
  * Khung chung `/marketing/**`. Thiết kế 12/2026: các route này nằm dưới mục menu mới (Tự động · Khách hàng › Phân khúc &
  * gửi tin · Lịch đăng bài) ⇒ tiêu đề trang + «tab trang» (`FB_SECTIONS`), không còn cột nhóm Marketing. Route ngoài các màn
@@ -89,7 +93,10 @@ export function MarketingShell({ children }: { children: ReactNode }) {
     return (
       <div className="mx-auto w-full max-w-[1440px]" data-fb-section={section.key}>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h1 className="ax-text-title text-ax-ink">{section.title}</h1>
+          <h1 className="ax-text-title flex items-center gap-3 text-ax-ink">
+            <ModuleIcon module={SECTION_MODULE[section.key]} size="lg" />
+            {section.title}
+          </h1>
           {/* Tab «Lịch» có nút «Tạo bài» riêng (menu Thư viện mẫu / Tự viết ⇒ ngăn phải) — không lặp nút ở đây. */}
           {section.key === "lich-dang" && canPost && path !== MK.compose && path !== MK.calendar && (
             <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "max-lg:hidden")}>
@@ -131,7 +138,10 @@ function LegacyMarketingShell({ children }: { children: ReactNode }) {
               <Link href={MARKETING_HOME} className="hover:underline">Marketing</Link><span aria-hidden>/</span><span>{group?.label}</span>
             </div>
           )}
-          <h1 className="ax-text-title text-ax-ink">{home || !cur ? "Marketing" : cur.label}</h1>
+          <h1 className="ax-text-title flex items-center gap-3 text-ax-ink">
+            <ModuleIcon module="marketing_hub" size="lg" />
+            {home || !cur ? "Marketing" : cur.label}
+          </h1>
           {home && <p className="mt-1 text-sm text-ax-ink-2">Đăng bài, tự động trả lời, chiến dịch gửi tin và khách mới theo kênh, một chỗ.</p>}
         </div>
         <div className="flex flex-wrap gap-2 max-lg:hidden">

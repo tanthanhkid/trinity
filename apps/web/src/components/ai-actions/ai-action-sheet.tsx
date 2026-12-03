@@ -40,7 +40,7 @@ function ActionList({ status, onOpen }: { status: "pending" | "done"; onOpen: (a
       {list.isLoading && <div className="space-y-2 p-4">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-14 rounded-lg" />)}</div>}
       {list.isError && <p className="px-4 py-4 text-sm text-[var(--ax-danger-ink)]" role="alert">Không tải được hoạt động của AI. Vui lòng thử lại.</p>}
       {list.isSuccess && rows.length === 0 && (
-        <EmptyState variant="ax" icon={Bot} className="m-3" message={status === "pending" ? "Không còn gì chờ bạn duyệt." : "Chưa có việc nào do AI làm."} />
+        <EmptyState module="dashboard" variant="ax" icon={Bot} className="m-3" message={status === "pending" ? "Không còn gì chờ bạn duyệt." : "Chưa có việc nào do AI làm."} />
       )}
       <ul>
         {rows.map((a) => (

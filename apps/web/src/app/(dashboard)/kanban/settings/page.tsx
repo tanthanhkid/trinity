@@ -91,6 +91,7 @@ function KanbanSettingsContent() {
   return (
     <div className="flex flex-col gap-4">
       <ShellPageHeader
+        module="kanban"
         title="Cấu hình Kanban"
         actions={
           <>

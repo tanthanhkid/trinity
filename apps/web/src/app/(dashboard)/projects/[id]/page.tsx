@@ -70,6 +70,7 @@ function ProjectDetailScreen({ id }: { id: string }) {
         </Link>
         <ShellPageHeader
           title={project.name}
+          module="projects"
           icon={FolderOpen}
           badge={
             <>

@@ -111,7 +111,7 @@ export function WebhookInPanel({ keyReady }: { keyReady: boolean }) {
 
       {sources.isError && <Card><CardContent className="flex items-center gap-2 py-4 text-sm text-red-600"><AlertTriangle className="size-4" /> Không tải được danh sách nguồn. Vui lòng thử lại.</CardContent></Card>}
       {sources.isLoading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải...</div>}
-      {sources.isSuccess && list.length === 0 && <EmptyState icon={Inbox} action={<Button variant="outline" disabled={!keyReady} onClick={() => { setFormError(null); setDialog({ open: true, s: null }) }}><Plus className="size-4" /> Tạo đường dẫn nhận khách</Button>} message='Chưa có nguồn nào. Bấm "Thêm nguồn" để tạo đường dẫn nhận khách đầu tiên.' />}
+      {sources.isSuccess && list.length === 0 && <EmptyState module="connections" icon={Inbox} action={<Button variant="outline" disabled={!keyReady} onClick={() => { setFormError(null); setDialog({ open: true, s: null }) }}><Plus className="size-4" /> Tạo đường dẫn nhận khách</Button>} message='Chưa có nguồn nào. Bấm "Thêm nguồn" để tạo đường dẫn nhận khách đầu tiên.' />}
 
       <div className="grid gap-3 lg:grid-cols-2">
         {list.map((s) => (

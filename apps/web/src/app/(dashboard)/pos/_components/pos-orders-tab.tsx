@@ -44,7 +44,7 @@ export function PosOrdersTab({ canManage }: { canManage: boolean }) {
       {orders.isLoading && <LoadingBlock variant="cards" count={3} label="Đang tải đơn…" />}
       {/* Lỗi tải ≠ không có đơn. */}
       {orders.isError && !orders.data && <ErrorState title="Không tải được danh sách đơn" error={orders.error} onRetry={() => void orders.refetch()} retrying={orders.isFetching} />}
-      {orders.data?.length === 0 && <EmptyState title="Không có đơn nào ở mục này" message="Đơn bán ở tab Bán hàng sẽ hiện ở đây; đổi trạng thái phía trên để xem đơn khác." />}
+      {orders.data?.length === 0 && <EmptyState module="pos" title="Không có đơn nào ở mục này" message="Đơn bán ở tab Bán hàng sẽ hiện ở đây; đổi trạng thái phía trên để xem đơn khác." />}
       <ul className="space-y-2">
         {(orders.data ?? []).map((o) => (
           <li key={o.id} className="rounded-[var(--radius)] border bg-card p-3">

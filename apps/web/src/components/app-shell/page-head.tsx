@@ -7,6 +7,7 @@
  */
 
 import type { ReactNode } from "react"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 interface ShellPageHeadProps {
   /** Nhãn breadcrumb (không còn vẽ — topbar đã có). */
@@ -17,11 +18,14 @@ interface ShellPageHeadProps {
   subtitle?: string
   /** Cụm nút/badge bên phải. */
   tools?: ReactNode
+  /** Khoá phân hệ — có thì vẽ ô icon màu phân hệ (`<ModuleIcon>`) trước tiêu đề. */
+  module?: string
 }
 
-export function ShellPageHead({ title, subtitle, tools }: ShellPageHeadProps) {
+export function ShellPageHead({ title, subtitle, tools, module }: ShellPageHeadProps) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      {module && <ModuleIcon module={module} size="lg" />}
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
         <h1 className="flex flex-wrap items-center gap-2 text-[22px] font-semibold leading-tight tracking-tight text-foreground">
           {title}

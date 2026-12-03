@@ -34,7 +34,7 @@ export function PosScreen() {
   const isPhone = useIsPhone()
 
   if (authLoading) return <div className="flex justify-center p-10"><Loader2 className="animate-spin" aria-label="Đang tải" /></div>
-  if (!can("pos.sell")) return <EmptyState message="Bạn không có quyền dùng màn Bán hàng (POS)." />
+  if (!can("pos.sell")) return <EmptyState module="pos" message="Bạn không có quyền dùng màn Bán hàng (POS)." />
   const manage = can("pos.manage")
   const open = shift.data?.shift ?? null
 
@@ -49,6 +49,7 @@ export function PosScreen() {
           </div>
         ) : (
         <ShellPageHead
+          module="pos"
           current="Bán hàng (POS)" title="Bán hàng tại quầy" subtitle={settings.data?.store_name}
           tools={open ? <span className="rounded-full border border-ax-line bg-ax-surface px-3 py-1 text-[13px] font-medium text-ax-ink-2 shadow-ax-card ax-amount">Ca đang mở · đầu ca {vnd(open.opening_cash)}</span> : undefined}
         />

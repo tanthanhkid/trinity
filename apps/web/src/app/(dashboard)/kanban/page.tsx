@@ -30,6 +30,7 @@ import { LoadingBlock } from "@/components/ui/loading-block"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { cn } from "@/lib/utils"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 type ViewMode = "board" | "list"
 
@@ -133,7 +134,7 @@ function KanbanScreen() {
   ) : boardsError && boards.length === 0 ? (
     <ErrorState title="Không tải được danh sách board" error={boardsErr} onRetry={() => void refetchBoards()} retrying={boardsFetching} />
   ) : boards.length === 0 ? (
-    <EmptyState
+    <EmptyState module="kanban"
       variant="ax"
       title="Chưa có board nào"
       message={canConfigure ? "Tạo board đầu tiên để theo dõi công việc, cơ hội bán theo từng bước." : "Chưa có board nào hiển thị với vai trò của bạn — nhờ quản trị viên cấp quyền xem board."}
@@ -202,6 +203,7 @@ function KanbanScreen() {
     <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4">
       {/* Thanh trên: tiêu đề + số thẻ của board đang xem · chọn board · tìm · Kanban/Bảng · Cấu hình board · Thêm thẻ */}
       <div className="flex flex-wrap items-center gap-3">
+        <ModuleIcon module="kanban" size="lg" />
         <h1 className="flex min-w-0 items-baseline gap-2 text-[22px] leading-tight font-bold tracking-[-0.02em] text-ax-ink">
           Công việc
           {cardCountText && <span className="text-[15px] font-normal tabular-nums text-ax-ink-2">{cardCountText}</span>}

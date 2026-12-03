@@ -108,7 +108,7 @@ export function AiConnectionsPanel({ mcpUrl, baseUrlConfigured }: { mcpUrl: stri
         <Card><CardContent className="flex items-center gap-2 py-4 text-sm text-red-600"><AlertTriangle className="size-4" /> Không tải được danh sách kết nối. Vui lòng thử lại.</CardContent></Card>
       )}
       {ready && list.isSuccess && rows.length === 0 && (
-        <EmptyState icon={Bot} message={all ? "Chưa ai kết nối ứng dụng AI." : "Bạn chưa kết nối ứng dụng AI nào."} />
+        <EmptyState module="connections" icon={Bot} message={all ? "Chưa ai kết nối ứng dụng AI." : "Bạn chưa kết nối ứng dụng AI nào."} />
       )}
 
       <div className="grid gap-3 lg:grid-cols-2">

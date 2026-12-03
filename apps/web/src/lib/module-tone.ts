@@ -57,5 +57,7 @@ function hashKey(key: string): number {
 export function moduleTone(key: string): ModuleTone {
   if (Object.hasOwn(MODULE_TONE_BY_KEY, key)) return MODULE_TONE_BY_KEY[key as keyof typeof MODULE_TONE_BY_KEY]
   if (Object.hasOwn(MODULE_TONE_KNOWN_EXTRA, key)) return MODULE_TONE_KNOWN_EXTRA[key as keyof typeof MODULE_TONE_KNOWN_EXTRA]
-  return MODULE_TONE_EXTRA[hashKey(key) % MODULE_TONE_EXTRA.length]
+  // View ghim lên menu có khoá `custom_<bảng>__<view>`: băm theo BẢNG để menu, tiêu đề trang của bảng lẫn mọi view cùng màu.
+  const base = key.startsWith("custom_") ? key.split("__")[0] : key
+  return MODULE_TONE_EXTRA[hashKey(base) % MODULE_TONE_EXTRA.length]
 }

@@ -13,6 +13,7 @@ import type { InboxListControl } from "@/components/inbox/inbox-ui"
 import { FacebookHopThu, type FbInboxControl, type FbInboxType } from "./facebook-hop-thu"
 import { inboxChannels, pickInboxView, zaloThreadFromUrl } from "./inbox-access"
 import { useInboxUrl, useUrlText } from "./use-inbox-url"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 /** Khung 3 cột chiếm gần hết chiều cao màn hình (trừ topbar + tiêu đề). */
 const FRAME = "h-[calc(100dvh-11.25rem)] max-h-none min-h-[480px] lg:h-[calc(100dvh-10.75rem)]" // +1.25rem: pt-5 của <main> (#29)
@@ -87,8 +88,11 @@ export function InboxScreen() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <h1 className="text-[22px] font-[650] leading-tight tracking-[-0.02em] text-ax-ink">Hộp thư</h1>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <h1 className="flex items-center gap-3 text-[22px] font-[650] leading-tight tracking-[-0.02em] text-ax-ink">
+          <ModuleIcon module="inbox" size="lg" />
+          Hộp thư
+        </h1>
         {/* Link phụ, kín đáo (không phải tab): cấu hình Fanpage cho quản trị; hộp thư Zalo OA cho tổ chức còn bật Zalo. */}
         <nav aria-label="Liên quan" className="ml-auto flex flex-wrap items-center gap-x-4 text-[13px]">
           {view === "zalo" && channels.includes("facebook") && <Link href="/inbox" className={SUB_LINK}>Hộp thư Facebook</Link>}
@@ -97,7 +101,7 @@ export function InboxScreen() {
         </nav>
       </div>
       {view === null ? (
-        <EmptyState variant="ax" icon={Inbox} message="Bạn chưa có quyền xem hộp thư." />
+        <EmptyState module="inbox" variant="ax" icon={Inbox} message="Bạn chưa có quyền xem hộp thư." />
       ) : view === "zalo" ? (
         <ZaloOaInbox key="zalo" control={zaloControl} className={FRAME} />
       ) : (

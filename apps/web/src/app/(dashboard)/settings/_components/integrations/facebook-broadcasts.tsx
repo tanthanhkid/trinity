@@ -432,7 +432,7 @@ export function FacebookBroadcasts({ pages, sources, highlight }: { pages: Faceb
         <h2 id="bc-list-t" className="text-base font-semibold">Lượt đã gửi</h2>
         {list.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
         {list.isError && <p className="text-sm text-destructive">Không tải được danh sách lượt gửi.</p>}
-        {list.isSuccess && shown.length === 0 && <EmptyState icon={Megaphone} message="Chưa có lượt gửi nào." />}
+        {list.isSuccess && shown.length === 0 && <EmptyState module="connections" icon={Megaphone} message="Chưa có lượt gửi nào." />}
         <div className="grid gap-3 xl:grid-cols-2">
           {shown.map((b) => <BroadcastCard key={b.id} b={b} pages={active} sources={sources} highlight={b.id === highlight} />)}
         </div>

@@ -179,7 +179,7 @@ export function FacebookPanel({ initialPageId }: { initialPageId?: number } = {}
           {pages.isLoading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải...</div>}
           {pages.isError && <ErrorState compact title="Không tải được danh sách Fanpage" error={pages.error} onRetry={() => void pages.refetch()} retrying={pages.isFetching} />}
           {pages.isSuccess && allPages.length === 0 && (
-            <EmptyState variant="ax" icon={MessagesSquare} title="Chưa kết nối Fanpage nào" message='Bấm "Kết nối Fanpage" rồi chọn Page trong hộp thoại Facebook. Mỗi người nhắn vào Page thành một khách hàng; khách gửi form Lead Ads cũng tự thành khách hàng.'
+            <EmptyState module="connections" variant="ax" icon={MessagesSquare} title="Chưa kết nối Fanpage nào" message='Bấm "Kết nối Fanpage" rồi chọn Page trong hộp thoại Facebook. Mỗi người nhắn vào Page thành một khách hàng; khách gửi form Lead Ads cũng tự thành khách hàng.'
               action={<Button variant="ax-primary" size="ax" onClick={connect} disabled={connectDisabled}>{m.connect.isPending ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}Kết nối Fanpage</Button>} />
           )}
           {allPages.length > 0 && wide && !missing && (

@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
-import { Loader2, Search, Table2 } from "lucide-react"
+import { Loader2, Search } from "lucide-react"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -17,6 +17,7 @@ import { RecordsPager } from "./records-pager"
 import { TableCellEditor } from "./table-cell-editor"
 import { ViewTabs } from "./view-tabs"
 import { LoadingBlock } from "@/components/ui/loading-block"
+import { customIcon } from "@/lib/custom-objects/icons"
 
 /**
  * Kiểu xem Bảng: bảng tính sửa nhanh TẠI Ô — bấm ô để sửa (BE kiểm như form; ngoài phạm vi sửa thì chỉ xem). Cột theo
@@ -39,7 +40,7 @@ export function CustomTableView({ def, view }: { def: CustomObjectDef; view: Cus
 
   return (
     <div className="space-y-4">
-      <ShellPageHeader icon={Table2} title={view.label} description={`${def.label_plural} · bấm vào ô để sửa nhanh${canEdit ? "" : " (bạn chỉ có quyền xem)"}`} />
+      <ShellPageHeader module={`custom_${def.key}`} icon={customIcon(def.icon)} title={view.label} description={`${def.label_plural} · bấm vào ô để sửa nhanh${canEdit ? "" : " (bạn chỉ có quyền xem)"}`} />
       <ViewTabs objectKey={def.key} active={view.key} />
       <div className="relative max-w-sm">
         <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />

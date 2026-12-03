@@ -66,7 +66,7 @@ export function SettingsIntegrations() {
   const target = INTEGRATION_SECTIONS.find((s) => s.value === active)
   if (target && !canAny(...target.anyOf)) return <AdminRequired />
   if (visible.length === 0) {
-    return <EmptyState icon={PlugZap} message="Bạn chưa có quyền xem mục này." />
+    return <EmptyState module="connections" icon={PlugZap} message="Bạn chưa có quyền xem mục này." />
   }
   const found = visible.find((s) => s.value === active)
   const overview = !found

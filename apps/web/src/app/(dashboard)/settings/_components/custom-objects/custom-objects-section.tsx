@@ -42,7 +42,7 @@ export function CustomObjectsSection() {
 
       {list.isLoading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải…</div>}
       {list.isSuccess && list.data.length === 0 && (
-        <Card className="rounded-2xl"><ShellEmptyState icon={Shapes} title="Chưa có tính năng tuỳ biến nào" description="Bấm “Thêm tính năng” để tạo tính năng đầu tiên." /></Card>
+        <Card className="rounded-2xl"><ShellEmptyState module="settings" icon={Shapes} title="Chưa có tính năng tuỳ biến nào" description="Bấm “Thêm tính năng” để tạo tính năng đầu tiên." /></Card>
       )}
       {list.isSuccess && list.data.length > 0 && (
         <Card className="rounded-2xl">

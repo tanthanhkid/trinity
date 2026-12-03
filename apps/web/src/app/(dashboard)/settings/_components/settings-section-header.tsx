@@ -3,6 +3,8 @@
 import { createContext, useContext, useState, type ComponentType, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { MobileActionBar } from "@/components/app-shell/mobile-action-bar"
+import { ModuleIcon } from "@/components/ui/module-icon"
+import type { LucideIcon } from "lucide-react"
 
 /**
  * Header mục của Cài đặt có slot `actions`: nút chính của
@@ -52,11 +54,14 @@ export function SettingsSectionActions({
 
 export function SettingsSectionHeader({
   icon: Icon,
+  module,
   title,
   description,
   children,
 }: {
   icon?: ComponentType<{ className?: string }>
+  /** Khoá phân hệ/mục: có thì icon nằm trong ô màu «Ô màu nhạt» (`<ModuleIcon>`). */
+  module?: string
   title: string
   description?: string
   children: ReactNode
@@ -68,7 +73,11 @@ export function SettingsSectionHeader({
         {title && (
         <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-[17px] font-semibold text-foreground">
-            {Icon && <Icon className="size-[18px] shrink-0 text-muted-foreground" />}
+            {module ? (
+              <ModuleIcon module={module} icon={Icon as LucideIcon | undefined} size="sm" />
+            ) : (
+              Icon && <Icon className="size-[18px] shrink-0 text-muted-foreground" />
+            )}
             {title}
           </h2>
           {description && (

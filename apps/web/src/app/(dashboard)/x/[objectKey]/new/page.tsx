@@ -21,6 +21,7 @@ export default function CustomObjectNewPage() {
         {(def) => (
           <div className="space-y-4">
             <ShellPageHeader
+              module={`custom_${def.key}`}
               icon={customIcon(def.icon)}
               title={`Thêm ${def.label.toLowerCase()}`}
               actions={<Link href={`/x/${def.key}`} className={buttonVariants({ variant: "ghost" }) + " max-sm:min-h-11"}><ArrowLeft className="mr-1.5 size-4" /> {def.label_plural}</Link>}

@@ -17,6 +17,7 @@ import {
 import { reportTabAllowed } from "./_components/report-tab-access"
 import { useScreenAgent } from "@/components/fb/screen-agent"
 import { reportsAgent } from "./_components/reports-agent"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 function ReportsContent() {
   const { can, grants } = usePermissions()
@@ -75,7 +76,10 @@ function ReportsContent() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-foreground">Báo cáo</h1>
+      <h1 className="flex items-center gap-3 text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+        <ModuleIcon module="reports" size="lg" />
+        Báo cáo
+      </h1>
 
       <Tabs value={tab} onValueChange={(v) => setTab(v ?? tab)} className="space-y-4">
         {/* Hàng 1: nhóm chủ đề — «tab trang» (thiết kế 12/2026: gạch chân màu nhấn, cao 44px, cuộn ngang trên điện thoại) */}

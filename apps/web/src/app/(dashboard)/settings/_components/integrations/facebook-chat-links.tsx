@@ -180,7 +180,7 @@ export function FacebookChatLinks({ page, sources, highlight }: { page: Facebook
       {!usable && <p className="text-xs text-muted-foreground">Cần Fanpage đang làm việc đã nối và đang bật.</p>}
       {links.isLoading && <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Đang tải" />}
       {links.isError && <p className="text-sm text-destructive">Không tải được danh sách link.</p>}
-      {links.isSuccess && mine.length === 0 && <EmptyState icon={QrCode} message="Fanpage này chưa có link mở chat nào." action={<Button variant="outline" onClick={() => setOpen(true)} disabled={!usable}><QrCode className="size-4" /> Tạo mã QR</Button>} />}
+      {links.isSuccess && mine.length === 0 && <EmptyState module="connections" icon={QrCode} message="Fanpage này chưa có link mở chat nào." action={<Button variant="outline" onClick={() => setOpen(true)} disabled={!usable}><QrCode className="size-4" /> Tạo mã QR</Button>} />}
       <div className="grid gap-3 xl:grid-cols-2">
         {mine.map((l) => <LinkCard key={l.id} l={l} highlight={l.id === highlight} />)}
       </div>

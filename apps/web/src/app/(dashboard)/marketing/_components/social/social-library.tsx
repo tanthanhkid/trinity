@@ -104,7 +104,7 @@ export function SocialLibrary({ pick, highlight, initialType }: { pick?: { selec
         // Lỗi tải ≠ thư viện trống.
         <ErrorState title="Không tải được thư viện" error={lib.error} onRetry={() => void lib.refetch()} retrying={lib.isFetching} />
       ) : items.length === 0 ? (
-        <EmptyState icon={Images} message={search || type ? "Không có tệp khớp bộ lọc." : "Thư viện trống. Ảnh/video tải lên khi soạn bài sẽ tự vào đây để dùng lại."} />
+        <EmptyState module="social" icon={Images} message={search || type ? "Không có tệp khớp bộ lọc." : "Thư viện trống. Ảnh/video tải lên khi soạn bài sẽ tự vào đây để dùng lại."} />
       ) : (
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6" data-testid="social-library-grid">
           {items.map((m) => {

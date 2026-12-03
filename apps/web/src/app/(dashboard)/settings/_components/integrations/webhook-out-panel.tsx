@@ -97,7 +97,7 @@ export function WebhookOutPanel({ keyReady }: { keyReady: boolean }) {
       )}
       {endpoints.isLoading && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> Đang tải...</div>}
       {endpoints.isSuccess && list.length === 0 && (
-        <EmptyState icon={Webhook} title="Chưa có endpoint nào" message="Thêm một địa chỉ nhận để Trinity báo sự kiện (khách mới, deal đổi trạng thái…) sang hệ thống khác." action={<Button variant="outline" disabled={!keyReady} onClick={() => { setFormError(null); setDialog({ open: true, ep: null }) }}><Plus className="size-4" /> Thêm địa chỉ nhận</Button>} />
+        <EmptyState module="connections" icon={Webhook} title="Chưa có endpoint nào" message="Thêm một địa chỉ nhận để Trinity báo sự kiện (khách mới, deal đổi trạng thái…) sang hệ thống khác." action={<Button variant="outline" disabled={!keyReady} onClick={() => { setFormError(null); setDialog({ open: true, ep: null }) }}><Plus className="size-4" /> Thêm địa chỉ nhận</Button>} />
       )}
 
       <div className="grid gap-3 lg:grid-cols-2">

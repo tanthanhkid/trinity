@@ -17,6 +17,7 @@ import {
   type NewsfeedPost,
 } from './_components/types'
 import { errorMessage } from "@/lib/error-messages"
+import { ModuleIcon } from "@/components/ui/module-icon"
 
 const ALL = 'all' as const
 type FilterValue = typeof ALL | NewsfeedCategory
@@ -75,7 +76,10 @@ function NewsfeedContent() {
         aria-label="Mục bảng tin"
         className="hidden shrink-0 flex-col gap-1 lg:sticky lg:top-6 lg:flex lg:w-[220px]"
       >
-        <h1 className="mb-3 text-2xl font-semibold tracking-[-0.02em] text-ax-ink">Bảng tin</h1>
+        <h1 className="mb-3 flex items-center gap-3 text-2xl font-semibold tracking-[-0.02em] text-ax-ink">
+          <ModuleIcon module="newsfeed" size="lg" />
+          Bảng tin
+        </h1>
         {FILTERS.map((f) => {
           const on = filter === f.value
           return (
@@ -134,7 +138,7 @@ function NewsfeedContent() {
             <Loader2 className="size-6 animate-spin text-ax-ink-3" />
           </div>
         ) : postsQuery.isError ? (
-          <EmptyState
+          <EmptyState module="newsfeed"
             variant="ax"
             icon={MessageSquareText}
             title="Không tải được bảng tin"
@@ -151,7 +155,7 @@ function NewsfeedContent() {
               <PostCard key={p.id} post={p} highlight={highlightPostId === p.id} />
             ))}
             {posts?.length === 0 && (
-              <EmptyState
+              <EmptyState module="newsfeed"
                 variant="ax"
                 icon={MessageSquareText}
                 message="Mục này chưa có bài nào. Bài đầu tiên của bạn sẽ hiện ở đây."

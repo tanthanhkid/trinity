@@ -139,7 +139,7 @@ function StageList({
   if (isLoading) return <LoadingBlock variant="cards" count={3} />
   if (isError && cards.length === 0) return <ErrorState compact title="Không tải được card" error={error} onRetry={() => void refetch()} retrying={isFetching} />
   if (cards.length === 0) {
-    return <EmptyState variant="ax" icon={Inbox} title="Cột này đang trống" message="Thẻ chuyển sang đây sẽ hiện ở đây." />
+    return <EmptyState module="kanban" variant="ax" icon={Inbox} title="Cột này đang trống" message="Thẻ chuyển sang đây sẽ hiện ở đây." />
   }
   return (
     <div role="tabpanel" aria-label={column.name} className="flex flex-col gap-2.5 pb-24">

@@ -296,7 +296,7 @@ function ContactDetailContent({ id }: { id: string }) {
           {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-10 rounded-lg" />)}
         </div>
       ) : allActivities.length === 0 ? (
-        <EmptyState variant="ax" icon={History} title="Chưa có hoạt động nào" message="Mọi thay đổi và ghi chú của khách sẽ hiện ở đây." />
+        <EmptyState module="contacts" variant="ax" icon={History} title="Chưa có hoạt động nào" message="Mọi thay đổi và ghi chú của khách sẽ hiện ở đây." />
       ) : (
         <>
           <ActivityTimeline items={allActivities} />

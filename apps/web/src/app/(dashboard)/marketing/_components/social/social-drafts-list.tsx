@@ -38,7 +38,7 @@ export function SocialDraftsList({ highlight, onOpen, onCompose }: { highlight?:
   if (isError && !data) return <ErrorState title="Không tải được danh sách nháp" error={error} onRetry={() => void refetch()} retrying={isFetching} />
   if (!data?.length) {
     return (
-      <EmptyState
+      <EmptyState module="social"
         icon={FileText}
         title="Chưa có bài nháp"
         message="Soạn dở thì bấm Lưu nháp ở màn Soạn bài — bài được giữ lại ở đây để sửa và đăng sau. Bài AI soạn giúp cũng nằm ở đây."

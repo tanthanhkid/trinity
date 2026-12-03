@@ -97,7 +97,7 @@ export function AgentTopbarButton() {
         aria-expanded={open}
         aria-keyshortcuts="Control+J Meta+J"
         aria-label={`Nhờ Agent ${def.name}`}
-        title={`Nhờ Agent ${def.name} (⌘J)`}
+        title={`Nhờ Agent ${def.name} (Ctrl/⌘+J)`}
         className="fb-agent-btn max-sm:hidden"
       >
         <Sparkles className="size-4" aria-hidden />

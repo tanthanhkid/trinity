@@ -54,6 +54,8 @@ export const measureLayout = () => {
   const clipRect = (el) => {
     const r = el.getBoundingClientRect()
     let [l, t, ri, b] = [r.left, r.top, r.right, r.bottom]
+    // Phần tử fixed không bị khung của cha cắt (nó thoát khỏi luồng).
+    if (getComputedStyle(el).position === "fixed") return { left: l, top: t, right: ri, bottom: b, width: Math.max(0, ri - l), height: Math.max(0, b - t) }
     for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
       const cs = getComputedStyle(p)
       if (cs.overflowX !== "visible" || cs.overflowY !== "visible") {
@@ -101,7 +103,9 @@ export const measureLayout = () => {
   }
   for (const el of document.querySelectorAll("button, a, input, textarea, select, h1, h2, h3, p, label, [role=button], img")) {
     if (!vis(el)) continue
-    const r = el.getBoundingClientRect()
+    // Phần bị cha overflow hidden/clip cắt thì không thấy: đo theo khung thấy được.
+    const r = clipRect(el)
+    if (r.width < 1) continue
     if ((r.right > W + 2 || r.left < -2) && !inScroller(el)) out.push(`ra ngoài màn ngang: ${desc(el)} (${Math.round(r.left)}..${Math.round(r.right)}, màn ${W})`)
   }
   for (const el of document.querySelectorAll("h1, h2, h3, p, span, button, label, td, th, a")) {
@@ -144,7 +148,8 @@ export async function auditLayout(path, frameKey) {
     await mockApi(h.cdp, (req) => handle(req))
     // Không chờ networkidle: socket thông báo tự nối lại liên tục nên mạng không bao giờ "im".
     await h.page.goto(`${BASE_URL}${path}`, { waitUntil: "load", timeout: 180_000 })
-    await h.page.locator("main").first().waitFor({ timeout: 60_000 }).catch(() => {})
+    // Không thấy `main` (bị đá về /login, trang lỗi) ⇒ báo lỗi, không cho qua.
+    await h.page.locator("main").first().waitFor({ timeout: 60_000 })
     await h.page.waitForTimeout(2500)
     return await h.page.evaluate(measureLayout)
   } finally {

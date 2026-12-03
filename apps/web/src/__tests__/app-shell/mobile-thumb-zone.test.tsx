@@ -119,3 +119,12 @@ describe("nền tảng điện thoại — khoá mã nguồn", () => {
     expect(phone).not.toContain(':is(button, [role="button"], [role="tab"], a[class*="group/button"]):not([class*="after:"])')
   })
 })
+
+describe("thanh hành động dính đáy và nút nổi", () => {
+  it("màn có thanh hành động ⇒ nút nổi dời lên trên thanh (không đè Huỷ/nút chính), cùng ngưỡng max-sm", () => {
+    const css = src("styles/fb.css")
+    expect(css).toMatch(/@media \(width < 40rem\) \{\s*html\[data-bnav\]/)
+    expect(css).toContain('html[data-bnav]:has([data-slot="mobile-action-bar"]) { --fb-fab-bottom: 9rem; }')
+    expect(css).toContain('html:has([data-slot="mobile-action-bar"]) { --fb-fab-bottom: 5rem; }')
+  })
+})

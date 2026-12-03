@@ -205,15 +205,18 @@
 @media (min-width: 640px) {
   .fb-bnav, .fb-agent-fab { display: none; }
 }
-/* Thanh đáy đang hiện (điện thoại) ⇒ mọi nút nổi dời lên trên nó. */
-@media (max-width: 639px) {
+/* Thanh đáy đang hiện (điện thoại) ⇒ mọi nút nổi dời lên trên nó. Cùng ngưỡng với `max-sm:` của Tailwind (< 40rem). */
+@media (width < 40rem) {
   html[data-bnav] {
     --fb-fab-bottom: 4.75rem;
-    /* Chiều cao thanh đáy (4 + 52 + 4px + vùng an toàn): thanh hành động dính đáy (`MobileActionBar`) đứng NGAY TRÊN nó. */
-    --fb-bnav-h: calc(3.75rem + env(safe-area-inset-bottom));
+    /* Chiều cao thanh đáy (4 + 52 + 4px + viền 1px + vùng an toàn): thanh hành động dính đáy (`MobileActionBar`) đứng NGAY TRÊN nó. */
+    --fb-bnav-h: calc(3.8125rem + env(safe-area-inset-bottom));
     /* Thanh đáy đã chừa vùng an toàn (home indicator) ⇒ thanh hành động nằm trên nó không cộng thêm lần nữa. */
     --fb-bar-safe: 0px;
   }
+  /* Màn có thanh hành động dính đáy (~4.4rem): nút nổi (Agent, nút chính) dời lên trên thanh, không đè «Huỷ»/nút chính. */
+  html:has([data-slot="mobile-action-bar"]) { --fb-fab-bottom: 5rem; }
+  html[data-bnav]:has([data-slot="mobile-action-bar"]) { --fb-fab-bottom: 9rem; }
 }
 @media (max-width: 639px) {
   .fb-agent-btn { display: none; }

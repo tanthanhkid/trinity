@@ -37,7 +37,11 @@ describe("MobileActionBar", () => {
     expect(bar.className).toContain("env(safe-area-inset-bottom)")
     // mọi class "vị trí cố định" chỉ ở max-sm
     expect(bar.className.split(" ").filter((c) => /(^|:)fixed$/.test(c) && !c.startsWith("max-sm:"))).toEqual([])
+    // Đứng trên thanh đáy điện thoại (không đè «Tổng quan · Hộp thư · …»), spacer cao thêm đúng chiều cao thanh đó.
+    expect(bar.className).toContain("max-sm:bottom-[var(--fb-bnav-h,0px)]")
     expect(container.querySelector('[data-slot="mobile-action-bar-spacer"]')?.className).toContain("max-sm:h-24")
+    // Thanh đáy đã chừa vùng an toàn: không cộng env(safe-area-inset-bottom) lần hai.
+    expect(bar.className).toContain("var(--fb-bar-safe,env(safe-area-inset-bottom))")
     expect(screen.getByText("Lưu")).toBeTruthy()
   })
 })
@@ -113,5 +117,14 @@ describe("nền tảng điện thoại — khoá mã nguồn", () => {
     // nhánh <640px không có selector nút thô (không đổi hành vi điện thoại)
     const phone = css.slice(css.indexOf("@media (max-width: 639px)"), i)
     expect(phone).not.toContain(':is(button, [role="button"], [role="tab"], a[class*="group/button"]):not([class*="after:"])')
+  })
+})
+
+describe("thanh hành động dính đáy và nút nổi", () => {
+  it("màn có thanh hành động ⇒ nút nổi dời lên trên thanh (không đè Huỷ/nút chính), cùng ngưỡng max-sm", () => {
+    const css = src("styles/fb.css")
+    expect(css).toMatch(/@media \(width < 40rem\) \{\s*html\[data-bnav\]/)
+    expect(css).toContain('html[data-bnav]:has([data-slot="mobile-action-bar"]) { --fb-fab-bottom: 9rem; }')
+    expect(css).toContain('html:has([data-slot="mobile-action-bar"]) { --fb-fab-bottom: 5rem; }')
   })
 })

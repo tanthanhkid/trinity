@@ -365,18 +365,19 @@ export const ROUTES = [
   ["GET /projects", () => []],
   ["GET /users", () => ({ data: USERS })],
   ["GET /orgs", () => ({ data: ME.orgs, current_org_id: 1 })],
-  ["GET /org", () => ({ id: 1, name: "Cửa hàng An", logo_url: null, plan: "free", member_count: 2, owner_user_id: 1, role: "owner", role_name: "Chủ sở hữu" })],
+  ["GET /org", () => ({ id: 1, name: "Cửa hàng An", logo_url: null, plan: "free", member_count: 3, owner_user_id: 1, role: "owner", role_name: "Chủ sở hữu" })],
   [
     "GET /org/members",
     () => ({
       members: [
         { id: 1, user_id: 1, full_name: "Chị Lan", email: "demo@example.com", avatar_url: null, role: "owner", status: "active", joined_at: "2026-10-01T02:00:00Z" },
         { id: 2, user_id: 2, full_name: "Anh Bình", email: "binh@example.com", avatar_url: null, role: "member", status: "active", joined_at: "2026-10-05T02:00:00Z" },
+        { id: 3, user_id: 3, full_name: "Nguyễn Thị Thu Hương", email: "nguyen.thi.thu.huong.kinh.doanh@cong-ty-ten-rat-dai.example.com", avatar_url: null, role: "admin", status: "active", joined_at: "2026-10-07T02:00:00Z" },
       ],
       me: { id: 1, role: "owner" },
       owner_id: 1,
       max_users: null,
-      active_count: 2,
+      active_count: 3,
     }),
   ],
   ["GET /org/invitations", () => ({ data: [] })],

@@ -224,7 +224,8 @@ export function SocialQuickCompose({
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="right" showCloseButton={false} className="w-[min(760px,100%)] gap-0 p-0 sm:max-w-[760px]" initialFocus={textRef}>
+        {/* Rộng hết màn dưới 760px: lớp gốc `data-[side=right]:w-3/4` mạnh hơn `w-*` thường nên ghi đè bằng đúng biến thể đó (390px từng chừa ~100px nền, ô Ngày bị cắt). */}
+        <SheetContent side="right" showCloseButton={false} className="gap-0 p-0 data-[side=right]:w-full sm:max-w-[760px]" initialFocus={textRef}>
           <SheetHeader className="flex-row items-center gap-2 border-b border-ax-line px-5 py-3">
             <div className="min-w-0 flex-1">
               <SheetTitle className="ax-text-subhead text-ax-ink">Tạo bài</SheetTitle>
@@ -282,7 +283,7 @@ export function SocialQuickCompose({
                 </ul>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid gap-2.5 sm:grid-cols-2">
                 <div>
                   <label htmlFor="qc-date" className="mb-1.5 block text-[13px] font-semibold text-ax-ink-2">Ngày</label>
                   <Input id="qc-date" type="date" variant="ax" value={scheduleAt.slice(0, 10)} onChange={(e) => { setTimeTouched(true); setScheduleAt(e.target.value ? `${e.target.value}T${scheduleAt.slice(11, 16) || "09:00"}` : "") }} aria-invalid={Boolean(schedErr) || undefined} className="w-full" />

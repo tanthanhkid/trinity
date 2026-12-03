@@ -41,4 +41,5 @@ Trên Git Bash (Windows), đặt `MSYS_NO_PATHCONV=1` để đường dẫn `/da
 | `contrast.mjs` | Bảng tương phản WCAG cho các cặp màu màn A–C dùng, cả sáng lẫn tối |
 | `ui-audit.mjs` | Đo tràn ngang, vùng chạm, focus, chuyển động |
 | `break-it.mjs` | 9 tình huống "cố tình phá", in bảng kết quả |
+| `layout-audit.mjs` | Đo bố cục bằng số ở 1440/1024/768/390/412: tràn ngang, phần tử ra ngoài màn, chữ rớt từng chữ, nút bấm chồng nhau (chạy tay: `node e2e/premium/layout-audit.mjs [đường-dẫn…]`) |
 | `probe.mjs` | Dò API của một trang |

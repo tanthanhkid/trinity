@@ -86,3 +86,15 @@ describe("ngăn Tạo bài: luôn đăng lên Fanpage đang chọn", () => {
     expect(body.ui.scheduleOn).toBe(false)
   })
 })
+
+describe("ngăn Tạo bài trên điện thoại (390px)", () => {
+  it("ngăn phủ hết bề ngang (không chừa dải nền bên trái); ô Ngày/Giờ xếp dọc dưới 640px", () => {
+    setup()
+    const sheet = document.querySelector('[data-slot="sheet-content"]') as HTMLElement
+    // Lớp mặc định `data-[side=right]:w-3/4` mạnh hơn `w-*` thường: phải ghi đè bằng đúng biến thể đó.
+    expect(sheet.className).toContain("data-[side=right]:w-full")
+    const grid = screen.getByLabelText("Ngày").closest(".grid") as HTMLElement
+    expect(grid.className).not.toMatch(/(^|\s)grid-cols-2/)
+    expect(grid.className).toContain("sm:grid-cols-2")
+  })
+})

@@ -133,7 +133,8 @@ export function MarketingHub() {
       </HeroCard>
       {s.isError && <ErrorState compact title="Không tải được số liệu marketing" error={s.error} onRetry={() => void s.refetch()} retrying={s.isFetching} />}
 
-      <div className="grid gap-3 lg:grid-cols-3">
+      {/* minmax(0,1fr): dải chip cuộn ngang trong một thẻ không được nong cột lưới quá bề ngang màn (390px tràn 5px). */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-3">
         <Box title="Việc cần làm" testId="marketing-todo">
           {s.isLoading ? <Skeleton className="h-16 w-full" /> : todo.length === 0 ? <Empty>Không có việc gì cần làm.</Empty> : todo.map((t) => <Row key={t.text} href={t.href} dot={t.tone}>{t.text}</Row>)}
         </Box>

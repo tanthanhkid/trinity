@@ -79,23 +79,27 @@ async function measure(page: Page) {
     const label = (el: Element) => `${el.tagName.toLowerCase()}${el.getAttribute('aria-label') ? `[${el.getAttribute('aria-label')}]` : ''} «${(el.textContent ?? '').trim().slice(0, 40)}»`
     const overflow: string[] = []
     const outside: string[] = []
-    /** Nằm trong một vùng cuộn ngang (vd hàng ảnh trên điện thoại): ra khỏi khung là chủ ý, phần thò ra bị vùng cuộn cắt. */
+    /**
+     * Vùng cuộn ngang CÓ CHỦ Ý — chỉ hàng ảnh trên điện thoại (`ul` `overflow-x-auto`). Thân ô soạn dưới 1024px cuộn dọc
+     * (`overflow-y-auto` khiến overflow-x tính ra `auto`) nhưng KHÔNG được miễn: thứ gì làm nó cuộn ngang vẫn là lỗi.
+     */
+    const isStrip = (e: Element) => e.tagName === 'UL' && ['auto', 'scroll'].includes(getComputedStyle(e).overflowX)
     const inScroller = (el: Element) => {
-      for (let e = el.parentElement; e && e !== root; e = e.parentElement) {
-        const ox = getComputedStyle(e).overflowX
-        if (ox === 'auto' || ox === 'scroll') return true
-      }
+      for (let e = el.parentElement; e && e !== root; e = e.parentElement) if (isStrip(e)) return true
       return false
     }
+    /** Có ::after tuyệt đối (vùng bấm nới kiểu `after:-inset-x-1`) ở chính nó hoặc con cháu. */
+    const hasHitArea = (el: Element) => [el, ...el.querySelectorAll('*')].some((e) => getComputedStyle(e, '::after').position === 'absolute')
     for (const el of [root, ...root.querySelectorAll('*')]) {
       if (!(el instanceof HTMLElement) || !visible(el)) continue
       const cs = getComputedStyle(el)
-      const scrolls = cs.overflowX === 'auto' || cs.overflowX === 'scroll'
+      const scrolls = isStrip(el)
       const ellipsis = cs.textOverflow === 'ellipsis'
       const formField = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement
-      // Vùng bấm nới bằng ::after tuyệt đối (vd `after:-inset-x-1`) vô hình, không phải tràn chữ.
-      // Chỉ miễn phần thò ra nhỏ (≤ 8px, cỡ `-inset-x-1`); chữ tràn thật vẫn bị bắt.
-      const hitArea = getComputedStyle(el, '::after').position === 'absolute' && el.scrollWidth - el.clientWidth <= 8
+      // Vùng bấm nới bằng ::after tuyệt đối (vd `after:-inset-x-1`) vô hình, cũng đẩy scrollWidth của khối cha vài px.
+      // Chỉ miễn phần thò ra nhỏ (≤ 8px) và chỉ khi có vùng bấm như thế; chữ tràn thật vẫn bị bắt.
+      const extra = el.scrollWidth - el.clientWidth
+      const hitArea = extra <= 8 && extra > 1 && hasHitArea(el)
       if (!scrolls && !ellipsis && !formField && !hitArea && el.scrollWidth > el.clientWidth + 1) overflow.push(`${label(el)} scrollWidth=${el.scrollWidth} clientWidth=${el.clientWidth}`)
       const b = el.getBoundingClientRect()
       if ((b.left < r.left - 1 || b.right > r.right + 1) && !inScroller(el)) outside.push(`${label(el)} [${Math.round(b.left)}..${Math.round(b.right)}] ngoài [${Math.round(r.left)}..${Math.round(r.right)}]`)

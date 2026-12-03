@@ -6,6 +6,7 @@
 //  - hai phần tử bấm được (đang thấy, không phải cha/con) không chồng lên nhau quá 6×6px.
 // API giả qua CDP Fetch (fixtures.mjs), Chrome hồ sơ tạm, không gọi máy chủ thật.
 // Chạy: node e2e/premium/layout-audit.mjs [đường-dẫn…]   (web chạy ở BASE_URL, xem README cùng thư mục). Mã thoát 1 nếu có lỗi.
+import { pathToFileURL } from "node:url"
 import { BASE_URL, launch, mockApi, signIn } from "./harness.mjs"
 import { handle } from "./fixtures.mjs"
 
@@ -44,7 +45,10 @@ export const measureLayout = () => {
   const vis = (el) => {
     const r = el.getBoundingClientRect()
     const cs = getComputedStyle(el)
-    return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0
+    if (!(r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none")) return false
+    // opacity không kế thừa: nút chỉ hiện khi hover nằm trong khối opacity-0 thì coi là ẩn.
+    for (let p = el; p && p !== document.documentElement; p = p.parentElement) if (Number(getComputedStyle(p).opacity) === 0) return false
+    return true
   }
   // Khung thấy được: cắt theo mọi tổ tiên có overflow khác visible (mục menu bị vùng cuộn che thì không tính phần bị che).
   const clipRect = (el) => {
@@ -83,11 +87,17 @@ export const measureLayout = () => {
     const t = (el.innerText || el.getAttribute("aria-label") || "").trim().replace(/\s+/g, " ").slice(0, 40)
     return `${el.tagName.toLowerCase()}${t ? ` «${t}»` : ""}`
   }
+  // Vùng cuộn ngang CÓ CHỦ ĐÍCH (dải tab, bảng rộng…). `main` (overflow-auto cho cuộn dọc) không tính — tràn ngang của nó
+  // kiểm riêng bên dưới.
   const inScroller = (el) => {
     for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
-      if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(p).overflowX)) return true
+      if (p.tagName === "MAIN") return false
+      if (/(auto|scroll)/.test(getComputedStyle(p).overflowX)) return true
     }
     return false
+  }
+  for (const m of document.querySelectorAll("main")) {
+    if (vis(m) && m.scrollWidth > m.clientWidth + 1) out.push(`tràn ngang trong main: scrollWidth ${m.scrollWidth} > ${m.clientWidth}`)
   }
   for (const el of document.querySelectorAll("button, a, input, textarea, select, h1, h2, h3, p, label, [role=button], img")) {
     if (!vis(el)) continue
@@ -142,12 +152,17 @@ export async function auditLayout(path, frameKey) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const pages = process.argv.slice(2).length ? process.argv.slice(2) : PAGES
   let bad = 0
   for (const path of pages) {
     for (const key of Object.keys(FRAMES)) {
-      const issues = await auditLayout(path, key)
+      let issues
+      try {
+        issues = await auditLayout(path, key)
+      } catch (e) {
+        issues = [`không mở được trang: ${String(e).split("\n")[0].slice(0, 160)}`]
+      }
       if (issues.length) {
         bad += issues.length
         console.log(`✗ ${path} @${key}`)

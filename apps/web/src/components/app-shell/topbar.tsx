@@ -141,9 +141,9 @@ export function ShellTopbar() {
               {initials}
             </AvatarFallback>
           </Avatar>
-          <span className="hidden whitespace-nowrap text-left leading-tight @4xl/topbar:block">
-            <span className="block text-sm font-medium">{displayName}</span>
-            <span className="block text-sm text-muted-foreground">
+          <span className="hidden max-w-48 min-w-0 whitespace-nowrap text-left leading-tight @4xl/topbar:block">
+            <span className="block truncate text-sm font-medium">{displayName}</span>
+            <span className="block truncate text-sm text-muted-foreground">
               {roleNames}
             </span>
           </span>

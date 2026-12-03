@@ -1,6 +1,7 @@
 import apiClient from './api-client'
 import { fromBootstrap } from './bootstrap'
 import { getAccessToken } from './token-storage'
+import { isNoOrgToken } from './jwt-exp'
 import { scrubBreadcrumb, scrubPostHogEvent, scrubSentryEvent } from './monitoring-filters'
 
 /**
@@ -20,7 +21,9 @@ let sentry: SentryModule | null = null
 let posthog: PostHogClient | null = null
 
 async function fetchIdentity(): Promise<string | null> {
-  if (!getAccessToken()) return null
+  const token = getAccessToken()
+  // Chưa đăng nhập, hoặc phiên «chưa có công ty» (endpoint thuộc công ty ⇒ 401): không gắn danh tính.
+  if (!token || isNoOrgToken(token)) return null
   try {
     const data = await fromBootstrap<{ user: string | null }>('telemetry_identity', async () =>
       (await apiClient.get<{ user: string | null }>('/telemetry/identity')).data,

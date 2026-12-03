@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { decodeJwtExpMs } from '@/lib/jwt-exp'
+import { decodeJwtExpMs, decodeJwtType, isNoOrgToken } from '@/lib/jwt-exp'
 
 function makeToken(payload: Record<string, unknown>): string {
   const b64 = (o: unknown): string =>
@@ -35,5 +35,21 @@ describe('decodeJwtExpMs', () => {
 
   it('null khi payload không decode được (base64 hỏng)', () => {
     expect(decodeJwtExpMs('aaa.@@@notbase64@@@.sig')).toBeNull()
+  })
+})
+
+describe('decodeJwtType / isNoOrgToken', () => {
+  it('token công ty thường: không có type', () => {
+    expect(decodeJwtType(makeToken({ sub: 1, exp: 1 }))).toBeNull()
+    expect(isNoOrgToken(makeToken({ sub: 1, exp: 1 }))).toBe(false)
+  })
+  it('token «chưa có công ty»', () => {
+    expect(decodeJwtType(makeToken({ sub: 1, type: 'no_org' }))).toBe('no_org')
+    expect(isNoOrgToken(makeToken({ sub: 1, type: 'no_org' }))).toBe(true)
+  })
+  it('token hỏng / null: không phải no_org', () => {
+    expect(isNoOrgToken(null)).toBe(false)
+    expect(isNoOrgToken('a.b')).toBe(false)
+    expect(isNoOrgToken('a.@@@.c')).toBe(false)
   })
 })

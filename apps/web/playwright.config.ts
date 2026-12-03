@@ -103,6 +103,8 @@ export default defineConfig({
           { name: 'rbac-ui', testMatch: /rbac-ui\.spec\.ts/, dependencies: readDeps },
           { name: 'rbac-api', testMatch: /rbac-api\.spec\.ts/, dependencies: readDeps },
         ]),
+    // Bố cục ô soạn bài theo chiều rộng khung chứa (wizard + màn soạn), 6 cỡ màn tự khai trong spec.
+    { name: 'composer-layout', testMatch: /composer-layout\.spec\.ts/, dependencies: ['setup'], use: { trace: 'off' as const } },
     // Chuẩn thiết kế chạy ở 3 khung (điện thoại / iPad / máy tính) — xem `design/*.spec.ts`.
     ...(phase === 'flows' ? [] : FRAME_KEYS).map((f) => ({
       name: `design-${f}`,

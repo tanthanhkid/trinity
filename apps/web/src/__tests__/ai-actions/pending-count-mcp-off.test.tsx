@@ -4,10 +4,10 @@ import { renderHook, waitFor } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 
 /** Bản tự host tắt Kết nối AI: route `/integrations/ai-actions/*` không gắn (404) ⇒ web không được gọi (badge mỗi phút). */
-const h = vi.hoisted(() => ({ get: vi.fn(), mcpUrl: null as string | null }))
+const h = vi.hoisted(() => ({ get: vi.fn(), mcpUrl: null as string | null, statusError: false }))
 vi.mock("@/lib/api-client", () => ({ default: { get: h.get } }))
 vi.mock("@/lib/bootstrap", () => ({ fromBootstrap: (_k: string, fetcher: () => Promise<unknown>) => fetcher() }))
-vi.mock("@/hooks/use-setup-status", () => ({ useSetupStatus: () => ({ data: { mcp_url: h.mcpUrl } }) }))
+vi.mock("@/hooks/use-setup-status", () => ({ useSetupStatus: () => (h.statusError ? { data: undefined, isError: true } : { data: { mcp_url: h.mcpUrl }, isError: false }) }))
 
 import { useAiActionsPendingCount } from "@/hooks/ai-actions/use-ai-actions"
 import { usePendingAiActions, useRecentAiActions } from "@/app/(dashboard)/dashboard/_components/use-home-data"
@@ -18,6 +18,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 describe("Hoạt động AI khi máy chủ tắt Kết nối AI", () => {
   beforeEach(() => {
+    h.statusError = false
     h.get.mockReset()
     h.get.mockResolvedValue({ data: { pending: 3, data: [], next_cursor: null } })
   })
@@ -38,5 +39,11 @@ describe("Hoạt động AI khi máy chủ tắt Kết nối AI", () => {
     const a = renderHook(() => useAiActionsPendingCount(), { wrapper })
     await waitFor(() => expect(a.result.current.data).toBe(3))
     expect(h.get).toHaveBeenCalledWith("/integrations/ai-actions/pending-count")
+  })
+
+  it("/setup/status lỗi ⇒ không biết, vẫn gọi như trước (badge không biến mất khi đang bật)", async () => {
+    h.statusError = true
+    const a = renderHook(() => useAiActionsPendingCount(), { wrapper })
+    await waitFor(() => expect(a.result.current.data).toBe(3))
   })
 })

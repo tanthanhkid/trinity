@@ -98,7 +98,7 @@ export function WebhookInPanel({ keyReady }: { keyReady: boolean }) {
       )}
 
       <p className="text-sm text-muted-foreground">
-        Nhận khách hàng từ landing page, form, hệ thống khác qua một đường dẫn riêng có mã bí mật. Khách tạo ra thuộc sale nhận mặc định; trùng SĐT thì chỉ ghi thêm ghi chú vào khách cũ.
+        Nhận khách hàng từ landing page, form, hệ thống khác qua một đường dẫn riêng có mã bí mật. Khách tạo ra thuộc người nhận khách mặc định; trùng SĐT thì chỉ ghi thêm ghi chú vào khách cũ.
       </p>
 
       {!keyReady && (

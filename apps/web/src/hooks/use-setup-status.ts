@@ -30,7 +30,7 @@ export function useSetupStatus() {
     staleTime: 30_000,
     retry: 1,
   })
-  return { data: q.data, status: (q.data?.status ?? "da_dung") as SetupStatus, isLoading: q.isLoading, refetch: q.refetch }
+  return { data: q.data, status: (q.data?.status ?? "da_dung") as SetupStatus, isLoading: q.isLoading, isError: q.isError, refetch: q.refetch }
 }
 
 /** Nút "Hoàn tất" ở màn Bắt đầu (dang_dung → da_dung). */

@@ -122,7 +122,7 @@ export function ReassignContactSaleButton({
                 emptyText="Không có người phụ trách phù hợp trong phạm vi quản lý"
               />
               <p className="mt-1 text-sm text-muted-foreground">
-                Mặc định là sale đang phụ trách khách hàng này. Chọn sale khác để chuyển.
+                Mặc định là người đang phụ trách khách hàng này. Chọn người khác để chuyển.
               </p>
             </div>
             <div>

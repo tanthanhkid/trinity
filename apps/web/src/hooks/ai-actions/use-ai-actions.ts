@@ -11,10 +11,12 @@ export const AI_ACTIONS_KEY = ["integrations", "ai-actions"] as const
 
 /**
  * Máy chủ có bật Kết nối AI không (route `/integrations/ai-actions/*` chỉ gắn khi bật; tắt ⇒ 404). Dấu hiệu: `mcp_url` của
- * `/setup/status` (cùng điều kiện bật phía máy chủ, đã có trong bootstrap). Chưa tải xong ⇒ coi như chưa bật (không gọi).
+ * `/setup/status` (cùng điều kiện bật phía máy chủ, đã có trong bootstrap). Chưa tải xong ⇒ chờ (không gọi); `/setup/status`
+ * lỗi ⇒ không biết ⇒ vẫn gọi như trước (chịu 404 nếu tắt) để badge/danh sách không biến mất khi Kết nối AI đang bật.
  */
 export function useAiActionsAvailable(): boolean {
-  return !!useSetupStatus().data?.mcp_url
+  const { data, isError } = useSetupStatus()
+  return data ? !!data.mcp_url : isError
 }
 
 /** Lịch sử hoạt động AI CỦA MÌNH ('pending' = chỉ chờ duyệt, 'done' = tất cả) (BE chỉ trả của chính người đăng nhập). Lỗi → throw. Phân trang: component PHẢI gọi `fetchNextPage()`. */

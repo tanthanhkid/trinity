@@ -56,4 +56,13 @@ describe("useActiveTabInView", () => {
     await act(async () => rerender(<Strip active={5} />))
     expect(list.scrollLeft).toBe(900 - 300) // tab cuối: cuộn tới hết dải (không vượt)
   })
+
+  it("node con thêm vào (badge) mà tab đang chọn không đổi ⇒ không kéo dải về", async () => {
+    const { getByTestId } = render(<Strip active={5} />)
+    const list = getByTestId("strip")
+    fakeLayout(list, Array.from(list.children) as HTMLElement[])
+    list.scrollLeft = 0 // người dùng vuốt về đầu
+    await act(async () => { list.appendChild(document.createElement("span")) })
+    expect(list.scrollLeft).toBe(0)
+  })
 })

@@ -276,7 +276,7 @@ function NewContactForm() {
                   <FieldError>{errors.deal_assigned_to.message}</FieldError>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  Chọn sale để tự tạo thương vụ và chia sẻ khách hàng với sale được gán.
+                  Chọn người phụ trách để tự tạo thương vụ và chia sẻ khách hàng với người được gán.
                 </p>
               </div>
             )}

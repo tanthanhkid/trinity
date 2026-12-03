@@ -137,6 +137,8 @@ export default function LoginPage() {
 
   /** Lượt kiểm phiên cũ; đăng nhập mới (`finish`) tăng số ⇒ kết quả kiểm cũ về muộn bị bỏ (không xoá token vừa cấp). */
   const sessionCheck = useRef(0)
+  /** Đang hỏi `/auth/me` cho phiên còn trong máy ⇒ hiện vòng chờ thay form. */
+  const [checkingSession, setCheckingSession] = useState(false)
   // Đã đăng nhập (store có người dùng + đủ token trong máy) ⇒ hỏi `/auth/me` (api-client tự làm mới token hết hạn):
   // còn phiên thì vào thẳng Tổng quan (hoặc `next`), không thì dọn như cũ. Còn lại LUÔN clear vì stale
   // trinity_access_token / trinity_refresh_token trong localStorage có thể còn dù Zustand store đã null (race giữa logout
@@ -154,9 +156,24 @@ export default function LoginPage() {
     if (!st.user && !st.noOrg) return reset()
     if (st.noOrg) return router.replace(NO_ORG_PATH)
     const gen = ++sessionCheck.current
+    // Khoá form trong lúc kiểm: api-client có thể đang làm mới token của phiên cũ — đăng nhập tài khoản khác cùng lúc
+    // thì token cũ ghi đè token mới.
+    queueMicrotask(() => setCheckingSession(true))
     getMe().then(
-      () => { if (gen === sessionCheck.current) router.replace(landingPath({}, readNext())) },
-      () => { if (gen === sessionCheck.current) reset() },
+      (me) => {
+        if (gen !== sessionCheck.current) return
+        const raw = me as { noOrg?: boolean; no_org?: boolean }
+        router.replace(landingPath({ noOrg: raw.noOrg === true || raw.no_org === true }, readNext()))
+      },
+      (err) => {
+        if (gen !== sessionCheck.current) return
+        const status = (err as { response?: { status?: number } })?.response?.status
+        // Chỉ phiên bị từ chối (401/403) mới dọn; mạng/5xx thì giữ phiên, vào Tổng quan (màn đó tự báo lỗi tải).
+        if (status === 401 || status === 403) {
+          reset()
+          setCheckingSession(false)
+        } else router.replace(landingPath({}, readNext()))
+      },
     )
   }, [hasHydrated]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -218,6 +235,14 @@ export default function LoginPage() {
   }
 
   const shownError = loginError ?? urlError
+
+  if (checkingSession) {
+    return (
+      <div className="grid min-h-dvh place-items-center bg-background" role="status" aria-label="Đang kiểm phiên đăng nhập">
+        <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden />
+      </div>
+    )
+  }
 
   return (
     <div className="grid min-h-dvh lg:grid-cols-2">

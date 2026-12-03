@@ -28,14 +28,18 @@ export function useActiveTabInView<T extends HTMLElement>(): (el: T | null) => v
   const [list, setList] = useState<T | null>(null)
   useEffect(() => {
     if (!list) return
-    const run = () => {
+    let last: HTMLElement | null = null
+    const reveal = (force: boolean) => {
       const item = list.querySelector<HTMLElement>(ACTIVE)
-      if (item) revealInList(list, item)
+      // Chỉ cuộn khi tab đang chọn ĐỔI (hoặc mở màn / đổi cỡ): badge số đếm hiện ra không kéo dải về khi người dùng đang vuốt.
+      if (!item || (!force && item === last)) return
+      last = item
+      revealInList(list, item)
     }
-    run()
-    const mo = new MutationObserver(run)
+    reveal(true)
+    const mo = new MutationObserver(() => reveal(false))
     mo.observe(list, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-active", "aria-current"] })
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(run)
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => reveal(true))
     ro?.observe(list)
     return () => {
       mo.disconnect()

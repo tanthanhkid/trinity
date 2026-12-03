@@ -1,5 +1,6 @@
 "use client"
 
+import { useCallback } from "react"
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -48,10 +49,19 @@ function TabsList({
   className,
   variant = "default",
   layout = "compact",
+  ref: outerRef,
   ...props
 }: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
-  // Dải tab cuộn ngang trên điện thoại ⇒ tab đang chọn tự cuộn vào tầm nhìn.
-  const ref = useActiveTabInView<HTMLDivElement>()
+  // Dải tab cuộn ngang trên điện thoại ⇒ tab đang chọn tự cuộn vào tầm nhìn. Gộp với ref của nơi gọi (nếu có).
+  const inView = useActiveTabInView<HTMLDivElement>()
+  const ref = useCallback(
+    (el: HTMLDivElement | null) => {
+      inView(el)
+      if (typeof outerRef === "function") outerRef(el)
+      else if (outerRef) (outerRef as { current: HTMLDivElement | null }).current = el
+    },
+    [inView, outerRef],
+  )
   return (
     <TabsPrimitive.List
       ref={ref}

@@ -62,8 +62,28 @@ describe('/login khi đã đăng nhập', () => {
     expect(h.clearTokens).not.toHaveBeenCalled()
   })
 
-  it('phiên chết (/auth/me lỗi) ⇒ ở lại đăng nhập, dọn token', async () => {
-    h.getMe.mockRejectedValue(new Error('401'))
+  it('máy chủ lỗi tạm (5xx/mạng) ⇒ giữ phiên, vẫn vào Tổng quan', async () => {
+    h.getMe.mockRejectedValue({ response: { status: 502 } })
+    await renderLogin()
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith('/dashboard'))
+    expect(h.clearTokens).not.toHaveBeenCalled()
+  })
+
+  it('/auth/me báo phiên chưa có công ty ⇒ màn riêng', async () => {
+    h.getMe.mockResolvedValue({ no_org: true })
+    await renderLogin()
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith('/chua-co-cong-ty'))
+  })
+
+  it('đang kiểm phiên ⇒ form bị thay bằng vòng chờ', async () => {
+    h.getMe.mockReturnValue(new Promise(() => {}))
+    const { findByRole, queryByRole } = await renderLogin()
+    expect(await findByRole('status', { name: /đang kiểm phiên/i })).toBeTruthy()
+    expect(queryByRole('button', { name: /^đăng nhập$/i })).toBeNull()
+  })
+
+  it('phiên chết (/auth/me 401) ⇒ ở lại đăng nhập, dọn token', async () => {
+    h.getMe.mockRejectedValue({ response: { status: 401 } })
     await renderLogin()
     await waitFor(() => expect(h.clearTokens).toHaveBeenCalled())
     expect(h.clearAuth).toHaveBeenCalled()

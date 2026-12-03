@@ -71,13 +71,22 @@ async function measure(page: Page) {
       for (let e: Element | null = el; e && e !== root.parentElement; e = e.parentElement) {
         const cs = getComputedStyle(e)
         if (cs.display === 'none' || cs.visibility === 'hidden') return false
-        if (cs.position === 'absolute' && cs.clip !== 'auto' && cs.clip !== '') return false
+        // sr-only: Tailwind v4 dùng `clip-path: inset(50%)` (bản cũ `clip: rect(0 0 0 0)`); con của khối sr-only cũng ẩn.
+        if (cs.position === 'absolute' && ((cs.clip !== 'auto' && cs.clip !== '') || cs.clipPath !== 'none')) return false
       }
       return true
     }
     const label = (el: Element) => `${el.tagName.toLowerCase()}${el.getAttribute('aria-label') ? `[${el.getAttribute('aria-label')}]` : ''} «${(el.textContent ?? '').trim().slice(0, 40)}»`
     const overflow: string[] = []
     const outside: string[] = []
+    /** Nằm trong một vùng cuộn ngang (vd hàng ảnh trên điện thoại): ra khỏi khung là chủ ý, phần thò ra bị vùng cuộn cắt. */
+    const inScroller = (el: Element) => {
+      for (let e = el.parentElement; e && e !== root; e = e.parentElement) {
+        const ox = getComputedStyle(e).overflowX
+        if (ox === 'auto' || ox === 'scroll') return true
+      }
+      return false
+    }
     for (const el of [root, ...root.querySelectorAll('*')]) {
       if (!(el instanceof HTMLElement) || !visible(el)) continue
       const cs = getComputedStyle(el)
@@ -85,10 +94,11 @@ async function measure(page: Page) {
       const ellipsis = cs.textOverflow === 'ellipsis'
       const formField = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement
       // Vùng bấm nới bằng ::after tuyệt đối (vd `after:-inset-x-1`) vô hình, không phải tràn chữ.
-      const hitArea = getComputedStyle(el, '::after').position === 'absolute'
+      // Chỉ miễn phần thò ra nhỏ (≤ 8px, cỡ `-inset-x-1`); chữ tràn thật vẫn bị bắt.
+      const hitArea = getComputedStyle(el, '::after').position === 'absolute' && el.scrollWidth - el.clientWidth <= 8
       if (!scrolls && !ellipsis && !formField && !hitArea && el.scrollWidth > el.clientWidth + 1) overflow.push(`${label(el)} scrollWidth=${el.scrollWidth} clientWidth=${el.clientWidth}`)
       const b = el.getBoundingClientRect()
-      if (b.left < r.left - 1 || b.right > r.right + 1) outside.push(`${label(el)} [${Math.round(b.left)}..${Math.round(b.right)}] ngoài [${Math.round(r.left)}..${Math.round(r.right)}]`)
+      if ((b.left < r.left - 1 || b.right > r.right + 1) && !inScroller(el)) outside.push(`${label(el)} [${Math.round(b.left)}..${Math.round(b.right)}] ngoài [${Math.round(r.left)}..${Math.round(r.right)}]`)
     }
     const cards = [...root.querySelectorAll('[role="radiogroup"][aria-label="Thời điểm đăng"] > *')].filter(visible).map((el) => {
       const b = el.getBoundingClientRect()
@@ -173,8 +183,14 @@ for (const size of SIZES) {
           if (extra) fs.copyFileSync(path.join(shots, file), path.join(extra, file))
         }
 
+        /** Chờ phông + hai khung hình (container query tính lại) thay cho đồng hồ thật. */
+        const settle = () => page.evaluate(async () => {
+          await document.fonts.ready
+          await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))
+        })
+
         // 1) Như ảnh lỗi: bài trống, 0 kênh.
-        await page.waitForTimeout(300)
+        await settle()
         check(await measure(page), size.viewport.width)
         await shot('trong')
 
@@ -188,7 +204,9 @@ for (const size of SIZES) {
           await expect(root.getByRole('radiogroup', { name: 'Thời điểm đăng' })).toBeVisible()
         }
         await expect(root.getByRole('radiogroup', { name: 'Thời điểm đăng' })).toBeVisible()
-        await page.waitForTimeout(500)
+        // Xem trước đã có bài (phản hồi giả lập về) rồi mới đo.
+        await expect(root.locator('aside[aria-label="Xem trước"]').getByText(CONTENT.slice(0, 30))).toBeVisible()
+        await settle()
         const m = await measure(page)
         expect.soft(m.cards.length, 'đủ 4 thẻ «Khi nào đăng»').toBe(4)
         check(m, size.viewport.width)
@@ -197,7 +215,7 @@ for (const size of SIZES) {
         // 3) Lặp lại: thêm ô lịch lặp, vẫn không tràn.
         await root.locator('label', { hasText: 'Lặp lại' }).click() // ::after của nhãn phủ cả thẻ, bấm nhãn như người dùng
         await expect(root.getByRole('radio', { name: 'Lặp lại' })).toBeChecked()
-        await page.waitForTimeout(200)
+        await settle()
         check(await measure(page), size.viewport.width)
 
         // Mobile (#720): wizard không phủ toàn màn, «Sửa» quay lại được; màn soạn riêng có ✕.

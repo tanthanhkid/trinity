@@ -19,7 +19,7 @@ const channel = process.env.E2E_BROWSER_CHANNEL
 const useChannel = channel && channel !== 'chromium' ? { channel } : {}
 const allowWrite = process.env.E2E_ALLOW_WRITE === '1'
 /**
- * `E2E_PHASE` do `e2e/run-full.mjs` đặt: `read` = seed + các project đọc (smoke/rbac/design); `flows` = chỉ luồng ghi
+ * `E2E_PHASE` do `e2e/run-full.mjs` đặt: `read` = seed + các project đọc (smoke/rbac/design/composer-layout); `flows` = chỉ luồng ghi
  * (dùng dữ liệu seed trong manifest); không đặt = một lần chạy (seed → project chọn → cleanup làm teardown). Tách pha
  * vì (1) Playwright BỎ QUA project phụ thuộc khi 1 project đọc đỏ — lỗi sản phẩm đã ghi nhận không được chặn flows;
  * (2) flow bật/tắt công tắc tính năng tổ chức không được chạy song song với smoke.

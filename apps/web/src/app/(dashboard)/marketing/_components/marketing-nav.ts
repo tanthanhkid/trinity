@@ -40,7 +40,7 @@ export const MK = {
 } as const
 
 export const MARKETING_ITEMS: readonly MarketingItem[] = [
-  { href: MK.calendar, label: "Lịch & bài đăng", group: "noi-dung", feature: "social_posting", also: [MK.posts, MK.compose, MK.channels] },
+  { href: MK.calendar, label: "Lịch & bài đăng", group: "noi-dung", feature: "social_posting", also: [MK.posts, MK.channels] },
   { href: MK.drafts, label: "Bản nháp", group: "noi-dung", feature: "social_posting" },
   { href: MK.library, label: "Thư viện ảnh, mẫu câu", group: "noi-dung", feature: "social_posting" },
   { href: MK.comments, label: "Trả lời bình luận", group: "tu-dong", feature: "facebook_page" },

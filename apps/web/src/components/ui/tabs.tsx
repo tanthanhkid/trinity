@@ -1,9 +1,11 @@
 "use client"
 
+import { useCallback, type Ref, type RefObject } from "react"
 import { Tabs as TabsPrimitive } from "@base-ui/react/tabs"
 import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
+import { useActiveTabInView } from "@/hooks/use-active-tab-in-view"
 
 function Tabs({
   className,
@@ -43,14 +45,37 @@ const tabsListVariants = cva(
   }
 )
 
+/** Gán phần tử cho ref của nơi gọi (hàm hoặc object); trả hàm dọn nếu callback ref trả về. */
+function setRef<T>(ref: Ref<T> | undefined, value: T | null): void | (() => void) {
+  if (typeof ref === "function") return ref(value) as void | (() => void)
+  if (ref) (ref as RefObject<T | null>).current = value
+}
+
 function TabsList({
   className,
   variant = "default",
   layout = "compact",
+  ref: outerRef,
   ...props
 }: TabsPrimitive.List.Props & VariantProps<typeof tabsListVariants>) {
+  // Dải tab cuộn ngang trên điện thoại ⇒ tab đang chọn tự cuộn vào tầm nhìn. Gộp với ref của nơi gọi (nếu có).
+  const inView = useActiveTabInView<HTMLDivElement>()
+  const ref = useCallback(
+    (el: HTMLDivElement | null) => {
+      inView(el)
+      const cleanup = setRef(outerRef, el)
+      // React 19: callback ref trả hàm dọn ⇒ React gọi hàm này thay vì gọi lại với null.
+      return () => {
+        inView(null)
+        if (typeof cleanup === "function") cleanup()
+        else setRef(outerRef, null)
+      }
+    },
+    [inView, outerRef],
+  )
   return (
     <TabsPrimitive.List
+      ref={ref}
       data-slot="tabs-list"
       data-variant={variant}
       className={cn(tabsListVariants({ variant, layout }), className)}

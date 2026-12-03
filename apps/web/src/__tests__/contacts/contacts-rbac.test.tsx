@@ -118,7 +118,7 @@ describe("/contacts/new — theo contacts.create + deals.manage", () => {
     grant({ "contacts.create": "own" })
     renderNew()
     expect(screen.getByText("Thêm khách hàng mới")).toBeInTheDocument()
-    expect(screen.queryByText("Gán thương vụ cho sale phụ trách")).toBeNull()
+    expect(screen.queryByText("Gán thương vụ cho người phụ trách")).toBeNull()
   })
 
   it("lưu khi chưa chọn nguồn → câu tiếng Việt, không lộ lỗi zod tiếng Anh", async () => {
@@ -133,7 +133,7 @@ describe("/contacts/new — theo contacts.create + deals.manage", () => {
   it("có deals.manage → hiện ô tìm người nhận thương vụ (không còn cascade theo cấp quản lý)", () => {
     grant({ "contacts.create": "own", "deals.manage": "subtree" })
     renderNew()
-    expect(screen.getByText("Gán thương vụ cho sale phụ trách")).toBeInTheDocument()
+    expect(screen.getByText("Gán thương vụ cho người phụ trách")).toBeInTheDocument()
     expect(screen.getByPlaceholderText(/Gõ tên hoặc email nhân viên/)).toBeInTheDocument()
     expect(screen.queryByText("Chọn trưởng phòng")).toBeNull()
   })

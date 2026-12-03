@@ -10,6 +10,8 @@ import { aiActionHref, parseAiActionId } from "@/components/ai-actions/ai-action
 
 const mockGet = vi.fn()
 vi.mock("@/lib/api-client", () => ({ default: { get: (...a: unknown[]) => mockGet(...a) } }))
+// Máy chủ bật Kết nối AI (badge/đề xuất chỉ gọi khi `/setup/status` có `mcp_url`).
+vi.mock("@/hooks/use-setup-status", () => ({ useSetupStatus: () => ({ data: { mcp_url: "https://crm.example.vn/mcp" } }) }))
 import { AiActionsNavBadge } from "@/components/app-shell/ai-actions-nav-badge"
 
 describe("thông báo ai_action.created (whitelist FE)", () => {

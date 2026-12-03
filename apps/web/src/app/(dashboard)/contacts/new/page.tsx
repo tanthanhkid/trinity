@@ -264,7 +264,7 @@ function NewContactForm() {
             </div>
             {canAssignDeal && (
               <div className="flex flex-col gap-1.5">
-                <Label>Gán thương vụ cho sale phụ trách</Label>
+                <Label>Gán thương vụ cho người phụ trách</Label>
                 <DealAssigneePicker
                   value={dealAssignedTo}
                   invalid={!!errors.deal_assigned_to}
@@ -276,7 +276,7 @@ function NewContactForm() {
                   <FieldError>{errors.deal_assigned_to.message}</FieldError>
                 )}
                 <p className="text-xs text-muted-foreground">
-                  Chọn sale để tự tạo thương vụ và chia sẻ khách hàng với sale được gán.
+                  Chọn người phụ trách để tự tạo thương vụ và chia sẻ khách hàng với người được gán.
                 </p>
               </div>
             )}
@@ -493,7 +493,7 @@ function NewContactForm() {
             <p className="font-semibold">Trước khi lưu</p>
             <ul className="list-disc space-y-1 pl-4">
               <li>Số điện thoại là bắt buộc và không sửa được sau khi tạo.</li>
-              <li>Điền càng đủ thông tin, Sale chăm sóc càng chính xác.</li>
+              <li>Điền càng đủ thông tin, việc chăm sóc khách càng chính xác.</li>
               <li>Khách hàng trùng SĐT với người khác sẽ bị từ chối lưu.</li>
             </ul>
           </CardContent>

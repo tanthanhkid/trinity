@@ -3,10 +3,21 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import apiClient from "@/lib/api-client"
 import { fromBootstrap } from "@/lib/bootstrap"
+import { useSetupStatus } from "@/hooks/use-setup-status"
 import type { AiAction, AiActionPage } from "@/lib/ai-actions"
 
 const BASE = "/integrations/ai-actions"
 export const AI_ACTIONS_KEY = ["integrations", "ai-actions"] as const
+
+/**
+ * Máy chủ có bật Kết nối AI không (route `/integrations/ai-actions/*` chỉ gắn khi bật; tắt ⇒ 404). Dấu hiệu: `mcp_url` của
+ * `/setup/status` (cùng điều kiện bật phía máy chủ, đã có trong bootstrap). Chưa tải xong ⇒ chờ (không gọi); `/setup/status`
+ * lỗi ⇒ không biết ⇒ vẫn gọi như trước (chịu 404 nếu tắt) để badge/danh sách không biến mất khi Kết nối AI đang bật.
+ */
+export function useAiActionsAvailable(): boolean {
+  const { data, isError } = useSetupStatus()
+  return data ? !!data.mcp_url : isError
+}
 
 /** Lịch sử hoạt động AI CỦA MÌNH ('pending' = chỉ chờ duyệt, 'done' = tất cả) (BE chỉ trả của chính người đăng nhập). Lỗi → throw. Phân trang: component PHẢI gọi `fetchNextPage()`. */
 export function useAiActions(status: "pending" | "done", enabled = true) {
@@ -61,11 +72,12 @@ function toPendingCount(raw: unknown): number {
   return typeof n === "number" && n > 0 ? n : 0
 }
 
-/** Số đề xuất đang chờ mình duyệt (badge). 404 (tính năng tắt) / lỗi ⇒ query lỗi ⇒ UI không hiện badge. */
+/** Số đề xuất đang chờ mình duyệt (badge). Máy chủ tắt Kết nối AI ⇒ không gọi (không 404 mỗi phút); lỗi ⇒ UI không hiện badge. */
 export function useAiActionsPendingCount(enabled = true) {
+  const available = useAiActionsAvailable()
   return useQuery<number>({
     queryKey: [...AI_ACTIONS_KEY, "pending-count"],
-    enabled,
+    enabled: enabled && available,
     retry: false,
     staleTime: 30_000,
     refetchInterval: 60_000,

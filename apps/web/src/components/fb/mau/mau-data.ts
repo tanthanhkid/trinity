@@ -275,7 +275,7 @@ export const MAU: readonly Mau[] = [
     fields: [{ key: "gio", label: "Giờ đăng" }, { key: "c1", label: "Bài 1" }, { key: "c2", label: "Bài 2" }, { key: "c3", label: "Bài 3" }],
     vd: {
       banh: { gio: "19:30", c1: "Mẫu bánh mới tuần này", c2: "Khách khoe bánh sinh nhật", c3: "Cuối tuần giảm 10% bánh bắp sữa" },
-      tt: { gio: "20:00", c1: "Hàng mới về", c2: "Khách mặc đẹp", c3: "Sale cuối tuần" },
+      tt: { gio: "20:00", c1: "Hàng mới về", c2: "Khách mặc đẹp", c3: "Ưu đãi cuối tuần" },
       spa: { gio: "11:00", c1: "Dịch vụ mới", c2: "Trước – sau của khách", c3: "Ưu đãi cuối tuần" },
     },
     posts: (v) => [1, 3, 5].map((d, i) => ({ inDays: d, time: v.gio, title: v[`c${i + 1}`], content: `${v[`c${i + 1}`]} — nhắn {shop} để đặt nha!` })),

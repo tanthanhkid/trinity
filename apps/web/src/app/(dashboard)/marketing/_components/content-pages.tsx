@@ -23,6 +23,7 @@ import { SocialQueueDialog } from "./social/social-queue"
 import { SocialQuickCompose } from "./social/social-quick-compose"
 import { accountsForPage, type AccountScope } from "./social/social-schedule"
 import { cn } from "@/lib/utils"
+import { useActiveTabInView } from "@/hooks/use-active-tab-in-view"
 import { MK } from "./marketing-nav"
 import { SocialChannels } from "./social/social-channels"
 import { SocialComposer } from "./social/social-composer"
@@ -39,8 +40,9 @@ const num = (v: string | null) => Number(v) || undefined
 function ContentTabs() {
   const path = (usePathname() ?? "").replace(/\/+$/, "")
   const tabs = [[MK.calendar, "Lịch"], [MK.posts, "Bài đã đăng"], [MK.channels, "Kênh đăng bài"]] as const
+  const ref = useActiveTabInView<HTMLElement>()
   return (
-    <nav aria-label="Lịch và bài đăng" className="inline-flex max-w-full gap-1 overflow-x-auto rounded-[10px] bg-ax-sunken p-1 shadow-ax-inset">
+    <nav ref={ref} aria-label="Lịch và bài đăng" className="inline-flex max-w-full gap-1 overflow-x-auto rounded-[10px] bg-ax-sunken p-1 shadow-ax-inset">
       {tabs.map(([href, label]) => (
         <Link key={href} href={href} aria-current={path === href ? "page" : undefined}
           className={cn("inline-flex h-9 shrink-0 items-center rounded-md px-3.5 text-sm font-medium text-ax-ink-2 max-sm:h-11",

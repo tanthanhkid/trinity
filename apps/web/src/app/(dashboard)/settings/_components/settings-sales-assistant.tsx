@@ -143,7 +143,7 @@ export function SettingsSalesAssistant() {
           {staleQ.data && !staleQ.data.job_enabled ? (
             <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">Job gửi tổng hợp sáng đang TẮT trên máy chủ (đặt STALE_REMINDERS_ENABLED=true để bật).</p>
           ) : null}
-          <p className="text-sm text-muted-foreground">Mỗi sáng gửi thông báo cho người phụ trách và trưởng nhóm: khách/deal im lặng quá N ngày, việc quá hạn, lịch hẹn nhắc bị lỡ. Sale chỉ nhận việc của mình; trưởng nhóm nhận thêm của cấp dưới.</p>
+          <p className="text-sm text-muted-foreground">Mỗi sáng gửi thông báo cho người phụ trách và trưởng nhóm: khách/deal im lặng quá N ngày, việc quá hạn, lịch hẹn nhắc bị lỡ. Người phụ trách chỉ nhận việc của mình; trưởng nhóm nhận thêm của cấp dưới.</p>
           <div className="flex flex-wrap gap-4">
             <NumField id="st-contact" label="Khách im lặng quá (ngày)" value={stale.contact_days} onChange={(n) => setStale({ ...stale, contact_days: n })} />
             <NumField id="st-deal" label="Deal đứng yên quá (ngày)" value={stale.deal_days} onChange={(n) => setStale({ ...stale, deal_days: n })} />

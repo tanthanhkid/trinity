@@ -17,7 +17,7 @@ import type { InboundSource, SimpleOption } from "./webhook-types"
 
 const schema = z.object({
   name: z.string().trim().min(1, "Nhập tên nguồn").max(100, "Tối đa 100 ký tự"),
-  default_assignee_id: z.string().min(1, "Chọn sale nhận khách"),
+  default_assignee_id: z.string().min(1, "Chọn người nhận khách"),
   contact_source_id: z.string().min(1, "Chọn nguồn khách"),
   signed: z.boolean(),
 })
@@ -72,7 +72,7 @@ export function WebhookSourceDialog({
 
           <div className="space-y-1.5">
             <Controller control={control} name="default_assignee_id" render={({ field }) => (
-              <OptionSelect label="Sale nhận khách" value={field.value} options={toOptions(assignees)} onChange={field.onChange} placeholder="Chọn sale nhận khách" className="h-9 w-full max-sm:h-11" />
+              <OptionSelect label="Người nhận khách" value={field.value} options={toOptions(assignees)} onChange={field.onChange} placeholder="Chọn người nhận khách" className="h-9 w-full max-sm:h-11" />
             )} />
             {errors.default_assignee_id && <FieldError>{errors.default_assignee_id.message}</FieldError>}
             <p className="text-xs text-muted-foreground">Khách tạo ra thuộc người này. Chỉ chọn được người trong phạm vi chuyển khách của bạn.</p>

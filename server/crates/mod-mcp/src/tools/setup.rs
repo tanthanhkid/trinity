@@ -72,7 +72,7 @@ fn interview() -> Value {
         { "topic": "nganh", "ask": "Công ty anh/chị làm ngành gì, bán sản phẩm/dịch vụ gì, khoảng bao nhiêu người dùng CRM?", "why": "Chọn bảng chính và mẫu ngành gần nhất (list_object_templates)." },
         { "topic": "doi_tuong", "ask": "Anh/chị đang theo dõi những \"thứ\" nào: khách hàng, học viên, hồ sơ, đơn hàng, căn hộ, lịch hẹn…? Mỗi thứ cần ghi những thông tin gì?", "why": "Mỗi \"thứ\" là một bảng; thông tin là các trường." },
         { "topic": "quy_trinh", "ask": "Từ lúc có một khách mới tới lúc chốt và chăm sóc sau bán, khách đi qua những bước nào (theo thứ tự)? Bước nào hay bị kẹt?", "why": "Các bước = trường select \"Trạng thái\" theo đúng thứ tự → màn kanban." },
-        { "topic": "nguoi", "ask": "Ai làm bước nào (sale, tư vấn, kế toán, quản lý)? Ai được xem dữ liệu của ai?", "why": "Trường người phụ trách (type user) và vai trò được thấy menu (set_menu.roles)." },
+        { "topic": "nguoi", "ask": "Ai làm bước nào (bán hàng, tư vấn, kế toán, quản lý)? Ai được xem dữ liệu của ai?", "why": "Trường người phụ trách (type user) và vai trò được thấy menu (set_menu.roles)." },
         { "topic": "cong_cu", "ask": "Hiện anh/chị theo dõi bằng gì: Google Sheet, Excel, sổ tay, phần mềm khác? Cần chấm công, lương, bán hàng tại quầy, Zalo… không?", "why": "Chỉ bật module có sẵn khi thật sự cần (features); còn lại để tắt cho gọn." },
         { "topic": "du_lieu", "ask": "Anh/chị gửi giúp link Google Sheet (quyền xem) hoặc file Excel đang dùng để tôi nhập dữ liệu cũ vào luôn.", "why": "Đọc file phía AI, ghép cột vào trường rồi import_records theo lô ≤500 dòng." },
     ])

@@ -32,7 +32,7 @@ import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { resetLogoutState } from "@/lib/api-client"
 import { describeError, serverSentence } from "@/lib/error-messages"
 import { logFrontendError } from "@/lib/fe-logger"
-import { setAccessToken, setRefreshToken, clearTokens } from "@/lib/token-storage"
+import { setAccessToken, setRefreshToken, clearTokens, getAccessToken, getRefreshToken } from "@/lib/token-storage"
 import { useAuthStore } from "@/store/auth"
 import { useAppDocumentTheme } from "@/hooks/use-app-shell"
 import { appFont } from "@/lib/app-font"
@@ -134,13 +134,19 @@ export default function LoginPage() {
   // `(dashboard)` để token và phần vá tương phản áp nhất quán ở cả hai.
   useAppDocumentTheme(appFont.variable)
 
-  // LUÔN clear (không check accessToken) vì stale trinity_access_token /
-  // trinity_refresh_token trong
-  // localStorage có thể còn tồn tại dù Zustand store đã null (race giữa logout
-  // flow và persist rehydrate). `clearTokens()` xoá cả 4 key.
+  // Đã đăng nhập (store có người dùng + đủ token trong máy) ⇒ vào thẳng Tổng quan (hoặc `next`), không gọi máy chủ ở đây:
+  // phiên chết thì api-client ở màn đích làm mới thất bại ⇒ dọn token rồi đưa về /login (không lặp vì token đã xoá).
+  // Không kiểm ngay tại /login để khỏi chạy song song lượt làm mới token của phiên cũ với lượt đăng nhập mới.
+  // Còn lại LUÔN clear vì stale trinity_access_token / trinity_refresh_token trong localStorage có thể còn dù Zustand
+  // store đã null (race giữa logout flow và persist rehydrate). `clearTokens()` xoá cả 4 key.
   useEffect(() => {
     if (!hasHydrated) return
     resetLogoutState()
+    const st = getAccessToken() && getRefreshToken() ? useAuthStore.getState() : null
+    if (st && (st.user || st.noOrg)) {
+      router.replace(landingPath({ noOrg: st.noOrg }, readNext()))
+      return
+    }
     queryClient.clear()
     clearTokens()
     clearAuth()

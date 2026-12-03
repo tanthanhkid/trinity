@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { cn } from "@/lib/utils"
+import { useActiveTabInView } from "@/hooks/use-active-tab-in-view"
 
 export interface PageTab {
   href: string
@@ -34,8 +35,9 @@ export function activePageTab(pathname: string, tabs: readonly PageTab[]): strin
 export function PageTabs({ tabs, label = "Mục con", className }: { tabs: readonly PageTab[]; label?: string; className?: string }) {
   const pathname = usePathname() ?? ""
   const active = activePageTab(pathname, tabs)
+  const ref = useActiveTabInView<HTMLElement>()
   return (
-    <nav aria-label={label} className={cn("fb-page-tabs", className)}>
+    <nav ref={ref} aria-label={label} className={cn("fb-page-tabs", className)}>
       {tabs.map((t) => {
         const on = t.href === active
         return (

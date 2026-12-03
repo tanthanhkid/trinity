@@ -74,7 +74,7 @@ pub async fn transfer(
 
     if Some(new_assigned_to) == assigned_to {
         return Err(http(HttpError::bad_request(
-            "Sale được chọn đang là người phụ trách hiện tại. Không thực hiện cập nhật.",
+            "Người được chọn đang là người phụ trách hiện tại. Không thực hiện cập nhật.",
         )));
     }
     let target: Option<(Option<String>, String, bool)> =

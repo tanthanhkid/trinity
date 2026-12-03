@@ -81,6 +81,8 @@ function load(): Load | null {
   }
   // Phiên «chưa có công ty» (/chua-co-cong-ty): bootstrap là API công ty, chắc chắn 401 ⇒ không gọi.
   if (!token || isNoOrgToken(token)) return null
+  // Màn đăng nhập/đăng ký xoá token ngay khi mount: lượt bootstrap của token cũ sẽ đi trần (401 đỏ console) và vô ích.
+  if (typeof window !== 'undefined' && /^\/(login|register)(\/|$)/.test(window.location.pathname)) return null
   if (current && current.token === token) return current
   if (Date.now() - failedAt < RETRY_AFTER_FAIL_MS) return null
   const state: Load = { token, promise: Promise.resolve(null), loadedAt: 0, used: new Set() }

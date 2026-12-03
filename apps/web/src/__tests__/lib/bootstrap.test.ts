@@ -66,4 +66,13 @@ describe("fromBootstrap", () => {
     expect(await fromBootstrap("me", fb)).toBe("net")
     expect(get).not.toHaveBeenCalled()
   })
+
+  it("ở màn /login, /register (sắp xoá token) ⇒ không gọi /bootstrap, đi endpoint gốc", async () => {
+    for (const path of ["/login", "/register", "/login/"]) {
+      window.history.replaceState(null, "", path)
+      expect(await fromBootstrap("pinned_menu", async () => "net")).toBe("net")
+    }
+    expect(get).not.toHaveBeenCalled()
+    window.history.replaceState(null, "", "/dashboard")
+  })
 })

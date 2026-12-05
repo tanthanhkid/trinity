@@ -85,7 +85,9 @@ jobs:
         run: cargo test --locked --workspace
       - name: cargo test --workspace --tests -- --ignored (test pg)
         working-directory: server
-        run: cargo test --locked --workspace --tests -- --ignored
+        # Test pg trong một binary dùng chung một DB (TRUNCATE + id cố định): chạy tuần tự như hướng dẫn chạy cục bộ
+        # (--test-threads=1); --no-fail-fast để một lượt thấy hết binary đỏ thay vì dừng ở cái đầu.
+        run: cargo test --locked --workspace --no-fail-fast --tests -- --ignored --test-threads=1
 
   # Bộ hợp đồng HTTP trên binary Rust dựng ngay trong job (bộ chạy tự khởi động `trinity serve` qua SERVER_CMD, địa chỉ gốc do bộ chạy đặt
   # thành CONTRACT_BASE_URL). Cùng cách chạy với contract-rust.yml.

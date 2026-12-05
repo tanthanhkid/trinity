@@ -186,7 +186,7 @@ Thiết kế: `cohoi-desktop`, `cohoi-mobile`, `cohoi-mobile2`. Hai bố cục t
 
 - Một mục menu «Marketing» (nhóm Chăm sóc, nhãn «Mới»). Khung chung `marketing-shell.tsx` (layout của `/marketing`): tiêu đề + «Gửi tin hàng loạt»
   (`ax-secondary`) + «Bài mới» (`ax-primary`); desktop ≥1024px cột trái 208px với «Tổng quan» và 4 nhóm (`ax-text-group`), mục đang mở `bg-ax-primary-soft`;
-  điện thoại 4 chip nhóm (44px) + hàng viên các mục của nhóm, «Bài mới» là nút nổi ở trang chủ và các mục Nội dung.
+  điện thoại 4 chip nhóm (44px) + hàng viên các mục của nhóm, «Bài mới» nằm ở thanh đáy có nền (`MobileActionBar`, <640px) ở trang chủ và các mục Nội dung — không dùng nút nổi đè chữ (#698); từ 640px nút ở đầu trang.
 - Trang chủ (`marketing-hub.tsx`): đúng một `HeroCard` «Tuần này» (kênh đã nối + 3 ô `HeroCardTile`), ba thẻ «Việc cần làm» · «Chiến dịch đang chạy» ·
   «Tự động đang bật», rồi lịch đăng tháng (`SocialCalendar compact`; điện thoại thay bằng danh sách «Sắp đăng»). Số liệu thật từ
   `GET /reports/marketing-summary` và các danh sách sẵn có; trống thì ghi rõ. Chi tiết: [docs/marketing.md](../marketing.md).

@@ -13,6 +13,7 @@ import { PageTabs } from "@/components/fb/page-tabs"
 import { fbSectionFor, visibleTabs } from "@/components/fb/fb-sections"
 import { MARKETING_GROUPS, MARKETING_HOME, MK, activeItem, visibleItems, type MarketingGroup } from "./marketing-nav"
 import { ModuleIcon } from "@/components/ui/module-icon"
+import { MobileActionBar } from "@/components/app-shell/mobile-action-bar"
 
 /** Cột trái desktop: «Tổng quan» + 4 nhóm (Nội dung · Tự động · Chiến dịch · Hiệu quả), mỗi mục một link (Back chạy đúng). */
 function SubNav({ items, current, home }: { items: ReturnType<typeof visibleItems>; current?: string; home: boolean }) {
@@ -99,17 +100,20 @@ export function MarketingShell({ children }: { children: ReactNode }) {
           </h1>
           {/* Tab «Lịch» có nút «Tạo bài» riêng (menu Thư viện mẫu / Tự viết ⇒ ngăn phải) — không lặp nút ở đây. */}
           {section.key === "lich-dang" && canPost && path !== MK.compose && path !== MK.calendar && (
-            <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "max-lg:hidden")}>
+            <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "max-sm:hidden")}>
               <Plus className="size-4" aria-hidden />Tạo bài
             </Link>
           )}
         </div>
         <PageTabs tabs={visibleTabs(section, features, can)} className="mt-3" />
         <div className="min-w-0 space-y-4">{children}</div>
+        {/* Điện thoại: nút chính ở thanh đáy có nền (MobileActionBar), không thả nút nổi đè lên chữ trong trang (#698). */}
         {section.key === "lich-dang" && canPost && path !== MK.compose && path !== MK.calendar && (
-          <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "fixed right-4 bottom-[calc(var(--fb-fab-bottom,1rem)+env(safe-area-inset-bottom))] z-40 h-14 rounded-2xl px-5 text-base shadow-lg lg:hidden")}>
-            <Plus className="size-4" aria-hidden />Tạo bài
-          </Link>
+          <MobileActionBar className="sm:hidden">
+            <Link href={MK.compose} className={buttonVariants({ variant: "ax-primary", size: "ax" })}>
+              <Plus className="size-4" aria-hidden />Tạo bài
+            </Link>
+          </MobileActionBar>
         )}
       </div>
     )
@@ -144,7 +148,7 @@ function LegacyMarketingShell({ children }: { children: ReactNode }) {
           </h1>
           {home && <p className="mt-1 text-sm text-ax-ink-2">Đăng bài, tự động trả lời, chiến dịch gửi tin và khách mới theo kênh, một chỗ.</p>}
         </div>
-        <div className="flex flex-wrap gap-2 max-lg:hidden">
+        <div className="flex flex-wrap gap-2 max-sm:hidden">
           {canBroadcast && (
             <Link href={MK.messenger} className={buttonVariants({ variant: "ax-secondary", size: "ax" })}><Megaphone className="size-4" aria-hidden />Gửi tin hàng loạt</Link>
           )}
@@ -158,11 +162,14 @@ function LegacyMarketingShell({ children }: { children: ReactNode }) {
         <SubNav items={items} current={cur?.href} home={home} />
         <div className="min-w-0 space-y-4">{children}</div>
       </div>
-      {/* Điện thoại: «Bài mới» là nút nổi như thiết kế — ở trang chủ và các mục Nội dung (trừ màn soạn có thanh đáy riêng). */}
+      {/* Điện thoại: «Bài mới» ở thanh đáy có nền — ở trang chủ và các mục Nội dung (trừ màn soạn có thanh đáy riêng).
+          Trước là nút nổi, đè lên dòng đầu ô «Việc cần làm» ở màn 390px (#698). Từ 640px nút nằm trên đầu trang. */}
       {canPost && (home || (cur?.group === "noi-dung" && path !== MK.compose)) && (
-        <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "fixed right-4 bottom-[calc(var(--fb-fab-bottom,1rem)+env(safe-area-inset-bottom))] z-40 h-14 rounded-2xl px-5 text-base shadow-lg lg:hidden")}>
-          <Plus className="size-4" aria-hidden />Bài mới
-        </Link>
+        <MobileActionBar className="sm:hidden">
+          <Link href={MK.compose} className={buttonVariants({ variant: "ax-primary", size: "ax" })}>
+            <Plus className="size-4" aria-hidden />Bài mới
+          </Link>
+        </MobileActionBar>
       )}
     </div>
   )

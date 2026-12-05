@@ -5,6 +5,7 @@ import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -81,6 +82,8 @@ export function FanpageSwitcher({ onNavigate }: { onNavigate?: () => void }) {
           <ChevronsUpDown className="size-4 flex-none text-muted-foreground group-data-[collapsible=icon]:hidden" aria-hidden />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-72">
+          {/* Base UI: GroupLabel bắt buộc nằm trong Group, thiếu thì mở menu là văng lỗi #31 (issue #731). */}
+          <DropdownMenuGroup>
           <DropdownMenuLabel>Fanpage</DropdownMenuLabel>
           {pages.map((p) => {
             const broken = fanpageNeedsReconnect(p)
@@ -105,6 +108,7 @@ export function FanpageSwitcher({ onNavigate }: { onNavigate?: () => void }) {
               </DropdownMenuItem>
             )
           })}
+          </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuItem render={<Link href="/connections?muc=facebook" onClick={onNavigate} />} className="min-h-11 gap-2">
             <PlugZap className="size-4" aria-hidden />

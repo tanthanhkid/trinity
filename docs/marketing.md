@@ -47,7 +47,8 @@ Sub-pages, each with its own URL (static export: one `page.tsx` per folder, so t
 | | Post statistics | `/marketing/hieu-qua/bai-dang` |
 
 Desktop (≥ 1024px): left column with the four groups. Phone: four group chips, then the items of the chosen group as a scrolling row;
-"Bài mới" is a floating button on the home and Nội dung pages.
+"Bài mới" sits in a bottom action bar (`MobileActionBar`) on the home and Nội dung pages below 640px, and in the header from 640px up
+(a floating button used to cover the first row of "Việc cần làm", #698).
 
 ## Old links
 

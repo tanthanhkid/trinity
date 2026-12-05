@@ -122,13 +122,17 @@ describe('các ca biên: trần thử lại, tắt endpoint, ping, sự kiện c
     expect(await n(`SELECT count(*) AS n FROM integration_events WHERE dispatched_at IS NULL`)).toBe(0)
   })
 
-  it('khách có SĐT trong tên/email/lý do chuyển — chủ thể thiếu phone_full không nhận số', async () => {
+  // Ba vai trò (#688): webhook của người dùng (chủ thể Quản trị) nhận dữ liệu nguyên văn như trên giao diện; chỉ nhật ký tích hợp
+  // (và đường dành cho AI) mới che SĐT.
+  it('khách có SĐT trong tên/email — chủ thể Quản trị nhận nguyên văn; nhật ký tích hợp không chứa số', async () => {
     const u = await mk(W)
     await mkEndpoint(u.token, rx.url)
     await contactEvent(u.id, { contact: { full_name: 'Khách Lan 0912345678', email: '0912345678@example.invalid', created_at: null } })
     await tick()
     expect(rx.seen).toHaveLength(1)
-    expect(rx.seen[0].body).not.toContain('0912345678')
-    expect(rx.seen[0].body).not.toContain(PHONE)
+    expect(rx.seen[0].body).toContain('Khách Lan 0912345678')
+    expect(rx.seen[0].body).toContain(PHONE)
+    const audit = JSON.stringify(await q(`SELECT * FROM integration_audit_logs WHERE channel = 'webhook_out'`))
+    for (const leak of ['0912345678', PHONE]) expect(audit).not.toContain(leak)
   })
 })

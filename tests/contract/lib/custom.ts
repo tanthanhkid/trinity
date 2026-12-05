@@ -22,8 +22,8 @@ export interface U {
 }
 
 /**
- * Người dùng riêng với quyền cho trước (`true` = không giới hạn phạm vi, như `makeUser` của e2e gốc).
- * Tên hiển thị của người dùng nằm trong response nên nhãn phải ổn định giữa các lần chạy: đánh số tuần tự.
+ * Người dùng riêng. Mô hình ba vai trò (#688): `grants` chỉ còn dùng để suy vai trò (có khoá của Quản trị như `custom_objects.manage`
+ * ⇒ `admin`, còn lại `member`); `ALL` ⇒ Quản trị, `{}` ⇒ Thành viên. Tên hiển thị nằm trong response nên nhãn đánh số tuần tự.
  */
 let userSeq = 0
 export async function mk(grants: Grants, extra: { managerId?: number } = {}): Promise<U> {

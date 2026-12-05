@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { closeDb, q } from '../../lib/db.js'
+import { closeDb, q, setMemberStatus } from '../../lib/db.js'
 import { api, call as httpCall, control, freshIp } from '../../lib/http.js'
 import { callTool, connect, makeUser, mkContact as mk, option, rpc, TRUNCATE_OAUTH, BASE, MCP, REDIRECT } from '../../lib/mcp.js'
 import { createHash } from 'node:crypto'
@@ -8,12 +8,15 @@ import { createHash } from 'node:crypto'
  * Chuyển từ `apps/monolith/test/rbac/ai-actions.e2e-spec.ts` (26 ca) sang hộp đen: AI ghi qua MCP, chế độ "duyệt" (nháp → người dùng
  * duyệt bằng JWT phiên web) và "ghi thẳng". Seed/kiểm bằng SQL; hết hạn nháp ⇒ API điều khiển `jobs/ai-action-expiry/run`; xoá giới hạn tốc độ và
  * cache quyền ⇒ `cache/flush`. Ca "cờ tắt ⇒ 404" nằm ở hồ sơ `integrations-off`.
+ * Ba vai trò (#688): AI làm được mọi việc nghiệp vụ của Thành viên trên toàn bộ dữ liệu tổ chức (không còn phạm vi own/team); tool quản trị
+ * từ chối Thành viên; SĐT luôn che với AI; vẫn không có tool xoá/xuất.
  */
 const P = 'E2E-ACT'
 const ACTIONS = '/integrations/ai-actions'
 const FULL_PHONE = '0987654321'
 const APPROVAL_KEY = 'ai_require_approval'
-const WRITER = { 'integrations.ai_connect': true, 'contacts.view': 'own', 'contacts.create': true, 'contacts.update': 'own', 'contacts.transfer': 'team', 'kanban.view': 'own', 'kanban.manage': 'own' } as const
+/** Thành viên thường đã nối AI (khoá cũ chỉ còn để suy vai trò: không có khoá Quản trị ⇒ `member`). */
+const WRITER = { 'integrations.ai_connect': true } as const
 
 let sourceId = 0
 let stageA = 0
@@ -106,9 +109,9 @@ describe('luồng chính: tạo nháp → duyệt', () => {
   })
 
   it('add_contact_note / update_contact_stage / assign_contact / create_task: duyệt ⇒ activity, outbox contact.stage_changed + contact.assigned, thẻ giao cho NGƯỜI DUYỆT', async () => {
-    const boss = await makeUser({ 'contacts.view': 'all' })
-    const u = await makeUser({ ...WRITER, 'contacts.view': 'own' })
-    const mate = await makeUser({ 'contacts.view': 'own' }, { managerId: u.id })
+    const boss = await makeUser({})
+    const u = await makeUser({ ...WRITER })
+    const mate = await makeUser({})
     const t = await connect(u.token, 'crm.read crm.write')
     const mine = await mkContact('Của tôi', { assigned_to: u.id })
     const [board] = await q<{ id: number }>(`INSERT INTO kanban_boards (name) VALUES ($1) RETURNING id`, [`${P} bảng`])
@@ -170,15 +173,16 @@ describe('luồng chính: tạo nháp → duyệt', () => {
   })
 })
 
-describe('quyền + phạm vi (lúc tạo nháp VÀ lúc duyệt)', () => {
-  it('thiếu contacts.create ⇒ tool lỗi rõ ràng, KHÔNG có nháp; thiếu scope crm.write ⇒ insufficient_scope', async () => {
-    const noCreate = await makeUser({ 'integrations.ai_connect': true, 'contacts.view': 'own' })
-    const t1 = await connect(noCreate.token, 'crm.read crm.write')
-    const r = await callTool(t1.access, 'create_contact', { full_name: `${P} Không quyền`, phone: FULL_PHONE, source_id: sourceId })
+describe('quyền + kiểm tham số (lúc tạo nháp VÀ lúc duyệt)', () => {
+  it('tool quản trị với Thành viên ⇒ lỗi rõ ràng, KHÔNG có nháp; thiếu scope crm.write ⇒ insufficient_scope', async () => {
+    const member = await makeUser({ ...WRITER })
+    const t1 = await connect(member.token, 'crm.read crm.write')
+    const r = await callTool(t1.access, 'update_org_member_role', { user_id: member.id, role: 'admin' })
     expect(r.isError).toBe(true)
-    expect(r.content[0].text).toContain('contacts.create')
+    expect(r.content[0].text).toMatch(/quản trị viên|admin role required/i)
     expect(await count('ai_action_drafts')).toBe(0)
-    expect(await count(`integration_audit_logs WHERE action = 'create_contact' AND status = 'denied'`)).toBe(1)
+    expect(await count(`integration_audit_logs WHERE action = 'update_org_member_role' AND status = 'denied'`)).toBe(1)
+    expect((await q<{ role: string }>(`SELECT role FROM org_members WHERE org_id = trinity_org_id() AND user_id = $1`, [member.id]))[0].role).toBe('member')
 
     const readOnly = await makeUser({ ...WRITER })
     const t2 = await connect(readOnly.token, 'crm.read crm.write', { granted: ['crm.read'] }) // người dùng BỎ tick quyền ghi ở màn đồng ý
@@ -190,19 +194,20 @@ describe('quyền + phạm vi (lúc tạo nháp VÀ lúc duyệt)', () => {
     expect((await callTool(t2.access, 'list_contacts')).isError).toBeUndefined()
   })
 
-  it('ngoài phạm vi / tham số sai ⇒ lỗi sớm, không nháp: khách người khác, người nhận ngoài scope, nguồn sai, SĐT sai, cột không thấy', async () => {
-    const other = await makeUser({ 'contacts.view': 'own' })
+  it('tham số sai ⇒ lỗi sớm, không nháp: khách không tồn tại, người nhận bị khoá/không tồn tại, nguồn sai, SĐT sai, cột không có; khách người khác thì được', async () => {
+    const other = await makeUser({})
     const u = await makeUser({ ...WRITER })
     const t = await connect(u.token, 'crm.read crm.write')
     const theirs = await mkContact('Người khác', { assigned_to: other.id })
     const mine = await mkContact('Của tôi', { assigned_to: u.id })
-    const stranger = await makeUser({ 'contacts.view': 'own' })
+    const locked = await makeUser({})
+    await setMemberStatus(locked.id, 'locked')
     const cases: [string, Record<string, unknown>][] = [
-      ['add_contact_note', { contact_id: theirs.id, note: 'x' }],
-      ['update_contact_stage', { contact_id: theirs.id, stage_id: stageB }],
+      ['add_contact_note', { contact_id: 999999, note: 'x' }],
+      ['update_contact_stage', { contact_id: 999999, stage_id: stageB }],
       ['update_contact_stage', { contact_id: mine.id, stage_id: 999999 }],
-      ['assign_contact', { contact_id: mine.id, new_assigned_to: stranger.id }], // ngoài scope contacts.transfer 'team'
-      ['assign_contact', { contact_id: theirs.id, new_assigned_to: u.id }],
+      ['assign_contact', { contact_id: mine.id, new_assigned_to: locked.id }], // không còn là thành viên hoạt động
+      ['assign_contact', { contact_id: mine.id, new_assigned_to: 999999 }],
       ['create_contact', { full_name: 'A', phone: '123', source_id: sourceId }],
       ['create_contact', { full_name: 'A', phone: FULL_PHONE, source_id: stageA }], // sai nhóm
       ['create_task', { title: 'x', column_id: 999999 }],
@@ -212,23 +217,24 @@ describe('quyền + phạm vi (lúc tạo nháp VÀ lúc duyệt)', () => {
       expect({ name, isError: r.isError }).toEqual({ name, isError: true })
     }
     expect(await count('ai_action_drafts')).toBe(0)
+    // Không còn phạm vi: đề xuất trên khách của Thành viên khác hợp lệ.
+    await propose(t.access, 'add_contact_note', { contact_id: theirs.id, note: 'ghi chú cho khách đồng nghiệp' })
+    await propose(t.access, 'assign_contact', { contact_id: theirs.id, new_assigned_to: u.id })
+    expect(await count('ai_action_drafts')).toBe(2)
   })
 
-  it('khách bị chuyển ra ngoài phạm vi sau khi tạo nháp ⇒ duyệt thất bại 404, không ghi', async () => {
-    const other = await makeUser({ 'contacts.view': 'own' })
+  it('khách bị xoá sau khi tạo nháp ⇒ duyệt thất bại 404, không ghi', async () => {
     const u = await makeUser({ ...WRITER })
     const t = await connect(u.token, 'crm.read crm.write')
-    const c = await mkContact('Đổi chủ', { assigned_to: u.id })
+    const c = await mkContact('Bị xoá', { assigned_to: u.id })
     const id = await propose(t.access, 'add_contact_note', { contact_id: c.id, note: 'ghi chú' })
-    await q(`UPDATE contacts SET assigned_to = $1 WHERE id = $2`, [other.id, c.id])
+    await q(`UPDATE contacts SET deleted_at = now() WHERE id = $1`, [c.id])
     expect((await approve(u.token, id)).status).toBe(404)
     expect((await approve(u.token, 99999999999)).status).toBe(404) // id ngoài INT32 không gây 500
     expect(await count(`activities WHERE contact_id = $1 AND action = 'note'`, [c.id])).toBe(0)
     expect((await draftStatus(id)).status).toBe('failed')
   })
-})
 
-describe('không có đường nào để AI tự duyệt', () => {
   it('token OAuth gọi route duyệt/xem/từ chối/danh sách ⇒ 401; người khác duyệt/xem/từ chối ⇒ 404', async () => {
     const u = await makeUser({ ...WRITER })
     const t = await connect(u.token, 'crm.read crm.write')
@@ -337,15 +343,19 @@ describe('chống lạm dụng', () => {
     expect((await draftStatus(id)).status).toBe('failed')
   })
 
-  it('tên khách chỉ vào summary khi khách nằm trong phạm vi ĐỌC (contacts.view) — update rộng hơn view không làm lộ tên cho AI', async () => {
-    const other = await makeUser({ 'contacts.view': 'own' })
-    const u = await makeUser({ ...WRITER, 'contacts.view': 'own', 'contacts.update': 'all' })
+  it('summary nháp có tên khách (kể cả khách của người khác) nhưng KHÔNG có SĐT; khách không tồn tại ⇒ lỗi, không nháp', async () => {
+    const other = await makeUser({})
+    const u = await makeUser({ ...WRITER })
     const t = await connect(u.token, 'crm.read crm.write')
-    const theirs = await mkContact('Chỉ update thấy', { assigned_to: other.id })
+    const theirs = await mkContact('Tên hiện được', { assigned_to: other.id })
+    await q(`UPDATE contacts SET phone = $1 WHERE id = $2`, [FULL_PHONE, theirs.id])
     const r = await callTool(t.access, 'add_contact_note', { contact_id: theirs.id, note: 'x' })
-    expect(r.isError).toBe(true)
-    expect(JSON.stringify(r)).not.toContain('Chỉ update thấy')
-    expect(await count('ai_action_drafts')).toBe(0)
+    expect(r.isError).toBeUndefined()
+    expect(JSON.stringify(r)).toContain('Tên hiện được')
+    expect(JSON.stringify(r)).not.toContain(FULL_PHONE)
+    const missing = await callTool(t.access, 'add_contact_note', { contact_id: 999999, note: 'x' })
+    expect(missing.isError).toBe(true)
+    expect(await count('ai_action_drafts')).toBe(1)
   })
 
   it('get_action_status: chỉ thấy nháp do CHÍNH kết nối này tạo (kết nối khác của cùng người ⇒ không thấy)', async () => {
@@ -358,14 +368,18 @@ describe('chống lạm dụng', () => {
     expect((await callTool(t2.access, 'get_action_status', { id })).isError).toBe(true)
   })
 
-  it('đã đưa vào tools/list: đủ tool đề xuất với annotations đúng; KHÔNG có tool xoá/xuất/quản trị', async () => {
+  it('đã đưa vào tools/list: đủ tool đề xuất với annotations đúng; KHÔNG có tool xoá/xuất/mật khẩu/tự duyệt; tool quản trị là tool ghi', async () => {
     const u = await makeUser({ ...WRITER })
     const t = await connect(u.token, 'crm.read crm.write')
     const tools = (await rpc(t.access, 'tools/list')).body.result.tools as { name: string; annotations: Record<string, boolean> }[]
     const names = tools.map((x) => x.name)
     expect(names).toEqual(expect.arrayContaining(['create_contact', 'add_contact_note', 'update_contact_stage', 'create_task', 'assign_contact', 'get_action_status', 'list_crm_options']))
-    // Mọi tool xoá/xuất/quản trị vẫn cấm.
-    expect(names.filter((n) => /delete|remove|export|download|role|user_|password|approve/i.test(n))).toEqual([])
+    // Tool xoá/xuất/mật khẩu/tự duyệt vẫn cấm. Tool quản trị tổ chức (#688, mỗi route Quản trị có tool, trừ xoá) có mặt nhưng chặn
+    // Thành viên ở `access::ROWS` (xem 50-mcp «tool quản trị») và là tool ghi.
+    expect(names.filter((n) => /delete|remove|export|download|password|approve/i.test(n))).toEqual([])
+    for (const n of names.filter((x) => /role|org_member|invit/i.test(x))) {
+      if (!n.startsWith('list_')) expect(tools.find((x) => x.name === n)?.annotations.readOnlyHint, n).toBe(false)
+    }
     const writes = tools.filter((x) => ['create_contact', 'add_contact_note', 'update_contact_stage', 'create_task', 'assign_contact'].includes(x.name))
     expect(writes.every((x) => x.annotations.readOnlyHint === false)).toBe(true)
     const byName = Object.fromEntries(tools.map((x) => [x.name, x.annotations]))
@@ -375,21 +389,26 @@ describe('chống lạm dụng', () => {
     expect(byName.list_contacts.readOnlyHint).toBe(true)
   })
 
-  it('list_crm_options: id hợp lệ theo quyền; người nhận chỉ trong scope contacts.transfer', async () => {
+  it('list_crm_options: id hợp lệ; người nhận = mọi thành viên đang hoạt động (không gồm người bị khoá)', async () => {
     const u = await makeUser({ ...WRITER })
-    const sub = await makeUser({ 'contacts.view': 'own' }, { managerId: u.id })
-    const stranger = await makeUser({ 'contacts.view': 'own' })
+    const sub = await makeUser({})
+    const peer = await makeUser({})
+    const locked = await makeUser({})
+    await setMemberStatus(locked.id, 'locked')
+    // Danh sách người nhận tối đa 30 người, sắp theo tên: đặt tên riêng rồi lọc bằng `user_name` để không phụ thuộc số người của hồ sơ.
+    for (const [x, name] of [[sub, 'Opt Nhận A'], [peer, 'Opt Nhận B'], [locked, 'Opt Nhận Khoá']] as const) {
+      await q(`UPDATE users SET full_name = $2 WHERE id = $1`, [x.id, `${P} ${name}`])
+    }
     const t = await connect(u.token, 'crm.read crm.write')
-    const d = (await callTool(t.access, 'list_crm_options')).structuredContent.data as Record<string, { id: number }[]>
+    const d = (await callTool(t.access, 'list_crm_options', { user_name: `${P} Opt Nhận` })).structuredContent.data as Record<string, { id: number }[]>
     expect(d.sources.map((x) => x.id)).toContain(sourceId)
     expect(d.stages.map((x) => x.id)).toEqual(expect.arrayContaining([stageA, stageB]))
     const ids = d.assignable_users.map((x) => x.id)
     expect(ids).toContain(sub.id)
-    expect(ids).not.toContain(stranger.id)
+    expect(ids).toContain(peer.id)
+    expect(ids).not.toContain(locked.id)
   })
-})
 
-describe('đồng ý OAuth', () => {
   it('màn đồng ý: crm.write khả dụng + tuỳ chọn; granted_scopes ⊆ scope đã hiển thị; thiếu crm.read ⇒ 400', async () => {
     const u = await makeUser({ ...WRITER })
     const reg = await httpCall('POST', '/api/v1/oauth/register', { body: { client_name: 'X', redirect_uris: [REDIRECT] }, ip: freshIp() })
@@ -460,29 +479,33 @@ describe('ghi thẳng (cài đặt duyệt TẮT — mặc định)', () => {
     expect((await q<{ title: string }>(`SELECT title FROM kanban_cards WHERE id = $1`, [k.structuredContent.data.result.card_id]))[0].title).toBe('Việc ghi thẳng')
   })
 
-  it('thiếu quyền ⇒ lỗi và KHÔNG ghi gì; ngoài phạm vi ⇒ lỗi và KHÔNG ghi gì; token chỉ crm.read ⇒ insufficient_scope', async () => {
-    const noCreate = await makeUser({ 'integrations.ai_connect': true, 'contacts.view': 'own' })
-    const t1 = await connect(noCreate.token, 'crm.read crm.write')
-    const r = await callTool(t1.access, 'create_contact', { full_name: `${P} Không quyền thẳng`, phone: FULL_PHONE, source_id: sourceId })
+  it('tool quản trị với Thành viên ⇒ lỗi và KHÔNG ghi gì; tham số sai ⇒ lỗi và KHÔNG ghi gì; token chỉ crm.read ⇒ insufficient_scope', async () => {
+    const member = await makeUser({ ...WRITER })
+    const t1 = await connect(member.token, 'crm.read crm.write')
+    const r = await callTool(t1.access, 'update_org', { name: `${P} đổi tên trái phép` })
     expect(r.isError).toBe(true)
-    expect(r.content[0].text).toContain('contacts.create')
+    expect(r.content[0].text).toMatch(/quản trị viên|admin role required/i)
+    expect(await count(`orgs WHERE name = '${P} đổi tên trái phép'`)).toBe(0)
 
-    const other = await makeUser({ 'contacts.view': 'own' })
+    const other = await makeUser({})
     const u = await makeUser({ ...WRITER })
     const t2 = await connect(u.token, 'crm.read crm.write')
     const theirs = await mkContact('Người khác thẳng', { assigned_to: other.id })
     const before = await count('activities WHERE contact_id = $1', [theirs.id])
-    expect((await callTool(t2.access, 'add_contact_note', { contact_id: theirs.id, note: 'Lấn quyền' })).isError).toBe(true)
-    expect((await callTool(t2.access, 'update_contact_stage', { contact_id: theirs.id, stage_id: stageB })).isError).toBe(true)
+    expect((await callTool(t2.access, 'update_contact_stage', { contact_id: theirs.id, stage_id: 999999 })).isError).toBe(true)
+    expect((await callTool(t2.access, 'add_contact_note', { contact_id: 999999, note: 'Không có khách' })).isError).toBe(true)
     expect(await count('activities WHERE contact_id = $1', [theirs.id])).toBe(before)
     expect((await q<{ stage_id: number }>(`SELECT stage_id FROM contacts WHERE id = $1`, [theirs.id]))[0].stage_id).toBe(stageA)
+    // Không còn phạm vi: ghi thẳng lên khách của Thành viên khác được.
+    const okNote = await callTool(t2.access, 'add_contact_note', { contact_id: theirs.id, note: 'Ghi cho khách đồng nghiệp' })
+    expect({ err: okNote.isError, st: okNote.structuredContent?.data.status }).toEqual({ err: undefined, st: 'executed' })
 
     const t3 = await connect(u.token, 'crm.read crm.write', { granted: ['crm.read'] })
     const r4 = await callTool(t3.access, 'create_contact', { full_name: `${P} Chỉ đọc thẳng`, phone: FULL_PHONE, source_id: sourceId })
     expect(r4.isError).toBe(true)
     expect(r4.content[0].text).toContain('insufficient_scope')
     expect(await count(`contacts WHERE full_name IN ('Không quyền thẳng', 'Chỉ đọc thẳng')`)).toBe(0)
-    expect(await count(`ai_action_drafts WHERE status = 'executed'`)).toBe(0)
+    expect(await count(`ai_action_drafts WHERE status = 'executed'`)).toBe(1) // chỉ ghi chú hợp lệ ở trên
   })
 
   it('cài đặt: mọi người đọc được, chỉ ai_admin ghi; bật ⇒ AI quay về nháp chờ duyệt (pending, không ghi), tắt ⇒ ghi thẳng lại', async () => {

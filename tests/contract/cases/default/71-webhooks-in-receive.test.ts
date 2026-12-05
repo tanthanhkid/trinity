@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { closeDb, q } from '../../lib/db.js'
+import { closeDb, q, setMemberStatus } from '../../lib/db.js'
 import { PHONES, existingContact, hook, hookRaw, lead, n, resetInbound, seedInboundFixtures, setupSource, type InboundFixtures } from '../../lib/inbound.js'
 import { api, freshIp } from '../../lib/http.js'
 import { S } from '../../lib/inbound.js'
@@ -54,10 +54,10 @@ describe('POST /hooks/in/:token — nhận khách', () => {
     expect(ev).toHaveLength(1)
     expect(ev[0].payload).toMatchObject({ origin: 'webhook_in', contact: { id: c.id, assigned_to: sale.id } })
     expect((await one<{ last_received_at: string | null }>(`SELECT last_received_at FROM webhook_inbound_sources WHERE id = $1`, [src.id])).last_received_at).not.toBeNull()
-    // Quyền theo owner: người nhận (contacts.view own) thấy khách; người khác thì 404.
+    // Ba vai trò (#688): người nhận và mọi thành viên khác đều thấy khách (không còn phạm vi theo owner).
     await st(api.get(`/contacts/${c.id}`, { token: sale.token, ip: freshIp() }), 200)
-    const other = await mk({ 'contacts.view': 'own' })
-    await st(api.get(`/contacts/${c.id}`, { token: other.token, ip: freshIp() }), 404)
+    const other = await mk({})
+    await st(api.get(`/contacts/${c.id}`, { token: other.token, ip: freshIp() }), 200)
   })
 
   it('nhật ký webhook_in: có kết quả, KHÔNG có SĐT/tên/token/body', async () => {
@@ -141,14 +141,14 @@ describe('POST /hooks/in/:token — nhận khách', () => {
 
   it('người nhận mặc định bị khoá → 422 (không tạo khách); nguồn khách bị tắt → 422', async () => {
     const { sale, src } = await setupSource(fx)
-    await q(`UPDATE users SET status = 'locked' WHERE id = $1`, [sale.id])
+    await setMemberStatus(sale.id, 'locked')
     const r = await hook(src.token, lead())
     expect(r.status).toBe(422)
     expect((r.body as Body).message).toMatch(/người nhận/i)
     expect(await contactsCount([PHONES[0]])).toBe(0)
     const log = await one<{ status: string; http_status: number }>(`SELECT * FROM integration_audit_logs WHERE channel = 'webhook_in' ORDER BY id DESC`, [])
     expect(log).toMatchObject({ status: 'error', http_status: 422 })
-    await q(`UPDATE users SET status = 'active' WHERE id = $1`, [sale.id])
+    await setMemberStatus(sale.id, 'active')
     await q(`UPDATE setting_options SET is_active = false WHERE id = $1`, [fx.srcOpt])
     expect((await hook(src.token, lead())).status).toBe(422)
   })

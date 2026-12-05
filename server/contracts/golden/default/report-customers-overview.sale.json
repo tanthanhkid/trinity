@@ -3,21 +3,66 @@
   "body": {
     "by_assignee": [
       {
-        "count": 1,
+        "count": 31,
         "id": "<id:id:1>",
+        "label": "Contract m"
+      },
+      {
+        "count": 27,
+        "id": "<id:id:2>",
+        "label": "Contract c14b-sale"
+      },
+      {
+        "count": 7,
+        "id": "<id:id:3>",
+        "label": "Contract c14b-other"
+      },
+      {
+        "count": 5,
+        "id": "<id:id:4>",
+        "label": "Contract trend"
+      },
+      {
+        "count": 3,
+        "id": "<id:id:5>",
+        "label": "Contract dbstate"
+      },
+      {
+        "count": 1,
+        "id": "<id:id:6>",
+        "label": "Quản trị viên"
+      },
+      {
+        "count": 1,
+        "id": "<id:id:7>",
+        "label": "Contract iso"
+      },
+      {
+        "count": 1,
+        "id": "<id:id:8>",
         "label": "Contract rp-sale"
+      },
+      {
+        "count": 1,
+        "id": "<id:id:9>",
+        "label": "Contract rp-leader"
       }
     ],
     "by_source": [
       {
-        "count": 1,
+        "count": 72,
         "id": null,
         "label": "Chưa xác định"
+      },
+      {
+        "count": 5,
+        "id": "<id:id:6>",
+        "label": "Website"
       }
     ],
     "by_status": [
       {
-        "count": 1,
+        "count": 77,
         "id": null,
         "label": "Chưa xác định"
       }
@@ -352,11 +397,11 @@
         "label": "10/2026"
       },
       {
-        "count": 1,
+        "count": 3,
         "label": "11/2026"
       },
       {
-        "count": 0,
+        "count": 74,
         "label": "12/2026"
       },
       {

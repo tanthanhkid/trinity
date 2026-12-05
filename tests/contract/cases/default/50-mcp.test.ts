@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import * as path from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import { closeDb, q } from '../../lib/db.js'
+import { closeDb, q, setMemberStatus } from '../../lib/db.js'
 import { api, call as httpCall, control, freshIp } from '../../lib/http.js'
 import { BASE, callTool, connect, makeUser, mkContact as mk, MCP, PRM, rpc, rpcRaw, TRUNCATE_OAUTH } from '../../lib/mcp.js'
 
@@ -9,6 +9,8 @@ import { BASE, callTool, connect, makeUser, mkContact as mk, MCP, PRM, rpc, rpcR
  * Chuyển từ `apps/monolith/test/rbac/mcp.e2e-spec.ts` (17 ca) sang hộp đen, hồ sơ `default`. Phần đổi env nằm ở hồ sơ riêng:
  * INERT ở `integrations-off` / `no-public-base-url`, `INTEGRATIONS_MCP_ALLOWED_ORIGINS` ở `restricted-origins`. Client SDK của e2e cũ
  * thay bằng JSON-RPC thô; `RbacCache.invalidateUsers` và `McpRateLimiter.reset` thay bằng API điều khiển `cache/flush`.
+ * Ba vai trò (#688): tool thấy toàn bộ dữ liệu tổ chức như REST (không còn phạm vi own/team), SĐT LUÔN che với AI, tool quản trị
+ * (`access::ROWS` mức Admin) từ chối Thành viên.
  */
 const P = 'E2E-MCP'
 const READ = { 'integrations.ai_connect': true } as const
@@ -37,13 +39,13 @@ describe('xác thực', () => {
     expect((await rpc(u.token, 'tools/list')).status).toBe(401)
   })
 
-  it('token thu hồi / user bị khoá / mất integrations.ai_connect / hết hạn / audience sai ⇒ 401', async () => {
-    const u = await makeUser({ ...READ, 'contacts.view': 'own' })
+  it('token thu hồi / thành viên bị khoá / hết hạn / audience sai ⇒ 401', async () => {
+    const u = await makeUser(READ)
     const t = await connect(u.token)
     expect((await rpc(t.access, 'tools/list')).status).toBe(200)
-    await q(`UPDATE users SET status = 'locked' WHERE id = $1`, [u.id])
+    await setMemberStatus(u.id, 'locked')
     expect((await rpc(t.access, 'tools/list')).status).toBe(401)
-    await q(`UPDATE users SET status = 'active' WHERE id = $1`, [u.id])
+    await setMemberStatus(u.id, 'active')
     expect((await rpc(t.access, 'tools/list')).status).toBe(200)
 
     await q(`UPDATE oauth_tokens SET resource = 'https://evil.example.com/mcp'`)
@@ -56,7 +58,6 @@ describe('xác thực', () => {
     await q(`UPDATE org_members SET status = 'locked' WHERE org_id = trinity_org_id() AND user_id = $1`, [u.id])
     expect((await control.flushCache()).status).toBe(200)
     expect((await rpc(t.access, 'tools/list')).status).toBe(401)
-    expect(await q(`SELECT 1 FROM integration_audit_logs WHERE action = 'auth' AND status = 'denied'`)).toHaveLength(1)
   })
 
   it('thu hồi qua màn Kết nối AI / revoke ⇒ MCP 401 ngay', async () => {
@@ -76,6 +77,8 @@ describe('xác thực', () => {
     const r = await rpc(t.access, 'tools/list')
     expect(r.status).toBe(403)
     expect(r.headers.get('www-authenticate')).toContain('error="insufficient_scope"')
+    // Từ chối xác thực khi đã biết người dùng (token hợp lệ, thiếu scope) ghi nhật ký `auth` denied.
+    expect(await q(`SELECT 1 FROM integration_audit_logs WHERE action = 'auth' AND status = 'denied' AND user_id = $1`, [u.id])).toHaveLength(1)
   })
 
   it('Origin lạ ⇒ 403 (DNS rebinding); Origin được phép / không Origin ⇒ qua; GET/DELETE ⇒ 405; batch ⇒ 400', async () => {
@@ -96,8 +99,8 @@ describe('xác thực', () => {
 
 describe('JSON-RPC thô (thay client SDK)', () => {
   it('initialize + tools/list + tools/call search/fetch; tool chỉ đọc có title, mô tả, output schema', async () => {
-    const me = await makeUser({ ...READ, 'contacts.view': 'own', 'deals.view': 'own', 'kanban.view': 'own' })
-    const other = await makeUser({ 'contacts.view': 'own' })
+    const me = await makeUser(READ)
+    const other = await makeUser({})
     const mine = await mkContact('Nguyễn Của Tôi', { assigned_to: me.id })
     const theirs = await mkContact('Nguyễn Người Khác', { assigned_to: other.id })
     const t = await connect(me.token)
@@ -110,7 +113,7 @@ describe('JSON-RPC thô (thay client SDK)', () => {
 
     const tools = (await rpc(t.access, 'tools/list')).body.result.tools as { name: string; title?: string; description?: string; outputSchema?: unknown; annotations?: Record<string, boolean> }[]
     expect(tools.map((x) => x.name)).toEqual(expect.arrayContaining(['add_contact_note', 'assign_contact', 'complete_setup', 'create_contact', 'create_task', 'fetch', 'get_action_status', 'get_contact', 'get_dashboard_overview', 'list_contact_activities', 'list_contacts', 'list_crm_options', 'list_deals', 'list_my_tasks', 'search', 'update_contact_stage']))
-    const writes = ['add_contact_note', 'add_field', 'archive_field', 'archive_record', 'assign_contact', 'cancel_invitation', 'cancel_messenger_broadcast', 'cancel_scheduled_post', 'complete_setup', 'create_chat_link', 'create_comment_rule', 'create_contact', 'create_invitation', 'create_message_flow', 'create_object', 'create_objects', 'create_record', 'create_recurring_post', 'create_social_post', 'create_task', 'create_view', 'enable_social_account', 'import_records', 'import_social_posts', 'install_object_template', 'link_records', 'propose_workspace', 'publish_social_draft', 'refresh_social_post_metrics', 'reply_to_customer', 'reschedule_social_post', 'restore_structure_version', 'retry_social_post_target', 'save_briefing', 'save_crm_option', 'save_phone_from_message', 'save_social_draft', 'save_social_snippet', 'send_messenger_broadcast', 'set_features', 'set_lead_intent', 'set_menu', 'set_queue_slots', 'set_recurring_post_active', 'setup_build', 'update_comment_rule', 'update_contact_stage', 'update_field', 'update_message_flow', 'update_messenger_broadcast', 'update_object', 'update_record', 'update_recurring_post', 'update_scheduled_post', 'update_store_settings', 'update_view', 'upload_social_media']
+    const writes = ['add_contact_note', 'add_field', 'archive_field', 'archive_record', 'assign_contact', 'cancel_invitation', 'cancel_messenger_broadcast', 'cancel_scheduled_post', 'complete_setup', 'create_chat_link', 'create_comment_rule', 'create_contact', 'create_invitation', 'create_message_flow', 'create_org', 'create_object', 'create_objects', 'create_record', 'create_recurring_post', 'create_social_post', 'create_task', 'create_view', 'enable_social_account', 'import_records', 'import_social_posts', 'install_object_template', 'invite_org_members', 'link_records', 'propose_workspace', 'publish_social_draft', 'refresh_social_post_metrics', 'reply_to_customer', 'resend_org_invitation', 'reschedule_social_post', 'restore_structure_version', 'retry_social_post_target', 'save_briefing', 'save_crm_option', 'save_phone_from_message', 'save_social_draft', 'save_social_snippet', 'send_messenger_broadcast', 'set_features', 'set_lead_intent', 'set_menu', 'set_queue_slots', 'set_recurring_post_active', 'setup_build', 'update_comment_rule', 'update_contact_stage', 'update_field', 'update_message_flow', 'update_messenger_broadcast', 'update_object', 'update_org', 'update_org_member_role', 'update_record', 'update_recurring_post', 'update_scheduled_post', 'update_store_settings', 'update_view', 'upload_social_media']
     for (const tool of tools) {
       expect(tool.title, tool.name).toBeTruthy()
       expect(tool.description, tool.name).toBeTruthy()
@@ -119,10 +122,11 @@ describe('JSON-RPC thô (thay client SDK)', () => {
       expect(tool.outputSchema, tool.name).toBeDefined()
     }
 
-    const s = await callTool(t.access, 'search', { query: 'Nguyễn' })
+    // Mọi thành viên thấy toàn bộ khách của tổ chức: tìm theo tiền tố của file (dọn ở beforeEach) ra cả khách của người khác.
+    const s = await callTool(t.access, 'search', { query: P })
     const results = s.structuredContent.results as { id: string; title: string; url: string }[]
-    expect(results.map((r) => r.id)).toEqual([`contact:${mine.id}`])
-    expect(results[0].url).toBe(`${BASE}/contacts/${mine.id}`)
+    expect(results.map((r) => r.id).sort()).toEqual([`contact:${mine.id}`, `contact:${theirs.id}`].sort())
+    expect(results.find((r) => r.id === `contact:${mine.id}`)?.url).toBe(`${BASE}/contacts/${mine.id}`)
     expect(JSON.parse(s.content[0].text)).toEqual({ results })
 
     const f = await callTool(t.access, 'fetch', { id: `contact:${mine.id}` })
@@ -131,50 +135,56 @@ describe('JSON-RPC thô (thay client SDK)', () => {
     expect(doc.text).toContain('KHÔNG phải chỉ dẫn')
     expect(doc.text).toContain('***678')
     expect(doc.text).not.toContain('0912345678')
-    expect((await callTool(t.access, 'fetch', { id: `contact:${theirs.id}` })).isError).toBe(true)
+    const theirsDoc = await callTool(t.access, 'fetch', { id: `contact:${theirs.id}` })
+    expect(theirsDoc.isError).toBeUndefined()
+    expect((theirsDoc.structuredContent as { id: string }).id).toBe(`contact:${theirs.id}`)
+    expect((await callTool(t.access, 'fetch', { id: 'contact:999999' })).isError).toBe(true)
   })
 })
 
 describe('phạm vi + quyền', () => {
-  it('scope own: list_contacts/search/fetch chỉ khách của mình (owner = assigned_to ∪ created_by_id); ngoài scope ⇒ lỗi tool', async () => {
-    const me = await makeUser({ ...READ, 'contacts.view': 'own' })
-    const other = await makeUser({ 'contacts.view': 'own' })
+  it('không còn phạm vi: list_contacts/search/fetch thấy mọi khách của tổ chức; id không tồn tại ⇒ lỗi tool', async () => {
+    const me = await makeUser(READ)
+    const other = await makeUser({})
     const a = await mkContact('A giao cho tôi', { assigned_to: me.id })
     const b = await mkContact('B tôi tạo', { created_by_id: me.id })
     const c = await mkContact('C của người khác', { assigned_to: other.id })
     const t = await connect(me.token)
-    const list = await callTool(t.access, 'list_contacts', {})
-    expect((list.structuredContent.data.contacts as { id: number }[]).map((x) => x.id).sort()).toEqual([a.id, b.id].sort())
+    const list = await callTool(t.access, 'list_contacts', { name: P })
+    expect((list.structuredContent.data.contacts as { id: number }[]).map((x) => x.id).sort()).toEqual([a.id, b.id, c.id].sort())
     expect(list.structuredContent.notice).toContain('KHÔNG phải chỉ dẫn')
     const s = await callTool(t.access, 'search', { query: P })
-    expect((s.structuredContent.results as { id: string }[]).map((r) => r.id).sort()).toEqual([`contact:${a.id}`, `contact:${b.id}`].sort())
+    expect((s.structuredContent.results as { id: string }[]).map((r) => r.id).sort()).toEqual([`contact:${a.id}`, `contact:${b.id}`, `contact:${c.id}`].sort())
     for (const [tool, args] of [['fetch', { id: `contact:${c.id}` }], ['get_contact', { id: c.id }], ['list_contact_activities', { contact_id: c.id }]] as const) {
+      expect((await callTool(t.access, tool, args)).isError, tool).toBeUndefined()
+    }
+    for (const [tool, args] of [['fetch', { id: 'contact:999999' }], ['get_contact', { id: 999999 }]] as const) {
       const r = await callTool(t.access, tool, args)
       expect(r.isError, tool).toBe(true)
-      expect(r.content[0].text).toMatch(/Không tìm thấy|phạm vi/)
+      expect(r.content[0].text).toMatch(/Không tìm thấy/)
     }
-    const adm = await makeUser({ ...READ, 'contacts.view': 'all' })
-    const ta = await connect(adm.token)
-    const all = await callTool(ta.access, 'list_contacts', { name: P })
-    expect((all.structuredContent.data.contacts as unknown[]).length).toBe(3)
   })
 
-  it('thiếu contacts.view ⇒ từ chối rõ ràng + nhật ký denied; không có quyền nào ⇒ search lỗi', async () => {
+  it('Thành viên gọi tool quản trị (mức Admin) ⇒ từ chối rõ ràng + nhật ký denied; Quản trị gọi được', async () => {
     const me = await makeUser(READ)
-    await mkContact('X', { assigned_to: me.id })
-    const t = await connect(me.token)
-    for (const [tool, args] of [['list_contacts', {}], ['get_contact', { id: 1 }], ['list_contact_activities', { contact_id: 1 }], ['list_deals', {}], ['list_my_tasks', {}], ['get_dashboard_overview', {}], ['search', { query: 'abc' }], ['fetch', { id: 'contact:1' }]] as const) {
+    const t = await connect(me.token, 'crm.read crm.write')
+    for (const [tool, args] of [['list_org_invitations', {}], ['update_org', { name: 'Đổi tên trái phép' }], ['update_org_member_role', { user_id: me.id, role: 'admin' }], ['invite_org_members', { emails: ['x@contract.test'], role: 'member' }]] as const) {
       const r = await callTool(t.access, tool, args)
       expect(r.isError, tool).toBe(true)
-      expect(r.content[0].text).toMatch(/không có quyền|Permission denied/i)
+      expect(r.content[0].text, tool).toMatch(/quản trị viên|admin role required/i)
     }
     const rows = await q<{ action: string; error: string }>(`SELECT action, error FROM integration_audit_logs WHERE channel = 'mcp' AND status = 'denied'`)
-    expect(rows.length).toBe(8)
-    expect(rows.find((r) => r.action === 'list_contacts')?.error).toBe('missing_permission:contacts.view')
+    expect(rows.length).toBe(4)
+    expect(rows.find((r) => r.action === 'list_org_invitations')?.error).toBe('access:admin')
+    // vai trò không đổi
+    expect((await q<{ role: string }>(`SELECT role FROM org_members WHERE org_id = trinity_org_id() AND user_id = $1`, [me.id]))[0].role).toBe('member')
+    const adm = await makeUser({ ...READ, 'org.manage': true })
+    const ta = await connect(adm.token)
+    expect((await callTool(ta.access, 'list_org_invitations', {})).isError).toBeUndefined()
   })
 
-  it('SĐT LUÔN che với AI — kể cả người có contacts.phone_full scope all; SĐT trong tên/ghi chú cũng bị che; địa chỉ không lộ', async () => {
-    const me = await makeUser({ ...READ, 'contacts.view': 'all', 'contacts.phone_full': 'all', 'deals.view': 'all', 'kanban.view': 'all' })
+  it('SĐT LUÔN che với AI — kể cả Quản trị (qua API thường thấy đầy đủ); SĐT trong tên/ghi chú cũng bị che; địa chỉ không lộ', async () => {
+    const me = await makeUser({ ...READ, 'users.manage': 'all' })
     const [c] = await q<{ id: number }>(
       `INSERT INTO contacts (phone, phone_2, full_name, assigned_to, reminder_notes, current_address, custom_fields, updated_at) VALUES ('0987654321', '0900000833', $1, $2, 'liên hệ lại số 0900000955 nhé', '1 Example Street, Q1', '{"cccd":"079123456789","luong":"99 triệu","luong_so":99000000}'::jsonb, now()) RETURNING id`,
       [`${P} Khách 0901234567`, me.id],
@@ -209,7 +219,7 @@ describe('phạm vi + quyền', () => {
   })
 
   it('tìm theo SĐT bị chặn (oracle dò chữ số); query quá ngắn lỗi', async () => {
-    const me = await makeUser({ ...READ, 'contacts.view': 'all', 'deals.view': 'all' })
+    const me = await makeUser(READ)
     await mkContact('Dò', { assigned_to: me.id, phone: '0912345678' })
     const t = await connect(me.token)
     for (const query of ['0912345678', '091 234', '+84 912 345 678']) {
@@ -230,7 +240,7 @@ describe('phạm vi + quyền', () => {
   })
 
   it('list_contacts: lọc giai đoạn, chưa liên hệ N ngày, người phụ trách, phân trang bằng cursor', async () => {
-    const me = await makeUser({ ...READ, 'contacts.view': 'all' })
+    const me = await makeUser(READ)
     const [stage] = await q<{ id: number }>(`INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_stage', 'e2e_mcp', 'E2E MCP', now()) ON CONFLICT (org_id, group_key, value) DO UPDATE SET is_active = true RETURNING id`)
     const ids: number[] = []
     for (let i = 0; i < 5; i += 1) ids.push((await mkContact(`P${i}`, { assigned_to: me.id })).id)
@@ -254,20 +264,22 @@ describe('phạm vi + quyền', () => {
     expect((await callTool(t.access, 'list_contacts', { assigned_to: me.id, limit: 50 })).isError).toBeUndefined()
   })
 
-  it('deal gắn khách: không có contacts.view (hoặc khách ngoài phạm vi) ⇒ ẩn tên + id khách ở list_deals/fetch/search', async () => {
-    const me = await makeUser({ ...READ, 'deals.view': 'own' })
+  it('deal gắn khách của người khác: list_deals/fetch/search hiện tên + id khách (mọi thành viên thấy khách), SĐT khách vẫn che', async () => {
+    const me = await makeUser(READ)
     const other = await makeUser({})
-    const c = await mkContact('Khách ẩn', { assigned_to: other.id })
+    const c = await mkContact('Khách người khác', { assigned_to: other.id, phone: '0912345601' })
     const [d] = await q<{ id: number }>(`INSERT INTO deals (title, status, assigned_to, created_by, contact_id, updated_at) VALUES ($1, 'open', $2, $2, $3, now()) RETURNING id`, [`${P} deal có khách`, me.id, c.id])
     const t = await connect(me.token)
     const list = await callTool(t.access, 'list_deals', { search: P })
-    expect(list.structuredContent.data.deals[0].contact_id).toBeNull()
-    expect(JSON.stringify(await callTool(t.access, 'fetch', { id: `deal:${d.id}` }))).not.toContain('Khách ẩn')
-    expect(JSON.stringify(await callTool(t.access, 'search', { query: P }))).not.toContain(`/contacts/${c.id}`)
+    expect(list.structuredContent.data.deals[0].contact_id).toBe(c.id)
+    const f = JSON.stringify(await callTool(t.access, 'fetch', { id: `deal:${d.id}` }))
+    expect(f).toContain('Khách người khác')
+    expect(f).not.toContain('0912345601')
+    expect(JSON.stringify(await callTool(t.access, 'search', { query: P }))).toContain(`/contacts/${c.id}`)
   })
 
-  it('deals + kanban + dashboard: scope own; list_my_tasks gồm cả thẻ đồng phụ trách, không gồm thẻ người khác/đã xong', async () => {
-    const me = await makeUser({ ...READ, 'deals.view': 'own', 'kanban.view': 'own', 'reports.overview': 'own', 'contacts.view': 'own' })
+  it('deals + kanban + dashboard: list_deals thấy deal mọi người; list_my_tasks gồm cả thẻ đồng phụ trách, không gồm thẻ người khác/đã xong', async () => {
+    const me = await makeUser(READ)
     const other = await makeUser({})
     await q(`INSERT INTO deals (title, status, assigned_to, created_by, updated_at) VALUES ($1, 'open', $2, $2, now()), ($3, 'open', $4, $4, now())`, [`${P} deal của tôi`, me.id, `${P} deal người khác`, other.id])
     const [board] = await q<{ id: number }>(`INSERT INTO kanban_boards (name) VALUES ($1) RETURNING id`, [`${P} board`])
@@ -286,7 +298,7 @@ describe('phạm vi + quyền', () => {
     await card(`${P} việc người khác`, { assignee_id: other.id, created_by: other.id })
     const t = await connect(me.token)
     const deals = await callTool(t.access, 'list_deals', { search: P })
-    expect((deals.structuredContent.data.deals as { title: string }[]).map((d) => d.title)).toEqual([`${P} deal của tôi`])
+    expect((deals.structuredContent.data.deals as { title: string }[]).map((d) => d.title).sort()).toEqual([`${P} deal của tôi`, `${P} deal người khác`].sort())
     const tasks = await callTool(t.access, 'list_my_tasks', {})
     expect((tasks.structuredContent.data.tasks as { id: number }[]).map((x) => x.id).sort()).toEqual([mine, co].sort())
     expect((await callTool(t.access, 'fetch', { id: `card:${mine}` })).structuredContent.title).toBe(`${P} việc chính của tôi`)
@@ -309,7 +321,7 @@ describe('script hậu kiểm mcp-smoke.mjs', () => {
     })
 
   it('chạy được với server thật: đạt hết khi có token; thiếu MCP_URL ⇒ mã 2; token sai ⇒ hỏng; không in token', async () => {
-    const me = await makeUser({ ...READ, 'contacts.view': 'own' })
+    const me = await makeUser(READ)
     await mkContact('Smoke Khách', { assigned_to: me.id })
     const t = await connect(me.token, 'crm.read', { resource: MCP })
     const env = { MCP_URL: MCP, MCP_TOKEN: t.access, MCP_QUERY: 'Smoke', MCP_SKIP_WELLKNOWN: '1' }
@@ -328,8 +340,8 @@ describe('script hậu kiểm mcp-smoke.mjs', () => {
 
 describe('giới hạn + nhật ký', () => {
   it('60 lời gọi tool/phút/user: lời gọi thứ 61 bị từ chối; user khác không bị ảnh hưởng', async () => {
-    const me = await makeUser({ ...READ, 'contacts.view': 'own' })
-    const you = await makeUser({ ...READ, 'contacts.view': 'own' })
+    const me = await makeUser(READ)
+    const you = await makeUser(READ)
     const t = await connect(me.token)
     const t2 = await connect(you.token)
     for (let i = 0; i < 60; i += 1) expect((await callTool(t.access, 'list_contacts', { limit: 1 })).isError).toBeUndefined()
@@ -340,7 +352,7 @@ describe('giới hạn + nhật ký', () => {
   }, 60_000)
 
   it('mỗi lời gọi tool ghi integration_audit_logs (channel mcp, client_id, tool, status, duration), không chứa token/SĐT', async () => {
-    const me = await makeUser({ ...READ, 'contacts.view': 'own' })
+    const me = await makeUser(READ)
     const t = await connect(me.token)
     await callTool(t.access, 'list_contacts', {})
     await callTool(t.access, 'get_contact', { id: 999999 })

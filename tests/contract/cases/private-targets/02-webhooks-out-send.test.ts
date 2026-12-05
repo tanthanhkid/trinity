@@ -5,7 +5,10 @@ import { B, PHONE, a, contactEvent, mk, mkEndpoint, n, resetWebhooks, startRecei
 
 afterAll(closeDb)
 
-/** C12a, hồ sơ `private-targets`. Gửi THẬT tới máy nhận cục bộ: chữ ký, che SĐT theo quyền chủ thể, phạm vi, nhật ký sạch. */
+/**
+ * C12a, hồ sơ `private-targets`. Gửi THẬT tới máy nhận cục bộ: chữ ký, nhật ký sạch. Ba vai trò (#688): chủ thể endpoint phải là Quản trị/
+ * Chủ sở hữu; webhook của người dùng nhận SĐT đầy đủ (chỉ đường dành cho AI mới che) và sự kiện của mọi khách trong tổ chức.
+ */
 let rx: Receiver
 beforeAll(async () => {
   rx = await startReceiver()
@@ -58,8 +61,8 @@ describe('gửi THẬT tới máy nhận cục bộ', () => {
     expect((await q<{ status: string }>(`SELECT status FROM webhook_deliveries`))[0].status).toBe('dead')
   })
 
-  it('outbox → delivery → gửi: chữ ký đúng, SĐT che khi chủ thể KHÔNG có phone_full, nhật ký sạch SĐT/secret/URL', async () => {
-    const u = await mk({ ...W, 'contacts.view': 'all' }) // không phone_full
+  it('outbox → delivery → gửi: chữ ký đúng, SĐT đầy đủ cho chủ thể Quản trị, nhật ký sạch SĐT/secret/URL', async () => {
+    const u = await mk(W)
     const ep = await mkEndpoint(u.token, rx.url)
     await contactEvent(u.id)
     await tick()
@@ -71,13 +74,12 @@ describe('gửi THẬT tới máy nhận cục bộ', () => {
     const body = JSON.parse(s.body)
     expect(body.type).toBe('contact.created')
     expect(body.id).toBe(s.headers['x-trinity-delivery'])
-    expect(body.data.contact.phone).toBe('***356')
-    expect(s.body).not.toContain(PHONE)
-    golden('webhooks-contact-created-masked', 'sale', snapBody(body))
+    expect(body.data.contact.phone).toBe(PHONE)
+    golden('webhooks-contact-created-full', 'admin', snapBody(body))
 
     const [d] = await q<{ status: string; attempts: number; last_status_code: number; event_type: string; payload: unknown }>(`SELECT status, attempts, last_status_code, event_type, payload FROM webhook_deliveries`)
     expect(d).toMatchObject({ status: 'success', attempts: 1, last_status_code: 200, event_type: 'contact.created' })
-    expect(JSON.stringify(d.payload)).not.toContain(PHONE) // payload lưu đã che
+    expect(JSON.stringify(d.payload)).toContain(PHONE) // payload lưu đúng bản đã gửi
     expect((await q<{ dispatched_at: string | null }>(`SELECT dispatched_at FROM integration_events`))[0].dispatched_at).not.toBeNull()
     const [epRow] = await q<{ last_success_at: string | null; consecutive_failures: number }>(`SELECT last_success_at, consecutive_failures FROM webhook_endpoints WHERE id = $1`, [ep.id])
     expect(epRow.last_success_at).not.toBeNull()
@@ -88,29 +90,20 @@ describe('gửi THẬT tới máy nhận cục bộ', () => {
     expect(audit).toContain('contact.created')
   })
 
-  it('chủ thể có contacts.phone_full → SĐT đầy đủ', async () => {
-    const u = await mk({ ...W, 'contacts.view': 'all', 'contacts.phone_full': 'all' })
-    await mkEndpoint(u.token, rx.url)
-    await contactEvent(u.id)
-    await tick()
-    expect(JSON.parse(rx.seen[0].body).data.contact.phone).toBe(PHONE)
-    golden('webhooks-contact-created-full', 'admin', snapBody(JSON.parse(rx.seen[0].body)))
-  })
-
-  it('chủ thể contacts.view scope own: chỉ nhận sự kiện của khách mình; khách người khác không gửi', async () => {
+  it('không còn phạm vi: chủ thể nhận sự kiện của khách mọi thành viên (cả khách của Thành viên khác)', async () => {
     const other = await mk({})
-    const u = await mk({ ...W, 'contacts.view': 'own' })
+    const u = await mk(W)
     await mkEndpoint(u.token, rx.url)
     await contactEvent(other.id)
     await contactEvent(u.id)
     await tick()
-    expect(rx.seen).toHaveLength(1)
-    expect(JSON.parse(rx.seen[0].body).data.contact.assigned_to).toBe(u.id)
-    expect(await n(`SELECT count(*) AS n FROM webhook_deliveries`)).toBe(1)
+    expect(rx.seen).toHaveLength(2)
+    expect(rx.seen.map((x) => JSON.parse(x.body).data.contact.assigned_to).sort()).toEqual([other.id, u.id].sort())
+    expect(await n(`SELECT count(*) AS n FROM webhook_deliveries`)).toBe(2)
   })
 
   it('chỉ gửi sự kiện đã đăng ký; sự kiện TRƯỚC khi tạo endpoint không bị đẩy; endpoint tắt không nhận', async () => {
-    const u = await mk({ ...W, 'contacts.view': 'all' })
+    const u = await mk(W)
     await contactEvent(u.id) // trước endpoint
     await new Promise((r) => setTimeout(r, 15))
     const ep = await mkEndpoint(u.token, rx.url, { events: ['deal.won'] })
@@ -126,7 +119,7 @@ describe('gửi THẬT tới máy nhận cục bộ', () => {
   })
 
   it('dispatcher chạy trùng (2 lần liên tiếp/đồng thời) KHÔNG tạo delivery đôi', async () => {
-    const u = await mk({ ...W, 'contacts.view': 'all' })
+    const u = await mk(W)
     await mkEndpoint(u.token, rx.url)
     for (let i = 0; i < 5; i++) await contactEvent(u.id)
     // Hai lượt cùng lúc rồi thêm một lượt nữa: mỗi sự kiện chỉ thành một delivery (UNIQUE endpoint_id, event_id) và chỉ gửi một lần.

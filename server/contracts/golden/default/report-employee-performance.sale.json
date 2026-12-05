@@ -2,11 +2,67 @@
   "status": 200,
   "body": [
     {
-      "activities_count": 0,
+      "activities_count": 5,
       "email": "<email:1>",
-      "full_name": "Contract rp-sale",
+      "full_name": "Quản trị viên",
       "new_customers": 1,
       "user_id": "<user:1>"
+    },
+    {
+      "activities_count": 0,
+      "email": "<email:2>",
+      "full_name": "Contract iso",
+      "new_customers": 1,
+      "user_id": "<user:2>"
+    },
+    {
+      "activities_count": 0,
+      "email": "<email:3>",
+      "full_name": "Contract trend",
+      "new_customers": 5,
+      "user_id": "<user:3>"
+    },
+    {
+      "activities_count": 0,
+      "email": "<email:4>",
+      "full_name": "Contract dbstate",
+      "new_customers": 3,
+      "user_id": "<user:4>"
+    },
+    {
+      "activities_count": 20,
+      "email": "<email:5>",
+      "full_name": "Contract m",
+      "new_customers": 31,
+      "user_id": "<user:5>"
+    },
+    {
+      "activities_count": 2,
+      "email": "<email:6>",
+      "full_name": "Contract c14b-sale",
+      "new_customers": 27,
+      "user_id": "<user:6>"
+    },
+    {
+      "activities_count": 0,
+      "email": "<email:7>",
+      "full_name": "Contract c14b-other",
+      "new_customers": 7,
+      "user_id": "<user:7>"
+    },
+    {
+      "activities_count": 0,
+      "email": "<email:8>",
+      "full_name": "Contract rp-sale",
+      "new_customers": 1,
+      "user_id": "<user:8>"
+    },
+    {
+      "activities_count": 0,
+      "email": "<email:9>",
+      "full_name": "Contract rp-leader",
+      "new_customers": 1,
+      "user_id": "<user:9>"
     }
   ]
 }

@@ -3,18 +3,20 @@
   "body": {
     "avatar_url": null,
     "created_at": "<now>",
-    "deleted_at": null,
     "email": "<email:1>",
     "full_name": "Người dùng ba vai",
     "id": "<id:id:1>",
+    "joined_at": "<now>",
+    "manager": null,
     "manager_id": null,
     "phone": "0912000333",
+    "role": "member",
+    "role_name": "Thành viên",
     "roles": [
-      "contract-61-auth-settings-flows-shape-target-7"
+      "Thành viên"
     ],
     "status": "active",
     "team": null,
-    "team_id": null,
-    "updated_at": "<now>"
+    "team_id": null
   }
 }

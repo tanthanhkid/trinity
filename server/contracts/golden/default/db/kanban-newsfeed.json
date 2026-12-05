@@ -22,6 +22,7 @@
       "due_completed_at": null,
       "id": "<kanban_cards:1>",
       "labels": [],
+      "org_id": "<orgs:ext1>",
       "position": 1024,
       "priority": null,
       "title": "Thẻ DB state",
@@ -37,8 +38,9 @@
       "edited_at": null,
       "id": "<newsfeed_posts:1>",
       "image_url": null,
+      "org_id": "<orgs:ext1>",
       "updated_at": "<allowed>"
     }
   ],
-  "attendance_records": []
+  "social_recurrences": []
 }

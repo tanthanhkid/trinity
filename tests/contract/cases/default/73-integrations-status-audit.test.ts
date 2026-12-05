@@ -15,21 +15,21 @@ beforeEach(async () => {
  * thành bảng ca dùng chung `server/contracts/cases/audit-sanitize.json` (spec TS `audit-sanitize-cases.spec.ts`).
  */
 describe('Kết nối & AI: quyền, trạng thái, nhật ký', () => {
-  it('không có quyền nhóm Kết nối & AI → 403 cả status lẫn audit-logs', async () => {
-    const u = await mk({})
-    await st(a(u.token).get('/integrations/status'), 403)
-    await st(a(u.token).get('/integrations/audit-logs'), 403)
+  // Ba vai trò (#688): trạng thái tích hợp mức Thành viên; nhật ký tích hợp toàn công ty mức Quản trị.
+  it('không token → 401 cả status lẫn audit-logs', async () => {
+    await st(a().get('/integrations/status'), 401)
+    await st(a().get('/integrations/audit-logs'), 401)
   })
 
-  it('chỉ ai_connect hoặc webhooks: đọc được status, KHÔNG đọc được nhật ký toàn công ty (cần ai_admin) → 403', async () => {
-    for (const perm of ['integrations.ai_connect', 'integrations.webhooks'] as const) {
-      const u = await mk({ [perm]: true })
+  it('Thành viên (kể cả đã nối AI): đọc được status, KHÔNG đọc được nhật ký toàn công ty → 403', async () => {
+    for (const g of [{}, { 'integrations.ai_connect': true }] as Record<string, true>[]) {
+      const u = await mk(g)
       await st(a(u.token).get('/integrations/status'), 200)
       await st(a(u.token).get('/integrations/audit-logs'), 403)
     }
   })
 
-  it('cờ bật + ai_admin: 200, lọc kênh/trạng thái, phân trang cursor, tham số sai → 400', async () => {
+  it('cờ bật + Quản trị: 200, lọc kênh/trạng thái, phân trang cursor, tham số sai → 400', async () => {
     const u = await mk({ 'integrations.ai_admin': true })
     // e2e gốc ghi bằng `IntegrationAuditService.log`; hộp đen seed dòng nhật ký bằng SQL (mới → cũ theo created_at).
     for (let i = 0; i < 3; i++) await q(`INSERT INTO integration_audit_logs (channel, action, status, user_id, created_at) VALUES ('mcp', $1, 'ok', $2, now() - ($3 || ' seconds')::interval)`, [`tool_${i}`, u.id, String(10 - i)])

@@ -16,8 +16,9 @@ const URL_OK = 'https://hooks.example.test/h'
 const WEBHOOKS = { 'integrations.webhooks': true } as const
 
 describe('quyền', () => {
-  it('không có integrations.webhooks → 403 mọi route (dù cờ bật); chỉ ai_admin/ai_connect cũng 403', async () => {
-    for (const g of [{}, { 'integrations.ai_admin': true }, { 'integrations.ai_connect': true }] as Record<string, true>[]) {
+  // Ba vai trò (#688): mọi route webhook ra mức Quản trị ⇒ Thành viên (kể cả người đã nối AI của mình) 403, không token 401.
+  it('Thành viên → 403 mọi route (dù cờ bật); không token → 401', async () => {
+    for (const g of [{}, { 'integrations.ai_connect': true }] as Record<string, true>[]) {
       const u = await mk(g)
       const t = u.token
       await st(a(t).get(`${B}/events`), 403)

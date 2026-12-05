@@ -111,6 +111,14 @@ export async function lockOtherAdmins(keep: number[]): Promise<() => Promise<voi
   }
 }
 
+/**
+ * Khoá / mở khoá tư cách thành viên trong tổ chức mặc định (`org_members.status`, #688). `users.status` không còn dùng cho quyền truy cập:
+ * khoá người dùng nghĩa là khoá tư cách thành viên.
+ */
+export async function setMemberStatus(userId: number, status: 'active' | 'locked'): Promise<void> {
+  await q(`UPDATE org_members SET status = $2 WHERE org_id = trinity_org_id() AND user_id = $1`, [userId, status])
+}
+
 /** Thay cho "thêm quyền vào vai trò": khoá quyền của Admin ⇒ nâng người dùng lên `admin`; khoá khác không còn tác dụng (mọi thành viên đã có). */
 export async function grant(userId: number, permission: string, _scope: Scope = null): Promise<void> {
   if (ADMIN_PERMISSIONS.has(permission)) await setRole(userId, 'admin')

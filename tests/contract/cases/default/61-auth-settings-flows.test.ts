@@ -156,18 +156,11 @@ describe('cài đặt', () => {
     }
   })
 
-  it('cảnh báo IP văn phòng, một phiên, kiểm WiFi đăng nhập', async () => {
+  // Kiểm WiFi đăng nhập (`login-wifi-check*`) đã gỡ cùng chấm công (#686).
+  it('cảnh báo IP văn phòng, một phiên', async () => {
     ok(await api.get('/settings/client-ip/alerts', withToken(admin)), 200, 'cảnh báo IP')
     const single = ok<{ enabled: boolean }>(await api.get('/auth/settings/single-session', withToken(admin)), 200, 'đọc một phiên')
     ok(await api.patch('/auth/settings/single-session', { ...withToken(admin), body: { enabled: single.enabled } }), 200, 'giữ nguyên một phiên')
-    const targets = ok<{ items?: { scope_type: string; target_user_id: number }[] }>(await api.get('/auth/settings/login-wifi-check-targets', withToken(admin)), 200, 'đối tượng kiểm WiFi')
-    const original = (targets.items ?? []).map((i) => ({ scope_type: i.scope_type, target_user_id: i.target_user_id }))
-    try {
-      ok(await api.put('/auth/settings/login-wifi-check-targets', { ...withToken(admin), body: { items: [] } }), 200, 'đặt đối tượng kiểm WiFi')
-    } finally {
-      await api.put('/auth/settings/login-wifi-check-targets', { ...withToken(admin), body: { items: original } })
-    }
-    ok(await api.get('/auth/settings/login-wifi-check-targets/roster', withToken(admin)), 200, 'danh sách kiểm WiFi')
   })
 
   it('tuỳ chọn: tạo, sửa, xoá', async () => {
@@ -193,15 +186,15 @@ describe('vòng đời người dùng', () => {
   })
 })
 
-/** Route đọc người dùng đổi hình dạng theo `users.phone_full` (cột `shape_permissions` của routes.json): golden cho 3 vai. */
+/** Route đọc người dùng: golden cho 3 vai; ba vai trò (#688) ⇒ người dùng luôn thấy SĐT đầy đủ. */
 describe('danh sách và chi tiết người dùng theo ba vai', () => {
-  it('SĐT bị che với vai không có users.phone_full', async () => {
-    const target = await seedUser({ label: 'shape-target', grants: {} })
+  it('mọi vai thấy SĐT đầy đủ', async () => {
+    const target = await seedUser({ label: 'shape-target', role: 'member' })
     await q(`UPDATE users SET phone = '0912000333', full_name = 'Người dùng ba vai' WHERE id = $1`, [target.id])
-    const leader = await seedUser({ label: 'shape-leader', grants: { 'users.view': 'all', 'users.phone_full': 'all' } })
-    const sale = await seedUser({ label: 'shape-sale', grants: { 'users.view': 'all' } })
-    // Vai quản trị của ca là người dùng seed có đủ quyền xem + SĐT, KHÔNG dùng tài khoản gốc (ca khác có thể đổi mật khẩu/phiên của nó).
-    const adminLike = await seedUser({ label: 'shape-admin', grants: { 'users.view': 'all', 'users.manage': 'all', 'users.phone_full': 'all' } })
+    const leader = await seedUser({ label: 'shape-leader', role: 'member' })
+    const sale = await seedUser({ label: 'shape-sale', role: 'member' })
+    // Vai quản trị của ca là người dùng seed vai Quản trị, KHÔNG dùng tài khoản gốc (ca khác có thể đổi mật khẩu/phiên của nó).
+    const adminLike = await seedUser({ label: 'shape-admin', role: 'admin' })
     const tokens: [Role, string][] = [
       ['admin', (await loginSeeded(adminLike)).token],
       ['leader', (await loginSeeded(leader)).token],
@@ -219,6 +212,6 @@ describe('danh sách và chi tiết người dùng theo ba vai', () => {
     }
     expect(phones.leader).toBe('0912000333')
     expect(phones.admin).toBe('0912000333')
-    expect(phones.sale).not.toBe('0912000333')
+    expect(phones.sale).toBe('0912000333')
   })
 })

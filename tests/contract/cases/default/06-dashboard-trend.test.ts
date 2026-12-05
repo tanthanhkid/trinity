@@ -9,7 +9,7 @@ afterAll(closeDb)
 describe('response theo ngày: xu hướng dashboard 14 ngày', () => {
   let token = ''
   beforeAll(async () => {
-    const u = await seedUser({ label: 'trend', grants: { 'reports.overview': 'own', 'contacts.view': 'own' } })
+    const u = await seedUser({ label: 'trend', role: 'member' })
     // Khách tạo cách đây 0, 1, 1, 3 và 20 ngày (tương đối): kết quả chuẩn hoá không đổi theo ngày chạy.
     let i = 0
     for (const d of [0, 1, 1, 3, 20]) {

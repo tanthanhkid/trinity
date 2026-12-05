@@ -47,6 +47,25 @@ describe('Facebook: Page, trạng thái, kết nối', () => {
   })
 })
 
+describe('Facebook: lead chờ vì trần gói, hướng dẫn quản trị Page, tìm bài của Page', () => {
+  it('lead chờ và hướng dẫn nối lại Page (mức Quản trị); tìm bài đăng của Page (mức Thành viên) qua Graph giả', async () => {
+    const page = uid('3050')
+    const pid = await seedFacebookPage({ pageId: page, adminId: admin.id })
+    const receipts = ok<{ data: unknown[] }>(await api.get('/facebook/lead-receipts', t()), 200, 'lead chờ vì trần gói')
+    expect(Array.isArray(receipts.data)).toBe(true)
+    ok(await api.post(`/facebook/pages/${pid}/admin-guide`, { ...t(), body: {} }), 200, 'hướng dẫn quản trị Page')
+    const member = await makeUser({})
+    expect((await api.post(`/facebook/pages/${pid}/admin-guide`, { token: member.token, ip: freshIp(), body: {} })).status).toBe(403)
+    await mock.rules({
+      match: `GET ${page}/published_posts`,
+      status: 200,
+      json: { data: [{ id: `${page}_1`, message: 'Bài thử hợp đồng', created_time: '2026-01-01T00:00:00+0000', permalink_url: 'https://example.invalid/p/1' }] },
+    })
+    const posts = ok<unknown>(await api.get(`/facebook/pages/${pid}/posts?q=${encodeURIComponent('thử')}`, { token: member.token, ip: freshIp() }), 200, 'tìm bài của Page')
+    expect(JSON.stringify(posts)).toContain('Bài thử hợp đồng')
+  })
+})
+
 describe('Facebook: webhook công khai', () => {
   it('GET xác minh trả challenge; verify token sai → 403', async () => {
     const res = await call('GET', '/api/v1/facebook/webhook?hub.mode=subscribe&hub.verify_token=contract-fb-verify&hub.challenge=12345', { ip: freshIp() })

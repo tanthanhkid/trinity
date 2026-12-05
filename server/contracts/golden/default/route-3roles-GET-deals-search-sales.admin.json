@@ -28,27 +28,27 @@
     },
     {
       "email": "<email:6>",
-      "full_name": "Contract leader",
+      "full_name": "Contract dbstate",
       "id": "<id:id:6>"
     },
     {
       "email": "<email:7>",
-      "full_name": "Contract sale",
+      "full_name": "Contract kb-member",
       "id": "<id:id:7>"
     },
     {
       "email": "<email:8>",
-      "full_name": "Contract dbstate",
+      "full_name": "Contract kb-create-ok",
       "id": "<id:id:8>"
     },
     {
       "email": "<email:9>",
-      "full_name": "Contract no-view",
+      "full_name": "Contract rp-member",
       "id": "<id:id:9>"
     },
     {
       "email": "<email:10>",
-      "full_name": "Contract own",
+      "full_name": "Contract rp-leader",
       "id": "<id:id:10>"
     }
   ]

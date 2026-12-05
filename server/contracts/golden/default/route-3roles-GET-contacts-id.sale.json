@@ -10,7 +10,7 @@
     },
     "avatar_url": null,
     "birthday": null,
-    "code": "KH129",
+    "code": "KH112",
     "company_name": null,
     "contact_status": null,
     "contact_status_id": null,
@@ -20,13 +20,7 @@
       "email": "<email:1>",
       "full_name": "Contract c14b-sale",
       "id": "<id:id:1>",
-      "user_roles": [
-        {
-          "role": {
-            "name": "contract-60-routes-khach-deal-kanban-c14b-sale-1"
-          }
-        }
-      ]
+      "role": "member"
     },
     "current_address": null,
     "custom_fields": [],
@@ -40,7 +34,7 @@
     "lead_score": null,
     "lead_score_reasons": null,
     "lead_scored_at": null,
-    "phone": "***011",
+    "phone": "0912700011",
     "phone_2": null,
     "reminder_at": null,
     "reminder_notes": null,

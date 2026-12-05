@@ -120,8 +120,11 @@ describe('trang bán hàng', () => {
   it('cấu hình, mở bán, khách xem và đặt đơn, tra đơn, quản lý đơn', async () => {
     const cat = ok<{ id: number }>(await api.post('/product-categories', { ...as(sales), body: { code: code('st'), name: 'Hàng bán' } }), 201, 'danh mục')
     const prod = ok<{ id: number }>(await api.post('/products', { ...as(sales), body: { code: `ST-${uniq()}`, name: 'Hàng online', category_id: cat.id, price: 50000 } }), 201, 'sản phẩm')
-    const mgr = await makeUser({ 'pos.manage': true, 'deals.view': 'all', 'deals.manage': 'all' })
+    // Cấu hình trang bán hàng (`PUT /store/settings`) là mức Quản trị (#688); Thành viên đọc được nhưng không lưu được.
+    const mgr = await makeUser({}, { role: 'admin' })
     const slug = `cua-hang-${uniq()}`.slice(0, 38).replace(/-$/, 'x')
+    ok(await api.get('/store/settings', as(sales)), 200, 'Thành viên đọc cấu hình')
+    expect((await api.put('/store/settings', { ...as(sales), body: { slug, name: 'Không được lưu' } })).status).toBe(403)
     ok(await api.get('/store/settings', as(mgr)), 200, 'cấu hình')
     ok(await api.put('/store/settings', { ...as(mgr), body: { slug, name: 'Cửa hàng online', cod: true, published: true, product_ids: [prod.id] } }), 200, 'lưu cấu hình')
     ok(await api.get(`/store/public/${slug}`, { ip: freshIp() }), 200, 'khách xem trang')
@@ -134,5 +137,24 @@ describe('trang bán hàng', () => {
     ok(await api.patch(`/store/orders/${rows[0].id}`, { ...as(mgr), body: { status: 'confirmed' } }), 200, 'đổi trạng thái đơn')
     expect((await api.patch(`/store/orders/${rows[0].id}`, { ...as(mgr), body: { status: 'khong-hop-le' } })).status).toBe(400)
     ok(await api.put('/store/settings', { ...as(mgr), body: { published: false } }), 200, 'đóng bán')
+  })
+})
+
+describe('thông báo của chính người dùng', () => {
+  it('danh sách, số chưa đọc, đánh dấu đã đọc; thông báo của người khác → 404', async () => {
+    const me = await makeUser({})
+    const other = await makeUser({})
+    const [mine] = await q<{ id: number }>(`INSERT INTO notification_logs (recipient_id, channel, title, body, status, sent_at) VALUES ($1, 'in_app', 'Thông báo hợp đồng', 'Nội dung', 'sent', now()) RETURNING id`, [me.id])
+    const [theirs] = await q<{ id: number }>(`INSERT INTO notification_logs (recipient_id, channel, title, body, status, sent_at) VALUES ($1, 'in_app', 'Của người khác', 'Nội dung', 'sent', now()) RETURNING id`, [other.id])
+    const list = ok<{ data?: { id: number }[] } | { id: number }[]>(await api.get('/notifications', as(me)), 200, 'danh sách thông báo')
+    const rows = Array.isArray(list) ? list : (list.data ?? [])
+    expect(rows.map((r) => r.id)).toContain(mine.id)
+    expect(rows.map((r) => r.id)).not.toContain(theirs.id)
+    ok(await api.get('/notifications/unread-count', as(me)), 200, 'số chưa đọc')
+    ok(await api.patch(`/notifications/${mine.id}/read`, as(me)), 200, 'đánh dấu đã đọc')
+    expect((await q<{ is_read: boolean }>(`SELECT is_read FROM notification_logs WHERE id = $1`, [mine.id]))[0].is_read).toBe(true)
+    expect((await api.patch(`/notifications/${theirs.id}/read`, as(me))).status).toBe(404)
+    expect((await q<{ is_read: boolean }>(`SELECT is_read FROM notification_logs WHERE id = $1`, [theirs.id]))[0].is_read).toBe(false)
+    await q(`DELETE FROM notification_logs WHERE id = ANY($1)`, [[mine.id, theirs.id]])
   })
 })

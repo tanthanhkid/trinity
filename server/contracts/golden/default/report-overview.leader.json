@@ -2,14 +2,14 @@
   "status": 200,
   "body": {
     "activities": {
-      "current": 22,
-      "delta_abs": 22,
+      "current": 27,
+      "delta_abs": 27,
       "delta_pct": null,
       "previous": 0
     },
     "new_customers": {
-      "current": 90,
-      "delta_abs": 90,
+      "current": 77,
+      "delta_abs": 77,
       "delta_pct": null,
       "previous": 0
     },

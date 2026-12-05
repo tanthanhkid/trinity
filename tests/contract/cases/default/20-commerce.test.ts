@@ -18,19 +18,20 @@ afterAll(async () => {
   await closeDb()
 })
 
-/** Chuyển từ `apps/monolith/test/rbac/commerce.e2e-spec.ts` (5 ca): sản phẩm, danh mục, thuộc tính, dự án. Mã sản phẩm có tiền tố `c11-` để không trùng ca khác. */
+/**
+ * Chuyển từ `apps/monolith/test/rbac/commerce.e2e-spec.ts` (5 ca): sản phẩm, danh mục, thuộc tính, dự án. Mã sản phẩm có tiền tố `c11-` để không trùng ca khác.
+ * Mô hình ba vai trò (#688): mọi route ở đây mức Thành viên ⇒ không token 401, mọi thành viên đọc/ghi được; riêng xoá hẳn sản phẩm chỉ Quản trị.
+ */
 const opts = async (u: SeededUser) => ({ token: (await loginSeeded(u)).token, ip: freshIp() })
 
 describe('commerce: sản phẩm, danh mục, dự án', () => {
-  let none: SeededUser
   let viewer: SeededUser
   let mgr: SeededUser
   let manageOnly: SeededUser
   beforeAll(async () => {
-    none = await mk({ label: 'none', grants: {} })
-    viewer = await mk({ label: 'viewer', grants: { 'products.view': null } })
-    mgr = await mk({ label: 'mgr', grants: { 'products.manage': null, 'products.view': null } })
-    manageOnly = await mk({ label: 'manage-only', grants: { 'products.manage': null } })
+    viewer = await mk({ label: 'viewer', role: 'member' })
+    mgr = await mk({ label: 'mgr', role: 'member' })
+    manageOnly = await mk({ label: 'manage-only', role: 'member' })
   })
 
   it('health @Public → 200 không token', async () => {
@@ -38,28 +39,29 @@ describe('commerce: sản phẩm, danh mục, dự án', () => {
     expect(res.status).toBe(200)
   })
 
-  it('GET: thiếu products.view → 403; có → 200; id không tồn tại → 404', async () => {
+  it('GET: không token → 401; thành viên → 200; id không tồn tại → 404', async () => {
     for (const url of ['/products', '/product-categories', '/projects']) {
-      expect((await api.get(url, await opts(none))).status, `none ${url}`).toBe(403)
+      expect((await api.get(url, { ip: freshIp() })).status, `không token ${url}`).toBe(401)
       expect((await api.get(url, await opts(viewer))).status, `viewer ${url}`).toBe(200)
     }
     expect((await api.get('/products/999999', await opts(viewer))).status).toBe(404)
     expect((await api.get('/projects/999999', await opts(viewer))).status).toBe(404)
   })
 
-  it('ghi: products.view không đủ → 403 trên mọi route ghi', async () => {
-    const t = async () => opts(viewer)
-    expect((await api.post('/products', { ...(await t()), body: { code: 'c11-ab-1', name: 'Sản phẩm' } })).status).toBe(403)
-    expect((await api.patch('/products/1', { ...(await t()), body: { name: 'x' } })).status).toBe(403)
-    expect((await api.del('/products/1', await t())).status).toBe(403)
-    expect((await api.post('/product-categories', { ...(await t()), body: { code: 'c11-c1', name: 'Danh mục' } })).status).toBe(403)
-    expect((await api.patch('/product-attribute-defs/1', { ...(await t()), body: {} })).status).toBe(403)
-    expect((await api.del('/product-attribute-defs/1', await t())).status).toBe(403)
-    expect((await api.post('/projects', { ...(await t()), body: { name: 'Dự án', code: 'c11-da1' } })).status).toBe(403)
-    expect((await api.del('/projects/1', await t())).status).toBe(403)
+  it('ghi: không token → 401 trên mọi route ghi, không tạo gì', async () => {
+    const t = async () => ({ ip: freshIp() })
+    expect((await api.post('/products', { ...(await t()), body: { code: 'c11-ab-1', name: 'Sản phẩm' } })).status).toBe(401)
+    expect((await api.patch('/products/1', { ...(await t()), body: { name: 'x' } })).status).toBe(401)
+    expect((await api.del('/products/1', await t())).status).toBe(401)
+    expect((await api.post('/product-categories', { ...(await t()), body: { code: 'c11-c1', name: 'Danh mục' } })).status).toBe(401)
+    expect((await api.patch('/product-attribute-defs/1', { ...(await t()), body: {} })).status).toBe(401)
+    expect((await api.del('/product-attribute-defs/1', await t())).status).toBe(401)
+    expect((await api.post('/projects', { ...(await t()), body: { name: 'Dự án', code: 'c11-da1' } })).status).toBe(401)
+    expect((await api.del('/projects/1', await t())).status).toBe(401)
+    expect(await q(`SELECT 1 FROM products WHERE code = 'c11-ab-1'`)).toHaveLength(0)
   })
 
-  it('products.manage: tạo sản phẩm thành công; sửa/xoá id không tồn tại → 404', async () => {
+  it('thành viên: tạo sản phẩm thành công; sửa/xoá id không tồn tại → 404', async () => {
     const created = await api.post('/products', { ...(await opts(manageOnly)), body: { code: 'c11-ab-2', name: 'Sản phẩm hai' } })
     expect(created.status).toBe(201)
     expect((await api.patch('/products/999999', { ...(await opts(manageOnly)), body: { name: 'xx' } })).status).toBe(404)

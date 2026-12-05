@@ -19,6 +19,8 @@ ignore = [
   # cho múi Asia/Ho_Chi_Minh khớp Intl của bản TS (K26). Đánh giá thay bằng jiff: issue #301.
   { id = "RUSTSEC-2026-0543", reason = "chrono không còn bảo trì, không có lỗ hổng; đánh giá jiff ở #301" },
   { id = "RUSTSEC-2026-0555", reason = "chrono-tz không còn bảo trì, không có lỗ hổng; đánh giá jiff ở #301" },
+  # humantime (kéo bởi object_store) không còn bảo trì vì bọc chrono; không có lỗ hổng, chưa có bản thay. Rà lại trước 2027-03-05.
+  { id = "RUSTSEC-2026-0542", reason = "humantime không còn bảo trì, không có lỗ hổng; theo object_store, rà lại trước 2027-03-05" },
 ]
 
 [licenses]

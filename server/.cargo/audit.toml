@@ -4,6 +4,7 @@
 ignore = [
   "RUSTSEC-2026-0543", # chrono không còn bảo trì, không có lỗ hổng; đánh giá jiff ở #301
   "RUSTSEC-2026-0555", # chrono-tz không còn bảo trì, không có lỗ hổng; đánh giá jiff ở #301
+  "RUSTSEC-2026-0542", # humantime (qua object_store) không còn bảo trì, không có lỗ hổng; rà lại trước 2027-03-05
 ]
 
 [output]

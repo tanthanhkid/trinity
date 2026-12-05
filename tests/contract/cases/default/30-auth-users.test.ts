@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it } from 'vitest'
-import { closeDb, q, seedUser, type Scope } from '../../lib/db.js'
+import { closeDb, q, seedUser, setMemberStatus, type Scope } from '../../lib/db.js'
 import { api, call, freshIp } from '../../lib/http.js'
-import { loginSeeded } from '../../lib/session.js'
+import { loginAdmin, loginSeeded, registerCompany } from '../../lib/session.js'
 
 /**
- * Chuyển từ `apps/monolith/test/rbac/auth-users.e2e-spec.ts` (37 ca): cùng ma trận quyền, nhưng chỉ qua HTTP tới máy chủ
- * hộp đen; người dùng/vai trò seed bằng SQL (thay `makeUser` của harness) rồi đăng nhập thật để lấy token.
+ * Chuyển từ `apps/monolith/test/rbac/auth-users.e2e-spec.ts` (37 ca), viết lại theo ba vai trò (#688): `grants` chỉ suy vai trò (khoá của
+ * Quản trị như `users.manage`, `settings.integrations` ⇒ admin; còn lại member). Route theo cột `access` của routes.json: đọc người dùng
+ * mức Thành viên (thấy mọi người, SĐT đầy đủ), quản lý người dùng mức Quản trị, xoá vĩnh viễn mức Chủ sở hữu.
  * Không import mã backend. Mỗi ca tự tạo người dùng riêng nên không phụ thuộc thứ tự và không cần dọn giữa các ca.
  */
 afterAll(closeDb)
@@ -33,45 +34,34 @@ const put = (p: string, u: U, body?: unknown) => api.put(p, { token: u.token, bo
 const del = (p: string, u: U) => api.del(p, { token: u.token, ...ip() })
 const ids = (res: { body: unknown }): number[] => ((res.body as { data: { id: number }[] }).data ?? []).map((r) => r.id)
 
-describe('GET /users — Mẫu A (owner = chính user)', () => {
-  it('không quyền → 403', async () => {
+/** Tìm một người trong `GET /users` theo email (duy nhất): danh sách phân trang, người mới seed có thể ngoài trang đầu. */
+const findUser = async (viewer: U, target: { id: number; email: string }) => {
+  const res = await get(`/users?search=${encodeURIComponent(target.email)}&limit=50`, viewer)
+  expect(res.status).toBe(200)
+  return (res.body as { data: { id: number; phone: string }[] }).data.find((r) => r.id === target.id)
+}
+
+describe('GET /users — mức Thành viên', () => {
+  it('không token → 401', async () => {
+    expect((await get('/users')).status).toBe(401)
+  })
+
+  it('thành viên thấy mọi người trong tổ chức (không còn phạm vi own/team), không thấy người tổ chức khác', async () => {
+    const other = await seedUser({ label: 'au-other', role: 'member' })
     const u = await user({})
-    expect((await get('/users', u)).status).toBe(403)
+    expect(await findUser(u, { id: u.id, email: (await q<{ email: string }>('SELECT email FROM users WHERE id = $1', [u.id]))[0].email })).toBeDefined()
+    expect(await findUser(u, other)).toBeDefined()
+    const second = await registerCompany('Công ty au khác')
+    expect((await findUser(u, { id: -1, email: second.email }))).toBeUndefined()
+    const res = await get(`/users?search=${encodeURIComponent(second.email)}&limit=50`, u)
+    expect((res.body as { data: unknown[] }).data).toHaveLength(0)
   })
 
-  it('scope own → chỉ thấy chính mình', async () => {
-    const other = await user()
-    const u = await user({ 'users.view': 'own' })
-    const res = await get('/users', u)
-    expect(res.status).toBe(200)
-    expect(ids(res)).toContain(u.id)
-    expect(ids(res)).not.toContain(other.id)
-  })
-
-  it('scope team → thấy cấp dưới trực tiếp, KHÔNG thấy cháu', async () => {
-    const manager = await user({ 'users.view': 'team' })
-    const directReport = await user({}, { managerId: manager.id })
-    const grandChild = await user({}, { managerId: directReport.id })
-    const res = await get('/users', manager)
-    expect(res.status).toBe(200)
-    expect(ids(res)).toContain(manager.id)
-    expect(ids(res)).toContain(directReport.id)
-    expect(ids(res)).not.toContain(grandChild.id)
-  })
-
-  it('Mẫu C — thiếu users.phone_full → SĐT bị che; có → SĐT thật', async () => {
-    const target = await seedUser({ label: 'au-phone', grants: {} })
+  it('SĐT người dùng luôn đầy đủ với mọi thành viên', async () => {
+    const target = await seedUser({ label: 'au-phone', role: 'member' })
     await q(`UPDATE users SET phone = '0912345678' WHERE id = $1`, [target.id])
-    // Tìm theo email (duy nhất) thay vì đọc 200 dòng đầu: DB dùng chung cả hồ sơ có thể nhiều hơn 200 người dùng.
-    const find = async (u: U) => {
-      const res = await get(`/users?search=${encodeURIComponent(target.email)}&limit=50`, u)
-      expect(res.status).toBe(200)
-      return (res.body as { data: { id: number; phone: string }[] }).data.find((r) => r.id === target.id)
-    }
-    const masked = await user({ 'users.view': 'all' })
-    expect((await find(masked))?.phone).toBe('***678')
-    const full = await user({ 'users.view': 'all', 'users.phone_full': 'all' })
-    expect((await find(full))?.phone).toBe('0912345678')
+    expect((await findUser(await user({}), target))?.phone).toBe('0912345678')
+    expect((await findUser(await user({ 'users.manage': 'all' }), target))?.phone).toBe('0912345678')
   })
 })
 
@@ -89,15 +79,18 @@ describe('GET /users/export — Mẫu C export', () => {
   })
 })
 
-describe('GET /users/:id — Mẫu B', () => {
-  it('ngoài scope own → 404', async () => {
+describe('GET /users/:id — mức Thành viên', () => {
+  it('người khác trong tổ chức → 200; id không tồn tại → 404; người tổ chức khác → 404', async () => {
     const other = await user()
-    const u = await user({ 'users.view': 'own' })
-    expect((await get(`/users/${other.id}`, u)).status).toBe(404)
+    const u = await user({})
+    expect((await get(`/users/${other.id}`, u)).status).toBe(200)
+    expect((await get('/users/999999', u)).status).toBe(404)
+    const second = await registerCompany('Công ty au khác 2')
+    expect((await get(`/users/${second.session.user.id}`, u)).status).toBe(404)
   })
 
-  it('trong scope → 200', async () => {
-    const u = await user({ 'users.view': 'own' })
+  it('chính mình → 200', async () => {
+    const u = await user({})
     const res = await get(`/users/${u.id}`, u)
     expect(res.status).toBe(200)
     expect((res.body as { id: number }).id).toBe(u.id)
@@ -126,21 +119,23 @@ describe('PATCH /users/:id — sửa + chống leo thang', () => {
     expect((await patch(`/users/${u.id}`, u, { full_name: 'X' })).status).toBe(403)
   })
 
-  it('target ngoài scope users.manage (own) → 404', async () => {
+  it('Thành viên sửa người khác → 403 (route Quản trị), tên không đổi', async () => {
     const other = await user()
-    const u = await user({ 'users.manage': 'own' })
-    expect((await patch(`/users/${other.id}`, u, { full_name: 'X' })).status).toBe(404)
+    const u = await user({})
+    expect((await patch(`/users/${other.id}`, u, { full_name: 'X' })).status).toBe(403)
+    expect((await q<{ full_name: string }>('SELECT full_name FROM users WHERE id = $1', [other.id]))[0].full_name).not.toBe('X')
   })
 
-  it('target có quyền KHÔNG ⊆ quyền actor → 403', async () => {
-    const target = await user({ 'payroll.manage': true })
+  it('Quản trị không đụng được Chủ sở hữu (khoá/sửa) → 403', async () => {
+    const [owner] = await q<{ user_id: number }>(`SELECT user_id FROM org_members WHERE org_id = trinity_org_id() AND role = 'owner'`)
     const actor = await user({ 'users.manage': 'all' })
-    expect((await patch(`/users/${target.id}`, actor, { full_name: 'X' })).status).toBe(403)
+    expect((await patch(`/users/${owner.user_id}`, actor, { status: 'locked' })).status).toBe(403)
+    expect((await q<{ status: string }>(`SELECT status FROM org_members WHERE org_id = trinity_org_id() AND user_id = $1`, [owner.user_id]))[0].status).toBe('active')
   })
 
-  it('trong scope + quyền target ⊆ actor → 200', async () => {
-    const target = await user({ 'contacts.view': 'own' })
-    const actor = await user({ 'users.manage': 'all', 'contacts.view': 'all' })
+  it('Quản trị sửa Thành viên → 200', async () => {
+    const target = await user({})
+    const actor = await user({ 'users.manage': 'all' })
     const res = await patch(`/users/${target.id}`, actor, { full_name: 'Đổi tên' })
     expect(res.status).toBe(200)
     expect((res.body as { full_name: string }).full_name).toBe('Đổi tên')
@@ -163,17 +158,26 @@ describe('PATCH /users/:id/reset-password', () => {
   })
 })
 
-describe('DELETE /users/:id/permanent', () => {
-  it('ngoài scope → 404', async () => {
+describe('DELETE /users/:id/permanent — mức Chủ sở hữu', () => {
+  it('Thành viên và Quản trị → 403, người bị xoá vẫn là thành viên', async () => {
     const other = await user()
-    const u = await user({ 'users.manage': 'own' })
-    expect((await del(`/users/${other.id}/permanent`, u)).status).toBe(404)
+    expect((await del(`/users/${other.id}/permanent`, await user({}))).status).toBe(403)
+    expect((await del(`/users/${other.id}/permanent`, await user({ 'users.manage': 'all' }))).status).toBe(403)
+    expect(await q(`SELECT 1 FROM org_members WHERE org_id = trinity_org_id() AND user_id = $1 AND removed_at IS NULL`, [other.id])).toHaveLength(1)
   })
 
-  it('trong scope → 200', async () => {
+  it('Chủ sở hữu → 200', async () => {
     const target = await user()
-    const actor = await user({ 'users.manage': 'all' })
-    expect((await del(`/users/${target.id}/permanent`, actor)).status).toBe(200)
+    const [owner] = await q<{ user_id: number }>(`SELECT user_id FROM org_members WHERE org_id = trinity_org_id() AND role = 'owner'`)
+    const admin = await loginAdmin()
+    expect(admin.user.id ?? owner.user_id).toBe(owner.user_id)
+    expect((await api.del(`/users/${target.id}/permanent`, { token: admin.token, ip: freshIp() })).status).toBe(200)
+  })
+
+  it('Chủ sở hữu: id không phải số → 400; id không tồn tại → 404', async () => {
+    const admin = await loginAdmin()
+    expect((await api.del('/users/abc/permanent', { token: admin.token, ip: freshIp() })).status).toBe(400)
+    expect((await api.del('/users/999999/permanent', { token: admin.token, ip: freshIp() })).status).toBe(404)
   })
 })
 
@@ -256,43 +260,45 @@ describe('GET/POST /auth/teams — deprecated, đọc @AuthOnly + ghi org.manage
   })
 })
 
-describe('API keys — @Can(settings.integrations)', () => {
-  it('GET /api-keys không có settings.integrations → 403', async () => {
+describe('API keys — mức Quản trị', () => {
+  it('GET /api-keys Thành viên → 403', async () => {
     const u = await user({})
     expect((await get('/api-keys', u)).status).toBe(403)
   })
 
-  it('POST /api-keys owner KHÔNG có contacts.create → 400', async () => {
+  it('POST /api-keys owner không còn là thành viên hoạt động (bị khoá) hoặc không tồn tại → 400', async () => {
     const admin = await user({ 'settings.integrations': true })
     const owner = await user({})
-    const res = await post('/api-keys', admin, { name: 'Key test', scopes: ['auth:login'], owner_user_id: owner.id })
-    expect(res.status).toBe(400)
+    await setMemberStatus(owner.id, 'locked')
+    expect((await post('/api-keys', admin, { name: 'Key test', scopes: ['auth:login'], owner_user_id: owner.id })).status).toBe(400)
+    expect((await post('/api-keys', admin, { name: 'Key test', scopes: ['auth:login'], owner_user_id: 999999 })).status).toBe(400)
   })
 
-  it('POST /api-keys owner CÓ contacts.create → 201', async () => {
+  it('POST /api-keys owner là Thành viên đang hoạt động → 201', async () => {
     const admin = await user({ 'settings.integrations': true })
-    const owner = await user({ 'contacts.create': true })
+    const owner = await user({})
     const res = await post('/api-keys', admin, { name: 'Key test 2', scopes: ['auth:login'], owner_user_id: owner.id })
     expect(res.status).toBe(201)
     expect((res.body as { plain_key: string }).plain_key).toMatch(/^trinity_live_/)
   })
 })
 
-describe('Auth settings — đọc @AuthOnly, ghi settings.integrations', () => {
-  it('GET login-wifi-check: bất kỳ user đăng nhập nào → 200', async () => {
-    const u = await user({})
-    expect((await get('/auth/settings/login-wifi-check', u)).status).toBe(200)
+// `login-wifi-check` đã gỡ cùng chấm công (#686); `single-session` là cài đặt đăng nhập còn lại cùng mẫu đọc Thành viên / ghi Quản trị.
+describe('Auth settings — đọc mức Thành viên, ghi mức Quản trị', () => {
+  it('GET single-session: không token → 401; bất kỳ thành viên nào → 200', async () => {
+    expect((await get('/auth/settings/single-session')).status).toBe(401)
+    expect((await get('/auth/settings/single-session', await user({}))).status).toBe(200)
   })
 
-  it('PATCH login-wifi-check không có settings.integrations → 403', async () => {
+  it('PATCH single-session Thành viên → 403', async () => {
     const u = await user({})
-    // Gửi `enabled: false` (giá trị vô hại): nếu cổng quyền hỏng thì ca đỏ mà không bật kiểm WiFi cho cả hồ sơ.
-    expect((await patch('/auth/settings/login-wifi-check', u, { enabled: false })).status).toBe(403)
+    // Gửi `enabled: false` (giá trị vô hại): nếu cổng quyền hỏng thì ca đỏ mà không bật một-phiên cho cả hồ sơ.
+    expect((await patch('/auth/settings/single-session', u, { enabled: false })).status).toBe(403)
   })
 
-  it('PATCH login-wifi-check có settings.integrations → 200', async () => {
+  it('PATCH single-session Quản trị → 200', async () => {
     const u = await user({ 'settings.integrations': true })
-    expect((await patch('/auth/settings/login-wifi-check', u, { enabled: false })).status).toBe(200)
+    expect((await patch('/auth/settings/single-session', u, { enabled: false })).status).toBe(200)
   })
 })
 

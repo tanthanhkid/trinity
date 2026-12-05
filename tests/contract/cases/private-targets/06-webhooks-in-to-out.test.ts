@@ -23,9 +23,9 @@ beforeEach(async () => {
 
 /** C12b, hồ sơ `private-targets` (cho phép đích nội bộ; e2e gốc đặt `INTEGRATIONS_ALLOW_PRIVATE_TARGETS`): khách vào qua webhook → bắn tiếp webhook ra. */
 describe('tích hợp: khách vào qua webhook → bắn tiếp webhook ra', () => {
-  it('contact.created từ webhook vào tới endpoint ra (SĐT che theo quyền chủ thể endpoint)', async () => {
+  it('contact.created từ webhook vào tới endpoint ra (chủ thể Quản trị nhận SĐT đầy đủ)', async () => {
     const { src } = await setupSource(fx)
-    const watcher = await mk({ 'integrations.webhooks': true, 'contacts.view': 'all' }) // không phone_full
+    const watcher = await mk({ 'integrations.webhooks': true })
     await st(a(watcher.token).post(`${B}/endpoints`, { name: 'out', url: rx.url, events: ['contact.created'] }), 201)
     await new Promise((r) => setTimeout(r, 15))
     expect((await hook(src.token, lead(PHONES[3]))).status).toBe(200)
@@ -33,7 +33,6 @@ describe('tích hợp: khách vào qua webhook → bắn tiếp webhook ra', () 
     await tick()
     expect(rx.seen).toHaveLength(1)
     const body = JSON.parse(rx.seen[0].body) as Body
-    expect(body).toMatchObject({ type: 'contact.created', data: { origin: 'webhook_in', contact: { id: created.id, phone: '***804' } } })
-    expect(rx.seen[0].body).not.toContain(PHONES[3])
+    expect(body).toMatchObject({ type: 'contact.created', data: { origin: 'webhook_in', contact: { id: created.id, phone: PHONES[3] } } })
   })
 })

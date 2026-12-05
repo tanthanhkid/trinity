@@ -11,10 +11,11 @@ import { loadRoutes, type ClusterDef, type RouteRow } from '../../lib/coverage.j
 afterAll(closeDb)
 
 /**
- * C14b: phủ đủ route cụm khách hàng, deal, kanban (56 route). Mỗi route có một công thức (`RECIPES`) dựng dữ liệu riêng rồi chạy các
- * loại ca mà `lib/route-cover.ts` đòi (suy từ `routes.json`): thiếu token 401, thiếu quyền 403, thành công đúng `status_ok`, id sai kiểu
- * 400, và các loại công thức khai (đầu vào sai 400, id không có, ngoài phạm vi 404). Route đọc dữ liệu khách ghi golden 3 vai và có ca
- * SĐT bị che với vai không có `contacts.phone_full`. Ca cuối kiểm độ phủ = 100%.
+ * C14b: phủ đủ route cụm khách hàng, deal, kanban (58 route). Mỗi route có một công thức (`RECIPES`) dựng dữ liệu riêng rồi chạy các
+ * loại ca mà `lib/coverage.ts` đòi (suy từ `routes.json`): thiếu token 401, Thành viên 403 ở route Quản trị/Chủ sở hữu, thành công đúng
+ * `status_ok`, id sai kiểu 400, và các loại công thức khai (đầu vào sai 400, id không có, Thành viên thao tác bản ghi của người khác).
+ * Ba vai trò (#688): không còn phạm vi own/team ⇒ Thành viên làm được trên bản ghi của người khác; người dùng luôn thấy SĐT đầy đủ.
+ * Route đọc dữ liệu khách ghi golden 3 vai. Ca cuối kiểm độ phủ = 100%.
  */
 type RouteDef = RouteRow
 const clusters = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../coverage-clusters.json'), 'utf8')) as Record<string, ClusterDef>
@@ -37,18 +38,19 @@ interface Recipe {
   bad?: () => Promise<Call & { text?: string }>
   /** Id không tồn tại (thay mọi tham số `:xxx` bằng 999999) ⇒ mã này, bằng quyền Quản trị. */
   missing?: { status: number; body?: unknown | (() => unknown) }
-  /** Ngoài phạm vi theo id: người `sale` (phạm vi own) gọi vào bản ghi của người khác ⇒ 404 (hoặc `outOfScopeStatus`). */
-  outOfScope?: () => Promise<Call>
-  outOfScopeStatus?: number
-  /** Route đọc dữ liệu khách: ghi golden 3 vai và kiểm SĐT bị che với vai không có `contacts.phone_full`. */
+  /**
+   * Thành viên `sale` gọi vào bản ghi của Thành viên khác: không còn phạm vi (#688) ⇒ thành công đúng `status_ok` (hoặc `otherMemberStatus`
+   * khi handler còn luật riêng, vd hoàn tác ghi chú chỉ người ghi).
+   */
+  otherMember?: () => Promise<Call>
+  otherMemberStatus?: number
+  /** Route đọc dữ liệu khách: ghi golden 3 vai, mọi thành viên thấy SĐT đầy đủ. */
   readsContacts?: () => Promise<Call>
   /** Route danh sách người dùng (không có SĐT): vẫn ghi golden 3 vai nhưng không đòi 200 (vai thiếu quyền nhận 403) và không có ca SĐT. */
   usersOnly?: boolean
-  /** Route GHI có `shape_permissions`: gọi bằng `sale` (không có `contacts.phone_full`) và phản hồi phải có SĐT dạng `***xxx`. */
-  writeMasked?: () => Promise<Call>
   /** Miễn trừ có lý do khi phản hồi của route (ghi hoặc tệp) không mang SĐT để kiểm. */
   maskedWaiver?: string
-  /** Hành vi Node ghi lại: route ghi trả SĐT ĐẦY ĐỦ cho người tạo dù thiếu `contacts.phone_full` (golden vai sale để Rust phải khớp). */
+  /** Route ghi trả SĐT ĐẦY ĐỦ cho Thành viên tạo (golden vai sale để Rust phải khớp). */
   writePlain?: () => Promise<Call>
 }
 
@@ -140,23 +142,22 @@ const RECIPES: Record<string, Recipe> = {
     maskedWaiver: 'phản hồi chỉ có cờ xoá, không mang dữ liệu khách',
     ok: async () => ({ path: `/contacts/${await mkContact()}` }),
     missing: { status: 404 },
-    outOfScope: async () => ({ path: `/contacts/${await mkContact(otherId)}`, as: 'sale' }),
+    otherMember: async () => ({ path: `/contacts/${await mkContact(otherId)}`, as: 'sale' }),
   },
   'GET /contacts/:id': {
     ok: async () => ({ path: `/contacts/${await mkContact()}` }),
     missing: { status: 404 },
-    outOfScope: async () => ({ path: `/contacts/${await mkContact(otherId)}`, as: 'sale' }),
+    otherMember: async () => ({ path: `/contacts/${await mkContact(otherId)}`, as: 'sale' }),
     readsContacts: async () => ({ path: `/contacts/${await mkContact()}` }),
   },
   'PATCH /contacts/:id': {
-    writeMasked: async () => ({ path: `/contacts/${await mkContact()}`, body: { full_name: 'Tên che SĐT' } }),
     ok: async () => ({ path: `/contacts/${await mkContact()}`, body: { full_name: 'Tên mới C14b' } }),
     bad: async () => ({ path: `/contacts/${await mkContact()}`, body: { full_name: 5 } }),
     missing: { status: 404, body: { full_name: 'x' } },
-    outOfScope: async () => ({ path: `/contacts/${await mkContact(otherId)}`, body: { full_name: 'x' }, as: 'sale' }),
+    otherMember: async () => ({ path: `/contacts/${await mkContact(otherId)}`, body: { full_name: 'x' }, as: 'sale' }),
   },
   'POST /contacts/:id/restore': {
-    maskedWaiver: 'vai sale (phạm vi own) không khôi phục được khách đã xoá (bị chặn), nên không có phản hồi mang SĐT để kiểm',
+    maskedWaiver: 'phản hồi khôi phục không qua ca đọc 3 vai',
     ok: async () => {
       const id = await mkContact()
       ok(await send('DELETE', `/contacts/${id}`, { token: tokens.admin }), 200)
@@ -165,19 +166,41 @@ const RECIPES: Record<string, Recipe> = {
     missing: { status: 404 },
   },
   'POST /contacts/:id/transfer': {
-    maskedWaiver: 'vai sale (phạm vi own) bị 403 khi chuyển khách sang người ngoài phạm vi; Quản trị chuyển thấy SĐT đầy đủ',
+    maskedWaiver: 'phản hồi chuyển khách không qua ca đọc 3 vai',
     ok: async () => ({ path: `/contacts/${await mkContact()}/transfer`, body: { new_assigned_to: otherId } }),
     bad: async () => ({ path: `/contacts/${await mkContact()}/transfer`, body: {} }),
     missing: { status: 404, body: () => ({ new_assigned_to: otherId }) },
-    outOfScope: async () => ({ path: `/contacts/${await mkContact(otherId)}/transfer`, body: { new_assigned_to: saleId }, as: 'sale' }),
-    // Chuyển khách của người khác: Node từ chối 403 (quyền chuyển theo phạm vi), không che thành 404.
-    outOfScopeStatus: 403,
+    otherMember: async () => ({ path: `/contacts/${await mkContact(otherId)}/transfer`, body: { new_assigned_to: saleId }, as: 'sale' }),
   },
   'POST /contacts/:id/viewed': {
     maskedWaiver: 'phản hồi chỉ có cờ đã xem, không mang dữ liệu khách',
     ok: async () => ({ path: `/contacts/${await mkContact()}/viewed` }),
     missing: { status: 404 },
-    outOfScope: async () => ({ path: `/contacts/${await mkContact(otherId)}/viewed`, as: 'sale' }),
+    otherMember: async () => ({ path: `/contacts/${await mkContact(otherId)}/viewed`, as: 'sale' }),
+  },
+  'POST /contacts/:id/notes': {
+    maskedWaiver: 'phản hồi là dòng ghi chú, không mang SĐT khách',
+    ok: async () => ({ path: `/contacts/${await mkContact()}/notes`, body: { note: 'Ghi chú C14b' } }),
+    bad: async () => ({ path: `/contacts/${await mkContact()}/notes`, body: { note: '   ' } }),
+    missing: { status: 404, body: { note: 'x' } },
+    otherMember: async () => ({ path: `/contacts/${await mkContact(otherId)}/notes`, body: { note: 'Ghi chú cho khách đồng nghiệp' }, as: 'sale' }),
+  },
+  'DELETE /contacts/:id/notes/:noteId': {
+    maskedWaiver: 'phản hồi chỉ có cờ hoàn tác, không mang dữ liệu khách',
+    // Hoàn tác ghi chú của chính Quản trị (người ghi), trong 10 giây.
+    ok: async () => {
+      const contact = await mkContact()
+      const note = idOf(ok(await post(`/contacts/${contact}/notes`, { note: 'Ghi chú để hoàn tác' }), 201))
+      return { path: `/contacts/${contact}/notes/${note}` }
+    },
+    missing: { status: 404 },
+    // Luật riêng còn lại trong handler: chỉ NGƯỜI VỪA GHI hoàn tác được; Thành viên khác ⇒ 403.
+    otherMember: async () => {
+      const contact = await mkContact()
+      const note = idOf(ok(await post(`/contacts/${contact}/notes`, { note: 'Ghi chú của Quản trị' }), 201))
+      return { path: `/contacts/${contact}/notes/${note}`, as: 'sale' }
+    },
+    otherMemberStatus: 403,
   },
   'GET /contacts/assignable-sales': { ok: async () => ({ path: '/contacts/assignable-sales' }), readsContacts: async () => ({ path: '/contacts/assignable-sales' }), usersOnly: true },
   'GET /contacts/assignable-users': { ok: async () => ({ path: '/contacts/assignable-users' }), readsContacts: async () => ({ path: '/contacts/assignable-users' }), usersOnly: true },
@@ -187,7 +210,7 @@ const RECIPES: Record<string, Recipe> = {
     bad: async () => ({ path: '/contacts/bulk-transfer', body: { contact_ids: [] } }),
   },
   'GET /contacts/export': {
-    maskedWaiver: 'tệp xlsx nhị phân: che SĐT ở xuất khẩu kiểm bằng ca export của C08 (quyền contacts.export + contacts.phone_full)',
+    maskedWaiver: 'tệp xlsx nhị phân (route Quản trị, ca Thành viên 403 do bộ chạy sinh)',
     ok: async () => {
       await mkContact()
       return {
@@ -223,7 +246,6 @@ const RECIPES: Record<string, Recipe> = {
     },
   },
   'POST /deals': {
-    writeMasked: async () => ({ path: '/deals', body: { title: 'Deal che SĐT', assigned_to: saleId, contact_id: await mkContact() } }),
     ok: async () => ({ path: '/deals', body: { title: 'Deal tạo C14b', assigned_to: saleId } }),
     bad: async () => ({ path: '/deals', body: { title: '' } }),
   },
@@ -231,20 +253,19 @@ const RECIPES: Record<string, Recipe> = {
     maskedWaiver: 'phản hồi chỉ có cờ xoá, không mang dữ liệu khách',
     ok: async () => ({ path: `/deals/${await mkDeal()}` }),
     missing: { status: 404 },
-    outOfScope: async () => ({ path: `/deals/${await mkDeal(otherId)}`, as: 'sale' }),
+    otherMember: async () => ({ path: `/deals/${await mkDeal(otherId)}`, as: 'sale' }),
   },
   'GET /deals/:id': {
     ok: async () => ({ path: `/deals/${await mkDeal()}` }),
     missing: { status: 404 },
-    outOfScope: async () => ({ path: `/deals/${await mkDeal(otherId)}`, as: 'sale' }),
+    otherMember: async () => ({ path: `/deals/${await mkDeal(otherId)}`, as: 'sale' }),
     readsContacts: async () => ({ path: `/deals/${await mkDeal(saleId, await mkContact())}` }),
   },
   'PATCH /deals/:id': {
-    writeMasked: async () => ({ path: `/deals/${await mkDeal(saleId, await mkContact())}`, body: { title: 'Deal đổi tên che SĐT' } }),
     ok: async () => ({ path: `/deals/${await mkDeal()}`, body: { title: 'Deal sửa C14b' } }),
     bad: async () => ({ path: `/deals/${await mkDeal()}`, body: { status: 'khong-co' } }),
     missing: { status: 404, body: { title: 'x' } },
-    outOfScope: async () => ({ path: `/deals/${await mkDeal(otherId)}`, body: { title: 'x' }, as: 'sale' }),
+    otherMember: async () => ({ path: `/deals/${await mkDeal(otherId)}`, body: { title: 'x' }, as: 'sale' }),
   },
   'GET /deals/search-sales': {
     ok: async () => ({ path: '/deals/search-sales', query: { q: 'Contract' } }),
@@ -453,6 +474,19 @@ const RECIPES: Record<string, Recipe> = {
 const MASKED = /\*\*\*\d{3}/
 const PLAIN_PHONE = /0912\d{6}/
 
+/**
+ * Danh sách người dùng máy chủ sắp `ORDER BY full_name` theo collation của Postgres (tên có dấu như «Đổi tên» đứng khác chỗ giữa máy
+ * dev và CI): sắp lại theo mã điểm chuỗi trước khi chuẩn hoá để golden không phụ thuộc collation.
+ */
+function byName(res: Res): Res {
+  const list = (b: unknown): unknown => {
+    if (!Array.isArray(b)) return b
+    const key = (x: unknown): string => `${(x as { full_name?: string }).full_name ?? ''}\u0000${String((x as { id?: number }).id ?? '').padStart(12, '0')}`
+    return [...b].sort((x, y) => (key(x) < key(y) ? -1 : key(x) > key(y) ? 1 : 0))
+  }
+  const body = res.body as { data?: unknown } | unknown[]
+  return { ...res, body: Array.isArray(body) ? list(body) : body && typeof body === 'object' && 'data' in body ? { ...body, data: list(body.data) } : body }
+}
 const resolveBody = (b: unknown): unknown => (typeof b === 'function' ? (b as () => unknown)() : b)
 const bare = (p: string): string => p.replace(/^\/api\/v1/, '')
 /** Đường dẫn với mọi tham số `:xxx` thay bằng `value`. */
@@ -465,17 +499,11 @@ function fillInt(route: RouteDef, bad: string, other: string | number): string {
 
 beforeAll(async () => {
   tokens.admin = (await loginAdmin()).token
-  const sale = await seedUser({
-    label: 'c14b-sale',
-    grants: {
-      'contacts.view': 'own', 'contacts.create': 'own', 'contacts.update': 'own', 'contacts.delete': 'own', 'contacts.transfer': 'own', 'contacts.export': 'own',
-      'deals.view': 'own', 'deals.manage': 'own', 'deals.delete': 'own', 'kanban.view': 'own', 'kanban.manage': 'own',
-    },
-  })
+  const sale = await seedUser({ label: 'c14b-sale', role: 'member' })
   saleId = sale.id
   tokens.sale = (await loginSeeded(sale)).token
-  otherId = (await seedUser({ label: 'c14b-other', grants: {} })).id
-  nobody = (await loginSeeded(await seedUser({ label: 'c14b-nobody', grants: {} }))).token
+  otherId = (await seedUser({ label: 'c14b-other', role: 'member' })).id
+  nobody = (await loginSeeded(await seedUser({ label: 'c14b-nobody', role: 'member' }))).token
   sourceId = (await q<{ id: number }>(`SELECT id FROM setting_options WHERE group_key = 'contact_source' ORDER BY id LIMIT 1`))[0].id
 }, 60_000)
 
@@ -529,13 +557,19 @@ describe.each(routes.map((r) => [keyOf(r), r] as [string, RouteDef]))('%s', (key
     golden(`route-missing-${slug(key)}`, 'admin', snap(res))
   })
 
+  it.skipIf(!RECIPES[key]?.otherMember)('Thành viên thao tác bản ghi của Thành viên khác ⇒ mã đã định (không còn phạm vi)', async () => {
+    const c = await recipe.otherMember!()
+    const res = await send(route.method, c.path, { token: tokenFor(c.as ?? 'sale'), body: c.body, query: c.query })
+    ok(res, recipe.otherMemberStatus ?? route.status_ok ?? 200)
+  })
+
   it.skipIf(!RECIPES[key]?.readsContacts)('route đọc dữ liệu khách: golden 3 vai, mọi thành viên thấy SĐT đầy đủ', async () => {
     const c = await recipe.readsContacts!()
     let saleBody = ''
     for (const [role, token] of await threeRoleTokens(tokens.sale)) {
       const res = await send(route.method, c.path, { token, query: c.query })
       if (!recipe.usersOnly) expect(res.status, role).toBe(200)
-      golden(`route-3roles-${slug(key)}`, role, snap(res))
+      golden(`route-3roles-${slug(key)}`, role, snap(recipe.usersOnly ? byName(res) : res))
       if (role === 'sale') saleBody = JSON.stringify(res.body)
     }
     if (!recipe.usersOnly && !recipe.maskedWaiver) expect(saleBody).not.toMatch(MASKED)
@@ -543,7 +577,7 @@ describe.each(routes.map((r) => [keyOf(r), r] as [string, RouteDef]))('%s', (key
 })
 
 describe.each(routes.filter((r) => RECIPES[keyOf(r)]?.writePlain).map((r) => [keyOf(r), r] as [string, RouteDef]))('%s (SĐT trong phản hồi ghi)', (key, route) => {
-  it('người tạo thấy SĐT đầy đủ dù thiếu contacts.phone_full (hành vi Node ghi lại)', async () => {
+  it('Thành viên tạo thấy SĐT đầy đủ trong phản hồi', async () => {
     const c = await RECIPES[key].writePlain!()
     const res = await send(route.method, c.path, { token: tokens.sale, body: c.body, query: c.query })
     ok(res, route.status_ok ?? 200)
@@ -553,8 +587,8 @@ describe.each(routes.filter((r) => RECIPES[keyOf(r)]?.writePlain).map((r) => [ke
 })
 
 describe('công thức đủ cho cụm khách hàng, deal, kanban', () => {
-  it('đủ 56 route, mỗi route có công thức', () => {
-    expect(routes.length).toBe(56)
+  it('đủ 58 route, mỗi route có công thức', () => {
+    expect(routes.length).toBe(58)
     expect(routes.filter((r) => !RECIPES[keyOf(r)]).map(keyOf)).toEqual([])
   })
 })

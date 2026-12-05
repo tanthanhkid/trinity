@@ -7,13 +7,13 @@
       "full_name": "Contract c14b-sale",
       "id": "<id:id:1>"
     },
-    "code": "DL026",
+    "code": "DL018",
     "contact": {
       "assigned_to": "<user:1>",
       "created_by_id": "<user:1>",
       "full_name": "Khách C14b",
       "id": "<id:id:2>",
-      "phone": "***032"
+      "phone": "0912700037"
     },
     "contact_id": "<id:contact_id:1>",
     "created_at": "<time:-1d>",

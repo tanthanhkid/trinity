@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import { closeDb, q } from '../../lib/db.js'
+import { closeDb, q, setMemberStatus } from '../../lib/db.js'
 import { api, call, control, freshIp } from '../../lib/http.js'
 import { makeUser } from '../../lib/users.js'
 import {
@@ -79,11 +79,16 @@ describe('DCR (RFC 7591)', () => {
 })
 
 describe('authorize (màn đồng ý)', () => {
-  it('thiếu integrations.ai_connect ⇒ 403 (không cấp được token)', async () => {
+  // Ba vai trò (#688): mọi Thành viên nối được AI của chính mình; không đăng nhập (hoặc bị khoá) thì không cấp được token.
+  it('không token ⇒ 401; Thành viên bị khoá ⇒ 401 (không cấp được token); Thành viên thường xem được màn đồng ý', async () => {
     const c = await register()
-    const u = await makeUser({ 'contacts.view': 'own' })
-    expect((await authContext(u.token, params(c.client_id, pkce().challenge))).status).toBe(403)
-    expect((await authDecision(u.token, { params: {}, approve: true, consent_token: 'x' })).status).toBe(403)
+    expect((await authContext(undefined, params(c.client_id, pkce().challenge))).status).toBe(401)
+    expect((await authDecision(undefined, { params: {}, approve: true, consent_token: 'x' })).status).toBe(401)
+    const u = await makeUser({})
+    expect((await authContext(u.token, params(c.client_id, pkce().challenge))).status).toBe(200)
+    await setMemberStatus(u.id, 'locked')
+    expect((await authContext(u.token, params(c.client_id, pkce().challenge))).status).toBe(401)
+    expect((await authDecision(u.token, { params: {}, approve: true, consent_token: 'x' })).status).toBe(401)
   })
 
   it('client lạ / redirect_uri không đăng ký ⇒ 400, KHÔNG redirect (chống open redirect)', async () => {
@@ -264,14 +269,14 @@ describe('token / refresh / thu hồi', () => {
     expect(await err({})).toBe('invalid_grant')
   })
 
-  it('user bị khoá / mất integrations.ai_connect ⇒ token chết; refresh bị từ chối', async () => {
+  it('Thành viên bị khoá ⇒ token chết; mở khoá ⇒ sống lại; khoá rồi refresh bị từ chối', async () => {
     const c = await register()
     const u = await makeUser(AI)
     const t = await fullTokens(u.token, c.client_id)
     expect(await tokenWorks(t.access_token)).toBe(true)
-    await q(`UPDATE users SET status = 'locked' WHERE id = $1`, [u.id])
+    await setMemberStatus(u.id, 'locked')
     expect(await tokenWorks(t.access_token)).toBe(false)
-    await q(`UPDATE users SET status = 'active' WHERE id = $1`, [u.id])
+    await setMemberStatus(u.id, 'active')
     expect(await tokenWorks(t.access_token)).toBe(true)
     // khoá tư cách thành viên (+ xoá cache bằng API điều khiển) ⇒ refresh bị từ chối
     await q(`UPDATE org_members SET status = 'locked' WHERE org_id = trinity_org_id() AND user_id = $1`, [u.id])
@@ -372,10 +377,14 @@ describe('danh sách / thu hồi kết nối AI', () => {
     expect((await remove(adm, 'khong-phai-uuid')).status).toBe(404)
   })
 
-  it('chỉ người có quyền nhóm Kết nối & AI mới gọi được (không quyền ⇒ 403)', async () => {
-    const u = await makeUser({ 'contacts.view': 'own' })
-    expect((await api.get('/integrations/ai-connections', { token: u.token, ip: freshIp() })).status).toBe(403)
-    expect((await api.del('/integrations/ai-connections/x', { token: u.token, ip: freshIp() })).status).toBe(403)
+  it('mức Thành viên: không token ⇒ 401; Thành viên thường ⇒ 200 (chỉ kết nối của mình), xoá kết nối không tồn tại ⇒ 404', async () => {
+    expect((await api.get('/integrations/ai-connections', { ip: freshIp() })).status).toBe(401)
+    expect((await api.del('/integrations/ai-connections/x', { ip: freshIp() })).status).toBe(401)
+    const u = await makeUser({})
+    const mine = await api.get('/integrations/ai-connections', { token: u.token, ip: freshIp() })
+    expect(mine.status).toBe(200)
+    expect((mine.body as Body).data).toHaveLength(0)
+    expect((await api.del('/integrations/ai-connections/x', { token: u.token, ip: freshIp() })).status).toBe(404)
   })
 })
 

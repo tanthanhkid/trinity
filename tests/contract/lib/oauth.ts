@@ -43,9 +43,9 @@ export const params = (clientId: string, challenge: string, over: Record<string,
   ...over,
 })
 
-export const authContext = (token: string, p: Record<string, unknown>): Promise<Res> =>
+export const authContext = (token: string | undefined, p: Record<string, unknown>): Promise<Res> =>
   api.post('/oauth/authorize/context', { token, body: { params: p }, ip: freshIp() })
-export const authDecision = (token: string, body: unknown): Promise<Res> => api.post('/oauth/authorize/decision', { token, body, ip: freshIp() })
+export const authDecision = (token: string | undefined, body: unknown): Promise<Res> => api.post('/oauth/authorize/decision', { token, body, ip: freshIp() })
 
 /** Đồng ý như trình duyệt: context → decision (Bearer JWT của người dùng) → trả code. */
 export async function authorizeCode(token: string, p: Record<string, unknown>): Promise<{ url: URL; code: string }> {

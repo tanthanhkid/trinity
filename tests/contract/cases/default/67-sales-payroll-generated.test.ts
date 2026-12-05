@@ -79,18 +79,19 @@ async function sweep(list: RouteRow[], expected: number[], send: (r: RouteRow) =
 describe('cụm sales-payroll: ca sinh từ routes.json', () => {
   it('route cần đăng nhập, không token → 401', async () => {
     const list = routes.filter((r) => isProtected(r))
-    expect(list.length).toBeGreaterThan(75)
+    // Ngưỡng hạ sau khi gỡ lương/nhân sự/chấm công (#686): chặn việc cụm bỗng rỗng, không đếm chính xác.
+    expect(list.length).toBeGreaterThan(45)
     await sweep(list, [401], (r) => call(r.method, fill(r, '1'), { ip: freshIp(), body: hasBody(r) && !isUpload(r) ? {} : undefined }))
   })
 
-  it('route cần quyền, token không có quyền → 403', async () => {
+  it('route cần quyền, Thành viên ở route Quản trị/Chủ sở hữu → 403', async () => {
     const list = routes.filter((r) => isRestricted(r))
     await sweep(list, [403], (r) => call(r.method, fill(r, '1'), { token: none.token, ip: freshIp(), body: hasBody(r) && !isUpload(r) ? {} : undefined }))
   })
 
   it('id không phải số → 400 (ParseIntPipe)', async () => {
     const list = routes.filter((r) => r.param_pipes.length > 0)
-    expect(list.length).toBeGreaterThan(30)
+    expect(list.length).toBeGreaterThan(20)
     await sweep(list.filter(adminCan), [400], (r) => call(r.method, fill(r, 'abc'), { token: power.token, ip: freshIp(), body: hasBody(r) && !isUpload(r) ? {} : undefined }))
   })
 
@@ -102,7 +103,7 @@ describe('cụm sales-payroll: ca sinh từ routes.json', () => {
 
   it('id không tồn tại → 404', async () => {
     const list = routes.filter((r) => /:\w+/.test(r.path) && isProtected(r) && !isUpload(r) && !NO_404.has(asKey(r)))
-    expect(list.length).toBeGreaterThan(30)
+    expect(list.length).toBeGreaterThan(20)
     const admin = await loginAdmin()
     // Thu tiền đơn đòi ca đang mở (400 "chưa mở ca") TRƯỚC khi tìm đơn: mở ca cho người dùng thử rồi mới quét.
     expect((await call('POST', '/api/v1/pos/shifts/open', { token: power.token, ip: freshIp(), body: { opening_cash: 0 } })).status).toBe(201)

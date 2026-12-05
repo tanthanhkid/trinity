@@ -8,7 +8,7 @@ beforeEach(resetCustom)
 
 /**
  * C09, từ `custom-objects-templates.e2e-spec.ts` (8 ca). Mẫu "Trung tâm giáo dục": áp mẫu tạo đủ 6 thực thể + liên kết + công thức,
- * chạy lại KHÔNG nhân đôi, dữ liệu mẫu GIẢ chỉ cho thực thể mới, quyền, giới hạn.
+ * chạy lại KHÔNG nhân đôi, dữ liệu mẫu GIẢ chỉ cho thực thể mới, quyền (mẫu là route Quản trị, #688), giới hạn.
  */
 const MANAGE = { 'custom_objects.manage': true, 'custom_records.view': 'all', 'custom_records.manage': 'all' } as const
 const KEYS = ['phu_huynh', 'hoc_sinh', 'khoa_hoc', 'hoa_don', 'ghi_danh', 'thanh_toan']
@@ -16,8 +16,8 @@ const apply = (token: string, body: Record<string, unknown> = {}) => a(token).po
 const objectsWithKey = async (keys: string[]): Promise<number> => (await q<{ n: number }>(`SELECT count(*)::int AS n FROM custom_objects WHERE key = ANY($1)`, [keys]))[0].n
 
 describe('Mẫu tính năng', () => {
-  it('thiếu custom_objects.manage → 403; mẫu lạ → 404; danh sách mẫu báo đã áp chưa', async () => {
-    const none = await mk({ 'custom_records.view': 'all' })
+  it('Thành viên → 403 (route Quản trị); mẫu lạ → 404; danh sách mẫu báo đã áp chưa', async () => {
+    const none = await mk({})
     await st(a(none.token).get(`${BASE}/templates`), 403)
     await st(apply(none.token), 403)
     const admin = await mk(MANAGE)
@@ -99,11 +99,14 @@ describe('Mẫu tính năng', () => {
     await st(a(admin.token).patch(`${BASE}/ghi_danh/records/${gd.items[0].id}`, { data: { trang_thai: 'hoan_thanh' } }), 200)
   })
 
-  it('dữ liệu mẫu cần thêm quyền custom_records.manage; không có → 403 và KHÔNG tạo gì', async () => {
-    const onlyConfig = await mk({ 'custom_objects.manage': true })
-    await st(apply(onlyConfig.token, { with_sample_data: true }), 403)
+  it('Thành viên áp mẫu (kể cả kèm dữ liệu mẫu) → 403 và KHÔNG tạo gì; Quản trị áp được', async () => {
+    const member = await mk({})
+    await st(apply(member.token, { with_sample_data: true }), 403)
+    await st(apply(member.token), 403)
     expect(await count('custom_objects')).toBe(0)
-    await st(apply(onlyConfig.token), 201)
+    expect(await count('custom_records')).toBe(0)
+    const admin = await mk(MANAGE)
+    await st(apply(admin.token), 201)
     expect(await count('custom_objects')).toBe(6)
   })
 

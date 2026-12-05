@@ -20,8 +20,8 @@ afterAll(async () => {
 })
 
 /**
- * C08, từ `org-features.e2e-spec.ts` (4 ca). "Tính năng của tổ chức": GET = AuthOnly, PUT = `settings.features`; cập nhật một phần;
- * công tắc ĐỘC LẬP RBAC. Các ca chạy tuần tự trên cùng DB nên mỗi ca xoá khoá `org_features` ở đầu.
+ * C08, từ `org-features.e2e-spec.ts` (4 ca). "Tính năng của tổ chức": GET mức Thành viên, PUT mức Quản trị (#688); cập nhật một phần;
+ * công tắc ĐỘC LẬP phân quyền (route kanban không gắn `org_feature`). Các ca chạy tuần tự trên cùng DB nên mỗi ca xoá khoá `org_features` ở đầu.
  */
 const reset = async (): Promise<void> => {
   await q(`DELETE FROM settings WHERE key = 'org_features'`)
@@ -37,23 +37,26 @@ describe('Org features', () => {
   it('GET không token → 401; user thường đọc được, mặc định bật hết', async () => {
     await reset()
     expect((await api.get('/settings/org-features', { ip: freshIp() })).status).toBe(401)
-    const u = await seedUser({ label: 'reader', grants: {} })
+    const u = await seedUser({ label: 'reader', role: 'member' })
     const res = await getFeatures(await tok(u))
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({ contacts: true, kanban: true })
     golden('org-features-default', 'sale', snap(res))
   })
 
-  it('PUT thiếu settings.features → 403', async () => {
+  it('PUT: không token → 401; Thành viên → 403 (route Quản trị), không lưu gì', async () => {
     await reset()
-    const u = await seedUser({ label: 'no-features', grants: { 'settings.integrations': null } })
-    expect((await put(await tok(u), { kanban: false })).status).toBe(403)
+    expect((await api.put('/settings/org-features', { body: { kanban: false }, ip: freshIp() })).status).toBe(401)
+    const u = await seedUser({ label: 'no-features', role: 'member' })
+    const t = await tok(u)
+    expect((await put(t, { kanban: false })).status).toBe(403)
+    expect((await getFeatures(t)).body).toMatchObject({ kanban: true })
   })
 
-  it('PUT có quyền → lưu một phần; người khác thấy ngay; giá trị rác → 400; khoá lạ không được lưu', async () => {
+  it('PUT bởi Quản trị → lưu một phần; người khác thấy ngay; giá trị rác → 400; khoá lạ không được lưu', async () => {
     await reset()
-    const admin = await seedUser({ label: 'admin', grants: { 'settings.features': null } })
-    const other = await seedUser({ label: 'other', grants: {} })
+    const admin = await seedUser({ label: 'admin', role: 'admin' })
+    const other = await seedUser({ label: 'other', role: 'member' })
     const at = await tok(admin)
     expect((await put(at, { kanban: false })).status).toBe(200)
     expect((await put(at, { pos: false })).status).toBe(200)
@@ -69,13 +72,14 @@ describe('Org features', () => {
     expect((await put(at, { kanban: 'no' })).status).toBe(400)
   })
 
-  it('tắt kanban KHÔNG thay kiểm quyền: user thiếu kanban.view vẫn 403 ở API công việc', async () => {
+  it('tắt kanban KHÔNG thay kiểm quyền: API công việc vẫn 401 khi không token, thành viên vẫn dùng được (công tắc chỉ là giao diện)', async () => {
     await reset()
-    const admin = await seedUser({ label: 'admin2', grants: { 'settings.features': null } })
+    const admin = await seedUser({ label: 'admin2', role: 'admin' })
     expect((await put(await tok(admin), { kanban: false })).status).toBe(200)
-    const u = await seedUser({ label: 'plain', grants: {} })
+    expect((await api.get('/kanban/boards', { ip: freshIp() })).status).toBe(401)
+    const u = await seedUser({ label: 'plain', role: 'member' })
     const res = await api.get('/kanban/boards', { token: await tok(u), ip: freshIp() })
-    expect(res.status).toBe(403)
+    expect(res.status).toBe(200)
     await reset()
   })
 })

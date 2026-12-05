@@ -2,17 +2,17 @@
   "status": 200,
   "body": {
     "activities": {
-      "current": 0,
-      "delta_abs": 0,
+      "current": 27,
+      "delta_abs": 27,
       "delta_pct": null,
       "previous": 0
     },
     "new_customers": {
-      "current": 1,
-      "delta_abs": 1,
+      "current": 77,
+      "delta_abs": 77,
       "delta_pct": null,
       "previous": 0
     },
-    "scope_label": "Của mình"
+    "scope_label": "Toàn công ty"
   }
 }

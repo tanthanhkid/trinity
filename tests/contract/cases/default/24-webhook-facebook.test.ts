@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { closeDb, q, seedContact, seedUser, setSetting } from '../../lib/db.js'
+import { closeDb, q, seedContact, seedUser, setSetting, setMemberStatus } from '../../lib/db.js'
 import { control } from '../../lib/http.js'
 import { config } from '../../lib/config.js'
 import { golden, snap } from '../../lib/golden.js'
@@ -535,7 +535,7 @@ describe('Lead Ads (leadgen)', () => {
   it('người nhận khách của Page không còn hoạt động ⇒ "owner_inactive", không tạo khách', async () => {
     const page = pageId()
     const owner = await seedUser({ label: 'c15-fb-nghi', grants: {} })
-    await q(`UPDATE users SET status = 'locked' WHERE id = $1`, [owner.id])
+    await setMemberStatus(owner.id, 'locked')
     await seedFacebookPage({ pageId: page, adminId: owner.id })
     const id = leadId()
     await mock.rules({ match: `GET ${id}`, status: 200, json: leadJson(id, fields(uniquePhone())) })

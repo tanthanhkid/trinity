@@ -3,10 +3,11 @@
 Chỉ dùng `fetch` tới một địa chỉ gốc; không import mã backend. Từ X06 (backend Node đã gỡ) bộ này chạy trên binary Rust `trinity serve`
 và so kết quả với golden đóng băng ở `server/contracts/golden/` (job CI `contract-rust`, `.github/workflows/contract-rust.yml`).
 
-> **Chưa theo kịp #686–#688.** Một số ca và golden còn nói về lương, nhân sự, chấm công, KPI (đã gỡ, #686) hoặc ma trận quyền
-> và phạm vi own/team/subtree (đã thay bằng ba vai trò, #688): ví dụ `67-sales-payroll-*`, `99-coverage-sales-payroll`, cụm
-> `sales-payroll` ở `coverage-clusters.json`, golden `hr-*`. Sửa hoặc xoá khi chạm tới; đừng coi chúng là mô tả hệ thống hiện hành.
-> Hiện hành: [docs/thanh-vien.md](../../docs/thanh-vien.md), [docs/multi-tenant.md](../../docs/multi-tenant.md).
+> **Ba vai trò (#688).** Các ca theo mô hình hiện hành: mỗi route khai `access` (`member` | `admin` | `owner` | `public` | `internal`) ở
+> `server/contracts/routes.json`; ca từ chối là 401 không token và 403 khi vai trò thấp hơn mức route. Không còn ma trận quyền và phạm vi
+> own/team: mọi thành viên thấy toàn bộ dữ liệu tổ chức, người dùng luôn thấy SĐT đầy đủ, tool MCP luôn thấy SĐT che. `grants` của
+> `seedUser`/`makeUser` chỉ còn để suy vai trò (có khoá của Quản trị ⇒ `admin`). Tên cụm `sales-payroll` và file `67-`/`68-` giữ tên cũ
+> dù lương/nhân sự đã gỡ (#686). Hiện hành: [docs/thanh-vien.md](../../docs/thanh-vien.md), [docs/multi-tenant.md](../../docs/multi-tenant.md).
 
 ## Chạy
 
@@ -56,7 +57,7 @@ phải bất đồng bộ (`spawnSync` làm nó đứng).
 ## Độ phủ route theo cụm
 
 `call()` ghi mỗi lời gọi vào `<out>/coverage/<hồ sơ>/<pid>.jsonl`; `lib/coverage.ts` ghép với `server/contracts/routes.json` rồi tính, cho từng route của một cụm,
-bốn loại ca: **thành công**, **từ chối** (401 không token; 403 khi route cần vai trò cao hơn), **đầu vào sai** (400), **không tồn tại** (404 với `:id`). Cụm và miễn trừ
+bốn loại ca: **thành công**, **từ chối** (401 không token; thêm 403 khi route cần vai trò Quản trị/Chủ sở hữu), **đầu vào sai** (400), **không tồn tại** (404 với `:id`). Cụm và miễn trừ
 có lý do khai ở `coverage-clusters.json`. File `99-coverage-<cụm>.test.ts` chạy cuối hồ sơ `default` và đỏ nếu còn route thiếu loại ca; phải chạy cả hồ sơ, không chạy lẻ file `99-`.
 
 ## Webhook vào/ra có chữ ký

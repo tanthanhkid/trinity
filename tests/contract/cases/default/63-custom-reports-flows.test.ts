@@ -125,16 +125,14 @@ describe('báo cáo khách hàng và nhân viên: golden theo ba vai', () => {
     ['dashboard-channels', '/reports/dashboard-channels', () => ({})],
   ]
 
-  it('leader thấy SĐT đầy đủ, sale bị che; mọi route trả 200 cho cả ba vai', async () => {
-    const sale = await seedUser({ label: 'rp-sale', grants: { 'reports.customers': 'own', 'reports.staff': 'own', 'reports.overview': 'own', 'contacts.view': 'own' } })
-    const leader = await seedUser({
-      label: 'rp-leader',
-      grants: { 'reports.customers': 'all', 'reports.staff': 'all', 'reports.overview': 'all', 'contacts.view': 'all', 'contacts.phone_full': 'all', 'reports.export': 'all' },
-    })
+  // Ba vai trò (#688): báo cáo mức Thành viên, mọi thành viên thấy toàn bộ dữ liệu tổ chức và SĐT đầy đủ.
+  it('mọi vai thấy SĐT đầy đủ; mọi route trả 200 cho cả ba vai', async () => {
+    const sale = await seedUser({ label: 'rp-sale', role: 'member' })
+    const leader = await seedUser({ label: 'rp-leader', role: 'member' })
     await seedContact({ phone: '0933111222', name: 'Khách báo cáo', ownerId: sale.id, daysAgo: 10 })
     await seedContact({ phone: '0933111333', name: 'Khách báo cáo hai', ownerId: leader.id, daysAgo: 12 })
-    // Vai quản trị là người dùng seed đủ quyền xem báo cáo, KHÔNG dùng tài khoản gốc.
-    const adminLike = await seedUser({ label: 'rp-admin', grants: { 'reports.customers': 'all', 'reports.staff': 'all', 'reports.overview': 'all', 'contacts.view': 'all', 'contacts.phone_full': 'all', 'reports.export': 'all' } })
+    // Vai quản trị là người dùng seed vai Quản trị, KHÔNG dùng tài khoản gốc.
+    const adminLike = await seedUser({ label: 'rp-admin', role: 'admin' })
     const tokens: [Role, string][] = [
       ['admin', (await loginSeeded(adminLike)).token],
       ['leader', (await loginSeeded(leader)).token],
@@ -147,18 +145,14 @@ describe('báo cáo khách hàng và nhân viên: golden theo ba vai', () => {
         golden(name, role, snap(res))
         if (name === 'report-customers-uncontacted') {
           const text = JSON.stringify(res.body)
-          if (role === 'sale') {
-            expect(text, 'sale (không có contacts.phone_full) không được thấy SĐT đầy đủ').not.toContain('0933111222')
-            expect(text).not.toContain('0933111333')
-          } else {
-            expect(text, `${role} phải thấy SĐT đầy đủ`).toContain('0933111222')
-            expect(text, `${role} phải thấy SĐT đầy đủ`).toContain('0933111333')
-          }
+          expect(text, `${role} phải thấy SĐT đầy đủ`).toContain('0933111222')
+          expect(text, `${role} phải thấy SĐT đầy đủ`).toContain('0933111333')
         }
       }
     }
-    // xuất báo cáo nhân viên: cần reports.export
-    const exp = await api.get(qs('/reports/employee-performance/export', RANGE()), { token: (await loginSeeded(leader)).token, ip: freshIp() })
+    // xuất báo cáo nhân viên: mức Thành viên (docs/thanh-vien.md: báo cáo kể cả xuất báo cáo); không token ⇒ 401
+    expect((await api.get(qs('/reports/employee-performance/export', RANGE()), { ip: freshIp() })).status).toBe(401)
+    const exp = await api.get(qs('/reports/employee-performance/export', RANGE()), { token: (await loginSeeded(sale)).token, ip: freshIp() })
     expect(exp.status, `export: ${JSON.stringify(exp.body).slice(0, 100)}`).toBe(200)
   })
 })

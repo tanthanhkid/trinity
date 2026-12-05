@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { closeDb, q } from '../../lib/db.js'
+import { registerCompany } from '../../lib/session.js'
 import { ALL, BASE, a, count, getBytes, mk, postRaw, resetCustom, st, type Body, type U } from '../../lib/custom.js'
 import { golden, snap } from '../../lib/golden.js'
 import { goldenThreeRoles } from '../../lib/roles.js'
@@ -8,8 +9,9 @@ afterAll(closeDb)
 beforeEach(resetCustom)
 
 /**
- * C09, từ `apps/monolith/test/rbac/custom-objects.e2e-spec.ts` (14 ca). Thực thể tuỳ biến: ma trận quyền + phạm vi, validate theo định
- * nghĩa trường, công thức, liên kết, lọc/sắp xếp/cursor, che SĐT (quyền riêng `custom_records.phone_full`), xuất CSV, outbox sự kiện.
+ * C09, từ `apps/monolith/test/rbac/custom-objects.e2e-spec.ts` (14 ca). Thực thể tuỳ biến: quyền theo ba vai trò (#688: cấu trúc, mẫu,
+ * xuất toàn bộ = Quản trị; bản ghi = mọi Thành viên, không còn phạm vi own/team), validate theo định nghĩa trường, công thức, liên kết,
+ * lọc/sắp xếp/cursor, SĐT (người dùng luôn thấy đầy đủ), xuất CSV, outbox sự kiện, cô lập giữa các tổ chức.
  */
 async function mkObject(token: string, key = 'hoc_sinh', body: Record<string, unknown> = {}): Promise<Body> {
   return (await st(a(token).post(BASE, { key, label: 'Học sinh', label_plural: 'Học sinh', ...body }), 201)).body
@@ -21,30 +23,35 @@ const rec = (token: string, key: string, data: Record<string, unknown>, owner?: 
   a(token).post(`${BASE}/${key}/records`, owner ? { data, owner_id: owner } : { data })
 
 describe('Thực thể tuỳ biến', () => {
-  it('401 không token; 403 khi thiếu quyền ở MỌI route', async () => {
-    await st(a().get(`${BASE}/nav`), 401)
-    const none = await mk({})
-    const t = none.token
-    await st(a(t).get(BASE), 403)
-    await st(a(t).post(BASE, { key: 'a', label: 'A', label_plural: 'A' }), 403)
-    await st(a(t).get(`${BASE}/nav`), 403)
-    await st(a(t).get(`${BASE}/x`), 403)
-    await st(a(t).patch(`${BASE}/x`, {}), 403)
-    await st(a(t).del(`${BASE}/x`), 403)
-    await st(a(t).post(`${BASE}/x/fields`, { label: 'A', type: 'text' }), 403)
-    await st(a(t).get(`${BASE}/x/records`), 403)
-    await st(a(t).post(`${BASE}/x/records`, { data: {} }), 403)
-    await st(a(t).get(`${BASE}/x/records/1`), 403)
-    await st(a(t).patch(`${BASE}/x/records/1`, { data: {} }), 403)
-    await st(a(t).del(`${BASE}/x/records/1`), 403)
-    await st(a(t).get(`${BASE}/x/records/export`), 403)
-    await st(a(t).get(`${BASE}/x/lookup`), 403)
-    await st(a(t).get(`${BASE}/lookup/users`), 403)
-    await st(a(t).post(`${BASE}/formula/preview`, { object_key: 'x', expression: '1' }), 403)
-    // chỉ view: không cấu hình được
-    const viewer = await mk({ 'custom_records.view': 'all' })
-    await st(a(viewer.token).post(BASE, { key: 'a', label: 'A', label_plural: 'A' }), 403)
-    await st(a(viewer.token).get(`${BASE}/nav`), 200)
+  it('401 không token ở MỌI route; Thành viên 403 ở route cấu trúc/xuất (Quản trị), vào được route bản ghi', async () => {
+    const all: [string, string, unknown?][] = [
+      ['get', BASE], ['post', BASE, { key: 'a', label: 'A', label_plural: 'A' }], ['get', `${BASE}/nav`], ['get', `${BASE}/x`],
+      ['patch', `${BASE}/x`, {}], ['del', `${BASE}/x`], ['post', `${BASE}/x/fields`, { label: 'A', type: 'text' }],
+      ['get', `${BASE}/x/records`], ['post', `${BASE}/x/records`, { data: {} }], ['get', `${BASE}/x/records/1`],
+      ['patch', `${BASE}/x/records/1`, { data: {} }], ['del', `${BASE}/x/records/1`], ['get', `${BASE}/x/records/export`],
+      ['get', `${BASE}/x/lookup`], ['get', `${BASE}/lookup/users`], ['post', `${BASE}/formula/preview`, { object_key: 'x', expression: '1' }],
+    ]
+    const call = (t: string | undefined, [m, p, b]: [string, string, unknown?]) => {
+      const c = a(t) as unknown as Record<string, (p: string, b?: unknown) => Promise<import('../../lib/http.js').Res>>
+      return m === 'get' || m === 'del' ? c[m](p) : c[m](p, b)
+    }
+    for (const r of all) await st(call(undefined, r), 401)
+    const member = (await mk({})).token
+    // Route mức Quản trị: Thành viên 403, không tạo gì.
+    await st(a(member).get(BASE), 403)
+    await st(a(member).post(BASE, { key: 'a', label: 'A', label_plural: 'A' }), 403)
+    await st(a(member).patch(`${BASE}/x`, {}), 403)
+    await st(a(member).del(`${BASE}/x`), 403)
+    await st(a(member).post(`${BASE}/x/fields`, { label: 'A', type: 'text' }), 403)
+    await st(a(member).get(`${BASE}/x/records/export`), 403)
+    await st(a(member).post(`${BASE}/formula/preview`, { object_key: 'x', expression: '1' }), 403)
+    expect(await count('custom_objects')).toBe(0)
+    // Route mức Thành viên: qua cổng vai trò (thực thể không tồn tại ⇒ 404, không phải 403).
+    await st(a(member).get(`${BASE}/nav`), 200)
+    await st(a(member).get(`${BASE}/lookup/users`), 200)
+    await st(a(member).get(`${BASE}/x`), 404)
+    await st(a(member).get(`${BASE}/x/records`), 404)
+    await st(a(member).post(`${BASE}/x/records`, { data: {} }), 404)
   })
 
   it('tạo thực thể: kiểm key / icon / vai trò / trùng; mặc định; sửa; nav', async () => {
@@ -52,11 +59,10 @@ describe('Thực thể tuỳ biến', () => {
     await st(a(t).post(BASE, { key: 'Hoc Sinh', label: 'A', label_plural: 'A' }), 400)
     await st(a(t).post(BASE, { key: 'nav', label: 'A', label_plural: 'A' }), 400)
     await st(a(t).post(BASE, { key: 'ok', label: 'A', label_plural: 'A', icon: 'rocket-evil' }), 400)
-    await st(a(t).post(BASE, { key: 'ok', label: 'A', label_plural: 'A', visible_role_ids: [999999] }), 400)
     await st(a(t).post(BASE, { key: 'ok', label: 'A', label_plural: 'A', hack: 1 }), 400)
     const o = await mkObject(t, 'hoc_sinh', { icon: 'graduation-cap' })
     expect(o).toMatchObject({ key: 'hoc_sinh', show_in_nav: true, is_active: true, visible_role_ids: [] })
-    // Nhãn vai `admin` = người có `custom_objects.manage` (ALL), không phải vai trò hệ thống; 201 là mã `mkObject` đã khẳng định.
+    // Nhãn vai `admin` = Quản trị của tổ chức (ALL suy ra vai trò admin); 201 là mã `mkObject` đã khẳng định.
     golden('custom-object-created', 'admin', snap({ status: 201, headers: new Headers(), body: o }))
     await st(a(t).post(BASE, { key: 'hoc_sinh', label: 'B', label_plural: 'B' }), 409)
     await st(a(t).patch(`${BASE}/hoc_sinh`, { label: 'Học viên', key: 'khac' }), 400)
@@ -168,63 +174,63 @@ describe('Thực thể tuỳ biến', () => {
     expect((r2.body as Body).data.thuc_te).toBeNull()
   })
 
-  it('phạm vi: scope own chỉ thấy/sửa/xoá bản ghi của mình (owner ∪ người tạo), ngoài phạm vi theo id → 404; giao người phụ trách phải trong phạm vi', async () => {
+  it('không còn phạm vi: mọi Thành viên thấy/sửa/xoá bản ghi của nhau, giao người phụ trách là thành viên đang hoạt động; tổ chức khác không thấy (404)', async () => {
     const admin = await mk(ALL)
-    const boss = await mk({ 'custom_records.view': 'subtree', 'custom_records.manage': 'subtree', 'custom_records.delete': 'subtree' })
-    const own = { 'custom_records.view': 'own', 'custom_records.manage': 'own', 'custom_records.delete': 'own' } as const
-    const u1 = await mk(own, { managerId: boss.id })
-    const u2 = await mk(own, { managerId: boss.id })
+    const u1 = await mk({})
+    const u2 = await mk({})
     await mkObject(admin.token)
     await mkField(admin.token, 'hoc_sinh', { label: 'Tên', key: 'ten', type: 'text' })
     const ra = (await st(rec(u1.token, 'hoc_sinh', { ten: 'của A' }), 201)).body as Body
     const rb = (await st(rec(u2.token, 'hoc_sinh', { ten: 'của B' }), 201)).body as Body
     expect(ra.owner_id).toBe(u1.id)
-    const la = (await st(a(u1.token).get(`${BASE}/hoc_sinh/records`), 200)).body as Body
-    expect(la.items.map((x: { id: number }) => x.id)).toEqual([ra.id])
-    expect(la.total).toBe(1)
-    expect(((await st(a(boss.token).get(`${BASE}/hoc_sinh/records`), 200)).body as Body).total).toBe(2)
-    expect(((await st(a(admin.token).get(`${BASE}/hoc_sinh/records`), 200)).body as Body).total).toBe(2)
-    await st(a(u1.token).get(`${BASE}/hoc_sinh/records/${rb.id}`), 404)
-    await st(a(u1.token).patch(`${BASE}/hoc_sinh/records/${rb.id}`, { data: { ten: 'hack' } }), 404)
-    await st(a(u1.token).del(`${BASE}/hoc_sinh/records/${rb.id}`), 404)
-    await st(a(u1.token).get(`${BASE}/hoc_sinh/records/${rb.id}/related`), 404)
-    // giao cho người ngoài phạm vi → 400; cấp trên giao xuống cấp dưới được
-    await st(rec(u1.token, 'hoc_sinh', { ten: 'x' }, u2.id), 400)
-    const giao = await st(rec(boss.token, 'hoc_sinh', { ten: 'boss giao' }, u1.id), 201)
-    await st(a(u1.token).get(`${BASE}/hoc_sinh/records/${(giao.body as Body).id}`), 200) // owner = u1
-    // chỉ view: không ghi
-    const viewer = await mk({ 'custom_records.view': 'all' })
-    await st(rec(viewer.token, 'hoc_sinh', { ten: 'x' }), 403)
-    await st(a(viewer.token).del(`${BASE}/hoc_sinh/records/${ra.id}`), 403)
-    await st(a(u1.token).del(`${BASE}/hoc_sinh/records/${ra.id}`), 200)
+    for (const t of [u1.token, u2.token, admin.token]) {
+      const l = (await st(a(t).get(`${BASE}/hoc_sinh/records`), 200)).body as Body
+      expect(l.total).toBe(2)
+      expect(l.items.map((x: { id: number }) => x.id).sort()).toEqual([ra.id, rb.id].sort())
+    }
+    await st(a(u1.token).get(`${BASE}/hoc_sinh/records/${rb.id}`), 200)
+    await st(a(u1.token).get(`${BASE}/hoc_sinh/records/${rb.id}/related`), 200)
+    await st(a(u1.token).patch(`${BASE}/hoc_sinh/records/${rb.id}`, { data: { ten: 'A sửa của B' } }), 200)
+    // giao cho thành viên khác được; người không phải thành viên hoạt động (bị khoá) → 400
+    const giao = await st(rec(u1.token, 'hoc_sinh', { ten: 'A giao B' }, u2.id), 201)
+    expect((giao.body as Body).owner_id).toBe(u2.id)
+    const locked = await mk({})
+    await q(`UPDATE org_members SET status = 'locked' WHERE org_id = trinity_org_id() AND user_id = $1`, [locked.id])
+    await st(rec(u1.token, 'hoc_sinh', { ten: 'x' }, locked.id), 400)
+    // tổ chức khác: cùng id bản ghi ⇒ 404 (RLS cô lập), không sửa/xoá được
+    const other = (await registerCompany('Công ty C09 khác')).session.token
+    await st(a(other).get(`${BASE}/hoc_sinh/records/${ra.id}`), 404)
+    await st(a(other).patch(`${BASE}/hoc_sinh/records/${ra.id}`, { data: { ten: 'hack' } }), 404)
+    await st(a(other).del(`${BASE}/hoc_sinh/records/${ra.id}`), 404)
+    // thành viên xoá bản ghi của người khác
+    await st(a(u2.token).del(`${BASE}/hoc_sinh/records/${ra.id}`), 200)
     await st(a(u1.token).get(`${BASE}/hoc_sinh/records/${ra.id}`), 404)
   })
 
-  it('SĐT: che theo custom_records.phone_full RIÊNG (contacts.phone_full không mở), mọi đường ra (list/detail/export/lookup)', async () => {
+  it('SĐT: người dùng luôn thấy đầy đủ (list/detail/lookup); xuất CSV chỉ Quản trị; không lọc/sắp xếp theo SĐT', async () => {
     const admin = await mk(ALL)
     await mkObject(admin.token, 'phu_huynh')
     await mkField(admin.token, 'phu_huynh', { label: 'Tên', key: 'ten', type: 'text' })
     await mkField(admin.token, 'phu_huynh', { label: 'SĐT', key: 'sdt', type: 'phone' })
     const r = (await st(rec(admin.token, 'phu_huynh', { ten: 'PH Mẫu', sdt: '0900000123' }), 201)).body as Body
     expect(r.data.sdt).toBe('0900000123')
-    const other = await mk({ 'custom_records.view': 'all', 'custom_records.export': 'all', 'contacts.phone_full': 'all' })
-    const masked = (await goldenThreeRoles('custom-record-phone-detail', `${BASE}/phu_huynh/records/${r.id}`, other.token)).body as Body
-    expect(masked.data.sdt).toBe('***123')
+    const other = await mk({})
+    const detail = (await goldenThreeRoles('custom-record-phone-detail', `${BASE}/phu_huynh/records/${r.id}`, other.token)).body as Body
+    expect(detail.data.sdt).toBe('0900000123')
     const list = await goldenThreeRoles('custom-record-phone-list', `${BASE}/phu_huynh/records`, other.token)
-    expect((list.body as Body).items[0].data.sdt).toBe('***123')
-    const csv = String((await st(a(other.token).get(`${BASE}/phu_huynh/records/export`), 200)).body)
-    expect(csv).toContain('***123')
-    expect(csv).not.toContain('0900000123')
-    const full = await mk({ 'custom_records.view': 'all', 'custom_records.phone_full': 'all' })
-    expect(((await st(a(full.token).get(`${BASE}/phu_huynh/records/${r.id}`), 200)).body as Body).data.sdt).toBe('0900000123')
+    expect((list.body as Body).items[0].data.sdt).toBe('0900000123')
+    await st(a(other.token).get(`${BASE}/phu_huynh/records/export`), 403)
+    const csv = String((await st(a(admin.token).get(`${BASE}/phu_huynh/records/export`), 200)).body)
+    expect(csv).toContain('0900000123')
+    expect(csv).not.toContain('***123')
     // không lọc / sắp xếp theo SĐT (chống dò từng chữ số)
     await st(a(other.token).get(`${BASE}/phu_huynh/records`, { filter: JSON.stringify({ sdt: '0900' }) }), 400)
     await st(a(other.token).get(`${BASE}/phu_huynh/records`, { sort: 'field:sdt' }), 400)
   })
 
-  it('liên kết: chỉ chọn/đọc bản ghi TRONG phạm vi; tiêu đề ngoài phạm vi không lộ; tra cứu chỉ {id,title}; bản ghi liên quan ngược', async () => {
+  it('liên kết: chọn/đọc mọi bản ghi của tổ chức; id không tồn tại → 400; tra cứu chỉ {id,title,code}; bản ghi liên quan ngược', async () => {
     const admin = await mk(ALL)
-    const u = await mk({ 'custom_records.view': 'own', 'custom_records.manage': 'own' })
+    const u = await mk({})
     await mkObject(admin.token, 'phu_huynh')
     await mkField(admin.token, 'phu_huynh', { label: 'Tên', key: 'ten', type: 'text' })
     await mkField(admin.token, 'phu_huynh', { label: 'SĐT', key: 'sdt', type: 'phone' })
@@ -236,28 +242,27 @@ describe('Thực thể tuỳ biến', () => {
     await mkField(admin.token, 'hoc_sinh', { label: 'Phụ huynh', key: 'phu_huynh', type: 'relation', options: { target_object_id: phObj.id } })
     await mkField(admin.token, 'hoc_sinh', { label: 'Người lo', key: 'nguoi', type: 'user' })
     const pOfA = (await st(rec(u.token, 'phu_huynh', { ten: 'PH của A', sdt: '0900000111' }), 201)).body as Body
-    const pOfAdmin = (await st(rec(admin.token, 'phu_huynh', { ten: 'PH bí mật', sdt: '0900000222' }), 201)).body as Body
-    // A không chọn được bản ghi ngoài phạm vi; id không tồn tại cũng vậy
-    const e1 = await st(rec(u.token, 'hoc_sinh', { ten: 'HS', phu_huynh: pOfAdmin.id }), 400)
+    const pOfAdmin = (await st(rec(admin.token, 'phu_huynh', { ten: 'PH của Admin', sdt: '0900000222' }), 201)).body as Body
+    // id không tồn tại (bản ghi, người dùng) → 400
+    const e1 = await st(rec(u.token, 'hoc_sinh', { ten: 'HS', phu_huynh: 999999 }), 400)
     expect((e1.body as Body).errors.phu_huynh).toBeDefined()
-    await st(rec(u.token, 'hoc_sinh', { ten: 'HS', phu_huynh: 999999 }), 400)
     await st(rec(u.token, 'hoc_sinh', { ten: 'HS', nguoi: 999999 }), 400)
     const hs = (await st(rec(u.token, 'hoc_sinh', { ten: 'HS của A', phu_huynh: pOfA.id, nguoi: u.id }), 201)).body as Body
     expect(hs.relations.phu_huynh).toEqual({ id: pOfA.id, title: 'PH của A', accessible: true })
     expect(hs.relations.nguoi.accessible).toBe(true)
-    // Admin tạo HS trỏ vào PH bí mật; người dùng A không thấy PH đó nên nhãn ẩn đi
-    const hs2 = (await st(rec(admin.token, 'hoc_sinh', { ten: 'HS giao A', phu_huynh: pOfAdmin.id }, u.id), 201)).body as Body
+    // Thành viên chọn được bản ghi do Admin tạo; nhãn hiện đầy đủ
+    const hs2 = (await st(rec(u.token, 'hoc_sinh', { ten: 'HS trỏ PH Admin', phu_huynh: pOfAdmin.id }), 201)).body as Body
     const seen = (await st(a(u.token).get(`${BASE}/hoc_sinh/records/${hs2.id}`), 200)).body as Body
-    expect(seen.relations.phu_huynh).toEqual({ id: pOfAdmin.id, title: null, accessible: false })
-    expect(JSON.stringify(seen)).not.toContain('PH bí mật')
-    // combobox: chỉ trong phạm vi, chỉ id + title
-    const lk = (await st(a(u.token).get(`${BASE}/phu_huynh/lookup`), 200)).body
-    expect(lk).toEqual([{ id: pOfA.id, title: 'PH của A', code: expect.stringMatching(/^[A-Z]+\d+$/) }])
-    expect((await st(a(admin.token).get(`${BASE}/phu_huynh/lookup`, { q: 'bí mật' }), 200)).body).toHaveLength(1)
-    // liên quan ngược: Phụ huynh → Học sinh (chỉ phần A xem được)
+    expect(seen.relations.phu_huynh).toEqual({ id: pOfAdmin.id, title: 'PH của Admin', accessible: true })
+    // combobox: mọi bản ghi, chỉ id + title + code
+    const lk = (await st(a(u.token).get(`${BASE}/phu_huynh/lookup`), 200)).body as Body[]
+    expect(lk.map((x) => x.id).sort()).toEqual([pOfA.id, pOfAdmin.id].sort())
+    for (const x of lk) expect(Object.keys(x).sort()).toEqual(['code', 'id', 'title'])
+    expect((await st(a(admin.token).get(`${BASE}/phu_huynh/lookup`, { q: 'của Admin' }), 200)).body).toHaveLength(1)
+    // liên quan ngược: Phụ huynh → Học sinh
     const rel = (await st(a(u.token).get(`${BASE}/phu_huynh/records/${pOfA.id}/related`), 200)).body
     expect(rel).toEqual([expect.objectContaining({ object: expect.objectContaining({ key: 'hoc_sinh' }), total: 1, items: [{ id: hs.id, title: 'HS của A', code: expect.any(String) }] })])
-    // định nghĩa kèm khoá thực thể đích (để FE dựng liên kết), chỉ khi người xem thấy được thực thể đích
+    // định nghĩa kèm khoá thực thể đích (để FE dựng liên kết)
     const defA = (await st(a(u.token).get(`${BASE}/hoc_sinh`), 200)).body as Body
     expect(defA.fields.find((x: { key: string }) => x.key === 'phu_huynh').options).toMatchObject({ target_object_id: phObj.id, target_key: 'phu_huynh' })
     // xoá thực thể đích khi còn liên kết → 409
@@ -328,7 +333,7 @@ describe('Thực thể tuỳ biến', () => {
     expect(await count('custom_records')).toBe(5)
   })
 
-  it('xuất CSV: cần *.export, BOM UTF-8, nhãn thay mã, chống CSV-injection, cắt có báo rõ', async () => {
+  it('xuất CSV: chỉ Quản trị, BOM UTF-8, nhãn thay mã, chống CSV-injection, cắt có báo rõ', async () => {
     const t = (await mk(ALL)).token
     await mkObject(t)
     await mkField(t, 'hoc_sinh', { label: 'Tên', key: 'ten', type: 'text' })
@@ -336,7 +341,7 @@ describe('Thực thể tuỳ biến', () => {
     await mkField(t, 'hoc_sinh', { label: 'Ngày', key: 'ngay', type: 'date' })
     await st(rec(t, 'hoc_sinh', { ten: '=HYPERLINK("http://evil")', tt: 'hoc', ngay: '2025-02-10' }), 201)
     await st(rec(t, 'hoc_sinh', { ten: 'Có, dấu "phẩy"' }), 201)
-    const noExport = await mk({ 'custom_records.view': 'all' })
+    const noExport = await mk({})
     await st(a(noExport.token).get(`${BASE}/hoc_sinh/records/export`), 403)
     const res = await st(a(t).get(`${BASE}/hoc_sinh/records/export`), 200)
     const text = String(res.body)
@@ -348,12 +353,11 @@ describe('Thực thể tuỳ biến', () => {
     expect(text).toContain('Đang học')
     expect(text).toContain('10/02/2025')
     expect(text).toContain('"Có, dấu ""phẩy"""')
-    // phạm vi xuất = GIAO của xem và xuất: export all nhưng view own → chỉ phần của mình
-    const mine = await mk({ 'custom_records.view': 'own', 'custom_records.manage': 'own', 'custom_records.export': 'all' })
-    await st(rec(mine.token, 'hoc_sinh', { ten: 'của tôi' }), 201)
-    const own = await st(a(mine.token).get(`${BASE}/hoc_sinh/records/export`), 200)
-    expect(own.headers.get('x-exported-rows')).toBe('1')
-    expect(String(own.body)).not.toContain('HYPERLINK')
+    // xuất toàn bộ dữ liệu tổ chức: gồm cả bản ghi của Thành viên khác
+    await st(rec(noExport.token, 'hoc_sinh', { ten: 'của thành viên' }), 201)
+    const allRows = await st(a(t).get(`${BASE}/hoc_sinh/records/export`), 200)
+    expect(allRows.headers.get('x-exported-rows')).toBe('3')
+    expect(String(allRows.body)).toContain('của thành viên')
   })
 
   it('outbox: tạo/sửa/xoá bản ghi ghi sự kiện custom_record.* cùng transaction (SĐT thô, che ở bước gửi)', async () => {
@@ -406,7 +410,7 @@ describe('Thực thể tuỳ biến', () => {
     expect(blockedAt, 'phải chặn trước 60 trường').toBeGreaterThanOrEqual(55)
   })
 
-  it('các ca biên: SĐT không được đặt duy nhất, khoá trường trùng Object.prototype, nhãn rỗng, manage ⊄ view, user ngoài phạm vi, owner_id null, lost update, NUL/ngày sai', async () => {
+  it('các ca biên: SĐT không được đặt duy nhất, khoá trường trùng Object.prototype, nhãn rỗng, Thành viên sửa bản ghi người khác, user không hoạt động, owner_id null, lost update, NUL/ngày sai', async () => {
     const admin: U = await mk(ALL)
     const t = admin.token
     await mkObject(t)
@@ -424,20 +428,17 @@ describe('Thực thể tuỳ biến', () => {
     // nhãn toàn khoảng trắng
     await st(a(t).post(BASE, { key: 'trang', label: '   ', label_plural: 'x' }), 400)
     await st(a(t).post(`${BASE}/hoc_sinh/fields`, { label: '   ', type: 'text' }), 400)
-    // thiếu view → không ghi được; manage rộng hơn view → phản hồi tối giản, không rò dữ liệu
-    const manageOnly = await mk({ 'custom_records.manage': 'all' })
-    await st(rec(manageOnly.token, 'hoc_sinh', { ten: 'x' }), 403)
-    const wide = await mk({ 'custom_records.view': 'own', 'custom_records.manage': 'all' })
-    const other = (await st(rec(t, 'hoc_sinh', { ten: 'bí mật', gc: 'nội dung riêng' }), 201)).body as Body
-    const patched = await st(a(wide.token).patch(`${BASE}/hoc_sinh/records/${other.id}`, { data: { ten: 'sửa' } }), 200)
-    expect(patched.body).toEqual({ id: other.id })
-    await st(a(wide.token).get(`${BASE}/hoc_sinh/records/${other.id}`), 404)
-    // trường user chỉ chọn người TRONG phạm vi; ngoài phạm vi → 400
-    const boss = await mk({ 'custom_records.view': 'own', 'custom_records.manage': 'own' })
+    // Thành viên sửa và đọc bản ghi của Admin (không còn phạm vi)
+    const member = await mk({})
+    const other = (await st(rec(t, 'hoc_sinh', { ten: 'của admin', gc: 'nội dung' }), 201)).body as Body
+    await st(a(member.token).patch(`${BASE}/hoc_sinh/records/${other.id}`, { data: { ten: 'sửa' } }), 200)
+    expect(((await st(a(member.token).get(`${BASE}/hoc_sinh/records/${other.id}`), 200)).body as Body).data).toMatchObject({ ten: 'sửa', gc: 'nội dung' })
+    // trường user chỉ chọn thành viên ĐANG HOẠT ĐỘNG; bị khoá → 400
     const stranger = await mk({})
-    const bad = await st(rec(boss.token, 'hoc_sinh', { ten: 'a', nguoi: stranger.id }), 400)
+    await q(`UPDATE org_members SET status = 'locked' WHERE org_id = trinity_org_id() AND user_id = $1`, [stranger.id])
+    const bad = await st(rec(member.token, 'hoc_sinh', { ten: 'a', nguoi: stranger.id }), 400)
     expect((bad.body as Body).errors.nguoi).toBeDefined()
-    const okSelf = await st(rec(boss.token, 'hoc_sinh', { ten: 'b', nguoi: boss.id }), 201)
+    const okSelf = await st(rec(member.token, 'hoc_sinh', { ten: 'b', nguoi: member.id }), 201)
     expect((okSelf.body as Body).relations.nguoi.accessible).toBe(true)
     // owner_id null = mặc định (không 500)
     const nul = await st(a(t).post(`${BASE}/hoc_sinh/records`, { data: { ten: 'c' }, owner_id: null }), 201)

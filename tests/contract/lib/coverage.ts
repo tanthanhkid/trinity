@@ -100,13 +100,17 @@ export interface RouteCoverage {
 }
 
 const has = (r: RouteRow): boolean => r.path.includes('/:')
+/** Route cần đăng nhập (ba vai trò #688: `member` | `admin` | `owner`). */
+const needsLogin = (r: RouteRow): boolean => ['member', 'admin', 'owner'].includes(r.access)
+/** Route cần vai trò cao hơn Thành viên: ca từ chối phải có cả 403 của Thành viên (hoặc Quản trị với route Chủ sở hữu). */
+const needsRole = (r: RouteRow): boolean => r.access === 'admin' || r.access === 'owner'
 
 /** Loại ca cần có cho một route, suy từ `routes.json`. */
 export function requiredCategories(r: RouteRow): Category[] {
   const out: Category[] = ['success']
-  if (r.access === 'auth' || r.access === 'can') out.push('deny')
+  if (needsLogin(r)) out.push('deny')
   if (['POST', 'PUT', 'PATCH'].includes(r.method) || r.param_pipes.length > 0) out.push('invalid')
-  if (has(r) && (r.access === 'auth' || r.access === 'can')) out.push('missing')
+  if (has(r) && needsLogin(r)) out.push('missing')
   return out
 }
 
@@ -121,8 +125,8 @@ function categoriesOf(r: RouteRow, calls: Call[], extraSuccess: number[] = []): 
     else if (c.status === 400 || c.status === 422) got.add('invalid')
     else if (c.status === 404) got.add('missing')
   }
-  // `deny`: 401 phải là lời gọi KHÔNG token thật (401 của token hết hạn không tính); route `can` cần thêm 403 thiếu quyền.
-  if (unauth401 && (r.access !== 'can' || forbidden403)) got.add('deny')
+  // `deny`: 401 phải là lời gọi KHÔNG token thật (401 của token hết hạn không tính); route Quản trị/Chủ sở hữu cần thêm 403 của vai thấp hơn.
+  if (unauth401 && (!needsRole(r) || forbidden403)) got.add('deny')
   return got
 }
 

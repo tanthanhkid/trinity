@@ -2,7 +2,7 @@
   "status": 404,
   "body": {
     "error": "Not Found",
-    "message": "Không tìm thấy",
+    "message": "Không tìm thấy khách hàng",
     "statusCode": 404
   }
 }

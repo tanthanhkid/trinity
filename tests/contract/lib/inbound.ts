@@ -58,8 +58,8 @@ export interface Source {
 
 /** Người nhận (`sale`) + người cấu hình (`boss`) + một nguồn tạo qua API. */
 export async function setupSource(fx: InboundFixtures, over: { signed?: boolean } = {}): Promise<{ sale: U; boss: U; src: Source }> {
-  const sale = await mk({ 'contacts.view': 'own' })
-  const boss = await mk({ 'integrations.webhooks': true, 'contacts.create': true, 'contacts.transfer': 'all' })
+  const sale = await mk({})
+  const boss = await mk({ 'integrations.webhooks': true })
   const res = await st(a(boss.token).post(S, { name: 'FB form', default_assignee_id: sale.id, contact_source_id: fx.srcOpt, project_id: fx.projectId, signed: over.signed }), 201)
   return { sale, boss, src: res.body as Source }
 }

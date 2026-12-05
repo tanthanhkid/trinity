@@ -22,14 +22,17 @@
       "lead_score": null,
       "lead_score_reasons": null,
       "lead_scored_at": null,
+      "org_id": "<orgs:ext1>",
       "phone": "0933000111",
       "phone_2": null,
       "product_id": null,
       "project_id": null,
       "reminder_at": null,
       "reminder_notes": null,
+      "source_channel": null,
       "source_id": "<setting_options:ext1>",
       "source_locked": false,
+      "source_page_id": null,
       "stage_id": "<setting_options:ext2>",
       "team_id": null,
       "updated_at": "<allowed>",
@@ -48,6 +51,7 @@
         "full_name": "DB State Một",
         "phone": "0933000111"
       },
+      "org_id": "<orgs:ext1>",
       "resource": "contacts",
       "resource_id": "<contacts:1>",
       "user_id": "<users:ext1>"
@@ -61,6 +65,7 @@
         "full_name": "DB State Một",
         "phone": "0933000111"
       },
+      "org_id": "<orgs:ext1>",
       "resource": "contacts",
       "resource_id": "<contacts:1>",
       "user_id": "<users:ext1>"
@@ -73,6 +78,7 @@
       "dispatched_at": null,
       "event_type": "contact.created",
       "id": "<integration_events:1>",
+      "org_id": "<orgs:ext1>",
       "payload": {
         "contact": {
           "assigned_to": "<users:ext1>",
@@ -103,6 +109,7 @@
       "dispatched_at": null,
       "event_type": "contact.updated",
       "id": "<integration_events:2>",
+      "org_id": "<orgs:ext1>",
       "payload": {
         "changed_fields": [
           "zalo_account"
@@ -135,6 +142,7 @@
       "dispatched_at": null,
       "event_type": "contact.deleted",
       "id": "<integration_events:3>",
+      "org_id": "<orgs:ext1>",
       "payload": {
         "contact": {
           "assigned_to": "<users:ext1>",
@@ -164,6 +172,7 @@
       "dispatched_at": null,
       "event_type": "contact.restored",
       "id": "<integration_events:4>",
+      "org_id": "<orgs:ext1>",
       "payload": {
         "contact": {
           "assigned_to": "<users:ext1>",
@@ -190,5 +199,5 @@
   ],
   "kanban_cards": [],
   "newsfeed_posts": [],
-  "attendance_records": []
+  "social_recurrences": []
 }

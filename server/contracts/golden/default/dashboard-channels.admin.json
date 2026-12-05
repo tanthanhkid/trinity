@@ -1,7 +1,206 @@
 {
   "status": 200,
   "body": {
-    "available": [],
-    "channels": []
+    "available": [
+      {
+        "href": "/marketing/noi-dung/kenh",
+        "kind": "social",
+        "label": "Kênh đăng bài (Fanpage)"
+      }
+    ],
+    "channels": [
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:1",
+        "kind": "facebook_page",
+        "name": "Page 1000001",
+        "network": "facebook",
+        "note": "Đang nhận tin",
+        "posting": null,
+        "state": "ok",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:2",
+        "kind": "facebook_page",
+        "name": "Page 1000002",
+        "network": "facebook",
+        "note": "Cần kết nối lại",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:3",
+        "kind": "facebook_page",
+        "name": "Page 2000003",
+        "network": "facebook",
+        "note": "Chưa nhận tin nhắn",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:4",
+        "kind": "facebook_page",
+        "name": "Page 3000004",
+        "network": "facebook",
+        "note": "Cần kết nối lại",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:5",
+        "kind": "facebook_page",
+        "name": "Page 4000005",
+        "network": "facebook",
+        "note": "Chưa nhận tin nhắn",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:6",
+        "kind": "facebook_page",
+        "name": "Page 4000006",
+        "network": "facebook",
+        "note": "Chưa nhận tin nhắn",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:7",
+        "kind": "facebook_page",
+        "name": "Page 4000007",
+        "network": "facebook",
+        "note": "Chưa nhận tin nhắn",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:8",
+        "kind": "facebook_page",
+        "name": "Page 4000008",
+        "network": "facebook",
+        "note": "Chưa nhận tin nhắn",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:9",
+        "kind": "facebook_page",
+        "name": "Page 4000009",
+        "network": "facebook",
+        "note": "Chưa nhận tin nhắn",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=facebook",
+        "key": "facebook_page:10",
+        "kind": "facebook_page",
+        "name": "Page 4000010",
+        "network": "facebook",
+        "note": "Chưa nhận tin nhắn",
+        "posting": null,
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=zalo-oa",
+        "key": "zalo_oa:1",
+        "kind": "zalo_oa",
+        "name": "Zalo OA",
+        "network": "zalo",
+        "note": "Đang nhận tin",
+        "state": "ok",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=zalo-oa",
+        "key": "zalo_oa:2",
+        "kind": "zalo_oa",
+        "name": "Zalo OA",
+        "network": "zalo",
+        "note": "Đang nhận tin",
+        "state": "ok",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=zalo-oa",
+        "key": "zalo_oa:4",
+        "kind": "zalo_oa",
+        "name": "Zalo OA",
+        "network": "zalo",
+        "note": "Cần kết nối lại",
+        "state": "attention",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      },
+      {
+        "href": "/connections?muc=zalo-oa",
+        "key": "zalo_oa:5",
+        "kind": "zalo_oa",
+        "name": "Zalo OA",
+        "network": "zalo",
+        "note": "Đang nhận tin",
+        "state": "ok",
+        "today": {
+          "label": "tin nhắn mới",
+          "value": 0
+        }
+      }
+    ]
   }
 }

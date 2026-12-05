@@ -78,7 +78,9 @@ describe('vòng đời phiên đăng nhập', () => {
     expect((await q<{ t: unknown }>('SELECT tokens_valid_after AS t FROM users WHERE id = $1', [u.id]))[0].t).not.toBeNull()
   })
 
-  it('khoá không ghi đè email, thu hồi token cũ; mở khoá dùng lại được ngay (đăng nhập bằng email cũ)', async () => {
+  // Mô hình ba vai trò (#688, docs/thanh-vien.md «Chưa có công ty»): khoá là khoá tư cách thành viên. Token công ty cũ chết ngay; làm mới
+  // hoặc đăng nhập đúng mật khẩu trả phiên «chưa có công ty» (`no_org`, kèm `locked_org`) thay vì 401 — không gọi được API công ty nào.
+  it('khoá không ghi đè email, token công ty cũ chết ngay, chỉ còn phiên «chưa có công ty»; mở khoá dùng lại được ngay (đăng nhập bằng email cũ)', async () => {
     const u = await loginUser()
     const a = await login(u.email)
     const admin = await seedAdmin('sess-admin2')
@@ -86,14 +88,24 @@ describe('vòng đời phiên đăng nhập', () => {
     await sleepToNextSecond()
     expect((await withToken('patch', `/users/${u.id}`, at.access_token, { status: 'locked' })).status).toBe(200)
     expect((await q<{ email: string }>('SELECT email FROM users WHERE id = $1', [u.id]))[0].email).toBe(u.email)
-    expect((await refresh(a.refresh_token)).status).toBe(401)
-    expect((await api.post('/auth/login', { body: { email: u.email, password: PASSWORD }, ip: freshIp() })).status).toBe(401)
+    expect((await api.get('/contacts?limit=1', { token: a.access_token, ip: freshIp() })).status).toBe(401)
+    const afterLock = await refresh(a.refresh_token)
+    expect(afterLock.status).toBe(200)
+    const noOrg = afterLock.body as Tokens & { no_org?: boolean; locked_org?: string | null; org?: unknown }
+    expect(noOrg).toMatchObject({ no_org: true, org: null })
+    expect(noOrg.locked_org).toBeTruthy()
+    expect((await api.get('/contacts?limit=1', { token: noOrg.access_token, ip: freshIp() })).status).toBe(401)
+    const loginLocked = await api.post('/auth/login', { body: { email: u.email, password: PASSWORD }, ip: freshIp() })
+    expect(loginLocked.status).toBe(200)
+    expect(loginLocked.body).toMatchObject({ no_org: true })
+    // Sai mật khẩu vẫn 401 như mọi khi.
+    expect((await api.post('/auth/login', { body: { email: u.email, password: 'Sai-Mat-Khau-1' }, ip: freshIp() })).status).toBe(401)
 
     expect((await withToken('patch', `/users/${u.id}`, at.access_token, { status: 'active' })).status).toBe(200)
     await sleepToNextSecond()
     const again = await login(u.email)
+    expect((again as Tokens & { no_org?: boolean }).no_org).toBeUndefined()
+    expect((await api.get('/contacts?limit=1', { token: again.access_token, ip: freshIp() })).status).toBe(200)
     expect((await refresh(again.refresh_token)).status).toBe(200)
-    // Token cấp TRƯỚC lúc khoá không sống lại sau khi mở khoá.
-    expect((await refresh(a.refresh_token)).status).toBe(401)
   })
 })

@@ -18,7 +18,8 @@ const TABLES: TableSpec[] = [
   { table: 'integration_events' },
   { table: 'kanban_cards' },
   { table: 'newsfeed_posts' },
-  { table: 'attendance_records' },
+  // Bảng chấm công đã gỡ (#686); `social_recurrences.starts_on` là cột `date` thật còn lại để kiểm nhãn ngày.
+  { table: 'social_recurrences' },
 ]
 
 describe('trạng thái DB sau kịch bản ghi', () => {
@@ -28,7 +29,8 @@ describe('trạng thái DB sau kịch bản ghi', () => {
   beforeAll(async () => {
     const u = await seedUser({
       label: 'dbstate',
-      grants: { 'contacts.view': 'all', 'contacts.create': null, 'contacts.update': 'all', 'contacts.delete': 'all', 'deals.view': 'all', 'deals.manage': 'all', 'kanban.view': 'all', 'kanban.manage': 'all', 'newsfeed.post': null },
+      // Thành viên thường (#688): làm mọi việc nghiệp vụ trên dữ liệu tổ chức.
+      role: 'member',
     })
     userId = u.id
     sourceId = (await q<{ id: number }>(`SELECT id FROM setting_options WHERE group_key = 'contact_source' ORDER BY sort_order, id LIMIT 1`))[0].id
@@ -83,10 +85,15 @@ describe('trạng thái DB sau kịch bản ghi', () => {
     const out = await dump(TABLES, before)
     const rows = out.contacts as { birthday: unknown; full_name: string }[]
     expect(rows, 'dòng cũ bị sửa phải có trong dump').toHaveLength(1)
-    // Cột `date` thật (attendance_records.work_date, chèn bằng SQL vì chấm công cần thiết bị): phải ra nhãn ngày, không thành timestamp.
-    await q(`INSERT INTO attendance_records (user_id, work_date, updated_at) VALUES ($1, now()::date - 1, now())`, [userId])
+    // Cột `date` thật (social_recurrences.starts_on, chèn bằng SQL): phải ra nhãn ngày, không thành timestamp.
+    await q(
+      `INSERT INTO social_recurrences (title, template, rule, starts_on, created_by, updated_at) VALUES ('DB state lặp', '{}', '{}', now()::date - 1, $1, now())`,
+      [userId],
+    )
     const withDate = await dump(TABLES, before)
-    expect((withDate.attendance_records as { work_date: string }[])[0].work_date).toBe('<vn-day:-1>')
+    expect((withDate.social_recurrences as { starts_on: string }[])[0].starts_on).toBe('<vn-day:-1>')
+    // Dòng lặp giả (template/rule rỗng) chỉ để kiểm nhãn ngày: xoá ngay để không làm hỏng ca bài lặp của file sau.
+    await q(`DELETE FROM social_recurrences WHERE title = 'DB state lặp'`)
     dbGolden('contact-modified-existing', withDate)
   })
 })

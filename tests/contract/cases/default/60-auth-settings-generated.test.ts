@@ -38,18 +38,19 @@ beforeAll(async () => {
 describe('cụm auth-settings: ca sinh từ routes.json', () => {
   it('route cần đăng nhập, không token → 401', async () => {
     const list = routes.filter((r) => isProtected(r))
-    expect(list.length).toBeGreaterThan(40)
+    // Ngưỡng hạ sau khi gỡ chấm công/lương (#686) và ma trận quyền (#688): chặn việc cụm bỗng rỗng, không đếm chính xác.
+    expect(list.length).toBeGreaterThan(30)
     await sweep(list, [401], (r) => call(r.method, withId(r, '1'), { ip: freshIp(), body: hasBody(r) ? {} : undefined }))
   })
 
-  it('route cần quyền, token không có quyền → 403', async () => {
+  it('route cần quyền, Thành viên ở route Quản trị/Chủ sở hữu → 403', async () => {
     const list = routes.filter((r) => isRestricted(r))
     await sweep(list, [403], (r) => call(r.method, withId(r, '1'), { token: none.token, ip: freshIp(), body: hasBody(r) ? {} : undefined }))
   })
 
   it('id không phải số (ParseIntPipe) → 400', async () => {
     const list = routes.filter((r) => r.param_pipes.some((p) => p.includes('ParseIntPipe')))
-    expect(list.length).toBeGreaterThan(15)
+    expect(list.length).toBeGreaterThan(10)
     await sweep(list.filter(adminCan), [400], (r) => call(r.method, withId(r, 'abc'), { token: power.token, ip: freshIp(), body: hasBody(r) ? {} : undefined }))
   })
 

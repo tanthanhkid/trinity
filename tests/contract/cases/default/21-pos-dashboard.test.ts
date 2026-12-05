@@ -23,9 +23,9 @@ afterAll(async () => {
 })
 
 /**
- * Chuyển từ `apps/monolith/test/rbac/pos-dashboard.e2e-spec.ts` (6 ca): POS + Tổng quan (`@Can` + phạm vi).
- * Thiếu quyền → 403; đơn đã thu/ca ngoài phạm vi `pos.sell` → 404; huỷ đơn đã thu cần `pos.manage`;
- * lọc Tổng quan ngoài phạm vi → rỗng (không nới).
+ * Chuyển từ `apps/monolith/test/rbac/pos-dashboard.e2e-spec.ts` (6 ca): POS + Tổng quan. Mô hình ba vai trò (#688): mọi route POS và
+ * Tổng quan mức Thành viên ⇒ không token 401; mọi thành viên thấy đơn/ca của nhau và toàn bộ số liệu tổ chức; bộ lọc theo người
+ * dùng chỉ thu hẹp (không nới ra ngoài tổ chức).
  */
 const o = async (u: SeededUser) => ({ token: (await loginSeeded(u)).token, ip: freshIp() })
 const admin = async () => ({ token: (await loginAdmin()).token, ip: freshIp() })
@@ -45,71 +45,71 @@ describe('POS + Tổng quan: quyền + phạm vi', () => {
     await control.flushCache()
   })
 
-  it('không có quyền POS → 403 mọi route; chỉ pos.sell không sửa được cấu hình', async () => {
-    const none = await mk({ label: 'none', grants: {} })
-    expect((await api.get('/pos/orders', await o(none))).status).toBe(403)
-    expect((await api.get('/pos/reports/daily', await o(none))).status).toBe(403)
-    const seller = await mk({ label: 'seller', grants: { 'pos.sell': 'own' } })
+  it('không token → 401 ở route POS; thành viên đọc đơn, báo cáo ngày, sửa cấu hình POS', async () => {
+    for (const p of ['/pos/orders', '/pos/reports/daily', '/pos/settings', '/pos/shifts/current']) {
+      expect((await api.get(p, { ip: freshIp() })).status, p).toBe(401)
+    }
+    expect((await api.patch('/pos/settings', { ip: freshIp(), body: {} })).status).toBe(401)
+    const seller = await mk({ label: 'seller', role: 'member' })
     expect((await api.get('/pos/orders', await o(seller))).status).toBe(200)
-    expect((await api.patch('/pos/settings', { ...(await o(seller)), body: {} })).status).toBe(403)
-    expect((await api.get('/pos/reports/daily', await o(seller))).status).toBe(403)
+    expect((await api.get('/pos/reports/daily', await o(seller))).status).toBe(200)
+    expect((await api.patch('/pos/settings', { ...(await o(seller)), body: {} })).status).toBe(200)
   })
 
-  it('pos.sell own: đơn đã thu của người khác → 404, không thấy trong list; ca người khác → 404', async () => {
-    const a = await mk({ label: 'a', grants: { 'pos.sell': 'own' } })
-    const b = await mk({ label: 'b', grants: { 'pos.sell': 'own' } })
+  it('thành viên thấy đơn đã thu và ca của người khác (không còn phạm vi own); id không tồn tại → 404', async () => {
+    const a = await mk({ label: 'a', role: 'member' })
+    const b = await mk({ label: 'b', role: 'member' })
     const orderB = await seedPaid(b.id, 'C11-POS-0001')
-    expect((await api.get(`/pos/orders/${orderB.id}`, await o(a))).status).toBe(404)
+    expect((await api.get(`/pos/orders/${orderB.id}`, await o(a))).status).toBe(200)
     const list = await api.get('/pos/orders', await o(a))
     expect(list.status).toBe(200)
-    expect((list.body as { data: unknown[] }).data).toHaveLength(0)
-    expect((await api.get(`/pos/shifts/${orderB.shiftId}/summary`, await o(a))).status).toBe(404)
-    expect((await api.post(`/pos/shifts/${orderB.shiftId}/close`, { ...(await o(a)), body: { closing_cash_counted: 0 } })).status).toBe(404)
-    expect((await api.get(`/pos/orders/${orderB.id}`, await o(b))).status).toBe(200)
+    expect((list.body as { data: { id: number }[] }).data.map((x) => x.id)).toContain(orderB.id)
+    expect((await api.get(`/pos/shifts/${orderB.shiftId}/summary`, await o(a))).status).toBe(200)
+    expect((await api.get('/pos/orders/999999', await o(a))).status).toBe(404)
+    expect((await api.get('/pos/shifts/999999/summary', await o(a))).status).toBe(404)
   })
 
-  it('huỷ đơn đã thu: pos.sell → 403, pos.manage (+ pos.sell all) → 200', async () => {
-    const seller = await mk({ label: 'seller2', grants: { 'pos.sell': 'own' } })
+  it('huỷ đơn đã thu: không token → 401; thành viên → 201', async () => {
+    const seller = await mk({ label: 'seller2', role: 'member' })
     const order = await seedPaid(seller.id, 'C11-POS-0002')
-    expect((await api.post(`/pos/orders/${order.id}/void`, { ...(await o(seller)), body: { reason: 'sai' } })).status).toBe(403)
-    const mgr = await mk({ label: 'mgr', grants: { 'pos.sell': 'all', 'pos.manage': null } })
-    expect((await api.post(`/pos/orders/${order.id}/void`, { ...(await o(mgr)), body: { reason: 'sai' } })).status).toBe(201)
+    expect((await api.post(`/pos/orders/${order.id}/void`, { ip: freshIp(), body: { reason: 'sai' } })).status).toBe(401)
+    const other = await mk({ label: 'mgr', role: 'member' })
+    expect((await api.post(`/pos/orders/${order.id}/void`, { ...(await o(other)), body: { reason: 'sai' } })).status).toBe(201)
   })
 
-  it('Tổng quan: không có reports.overview → 403; scope own bị 403 ở roster, bộ lọc bị bỏ qua', async () => {
-    const none = await mk({ label: 'none2', grants: {} })
-    expect((await api.get('/reports/dashboard-overview', await o(none))).status).toBe(403)
-    const own = await mk({ label: 'own', grants: { 'reports.overview': 'own' } })
-    expect((await api.get('/reports/dashboard-overview', await o(own))).status).toBe(200)
-    expect((await api.get('/reports/dashboard-filter-roster', await o(own))).status).toBe(403)
-    expect((await api.get('/reports/dashboard-tasks?user_id=1', await o(own))).status).toBe(200)
+  it('Tổng quan: không token → 401; thành viên → 200 ở tổng quan, roster, lọc theo người', async () => {
+    for (const p of ['/reports/dashboard-overview', '/reports/dashboard-filter-roster', '/reports/dashboard-tasks']) {
+      expect((await api.get(p, { ip: freshIp() })).status, p).toBe(401)
+    }
+    const m = await mk({ label: 'own', role: 'member' })
+    expect((await api.get('/reports/dashboard-overview', await o(m))).status).toBe(200)
+    expect((await api.get('/reports/dashboard-filter-roster', await o(m))).status).toBe(200)
+    expect((await api.get('/reports/dashboard-tasks?user_id=1', await o(m))).status).toBe(200)
   })
 
-  it('Tổng quan scope team: lọc user ngoài phạm vi → rỗng (không nới)', async () => {
-    const lead = await mk({ label: 'lead', grants: { 'reports.overview': 'team' } })
-    const inTeam = await mk({ label: 'inteam', grants: {}, managerId: lead.id })
-    const outsider = await mk({ label: 'outsider', grants: {} })
-    await seedContact({ phone: '0971100001', name: 'c11-dash-in', ownerId: inTeam.id })
-    await seedContact({ phone: '0971100002', name: 'c11-dash-out', ownerId: outsider.id })
+  it('Tổng quan: thành viên thấy số liệu của mọi người; lọc theo người chỉ thu hẹp, người ngoài tổ chức → rỗng', async () => {
+    const viewer = await mk({ label: 'lead', role: 'member' })
+    const u1 = await mk({ label: 'inteam', role: 'member' })
+    const u2 = await mk({ label: 'outsider', role: 'member' })
+    await seedContact({ phone: '0971100001', name: 'c11-dash-in', ownerId: u1.id })
+    await seedContact({ phone: '0971100002', name: 'c11-dash-out', ownerId: u2.id })
     await control.flushCache()
-    const all = await api.get('/reports/dashboard-overview', await o(lead))
-    expect(all.status).toBe(200)
-    expect((all.body as { customers: { total: number } }).customers.total).toBe(1)
-    const out = await api.get(`/reports/dashboard-overview?user_id=${outsider.id}`, await o(lead))
-    expect(out.status).toBe(200)
-    expect((out.body as { customers: { total: number } }).customers.total).toBe(0)
-    const inn = await api.get(`/reports/dashboard-overview?user_id=${inTeam.id}`, await o(lead))
-    expect(inn.status).toBe(200)
-    expect((inn.body as { customers: { total: number } }).customers.total).toBe(1)
-    const roster = await api.get('/reports/dashboard-filter-roster', await o(lead))
+    const total = async (query = ''): Promise<number> => {
+      const r = await api.get(`/reports/dashboard-overview${query}`, await o(viewer))
+      expect(r.status).toBe(200)
+      return (r.body as { customers: { total: number } }).customers.total
+    }
+    expect(await total()).toBeGreaterThanOrEqual(2)
+    expect(await total(`?user_id=${u1.id}`)).toBe(1)
+    expect(await total(`?user_id=${u2.id}`)).toBe(1)
+    expect(await total('?user_id=999999')).toBe(0)
+    const roster = await api.get('/reports/dashboard-filter-roster', await o(viewer))
     expect(roster.status).toBe(200)
-    const r = roster.body as { dept_heads: { id: number }[]; team_leads: { id: number }[]; sales: { id: number }[] }
-    const ids = [...r.dept_heads, ...r.team_leads, ...r.sales].map((x) => x.id)
-    expect(ids).not.toContain(outsider.id)
+    expect(JSON.stringify(roster.body)).toContain(`"id":${u2.id}`)
   })
 
-  it('Quản trị (isAdmin): mọi route POS/Tổng quan qua, scope all, roster + lọc dùng được', async () => {
-    const other = await mk({ label: 'other', grants: {} })
+  it('Quản trị: mọi route POS/Tổng quan qua, roster + lọc dùng được', async () => {
+    const other = await mk({ label: 'other', role: 'member' })
     const order = await seedPaid(other.id, 'C11-POS-0003')
     expect((await api.get(`/pos/orders/${order.id}`, await admin())).status).toBe(200)
     expect((await api.get('/pos/reports/daily', await admin())).status).toBe(200)

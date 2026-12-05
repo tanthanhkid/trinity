@@ -2,7 +2,7 @@
   "status": 403,
   "body": {
     "error": "Forbidden",
-    "message": "Bạn không có quyền thực hiện thao tác này",
+    "message": "Chỉ Quản trị hoặc Chủ sở hữu của tổ chức làm được thao tác này",
     "statusCode": 403
   }
 }

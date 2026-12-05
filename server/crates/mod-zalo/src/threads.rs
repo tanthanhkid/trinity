@@ -342,7 +342,9 @@ pub async fn link(
             .map_err(db)?;
         Some(c.ok_or_else(|| HttpError::not_found("Không có khách này"))?)
     } else if let Some(p) = phone {
-        match contacts::find_or_create_detailed(
+        // Ghép tay theo SĐT: khách mang đúng số này (tìm/tạo), không lấy khách cũ theo tài khoản Zalo — nếu không,
+        // hội thoại ghi SĐT mới mà vẫn trỏ khách mang số khác.
+        match contacts::find_or_create_by_phone(
             &mut *conn,
             &LinkInput {
                 zalo_user_id: &t.zalo_user_id,

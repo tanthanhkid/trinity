@@ -98,6 +98,12 @@ pub async fn find_or_create_detailed(conn: &mut PgConnection, p: &LinkInput<'_>)
     if let Some(id) = find(&mut *conn, p.zalo_user_id, p.phone).await? {
         return Ok(Linked::Found(id));
     }
+    find_or_create_by_phone(conn, p).await
+}
+
+/// Như [`find_or_create_detailed`] nhưng chỉ tìm theo SĐT (bỏ qua khách đã gắn `zalo_account`): dùng khi người dùng ghép
+/// hội thoại tay theo một SĐT cụ thể — phải ra khách mang đúng số đó, không phải khách cũ của tài khoản Zalo.
+pub async fn find_or_create_by_phone(conn: &mut PgConnection, p: &LinkInput<'_>) -> Result<Linked, AppError> {
     let Some(z) = p.phone.and_then(to_zalo_phone) else {
         return Ok(Linked::InvalidPhone);
     };

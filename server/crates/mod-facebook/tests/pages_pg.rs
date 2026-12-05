@@ -188,6 +188,13 @@ async fn ket_noi_fanpage_day_du() {
     let actor = one_i32(&mut c, &mk_user("a", true)).await;
     let other = one_i32(&mut c, &mk_user("b", true)).await;
     let gone = one_i32(&mut c, &mk_user("c", false)).await;
+    // Từ migration 0036, "còn hoạt động" là tư cách thành viên (`org_members.status`, view `org_users`), không còn là
+    // `users.status`: khoá người này trong tổ chức.
+    sqlx::query("UPDATE org_members SET status = 'locked' WHERE user_id = $1")
+        .bind(gone)
+        .execute(&mut *c)
+        .await
+        .unwrap();
     let src_fb = one_i32(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', 'm46_fb', 'Facebook Ads', now()) RETURNING id").await;
     let src_other = one_i32(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_source', 'm46_x', 'Giới thiệu', now()) RETURNING id").await;
     let stage = one_i32(&mut c, "INSERT INTO setting_options (group_key, value, label, updated_at) VALUES ('contact_stage', 'm46_s', 'Giai đoạn', now()) RETURNING id").await;
@@ -524,7 +531,8 @@ async fn ket_noi_fanpage_day_du() {
             .fetch_one(&mut *c)
             .await
             .unwrap();
-    assert_eq!(c_row, (false, true), "nối lại cấp token mới nhưng vẫn tắt");
+    // Page đã GỠ (hết token) mà người dùng chọn lại ở hộp thoại nối thì tự bật lại (#624, upsert trong `handle_callback`).
+    assert_eq!(c_row, (true, true), "Page đã gỡ được chọn lại ⇒ có token mới và bật lại");
     let sa: String = sqlx::query_scalar("SELECT status FROM social_accounts WHERE external_id = 'm46a'")
         .fetch_one(&mut *c)
         .await

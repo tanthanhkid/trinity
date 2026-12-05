@@ -174,6 +174,10 @@ async fn cleanup(store: &MediaStore, id: &str, total: u32) {
         store.remove(&part_key(id, i)).await;
     }
     store.remove(&meta_key(id)).await;
+    // Kho đĩa: xoá luôn thư mục phiên đã rỗng (`remove_dir` không xoá thư mục còn tệp). S3 không có thư mục.
+    if let MediaStore::Local(d) = store {
+        let _ = tokio::fs::remove_dir(d.root().join(PREFIX).join(id)).await;
+    }
 }
 
 /// Nạp phiên của ĐÚNG người và công ty đang gọi; người khác, công ty khác, sai định dạng, hết hạn ⇒ 404 (phiên quá hạn bị dọn).

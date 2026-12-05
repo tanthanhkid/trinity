@@ -33,6 +33,7 @@ const PATTERNS = {
 const ALLOW = [
   [/^scripts\/check-removed-connectors\.mjs$/, true],
   [/^server\/crates\/mod-system\/src\/tests\.rs$/, ['commerce']], // test: route shopee đã gỡ phải trả 410
+  [/^server\/crates\/mod-auth\/src\/google\.rs$/, ['google-sheets']], // đăng nhập Google (OAuth token + JWKS), không phải Google Sheets
   [/^server\/crates\/mod-mcp\/src\/tools\/settings\.rs$/, ['google-sheets']], // test: khoá google_sheets đã gỡ phải bị loại
   [/^CHANGELOG\.md$/, true], // history
   [/^docs\/rust\//, true], // plan docs describe what was removed

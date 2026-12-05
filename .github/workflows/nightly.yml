@@ -198,6 +198,13 @@ jobs:
       E2E_BROWSER_CHANNEL: chrome
       E2E_ADMIN_EMAIL: admin@example.com
       E2E_ADMIN_PASSWORD: ci-e2e-admin-password-not-real
+      # Ba vai trò (#688): tài khoản seed (Chủ sở hữu) + Quản trị + Thành viên. E2E_BOOTSTRAP=1: auth.setup dựng hệ thống
+      # (bỏ wizard bắt đầu) và tạo hai tài khoản dưới trên DB tạm này (`apps/web/e2e/helpers/bootstrap.ts`).
+      E2E_BOOTSTRAP: "1"
+      E2E_ORG_ADMIN_EMAIL: quantri@example.com
+      E2E_ORG_ADMIN_PASSWORD: ci-e2e-org-admin-password-not-real
+      E2E_ORG_MEMBER_EMAIL: thanhvien@example.com
+      E2E_ORG_MEMBER_PASSWORD: ci-e2e-member-password-not-real
       E2E_WORKERS: "2"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

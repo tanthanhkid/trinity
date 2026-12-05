@@ -13,9 +13,8 @@ export interface SettingsTab {
   value: string
   label: string
   description: string
-  permission?: Permission
-  /** Cần ÍT NHẤT MỘT trong các quyền (khi không khai `permission`). */
-  anyOf?: Permission[]
+  /** `access: "admin"` — chỉ Quản trị viên/Chủ sở hữu thấy (`isSettingsTabVisible` của settings/page.tsx). */
+  adminOnly: boolean
   /** Công tắc tính năng tổ chức quản tab (tắt = ẩn với mọi người). */
   feature?: OrgFeatureKey
   hidden: boolean
@@ -28,11 +27,10 @@ export function readSettingsTabs(): SettingsTab[] {
   for (const line of block.split('\n')) {
     const m = line.match(/value:\s*"([^"]+)",\s*label:\s*"([^"]+)".*?description:\s*"([^"]*)"/)
     if (!m) continue
-    const perm = line.match(/permission:\s*"([^"]+)"/)?.[1] as Permission | undefined
-    const anyOfRaw = line.match(/anyOf:\s*\[([^\]]*)\]/)?.[1]
-    const anyOf = anyOfRaw ? (anyOfRaw.match(/"([^"]+)"/g) ?? []).map((x) => x.slice(1, -1) as Permission) : undefined
+    const access = line.match(/access:\s*"([^"]+)"/)?.[1]
+    if (access && access !== 'admin') throw new Error(`readSettingsTabs: tab "${m[1]}" có access "${access}" chưa hỗ trợ`)
     const feature = line.match(/feature:\s*"([^"]+)"/)?.[1] as OrgFeatureKey | undefined
-    tabs.push({ value: m[1], label: m[2], description: m[3], permission: perm, anyOf, feature, hidden: /hidden:\s*true/.test(line) })
+    tabs.push({ value: m[1], label: m[2], description: m[3], adminOnly: access === 'admin', feature, hidden: /hidden:\s*true/.test(line) })
   }
   // Số tab đọc được phải bằng số mục `{ value:` của ALL_TABS (đếm từ chính nguồn, không dùng ngưỡng cứng).
   const declared = (block.match(/^\s*\{\s*value:/gm) ?? []).length

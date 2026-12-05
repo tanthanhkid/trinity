@@ -2,16 +2,20 @@ import { test, expect, type Page } from '@playwright/test'
 import { can, isOrgFeatureOn, type OrgFeatures, type Permission } from '@trinity/rbac'
 import { ROLES, ROLE_LABEL, hasRole, missingEnvReason, storageStatePath } from './helpers/roles'
 import { Api, type MeResponse } from './helpers/api'
-import { FORBIDDEN_TEXT, ROUTES, featureOfRoute, featureOffText, featureOn, needAllows, needLabel, parseFeatures } from './helpers/routes'
+import { ROUTES, featureOfRoute, featureOn, needAllows, parseFeatures } from './helpers/routes'
 import { readReportTabs, readSettingsTabs } from './helpers/app-config'
 import { menuItems } from '@/components/nav-config'
 import { withExtraMenuItems } from '@/components/app-shell/menu-extra'
 import { isChildVisible, isItemVisible } from '@/components/nav-visibility'
 
 /**
- * PHÂN QUYỀN GIAO DIỆN (read-only). Kỳ vọng tính từ `permissions` của CHÍNH phiên đó
- * (`/auth/me`) + cấu hình menu/tab của app → không hardcode role nào có gì.
+ * PHÂN QUYỀN GIAO DIỆN (read-only) theo ba vai trò (#688, `docs/thanh-vien.md`). Kỳ vọng tính từ VAI TRÒ của chính phiên
+ * (`/auth/me` → `role`, quyền giao diện = `grantsForRole(role)` như web) + cấu hình menu/tab của app → không hardcode tài khoản
+ * nào có gì. Ý chính: Thành viên không thấy chỗ chỉ Quản trị/Chủ sở hữu; mở thẳng đường dẫn mục đó thì thấy «Chỉ Quản trị viên…».
  */
+
+/** Câu của `<AdminRequired />` (lib/rbac/use-org-role.tsx). */
+const ADMIN_REQUIRED_TEXT = /Chỉ Quản trị viên chỉnh được mục này/
 
 async function settle(page: Page) {
   await page.waitForLoadState('networkidle', { timeout: 12_000 }).catch(() => undefined)
@@ -54,7 +58,8 @@ const ACTIONS: Action[] = [
   { where: '/products', perm: 'products.manage', name: 'Thêm sản phẩm', pageNeed: 'products.view' },
   { where: '/products', perm: 'products.manage', name: 'Quản lý danh mục', pageNeed: 'products.view' },
   { where: '/kanban', perm: 'kanban.boards', name: 'Cấu hình board', kind: 'link', pageNeed: 'kanban.view' },
-  { where: '/newsfeed', perm: 'newsfeed.post', name: 'Đăng bài' },
+  // Desktop: thanh mời viết (post-composer.tsx) — «Đăng bài» chỉ có sau khi mở khung soạn.
+  { where: '/newsfeed', perm: 'newsfeed.post', name: 'Viết gì đó cho cả công ty' },
   { where: '/settings?tab=members', perm: 'users.manage', name: 'Mời thành viên', pageNeed: 'users.view' },
 ]
 
@@ -76,16 +81,11 @@ for (const role of ROLES) {
       await api?.dispose()
     })
 
-    test('menu sidebar khớp quyền của phiên', async ({ page }) => {
+    test('menu sidebar khớp vai trò của phiên', async ({ page }) => {
       await page.goto('/dashboard')
       await settle(page)
       const { visibleHrefs, hiddenHrefs } = expectedMenu(me, features)
-      // mở các nhóm con (Quản lý) để link con vào DOM
-      for (const g of ['Quản lý']) {
-        const btn = page.locator('[data-sidebar="sidebar"], aside').getByRole('button', { name: g, exact: true })
-        if (await btn.count()) await btn.first().click().catch(() => undefined)
-      }
-      await page.waitForTimeout(400)
+      // Nhóm thu gọn («Phân hệ khác») chỉ ẩn bằng class — link vẫn trong DOM nên không cần bấm mở.
       const links = await page
         .locator('[data-sidebar="sidebar"] a[href], aside a[href]')
         .evaluateAll((as) => as.map((a) => a.getAttribute('href') ?? ''))
@@ -129,20 +129,14 @@ for (const role of ROLES) {
       else await expect(edit).toHaveCount(0)
     })
 
-    test('Cài đặt: danh sách tab theo quyền; deep-link tab không quyền không lộ nội dung', async ({ page }) => {
+    test('Cài đặt: danh sách tab theo vai trò (mục Quản trị ẩn với Thành viên)', async ({ page }) => {
       await page.goto('/settings')
       await settle(page)
       const texts = await page.locator('main button').evaluateAll((bs) => bs.map((b) => (b.textContent ?? '').trim()))
       for (const t of readSettingsTabs()) {
-        const permOk = t.permission ? can(me.permissions, t.permission) : t.anyOf ? t.anyOf.some((p) => can(me.permissions, p)) : true
-        const ok = !t.hidden && permOk && (!t.feature || isOrgFeatureOn(features, t.feature))
+        const ok = !t.hidden && (!t.adminOnly || me.isAdmin) && (!t.feature || isOrgFeatureOn(features, t.feature))
         const shown = texts.some((x) => x.startsWith(t.label + t.description.slice(0, 20)))
-        expect.soft(shown, `Tab "${t.label}" (${t.permission ?? 'mở cho mọi người'}): ${ok ? 'phải HIỆN' : 'phải ẨN'}`).toBe(ok)
-      }
-      if (!can(me.permissions, 'roles.manage')) {
-        await page.goto('/settings?tab=roles')
-        await settle(page)
-        await expect(page.getByRole('button', { name: 'Tạo vai trò' }), 'Deep-link ?tab=roles lộ màn Vai trò').toHaveCount(0)
+        expect.soft(shown, `Tab "${t.label}" (${t.adminOnly ? 'chỉ Quản trị' : 'mở cho mọi người'}): ${ok ? 'phải HIỆN' : 'phải ẨN'} với vai ${me.role}`).toBe(ok)
       }
     })
 
@@ -159,33 +153,36 @@ for (const role of ROLES) {
       }
     })
 
-    test('vào thẳng URL trang không quyền → "Không có quyền" (không trắng trang)', async ({ page }) => {
-      const denied = ROUTES.filter((r) => r.need && !r.dynamic && !r.redirectTo && !needAllows(me.permissions, r.need))
-      test.skip(denied.length === 0, 'Role có đủ quyền cho mọi trang')
+    test('mở thẳng mục Cài đặt chỉ Quản trị: Thành viên thấy «Chỉ Quản trị viên…», Quản trị thấy nội dung', async ({ page }) => {
+      const tabs = readSettingsTabs().filter((t) => t.adminOnly && !t.hidden && (!t.feature || isOrgFeatureOn(features, t.feature)))
+      expect(tabs.length, 'settings/page.tsx không còn tab access "admin" nào?').toBeGreaterThan(0)
       const bad: string[] = []
-      for (const r of denied) {
-        await page.goto(r.path, { waitUntil: 'domcontentloaded' })
-        // Tính năng tắt/khoá → cổng tính năng chặn TRƯỚC cổng quyền: màn "đang tắt" cũng là "không vào được".
-        const feature = featureOfRoute(r.path)
-        // Chờ ĐÚNG màn chặn (không dừng ở h1 của trang — quyền tải sau h1).
-        const blocked = feature && !featureOn(features, feature) ? page.getByText(FORBIDDEN_TEXT).or(page.getByText(featureOffText(feature))) : page.getByText(FORBIDDEN_TEXT)
-        await blocked.first().waitFor({ timeout: 15_000 }).catch(() => undefined)
-        const offShown = !featureOn(features, feature) && (await page.getByText(featureOffText(feature!)).count()) > 0
-        if (!offShown && (await page.getByText(FORBIDDEN_TEXT).count()) === 0) bad.push(`${r.path} (cần ${needLabel(r.need)})`)
+      for (const t of tabs) {
+        await page.goto(`/settings?tab=${t.value}`, { waitUntil: 'domcontentloaded' })
+        if (!me.isAdmin) await page.getByText(ADMIN_REQUIRED_TEXT).first().waitFor({ timeout: 15_000 }).catch(() => undefined)
+        else await settle(page)
+        const blocked = (await page.getByText(ADMIN_REQUIRED_TEXT).count()) > 0
+        if (!me.isAdmin && !blocked) bad.push(`?tab=${t.value}: Thành viên không thấy «Chỉ Quản trị viên chỉnh được mục này»`)
+        if (me.isAdmin && blocked) bad.push(`?tab=${t.value}: vai ${me.role} vẫn bị chặn «Chỉ Quản trị viên…»`)
       }
-      expect(bad, 'Trang không hiện "Không có quyền" dù role thiếu quyền').toEqual([])
+      expect(bad, bad.join('\n')).toEqual([])
     })
 
-    test('phạm vi dữ liệu khách: UI = API cùng phiên, mọi dòng nằm trong phạm vi', async ({ page }) => {
+    test('dữ liệu khách: UI = API cùng phiên; mọi vai thấy cùng tập khách (không còn phạm vi own/team)', async ({ page }) => {
       test.skip(!can(me.permissions, 'contacts.view'), 'Không có contacts.view')
-      const res = await api.get<{ data: { id: number; assigned_to: number | null }[]; meta?: { next_cursor: string | null } }>(
-        '/contacts?limit=200',
-      )
+      test.skip(!featureOn(features, 'contacts'), 'Tính năng contacts đang tắt')
+      type Page200 = { data: { id: number }[]; meta?: { next_cursor: string | null } }
+      const res = await api.get<Page200>('/contacts?limit=200')
       const rows = res.data
-      const scope = me.permissions['contacts.view']
-      if (scope === 'own') {
-        const foreign = rows.filter((c) => c.assigned_to !== me.user.id).map((c) => c.id)
-        expect(foreign, 'Role phạm vi "own" nhận được khách của người khác từ API').toEqual([])
+      if (role !== 'ADMIN' && hasRole('ADMIN')) {
+        const seed = await Api.forRole('ADMIN')
+        const all = await seed.get<Page200>('/contacts?limit=200')
+        await seed.dispose()
+        if (!res.meta?.next_cursor && !all.meta?.next_cursor) {
+          const mine = new Set(rows.map((c) => c.id))
+          const missing = all.data.map((c) => c.id).filter((id) => !mine.has(id))
+          expect(missing, `Vai ${me.role} thiếu khách mà tài khoản seed thấy (phải thấy cả tổ chức)`).toEqual([])
+        }
       }
       await page.goto('/contacts')
       await settle(page)

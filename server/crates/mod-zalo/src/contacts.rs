@@ -107,6 +107,10 @@ pub async fn find_or_create_by_phone(conn: &mut PgConnection, p: &LinkInput<'_>)
     let Some(z) = p.phone.and_then(to_zalo_phone) else {
         return Ok(Linked::InvalidPhone);
     };
+    // Đã có khách mang số này thì trả luôn (không cần người phụ trách còn hoạt động, như nhánh tìm của `find`).
+    if let Some(id) = find_by_phone(&mut *conn, &z).await? {
+        return Ok(Linked::Found(id));
+    }
     let owner: Option<OwnerRow> = sqlx::query_as("SELECT id, status, team_id, deleted_at FROM org_users WHERE id = $1")
         .bind(p.owner_user_id)
         .fetch_optional(&mut *conn)
@@ -126,19 +130,20 @@ pub async fn find_or_create_by_phone(conn: &mut PgConnection, p: &LinkInput<'_>)
         .execute(&mut *tx)
         .await
         .map_err(db)?;
-    let dup: Option<i32> =
-        sqlx::query_scalar("SELECT id FROM contacts WHERE phone = ANY($1) AND deleted_at IS NULL LIMIT 1")
-            .bind(zalo_phone_variants(&z))
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(db)?;
-    if let Some(id) = dup {
+    if let Some(id) = find_by_phone(&mut tx, &z).await? {
         return Ok(Linked::Found(id));
     }
     // Hạn mức khách hàng của gói: đủ trần thì không tạo khách mới, hội thoại vẫn lưu (gắn tay sau khi nâng gói).
     if !trinity_db::plans::has_contact_capacity(&mut tx, "Zalo OA").await? {
         return Ok(Linked::PlanLimit);
     }
+    // Tài khoản Zalo đã gắn với khách khác (ghép tay sang số mới) thì không gắn trùng: `find` theo tài khoản phải ra một khách.
+    let account_taken: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM contacts WHERE zalo_account = $1 AND deleted_at IS NULL)")
+            .bind(p.zalo_user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
     let (id, _) = insert_contact_in_tx(
         &mut tx,
         &NewContact {
@@ -148,7 +153,7 @@ pub async fn find_or_create_by_phone(conn: &mut PgConnection, p: &LinkInput<'_>)
             email: None,
             job_title: None,
             reminder_notes: None,
-            zalo_account: Some(p.zalo_user_id),
+            zalo_account: (!account_taken).then_some(p.zalo_user_id),
             project_id: None,
             source_channel: Some("zalo_oa"),
             source_page_id: None,
@@ -159,6 +164,15 @@ pub async fn find_or_create_by_phone(conn: &mut PgConnection, p: &LinkInput<'_>)
     .await?;
     tx.commit().await.map_err(db)?;
     Ok(Linked::Created(id))
+}
+
+/// Khách (chưa xoá) mang số này ở mọi dạng ghi, cũ nhất trước — cùng thứ tự với [`find`].
+async fn find_by_phone(conn: &mut PgConnection, zalo_phone: &str) -> Result<Option<i32>, AppError> {
+    sqlx::query_scalar("SELECT id FROM contacts WHERE phone = ANY($1) AND deleted_at IS NULL ORDER BY id ASC LIMIT 1")
+        .bind(zalo_phone_variants(zalo_phone))
+        .fetch_optional(conn)
+        .await
+        .map_err(db)
 }
 
 /// Người được giao khách (`assigned_to`), hoặc `None`.

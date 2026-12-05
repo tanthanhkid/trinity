@@ -606,7 +606,11 @@ async fn khoa_mo_khoa_roi_dang_nhap_va_xoa_moi_lai_nhan_loi_moi() {
     )
     .await;
     assert_eq!((s, b["status"].clone()), (StatusCode::OK, json!("locked")), "{b}");
-    assert_ne!(login(&app, "khoa@org.test", "Matkhau@123").await.0, StatusCode::OK);
+    // Không còn công ty hoạt động nào: đăng nhập đúng vào trạng thái «chưa có công ty» (#705), kèm tên công ty đang khoá,
+    // không có phiên của tổ chức.
+    let (s, b) = login(&app, "khoa@org.test", "Matkhau@123").await;
+    assert_eq!((s, b["no_org"].clone()), (StatusCode::OK, json!(true)), "{b}");
+    assert!(b["locked_org"].is_string() && b["org"].is_null(), "{b}");
     assert_eq!(
         call(&app, Method::GET, "/api/v1/org", Some((x, a)), None).await.0,
         StatusCode::UNAUTHORIZED
@@ -634,7 +638,10 @@ async fn khoa_mo_khoa_roi_dang_nhap_va_xoa_moi_lai_nhan_loi_moi() {
     )
     .await;
     assert_eq!(s, StatusCode::OK);
-    assert_ne!(login(&app, "khoa@org.test", "Matkhau@123").await.0, StatusCode::OK);
+    // Bị xoá khỏi tổ chức duy nhất: «chưa có công ty», không còn công ty đang khoá.
+    let (s, b) = login(&app, "khoa@org.test", "Matkhau@123").await;
+    assert_eq!((s, b["no_org"].clone()), (StatusCode::OK, json!(true)), "{b}");
+    assert!(b["locked_org"].is_null() && b["org"].is_null(), "{b}");
     let (s, inv) = call(
         &app,
         Method::POST,

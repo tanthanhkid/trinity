@@ -58,7 +58,8 @@ const ACTIONS: Action[] = [
   { where: '/products', perm: 'products.manage', name: 'Thêm sản phẩm', pageNeed: 'products.view' },
   { where: '/products', perm: 'products.manage', name: 'Quản lý danh mục', pageNeed: 'products.view' },
   { where: '/kanban', perm: 'kanban.boards', name: 'Cấu hình board', kind: 'link', pageNeed: 'kanban.view' },
-  { where: '/newsfeed', perm: 'newsfeed.post', name: 'Đăng bài' },
+  // Desktop: thanh mời viết (post-composer.tsx) — «Đăng bài» chỉ có sau khi mở khung soạn.
+  { where: '/newsfeed', perm: 'newsfeed.post', name: 'Viết gì đó cho cả công ty' },
   { where: '/settings?tab=members', perm: 'users.manage', name: 'Mời thành viên', pageNeed: 'users.view' },
 ]
 

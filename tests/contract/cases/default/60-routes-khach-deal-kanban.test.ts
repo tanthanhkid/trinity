@@ -474,6 +474,19 @@ const RECIPES: Record<string, Recipe> = {
 const MASKED = /\*\*\*\d{3}/
 const PLAIN_PHONE = /0912\d{6}/
 
+/**
+ * Danh sách người dùng máy chủ sắp `ORDER BY full_name` theo collation của Postgres (tên có dấu như «Đổi tên» đứng khác chỗ giữa máy
+ * dev và CI): sắp lại theo mã điểm chuỗi trước khi chuẩn hoá để golden không phụ thuộc collation.
+ */
+function byName(res: Res): Res {
+  const list = (b: unknown): unknown => {
+    if (!Array.isArray(b)) return b
+    const key = (x: unknown): string => `${(x as { full_name?: string }).full_name ?? ''}\u0000${String((x as { id?: number }).id ?? '').padStart(12, '0')}`
+    return [...b].sort((x, y) => (key(x) < key(y) ? -1 : key(x) > key(y) ? 1 : 0))
+  }
+  const body = res.body as { data?: unknown } | unknown[]
+  return { ...res, body: Array.isArray(body) ? list(body) : body && typeof body === 'object' && 'data' in body ? { ...body, data: list(body.data) } : body }
+}
 const resolveBody = (b: unknown): unknown => (typeof b === 'function' ? (b as () => unknown)() : b)
 const bare = (p: string): string => p.replace(/^\/api\/v1/, '')
 /** Đường dẫn với mọi tham số `:xxx` thay bằng `value`. */
@@ -556,7 +569,7 @@ describe.each(routes.map((r) => [keyOf(r), r] as [string, RouteDef]))('%s', (key
     for (const [role, token] of await threeRoleTokens(tokens.sale)) {
       const res = await send(route.method, c.path, { token, query: c.query })
       if (!recipe.usersOnly) expect(res.status, role).toBe(200)
-      golden(`route-3roles-${slug(key)}`, role, snap(res))
+      golden(`route-3roles-${slug(key)}`, role, snap(recipe.usersOnly ? byName(res) : res))
       if (role === 'sale') saleBody = JSON.stringify(res.body)
     }
     if (!recipe.usersOnly && !recipe.maskedWaiver) expect(saleBody).not.toMatch(MASKED)

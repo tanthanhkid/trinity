@@ -1108,27 +1108,27 @@
     },
     {
       "email": "<email:222>",
-      "full_name": "Đổi tên",
+      "full_name": "E2E-ACT Opt Nhận A",
       "id": "<id:id:222>"
     },
     {
       "email": "<email:223>",
-      "full_name": "E2E-ACT Opt Nhận A",
+      "full_name": "E2E-ACT Opt Nhận B",
       "id": "<id:id:223>"
     },
     {
       "email": "<email:224>",
-      "full_name": "E2E-ACT Opt Nhận B",
+      "full_name": "New 2",
       "id": "<id:id:224>"
     },
     {
       "email": "<email:225>",
-      "full_name": "New 2",
+      "full_name": "Quản trị viên",
       "id": "<id:id:225>"
     },
     {
       "email": "<email:226>",
-      "full_name": "Quản trị viên",
+      "full_name": "Đổi tên",
       "id": "<id:id:226>"
     }
   ]

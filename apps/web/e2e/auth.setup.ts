@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { test as setup, expect } from '@playwright/test'
-import { AUTH_DIR, ROLES, credentialsFor, missingEnvReason, storageStatePath } from './helpers/roles'
+import { ALL_ROLE_KEYS, AUTH_DIR, credentialsFor, missingEnvReason, storageStatePath } from './helpers/roles'
+import { BOOTSTRAP_ENABLED, bootstrapOrg } from './helpers/bootstrap'
 
 /**
  * Đăng nhập qua UI cho từng role, lưu `storageState` vào `e2e/.auth/` (gitignore —
@@ -8,7 +9,14 @@ import { AUTH_DIR, ROLES, credentialsFor, missingEnvReason, storageStatePath } f
  */
 fs.mkdirSync(AUTH_DIR, { recursive: true })
 
-for (const role of ROLES) {
+// Chạy TRƯỚC các lần đăng nhập UI (cùng file ⇒ tuần tự): bootstrap đăng nhập API bằng ADMIN, đăng nhập UI sau nên không bị đá phiên.
+setup('chuẩn bị tổ chức thử (E2E_BOOTSTRAP=1, chỉ DB tạm)', async () => {
+  setup.skip(!BOOTSTRAP_ENABLED, 'E2E_BOOTSTRAP chưa bật — dùng nguyên trạng tổ chức')
+  const log = await bootstrapOrg()
+  console.log(`[bootstrap] ${log.length ? log.join('; ') : 'không cần làm gì'}`)
+})
+
+for (const role of ALL_ROLE_KEYS) {
   setup(`đăng nhập ${role}`, async ({ page }) => {
     const cred = credentialsFor(role)
     setup.skip(!cred, missingEnvReason(role))

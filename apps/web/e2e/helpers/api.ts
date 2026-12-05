@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import { request as pwRequest, type APIRequestContext, type APIResponse, type Page } from '@playwright/test'
-import type { Grants } from '@trinity/rbac'
+import { grantsForRole, isOrgRole, type Grants, type OrgRole } from '@trinity/rbac'
 import { storageStatePath, type RoleKey } from './roles'
 
 export const BASE_URL = process.env.E2E_BASE_URL || 'http://localhost:3000'
@@ -21,11 +21,39 @@ export function readTokens(role: RoleKey): StoredTokens {
   return { access: get('trinity_access_token'), refresh: get('trinity_refresh_token') }
 }
 
-export interface MeResponse {
+/** `/auth/me` thô theo mô hình ba vai trò (#688): `role`, `org{id,name,role}`, `isAdmin`, `isOwner`; KHÔNG còn `permissions`/`roles`. */
+interface MeRaw {
   user: { id: number; email: string; full_name: string }
-  roles: { id: number; name: string }[]
-  permissions: Grants
+  role?: string
+  org?: { id: number; name: string; role?: string }
+  isAdmin?: boolean
+  isOwner?: boolean
+}
+
+/**
+ * `/auth/me` đã chuẩn hoá cho test: `role` (lấy `role`, thiếu thì `org.role`) và `permissions` = quyền giao diện suy từ vai trò
+ * bằng ĐÚNG hàm web dùng (`grantsForRole`, xem `store/auth.ts`) — kỳ vọng của smoke/rbac-ui bám theo giao diện thật.
+ */
+export interface MeResponse {
+  user: MeRaw['user']
+  role: OrgRole | null
+  org: MeRaw['org'] | null
   isAdmin: boolean
+  isOwner: boolean
+  permissions: Grants
+}
+
+export function normalizeMe(raw: MeRaw): MeResponse {
+  const r = raw.role ?? raw.org?.role
+  const role = isOrgRole(r) ? r : null
+  return {
+    user: raw.user,
+    role,
+    org: raw.org ?? null,
+    isAdmin: raw.isAdmin ?? (role === 'admin' || role === 'owner'),
+    isOwner: raw.isOwner ?? role === 'owner',
+    permissions: grantsForRole(role),
+  }
 }
 
 /**
@@ -94,8 +122,8 @@ export class Api {
     return (await this.call('DELETE', url)).status()
   }
 
-  me(): Promise<MeResponse> {
-    return this.get<MeResponse>('/auth/me')
+  async me(): Promise<MeResponse> {
+    return normalizeMe(await this.get<MeRaw>('/auth/me'))
   }
 }
 

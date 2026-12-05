@@ -1,118 +1,115 @@
 import { test, expect, request as pwRequest } from '@playwright/test'
-import { can, type Permission } from '@trinity/rbac'
+import { roleAllows } from '@trinity/rbac'
 import { ROLES, ROLE_LABEL, hasRole, missingEnvReason } from './helpers/roles'
 import { Api, BASE_URL, type MeResponse } from './helpers/api'
 import { seeded } from './helpers/manifest'
-import { inScope, ownerIdsFor, scopeOf, type OrgUser } from './helpers/scope'
-import { userIds } from './seed/lib'
+import { accessOf } from './helpers/route-access'
 
 /**
- * RBAC QUA API — ma trận quyền theo 5 tài khoản E2E (admin, hr, dept_head, lead, sale). Kỳ vọng tính từ
- * `permissions` của CHÍNH phiên (`/auth/me`), không hardcode vai trò nào có gì.
- *   - GET theo quyền: có quyền → 200, không → 403.
- *   - GHI không quyền → 403 (body rỗng: guard chạy trước validate); có quyền → KHÔNG 403.
- *   - Phạm vi own/team/subtree/all trên khách/deal/thẻ kanban của bộ seed.
- *   - SĐT che theo `contacts.phone_full`; ngoài phạm vi theo id → 404 (không 403).
+ * PHÂN QUYỀN QUA API theo ba vai trò (#688, `docs/thanh-vien.md`): mỗi route khai `access` member | admin | owner
+ * (`server/contracts/routes.json`); vai thấp hơn ⇒ 403. Kỳ vọng = `roleAllows(me.role, access)` — vai trò lấy từ `/auth/me` của
+ * CHÍNH phiên, mức truy cập lấy từ routes.json, không hardcode tài khoản nào được gì.
+ *   - GET: được phép → 2xx, không → 403.
+ *   - GHI không được phép → 403 (body rỗng: guard chạy trước validate). Được phép thì KHÔNG gửi (không ghi dữ liệu thật).
  *   - Không token → 401.
- * Cần seed (E2E_ALLOW_WRITE=1) cho các ca dữ liệu; ca ma trận quyền chạy được không cần seed.
+ *   - Không còn phạm vi own/team: mọi vai thấy cả bộ dữ liệu seed `E2E-` (khi có seed); id không tồn tại → 404.
+ * Route của tính năng có công tắc hoặc của `/integrations/*` (404 khi máy chủ tắt) không đưa vào probe để kết quả không phụ thuộc
+ * cấu hình môi trường.
  */
 interface Probe {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   url: string
-  /** Quyền cần (một trong các quyền = CanAny). Bỏ trống = @AuthOnly. */
-  perm?: Permission | Permission[]
 }
 
-const month = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7)
-
 const READS: Probe[] = [
+  // member
   { method: 'GET', url: '/auth/me' },
   { method: 'GET', url: '/settings/org-features' },
   { method: 'GET', url: '/newsfeed?limit=1' },
-  { method: 'GET', url: '/contacts?limit=1', perm: 'contacts.view' },
-  { method: 'GET', url: '/deals?limit=1', perm: 'deals.view' },
-  { method: 'GET', url: '/kanban/boards', perm: 'kanban.view' },
-  { method: 'GET', url: '/products', perm: 'products.view' },
-  { method: 'GET', url: '/projects', perm: 'products.view' },
-  { method: 'GET', url: '/pos/shifts/current', perm: 'pos.sell' },
-  { method: 'GET', url: '/users?limit=1', perm: 'users.view' },
-  { method: 'GET', url: '/api-keys', perm: 'settings.integrations' },
-  { method: 'GET', url: '/integrations/webhooks/endpoints', perm: 'integrations.webhooks' },
-  { method: 'GET', url: '/integrations/audit-logs?limit=1', perm: 'integrations.ai_admin' },
-  { method: 'GET', url: '/integrations/ai-connections', perm: ['integrations.ai_connect', 'integrations.ai_admin'] },
-  { method: 'GET', url: '/integrations/ai-actions', perm: undefined },
+  { method: 'GET', url: '/contacts?limit=1' },
+  { method: 'GET', url: '/deals?limit=1' },
+  { method: 'GET', url: '/kanban/boards' },
+  { method: 'GET', url: '/products' },
+  { method: 'GET', url: '/projects' },
+  { method: 'GET', url: '/users?limit=1' },
+  { method: 'GET', url: '/org/members' },
+  // admin
+  { method: 'GET', url: '/api-keys' },
+  { method: 'GET', url: '/org/invitations' },
+  { method: 'GET', url: '/custom-objects' },
+  { method: 'GET', url: '/templates' },
+  { method: 'GET', url: '/settings/usage' },
+  { method: 'GET', url: '/setup/wizard/config' },
+  { method: 'GET', url: '/reports/custom/sources' },
 ]
 
 const WRITES: Probe[] = [
-  { method: 'POST', url: '/contacts', perm: 'contacts.create' },
-  { method: 'DELETE', url: '/contacts/2147483000', perm: 'contacts.delete' },
-  { method: 'POST', url: '/deals', perm: 'deals.manage' },
-  { method: 'DELETE', url: '/deals/2147483000', perm: 'deals.delete' },
-  { method: 'POST', url: '/kanban/boards', perm: 'kanban.boards' },
-  { method: 'POST', url: '/products', perm: 'products.manage' },
-  { method: 'POST', url: '/projects', perm: 'products.manage' },
-  { method: 'POST', url: '/users', perm: 'users.manage' },
-  { method: 'PUT', url: '/settings/org-features', perm: 'settings.features' },
-  { method: 'POST', url: '/settings/options', perm: 'contacts.catalog' },
-  { method: 'POST', url: '/api-keys', perm: 'settings.integrations' },
-  { method: 'POST', url: '/integrations/webhooks/endpoints', perm: 'integrations.webhooks' },
-  { method: 'POST', url: '/pos/shifts/2147483000/close', perm: 'pos.sell' },
+  // admin
+  { method: 'POST', url: '/users' },
+  { method: 'POST', url: '/org/invitations' },
+  { method: 'PATCH', url: '/org' },
+  { method: 'PUT', url: '/settings/org-features' },
+  { method: 'POST', url: '/settings/options' },
+  { method: 'POST', url: '/api-keys' },
+  { method: 'POST', url: '/custom-objects' },
+  { method: 'POST', url: '/templates' },
+  { method: 'PUT', url: '/setup/wizard/config' },
+  { method: 'POST', url: '/setup/build' },
+  // owner
+  { method: 'POST', url: '/org/transfer-owner' },
 ]
-
-const allowed = (me: MeResponse, perm: Probe['perm']): boolean => {
-  if (!perm) return true
-  return (Array.isArray(perm) ? perm : [perm]).some((p) => can(me.permissions, p))
-}
 
 for (const role of ROLES) {
   test.describe(`rbac-api · ${role} (${ROLE_LABEL[role]})`, () => {
     test.skip(!hasRole(role), missingEnvReason(role))
     let api: Api
     let me: MeResponse
-    let org: OrgUser[] = []
-    let ids: Record<string, number> = {}
 
     test.beforeAll(async () => {
       api = await Api.forRole(role)
       me = await api.me()
-      const admin = await Api.forRole('ADMIN')
-      const users = await admin.get<{ data: OrgUser[] }>('/users?limit=200')
-      org = users.data.map((u) => ({ id: u.id, manager_id: u.manager_id }))
-      await admin.dispose()
-      ids = await userIds(api)
     })
     test.afterAll(async () => {
-      await api.dispose()
+      await api?.dispose()
     })
 
-    test('GET theo quyền: có quyền → 200, không → 403', async () => {
+    test('phiên có vai trò trong tổ chức; cờ isAdmin/isOwner khớp vai trò', async () => {
+      expect(me.role, '/auth/me phải trả role (hoặc org.role)').not.toBeNull()
+      expect(me.isAdmin).toBe(me.role === 'admin' || me.role === 'owner')
+      expect(me.isOwner).toBe(me.role === 'owner')
+    })
+
+    test('GET theo vai trò: được phép → 2xx, không → 403', async () => {
       const bad: string[] = []
       for (const p of READS) {
-        const res = await api.call(p.method, p.url)
-        const ok = allowed(me, p.perm)
-        const st = res.status()
-        if (ok && st !== 200) bad.push(`${p.url}: CÓ quyền (${JSON.stringify(p.perm)}) nhưng HTTP ${st}`)
-        if (!ok && st !== 403) bad.push(`${p.url}: KHÔNG có quyền (${JSON.stringify(p.perm)}) nhưng HTTP ${st} (phải 403)`)
+        const access = accessOf(p.method, p.url)
+        const ok = roleAllows(me.role!, access)
+        const st = (await api.call(p.method, p.url)).status()
+        if (ok && (st < 200 || st >= 300)) bad.push(`${p.url} (${access}): vai ${me.role} được phép nhưng HTTP ${st}`)
+        if (!ok && st !== 403) bad.push(`${p.url} (${access}): vai ${me.role} KHÔNG được phép nhưng HTTP ${st} (phải 403)`)
       }
       expect(bad, bad.join('\n')).toEqual([])
     })
 
-    test('GHI: không quyền → 403; có quyền → không bị 403 (body rỗng nên 400/404 là bình thường)', async () => {
+    test('GHI route Quản trị/Chủ sở hữu: vai thấp hơn → 403', async () => {
       const bad: string[] = []
+      let sent = 0
       for (const p of WRITES) {
-        // Có quyền thì KHÔNG gửi thật (tránh ghi dữ liệu thật): chỉ kiểm nhánh bị chặn. Nhánh có quyền đã được
-        // các flow ghi kiểm bằng thao tác thật.
-        if (allowed(me, p.perm)) continue
+        const access = accessOf(p.method, p.url)
+        // Được phép thì KHÔNG gửi (tránh ghi dữ liệu thật): nhánh này thuộc các flow ghi.
+        if (roleAllows(me.role!, access)) continue
+        sent++
         const st = (await api.call(p.method, p.url, {})).status()
-        if (st !== 403) bad.push(`${p.method} ${p.url}: thiếu ${JSON.stringify(p.perm)} nhưng HTTP ${st} (phải 403)`)
+        if (st !== 403) bad.push(`${p.method} ${p.url} (${access}): vai ${me.role} nhưng HTTP ${st} (phải 403)`)
       }
+      test.skip(sent === 0, `Vai ${me.role} được phép mọi route ghi trong danh sách`)
       expect(bad, bad.join('\n')).toEqual([])
     })
 
-    test('không token → 401 trên mọi route nghiệp vụ', async () => {
+    test('không token → 401 trên route nghiệp vụ', async () => {
       const anon = await pwRequest.newContext()
       const bad: string[] = []
-      for (const p of READS.filter((r) => r.perm)) {
+      for (const p of READS.filter((r) => accessOf(r.method, r.url) !== 'public')) {
         const st = (await anon.get(`${BASE_URL}/api/v1${p.url}`)).status()
         if (st !== 401) bad.push(`${p.url} → HTTP ${st} (phải 401)`)
       }
@@ -120,66 +117,32 @@ for (const role of ROLES) {
       expect(bad, bad.join('\n')).toEqual([])
     })
 
-    test('khách E2E-: thấy đúng tập theo phạm vi contacts.view; SĐT che theo contacts.phone_full', async () => {
-      const mine = seeded('contact')
-      test.skip(mine.length === 0, 'Chưa có dữ liệu seed (cần E2E_ALLOW_WRITE=1)')
-      test.skip(!can(me.permissions, 'contacts.view'), 'Vai trò không có contacts.view')
-      const set = ownerIdsFor(scopeOf(me.permissions, 'contacts.view'), me.user.id, org)
-      const r = await api.get<{ data: { id: number; full_name: string; phone: string }[] }>('/contacts?limit=200&search=E2E-')
-      const seen = new Map(r.data.filter((c) => /^E2E-/.test(c.full_name)).map((c) => [c.id, c]))
-      const bad: string[] = []
-      for (const e of mine) {
-        const owner = ids[String(e.meta?.owner)]
-        expect(owner, `không tra được user id của chủ ${e.meta?.owner}`).toBeGreaterThan(0)
-        const expectSee = inScope(set, owner)
-        const got = seen.get(Number(e.id))
-        if (expectSee && !got) bad.push(`#${e.id} (chủ ${e.meta?.owner}) phải THẤY trong phạm vi ${String(scopeOf(me.permissions, 'contacts.view'))}`)
-        if (!expectSee && got) bad.push(`#${e.id} (chủ ${e.meta?.owner}) NGOÀI phạm vi nhưng vẫn thấy`)
-        if (got) {
-          const full = String(e.meta?.phone)
-          const isMasked = got.phone !== full
-          const fullAllowed = can(me.permissions, 'contacts.phone_full')
-          if (fullAllowed && isMasked) bad.push(`#${e.id}: có contacts.phone_full nhưng SĐT bị che (${got.phone})`)
-          if (!fullAllowed && !isMasked) bad.push(`#${e.id}: KHÔNG có contacts.phone_full nhưng SĐT hiện đầy đủ`)
-        }
-      }
-      expect(bad, bad.join('\n')).toEqual([])
+    test('khách theo id không tồn tại → 404 (không 403, không 500)', async () => {
+      const st = (await api.call('GET', '/contacts/2147483000')).status()
+      expect(st).toBe(404)
     })
 
-    test('khách ngoài phạm vi theo id → 404 (không phải 403, không lộ dữ liệu)', async () => {
-      test.skip(!can(me.permissions, 'contacts.view'), 'Vai trò không có contacts.view')
-      const set = ownerIdsFor(scopeOf(me.permissions, 'contacts.view'), me.user.id, org)
-      const out = seeded('contact').find((e) => !inScope(set, ids[String(e.meta?.owner)]))
-      test.skip(!out, 'Không có khách seed nào ngoài phạm vi của vai trò này (scope all hoặc chưa seed)')
-      const res = await api.call('GET', `/contacts/${out!.id}`)
-      expect(res.status(), 'Tài nguyên theo id ngoài phạm vi phải 404').toBe(404)
-    })
-
-    test('thẻ Kanban và deal E2E-: thấy đúng tập theo phạm vi', async () => {
-      const cards = seeded('kanban-card').filter((c) => c.meta?.assignee)
-      test.skip(cards.length === 0, 'Chưa có dữ liệu seed (cần E2E_ALLOW_WRITE=1)')
+    test('dữ liệu seed E2E- (khách, deal, thẻ Kanban): mọi vai thấy đủ, không còn phạm vi own/team', async () => {
+      const contacts = seeded('contact')
+      test.skip(contacts.length === 0, 'Chưa có dữ liệu seed (cần E2E_ALLOW_WRITE=1)')
       const bad: string[] = []
-      if (can(me.permissions, 'kanban.view')) {
-        const set = ownerIdsFor(scopeOf(me.permissions, 'kanban.view'), me.user.id, org)
-        const board = seeded('kanban-board')[0]
-        const r = await api.get<{ cards: { id: number }[] }>(`/kanban/cards?board_id=${board.id}&limit=100`)
-        const seen = new Set(r.cards.map((c) => c.id))
-        for (const c of cards) {
-          const owner = ids[String(c.meta?.assignee)]
-          const want = inScope(set, owner)
-          if (want !== seen.has(Number(c.id))) bad.push(`thẻ #${c.id} (giao ${c.meta?.assignee}): ${want ? 'phải THẤY' : 'phải ẨN'} với scope ${String(scopeOf(me.permissions, 'kanban.view'))}`)
-        }
+      const r = await api.get<{ data: { id: number }[] }>('/contacts?limit=200&search=E2E-')
+      const seen = new Set(r.data.map((c) => c.id))
+      for (const e of contacts) if (!seen.has(Number(e.id))) bad.push(`khách #${e.id} (${e.label}) không thấy`)
+      const deals = seeded('deal')
+      if (deals.length) {
+        const d = await api.get<{ data: { id: number }[] }>('/deals?limit=100')
+        const ds = new Set(d.data.map((x) => x.id))
+        for (const e of deals) if (!ds.has(Number(e.id))) bad.push(`deal #${e.id} không thấy`)
       }
-      if (can(me.permissions, 'deals.view')) {
-        const set = ownerIdsFor(scopeOf(me.permissions, 'deals.view'), me.user.id, org)
-        const r = await api.get<{ data: { id: number }[] }>('/deals?limit=100')
-        const seen = new Set(r.data.map((d) => d.id))
-        for (const d of seeded('deal')) {
-          const want = inScope(set, Number(d.meta?.assignee))
-          if (want !== seen.has(Number(d.id))) bad.push(`deal #${d.id} (giao ${d.meta?.assignee}): ${want ? 'phải THẤY' : 'phải ẨN'} với scope ${String(scopeOf(me.permissions, 'deals.view'))}`)
-        }
+      const board = seeded('kanban-board')[0]
+      const cards = seeded('kanban-card')
+      if (board && cards.length) {
+        const k = await api.get<{ cards: { id: number }[] }>(`/kanban/cards?board_id=${board.id}&limit=100`)
+        const ks = new Set(k.cards.map((c) => c.id))
+        for (const e of cards) if (!ks.has(Number(e.id))) bad.push(`thẻ #${e.id} không thấy`)
       }
-      expect(bad, bad.join('\n')).toEqual([])
+      expect(bad, `Vai ${me.role}: ${bad.join('\n')}`).toEqual([])
     })
   })
 }

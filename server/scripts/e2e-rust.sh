@@ -75,12 +75,11 @@ fi
 # 4. Playwright. Tài khoản = dữ liệu seed tạm ở trên (xoá cùng DB).
 export E2E_SERVER=rust E2E_RUST_PORT="$PORT"
 export E2E_ADMIN_EMAIL="$SEED_ADMIN_EMAIL" E2E_ADMIN_PASSWORD="$SEED_ADMIN_PASSWORD"
-export E2E_LEAD_EMAIL="truongnhom@demo.local" E2E_LEAD_PASSWORD="$SAMPLE_PASSWORD"
-export E2E_SALE_EMAIL="sale1@demo.local" E2E_SALE_PASSWORD="$SAMPLE_PASSWORD"
-# Vai trò HR/DEPT_HEAD của mô hình cũ không còn: helpers/roles.ts tự bỏ qua role thiếu env. e2e-provision.mjs tạo
-# quantri@demo.local (admin) và thanhvien@demo.local (member) cho PR D nối vào.
+# Ba vai trò (#688): tài khoản seed (Chủ sở hữu) + Quản trị + Thành viên do e2e-provision.mjs tạo ở bước 3b.
+# E2E_BOOTSTRAP=1: auth.setup dựng hệ thống nếu chưa dựng và tắt wizard bắt đầu (chỉ DB tạm, xem e2e/helpers/bootstrap.ts).
 export E2E_ORG_ADMIN_EMAIL="quantri@demo.local" E2E_ORG_ADMIN_PASSWORD="$SAMPLE_PASSWORD"
 export E2E_ORG_MEMBER_EMAIL="thanhvien@demo.local" E2E_ORG_MEMBER_PASSWORD="$SAMPLE_PASSWORD"
+export E2E_BOOTSTRAP=1
 export E2E_WORKERS="${E2E_WORKERS:-2}"
 args=(); for p in "${projects[@]}"; do args+=("--project=$p"); done
 cd "$WEB_DIR"

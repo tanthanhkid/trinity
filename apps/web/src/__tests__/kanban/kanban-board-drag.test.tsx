@@ -78,7 +78,10 @@ async function dragCard(title: string, to: { x: number; y: number }) {
   fireEvent.pointerUp(document, { clientX: to.x, clientY: to.y, isPrimary: true })
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  // dnd-kit chặn cú click ngay sau một cú kéo bằng listener `click` bắt ở pha capture, gỡ bằng setTimeout: chờ nó gỡ xong để
+  // ca bấm thẻ ở dưới không bị nuốt (đỏ lúc máy tải cao / CI).
+  await new Promise((r) => setTimeout(r, 50))
   move.mockClear()
   onOpenCard.mockClear()
   cardsByColumn[10] = [card(1, 10), card(2, 10)]

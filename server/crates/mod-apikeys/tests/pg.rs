@@ -15,10 +15,15 @@ use trinity_kernel::error::AppError;
 
 const CO: CompanyRef = CompanyRef::DEFAULT;
 
+/// Các test cùng TRUNCATE và chèn id cố định trên một DB: chạy song song (mặc định của `cargo test`) thì deadlock/đụng
+/// `users_pkey`. Mỗi test giữ khoá này suốt thời gian chạy (nằm trong `Env`).
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Env {
     db: Db,
     platform: Platform,
     t: TenantDb,
+    _serial: tokio::sync::MutexGuard<'static, ()>,
 }
 
 async fn exec(c: &mut PgConnection, sql: &str) {
@@ -30,6 +35,7 @@ async fn exec(c: &mut PgConnection, sql: &str) {
 
 /// Người dùng 1..5 đều là thành viên tổ chức 1 (1 là chủ sở hữu), 4 bị khoá tài khoản.
 async fn setup() -> Env {
+    let serial = SERIAL.lock().await;
     let mut cfg = DbConfig::new(std::env::var("TEST_DATABASE_URL").expect("test pg cần TEST_DATABASE_URL"));
     cfg.pool_size = 8;
     let db = Db::connect(&cfg).await.expect("kết nối DB");
@@ -73,7 +79,12 @@ async fn setup() -> Env {
         .await
         .unwrap();
     drop(c);
-    Env { db, platform, t }
+    Env {
+        db,
+        platform,
+        t,
+        _serial: serial,
+    }
 }
 
 fn status(e: AppError) -> (u16, String) {

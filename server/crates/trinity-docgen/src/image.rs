@@ -745,7 +745,17 @@ mod tests {
             })
             .collect();
         assert!(hs.into_iter().all(|h| h.join().unwrap()));
-        assert!(*gate().free.lock().unwrap() >= 1);
+        // Suất đã trả: lấy lại được một suất. Không đọc thẳng `free` vì test khác trong cùng binary có thể đang nén
+        // (giữ suất) đúng lúc đó ⇒ đỏ ngẫu nhiên; mất suất thật thì `acquire` treo ⇒ quá hạn.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _p = Permit::acquire();
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(60)).is_ok(),
+            "suất nén không được trả"
+        );
     }
 
     #[test]

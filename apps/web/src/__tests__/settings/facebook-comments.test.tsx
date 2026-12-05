@@ -268,7 +268,7 @@ describe("FacebookComments", () => {
       fireEvent.click(screen.getByText("Khuyến mãi Tết đồng giá 99k"))
       expect((screen.getByLabelText(/Chỉ bài này/) as HTMLInputElement).value).toBe("https://www.facebook.com/111222_700001")
       fireEvent.change(screen.getByLabelText(/Nhắn riêng qua Messenger/), { target: { value: "Chào {ten}" } })
-      mockPost.mockResolvedValueOnce({ data: { id: 5 } })
+      mockPost.mockResolvedValueOnce({ data: { ...RULE, id: 5, page_id: "111222", post_id: "111222_700001" } })
       fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
       await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/comment-rules", expect.objectContaining({ page_id: "111222", post_id: "https://www.facebook.com/111222_700001" })))
     })

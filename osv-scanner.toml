@@ -1,27 +1,5 @@
 # Ngoại lệ lỗ hổng npm còn lại sau khi nâng bản (#561). Mỗi mục có lý do + hạn; hết hạn ⇒ OSV-Scanner báo lại.
 # Hạn 2027-02-28 (3 tháng): rà lại khi gỡ đường Node (#264) hoặc khi gói upstream ra bản sửa cùng major.
 
-[[IgnoredVulns]]
-id = "GHSA-36xv-jgw5-4q75"
-ignoreUntil = 2027-02-28
-reason = "@nestjs/core 10.4.22: sửa ở 11.x (đổi major Nest); chỉ đường chạy Node, biến mất khi gỡ Node (#264)"
-
-[[IgnoredVulns]]
-id = "GHSA-8988-4f7v-96qf"
-ignoreUntil = 2027-02-28
-reason = "@opentelemetry/core 1.30.1: sửa chỉ ở 2.x; kéo bởi elastic-apm-node 3.x (đường Node), chờ gỡ Node (#264)"
-
-[[IgnoredVulns]]
-id = "GHSA-5v7r-6r5c-r473"
-ignoreUntil = 2027-02-28
-reason = "file-type 20.4.1: sửa ở 21.x (đổi major), phụ thuộc của @nestjs/common 10; theo gỡ Node (#264)"
-
-[[IgnoredVulns]]
-id = "GHSA-j47w-4g3g-c36v"
-ignoreUntil = 2027-02-28
-reason = "file-type 20.4.1: như GHSA-5v7r-6r5c-r473"
-
-[[IgnoredVulns]]
-id = "GHSA-3g3m-2fjr-6pw4"
-ignoreUntil = 2027-02-28
-reason = "glob 10.5.0: sửa ở 14.x; chỉ @nestjs/cli (công cụ dựng, không vào binary chạy thật)"
+# Không còn ngoại lệ: đường Node (nest, elastic-apm, file-type, glob 10) đã gỡ khỏi pnpm-lock (#264), OSV-Scanner báo 'unused ignores'.
+# Khi cần ngoại lệ mới dùng `effectiveUntil` (ignoreUntil đã bị deprecate), kèm lý do và hạn rà lại.

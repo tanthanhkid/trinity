@@ -1,14 +1,13 @@
 /**
  * The API-key UI must cover every scope the backend declares.
- * The two lists live in different services and cannot be imported across
- * (separate `rootDir`), so the backend source is read as text.
+ * The backend list lives in Rust (`API_KEY_SCOPES` in mod-apikeys), so its source is read as text.
  */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 const REPO = join(__dirname, "../../../../..")
-const AUTH_DTO = join(REPO, "services/auth/src/api-keys/dto/create-api-key.dto.ts")
+const AUTH_DTO = join(REPO, "server/crates/mod-apikeys/src/api_keys.rs")
 const SETTINGS_UI = join(
   REPO,
   "apps/web/src/app/(dashboard)/settings/_components/settings-api-keys.tsx",
@@ -19,14 +18,12 @@ function stripComments(src: string): string {
   return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1")
 }
 
-/** Đọc mảng `API_KEY_SCOPES = [...] as const` của Auth. */
+/** Đọc mảng `API_KEY_SCOPES: [&str; N] = [...]` của mod-apikeys (Rust). */
 function backendScopes(): string[] {
-  const src = stripComments(readFileSync(AUTH_DTO, "utf8"))
-  const block = src.match(/API_KEY_SCOPES\s*=\s*\[([\s\S]*?)\]\s*as const/)
-  expect(block, "không tìm thấy khai báo API_KEY_SCOPES ở Auth").toBeTruthy()
-  const scopes = [...(block as RegExpMatchArray)[1].matchAll(/'([^']+)'/g)].map(
-    (m) => m[1],
-  )
+  const src = readFileSync(AUTH_DTO, "utf8")
+  const block = src.match(/pub const API_KEY_SCOPES:[^=]*=\s*\[([\s\S]*?)\];/)
+  expect(block, "không tìm thấy khai báo API_KEY_SCOPES ở mod-apikeys").toBeTruthy()
+  const scopes = [...(block as RegExpMatchArray)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1])
   expect(scopes.length).toBeGreaterThan(0)
   return scopes
 }

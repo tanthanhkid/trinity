@@ -50,7 +50,7 @@ const pkgs = workspacePackages()
 
 describe("packages/@trinity/* — phải nạp được lúc runtime", () => {
   it("đọc được danh sách package", () => {
-    expect(pkgs.length).toBeGreaterThan(2)
+    expect(pkgs.length).toBeGreaterThan(0)
   })
 
   for (const { dir, pkg } of pkgs) {

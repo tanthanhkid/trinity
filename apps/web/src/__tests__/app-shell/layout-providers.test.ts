@@ -146,8 +146,8 @@ describe("layout không tự quyết điều hướng", () => {
 describe("Tổng quan — widget theo quyền, nguồn dữ liệu không đổi", () => {
   it("`dashboard/page.tsx` là wrapper mỏng, import thân trang từ `_components` CỦA CHÍNH NÓ", () => {
     const page = read("app/(dashboard)/dashboard/page.tsx")
-    expect(page).toContain("DashboardWidgets")
-    expect(page).toContain("./_components/dashboard-widgets")
+    expect(page).toContain("DashboardHome")
+    expect(page).toContain("./_components/dashboard-home")
     expect(page).not.toContain("dashboard-router")
   })
 

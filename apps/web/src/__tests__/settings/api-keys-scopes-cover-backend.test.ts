@@ -20,7 +20,7 @@ function stripComments(src: string): string {
 
 /** Đọc mảng `API_KEY_SCOPES: [&str; N] = [...]` của mod-apikeys (Rust). */
 function backendScopes(): string[] {
-  const src = readFileSync(AUTH_DTO, "utf8")
+  const src = stripComments(readFileSync(AUTH_DTO, "utf8"))
   const block = src.match(/pub const API_KEY_SCOPES:[^=]*=\s*\[([\s\S]*?)\];/)
   expect(block, "không tìm thấy khai báo API_KEY_SCOPES ở mod-apikeys").toBeTruthy()
   const scopes = [...(block as RegExpMatchArray)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1])

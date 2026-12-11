@@ -1,0 +1,31 @@
+/* Nút nổi «Hỗ trợ» (components/app-shell/support-fab.tsx) — mở Messenger Fanpage Trinity. Không có hiệu ứng tự chạy. */
+.sup-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 16px 0 6px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(255, 255, 255, 0.28), transparent 55%),
+    linear-gradient(135deg, #0a7cff, #6c4cf5 70%, #d946ef);
+  box-shadow: 0 14px 30px -12px rgba(76, 70, 245, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  outline: none;
+  transition: box-shadow 0.2s, filter 0.2s;
+}
+.sup-fab:hover { filter: brightness(1.06); box-shadow: 0 18px 36px -12px rgba(76, 70, 245, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+.sup-fab:focus-visible { box-shadow: 0 0 0 3px #fff, 0 0 0 6px #6c4cf5; }
+.sup-fab-ico { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: rgba(255, 255, 255, 0.2); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3); }
+@media (max-width: 639px) {
+  .sup-fab { left: 16px; right: auto; bottom: calc(var(--fb-bnav-h, 0px) + 16px + env(safe-area-inset-bottom)); height: 44px; padding: 0 4px; }
+  .sup-fab-text { display: none; }
+  body:has([data-slot="mobile-action-bar"]) .sup-fab { display: none; }
+}
+@media print { .sup-fab { display: none; } }

@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter } from "next/navigation"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
-import { ChevronDown, ChevronRight, Home, LogOut, PanelLeft, Search } from "lucide-react"
+import { ChevronDown, ChevronRight, Home, LogOut, PanelLeft } from "lucide-react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
@@ -15,11 +15,9 @@ import { useSidebar } from "@/components/ui/sidebar"
 import { NotificationsBell } from "@/components/notifications-bell"
 import { SocialDueTicker } from "@/components/app-shell/social-due-ticker"
 import { AgentTopbarButton } from "@/components/fb/screen-agent"
-import { openCommandPalette } from "@/components/app-shell/palette-event"
 import { useAuth } from "@/hooks/use-auth"
 import { logout } from "@/lib/auth-api"
 import { resolveBreadcrumb, resolveCustomBreadcrumb } from "@/lib/nav-breadcrumb"
-import { useSetupStatus } from "@/hooks/use-setup-status"
 import { useCustomNav } from "@/hooks/custom-objects/use-custom-objects"
 import { usePermissions, useOrgRole } from "@/lib/rbac"
 import { OrgMenuItems, useOrgMenu } from "@/components/org/org-menu"
@@ -54,7 +52,6 @@ export function ShellTopbar() {
   // Breadcrumb tra thẳng theo pathname (bảng tra dùng chính đường dẫn route).
   const { can } = usePermissions()
   // Chưa dựng quy trình: sidebar không dựng bảng tìm nhanh (⌘K) nên nút tìm ở đây sẽ bấm không làm gì ⇒ ẩn.
-  const { status: setupStatus } = useSetupStatus()
   const { data: customNav } = useCustomNav(can("custom_records.view"))
   const { title, parentTitle } = resolveCustomBreadcrumb(pathname, customNav) ?? resolveBreadcrumb(pathname)
 
@@ -109,18 +106,7 @@ export function ShellTopbar() {
         <h1 className="truncate text-sm font-semibold text-foreground">{title}</h1>
       </nav>
 
-      {setupStatus !== "chua_dung" && (
-      <button
-        type="button"
-        onClick={openCommandPalette}
-        aria-label="Tìm khách hàng hoặc điều hướng"
-        className="hidden h-10 min-w-0 flex-none items-center gap-[7px] rounded-lg border border-[var(--color-app-line)] bg-card px-3 text-left text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-[var(--color-app-surface-2)] md:flex"
-      >
-        <Search className="size-[18px] flex-none text-muted-foreground" aria-hidden />
-        <span className="truncate">Tìm kiếm</span>
-        <kbd className="ml-1 rounded-[5px] border border-[var(--color-app-line)] px-1.5 font-sans text-sm font-medium text-muted-foreground">⌘K</kbd>
-      </button>
-      )}
+      {/* Ô «Tìm kiếm ⌘K» ở đây đã bỏ (12/2026): menu trái đã có ô tìm cùng bảng ⌘K — hai ô trùng nhau. Phím ⌘K vẫn mở bảng. */}
       <AgentTopbarButton />
       <NotificationsBell />
       <SocialDueTicker />

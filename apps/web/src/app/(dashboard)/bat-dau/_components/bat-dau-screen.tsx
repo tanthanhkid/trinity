@@ -63,13 +63,13 @@ export function BatDauScreen() {
           {aiOn
             ? "Trinity là nơi công ty bạn làm việc cùng trợ lý AI: bạn nói việc cần làm bằng lời, Trinity lưu lại và sắp xếp gọn để cả công ty cùng theo dõi."
             : "Trinity là nơi công ty bạn làm việc cùng nhau: khách hàng, tin nhắn, bài đăng và công việc được lưu lại, sắp xếp gọn để cả công ty cùng theo dõi."}{" "}
-          Trang này giới thiệu nhanh Trinity có gì và việc nên làm tiếp. Mở lại bất cứ lúc nào ở mục <strong>Bắt đầu</strong> trên menu.
+          Đi lần lượt từng bước bên dưới; làm xong hết thì mục <strong>Bắt đầu</strong> tự ẩn khỏi menu cho gọn.
         </p>
       </div>
 
-      <OnboardingIntro ai={aiOn} />
-
       <OnboardingChecklist progress={onboarding.data} ai={aiOn} />
+
+      <OnboardingIntro ai={aiOn} />
       <p className="text-sm text-muted-foreground">{t.body}</p>
 
       {!canBuild && status !== "da_dung" && (

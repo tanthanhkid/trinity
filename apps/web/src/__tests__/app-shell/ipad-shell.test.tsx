@@ -76,11 +76,11 @@ describe("khoá mã nguồn dialog + topbar", () => {
     expect(d).toContain("max-h-[calc(100dvh-2rem)] overflow-y-auto")
     expect(d).toContain("max-sm:max-h-[90dvh]")
   })
-  it("Topbar: nút thu gọn flex-none, breadcrumb overflow-hidden, ô tìm min-w-0", () => {
+  it("Topbar: nút thu gọn flex-none, breadcrumb overflow-hidden; không còn ô tìm trùng với menu trái", () => {
     const t = src("components/app-shell/topbar.tsx")
     expect(t).toContain("size-10 flex-none")
     expect(t).toContain("min-w-0 flex-1 overflow-hidden")
-    // Giao diện mới: ô tìm là nút gọn "Tìm kiếm ⌘K" (tự co theo chữ) thay ô giả rộng 380px.
-    expect(t).toContain("h-10 min-w-0 flex-none")
+    // 12/2026: ô «Tìm kiếm ⌘K» trên topbar đã bỏ (menu trái có ô tìm cùng bảng ⌘K).
+    expect(t).not.toContain('aria-label="Tìm khách hàng hoặc điều hướng"')
   })
 })

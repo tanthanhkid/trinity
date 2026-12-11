@@ -1,7 +1,8 @@
 "use client"
 
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
-import { CheckCircle2, Circle, Copy } from "lucide-react"
+import { useState } from "react"
+import { ArrowLeft, ArrowRight, Bot, Check, CheckCircle2, Circle, Copy, DatabaseZap, PartyPopper, PlugZap, Send, Shapes, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 import type { OrgFeatureKey, Permission } from "@trinity/rbac"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -10,6 +11,8 @@ import type { OnboardingProgress } from "@/hooks/use-onboarding"
 import { usePermissions } from "@/lib/rbac"
 import { cn } from "@/lib/utils"
 import { SETUP_PROMPTS } from "./setup-prompts"
+import { setOnboardingSkipped, useOnboardingSkipped } from "@/lib/onboarding-skip"
+import "@/styles/onboarding-wizard.css"
 
 type Action =
   | { kind: "link"; href: string; label: string; permission?: Permission; feature?: OrgFeatureKey }
@@ -98,57 +101,125 @@ async function copyPrompt(text: string) {
   }
 }
 
-/** Danh sách việc cần làm tiếp. Dấu xong lấy từ dữ liệu thật (`GET /setup/onboarding`), mỗi bước có nút đi thẳng tới chỗ làm. */
+/** Các bước áp dụng cho công ty này: bỏ bước AI khi máy chủ tắt AI agent, bỏ bước/nút của tính năng đang tắt. */
+export function visibleOnboardingSteps(features: ReturnType<typeof useOrgFeatures>["features"], ai: boolean): readonly Step[] {
+  const source = ai ? STEPS : STEPS.filter((s) => !s.ai).map((s) => ({ ...s, body: s.bodyNoAi ?? s.body, actions: s.actions.filter((a) => a.kind !== "copy") }))
+  return source.filter((s) => (!s.feature || features[s.feature] !== false) && s.actions.some((a) => a.kind === "copy" || !a.feature || features[a.feature] !== false))
+}
+
+const STEP_ICON: Record<string, LucideIcon> = { ai: Bot, build: Shapes, data: DatabaseZap, channels: PlugZap, post: Send }
+
+/**
+ * «Việc cần làm tiếp» dạng WIZARD: thanh bước ở trên, mỗi lúc một bước lớn có nút đi thẳng tới chỗ làm, «Bước trước / Bỏ qua /
+ * Bước tiếp». Dấu xong lấy từ dữ liệu thật (`GET /setup/onboarding`); bỏ qua lưu trên máy. Xong hết (hoặc bỏ qua) ⇒ màn «Xong rồi»
+ * và mục Bắt đầu tự ẩn khỏi menu (`useOnboardingDone`). Mọi bước vẫn nằm trong DOM (bước khác `hidden`) để đọc màn hình/test thấy đủ.
+ */
 export function OnboardingChecklist({ progress, ai = true }: { progress: OnboardingProgress | undefined; ai?: boolean }) {
   const { features } = useOrgFeatures()
   const { can } = usePermissions()
+  const skipped = useOnboardingSkipped()
   const actionOk = (a: Action) => a.kind === "copy" || ((!a.feature || features[a.feature] !== false) && (!a.permission || can(a.permission)))
-  // Máy chủ tắt AI agent ⇒ bỏ bước AI, bỏ nút chép câu mẫu cho trợ lý AI, dùng lời không nhắc AI.
-  const source = ai ? STEPS : STEPS.filter((s) => !s.ai).map((s) => ({ ...s, body: s.bodyNoAi ?? s.body, actions: s.actions.filter((a) => a.kind !== "copy") }))
-  const steps = source.filter((s) => (!s.feature || features[s.feature] !== false) && s.actions.some((a) => a.kind === "copy" || !a.feature || features[a.feature] !== false))
-  const doneCount = progress ? steps.filter((s) => s.done(progress)).length : 0
+  const steps = visibleOnboardingSteps(features, ai)
+  const isDone = (s: Step) => (progress ? s.done(progress) : false)
+  const doneCount = steps.filter(isDone).length
+  const settled = (s: Step) => isDone(s) || skipped.includes(s.key)
+  const firstOpen = Math.max(0, steps.findIndex((s) => !settled(s)))
+  const allSettled = steps.length > 0 && steps.every(settled)
+  const [picked, setPicked] = useState<number | null>(null)
+  const [review, setReview] = useState(false)
+  const cur = Math.min(picked ?? firstOpen, Math.max(0, steps.length - 1))
+  const showDone = allSettled && !review && picked === null
+  const go = (i: number) => { setReview(true); setPicked(Math.max(0, Math.min(steps.length - 1, i))) }
+  const next = () => {
+    const after = steps.findIndex((s, i) => i > cur && !settled(s))
+    if (after >= 0) go(after)
+    else if (steps.every((s, i) => i === cur || settled(s))) { setPicked(null); setReview(false) }
+    else go(cur + 1)
+  }
+  const skip = () => { setOnboardingSkipped(steps[cur].key, true); next() }
+  const pct = steps.length ? Math.round((steps.filter(settled).length / steps.length) * 100) : 0
 
   return (
-    <section aria-labelledby="viec-can-lam" className="space-y-3">
+    <section aria-labelledby="viec-can-lam" className="obw space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="viec-can-lam" className="text-sm font-semibold text-foreground">Việc cần làm tiếp</h2>
+        <h2 id="viec-can-lam" className="text-base font-semibold text-foreground">Việc cần làm tiếp</h2>
         <span className="text-sm text-muted-foreground" data-testid="onboarding-progress">Đã xong {doneCount}/{steps.length}</span>
       </div>
-      <p className="text-sm text-muted-foreground">Không bắt buộc làm hết một lúc. Bước nào xong, dấu tích tự hiện.</p>
-      <ol className="divide-y rounded-xl border bg-card">
+      <div className="obw-bar" role="progressbar" aria-label="Tiến độ hướng dẫn" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+        <span style={{ width: `${pct}%` }} />
+      </div>
+      <ol className="obw-rail" aria-label="Các bước">
         {steps.map((s, i) => {
-          const done = progress ? s.done(progress) : false
+          const st = isDone(s) ? "done" : skipped.includes(s.key) ? "skip" : "todo"
+          return (
+            <li key={s.key}>
+              <button type="button" className="obw-pill" data-state={st} aria-current={!showDone && i === cur ? "step" : undefined} onClick={() => go(i)}>
+                <span className="obw-pill-n" aria-hidden>{st === "done" ? <Check className="size-3.5" /> : i + 1}</span>
+                <span className="truncate">{s.title}</span>
+              </button>
+            </li>
+          )
+        })}
+      </ol>
+
+      {showDone && (
+        <div className="obw-done" role="status" data-testid="onboarding-done">
+          <span className="obw-done-ico" aria-hidden><PartyPopper className="size-7" /></span>
+          <div className="min-w-0 flex-1">
+            <p className="text-lg font-semibold text-foreground">Xong rồi! Trinity đã sẵn sàng cho công ty bạn</p>
+            <p className="mt-1 text-sm text-muted-foreground">Mục <b>Bắt đầu</b> đã được ẩn khỏi menu cho gọn. Cần xem lại thì bấm vào từng bước ở trên.</p>
+          </div>
+          <Link href="/dashboard" className={cn(buttonVariants(), "shrink-0")}>Vào Tổng quan <ArrowRight aria-hidden /></Link>
+        </div>
+      )}
+
+      <ol className="space-y-0">
+        {steps.map((s, i) => {
+          const done = isDone(s)
           const allowed = !s.permission || can(s.permission)
           const actions = s.actions.filter(actionOk)
+          const Icon = STEP_ICON[s.key] ?? Circle
+          const active = !showDone && i === cur
           return (
-            <li key={s.key} className="flex gap-3 p-4" data-testid={`step-${s.key}`} data-done={done}>
-              {done ? (
-                <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" aria-label="Đã xong" />
-              ) : (
-                <Circle className="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-label="Chưa xong" />
-              )}
-              <div className="min-w-0 flex-1 space-y-2">
-                <p className={cn("text-sm font-semibold", done && "text-muted-foreground line-through decoration-1")}>
-                  <span className="sr-only">Bước {i + 1}: </span>{s.title}
-                </p>
-                {done && s.shared && <p className="text-sm text-muted-foreground">Công ty bạn đã làm xong bước này, có thể do đồng nghiệp làm.</p>}
-                {!done && <p className="text-sm text-muted-foreground">{s.body}</p>}
-                {!done && !allowed && <p className="text-sm text-amber-700">Bước này do quản trị viên của công ty làm. Bạn nhắn quản trị viên nhé.</p>}
-                {!done && allowed && actions.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {actions.map((a, j) =>
-                      a.kind === "copy" ? (
-                        <Button key={a.label} type="button" size="sm" variant={j === 0 ? "default" : "outline"} onClick={() => copyPrompt(a.prompt)}>
-                          <Copy aria-hidden /> {a.label}
-                        </Button>
-                      ) : (
-                        <Link key={a.href} href={a.href} className={cn(buttonVariants({ size: "sm", variant: j === 0 ? "default" : "outline" }))}>
-                          {a.label}
-                        </Link>
-                      ),
-                    )}
-                  </div>
-                )}
+            <li key={s.key} hidden={!active} className="obw-step" data-testid={`step-${s.key}`} data-done={done}>
+              <div className="flex items-start gap-4">
+                <span className="obw-step-ico" data-done={done || undefined} aria-hidden>{done ? <CheckCircle2 className="size-6" /> : <Icon className="size-6" />}</span>
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Bước {i + 1} / {steps.length}</p>
+                  <p className={cn("text-lg font-semibold leading-snug", done && "text-muted-foreground")}>
+                    <span className="sr-only">Bước {i + 1}: </span>{s.title}
+                  </p>
+                  {done ? (
+                    <p className="obw-ok"><CheckCircle2 className="size-4" aria-label="Đã xong" />{s.shared ? "Công ty bạn đã làm xong bước này, có thể do đồng nghiệp làm." : "Bạn đã làm xong bước này."}</p>
+                  ) : (
+                    <Circle className="sr-only" aria-label="Chưa xong" />
+                  )}
+                  {!done && <p className="text-sm leading-relaxed text-muted-foreground">{s.body}</p>}
+                  {!done && !allowed && <p className="text-sm text-amber-700">Bước này do quản trị viên của công ty làm. Bạn nhắn quản trị viên nhé.</p>}
+                  {!done && allowed && actions.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {actions.map((a, j) =>
+                        a.kind === "copy" ? (
+                          <Button key={a.label} type="button" size="sm" variant={j === 0 ? "default" : "outline"} onClick={() => copyPrompt(a.prompt)}>
+                            <Copy aria-hidden /> {a.label}
+                          </Button>
+                        ) : (
+                          <Link key={a.href} href={a.href} className={cn(buttonVariants({ size: "sm", variant: j === 0 ? "default" : "outline" }))}>
+                            {a.label}
+                          </Link>
+                        ),
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="obw-nav">
+                <button type="button" className="obw-link" disabled={i === 0} onClick={() => go(i - 1)}><ArrowLeft className="size-4" aria-hidden />Bước trước</button>
+                <span className="flex-1" />
+                {!done && <button type="button" className="obw-link" onClick={skip}>Bỏ qua bước này</button>}
+                <button type="button" className={cn(buttonVariants({ size: "sm", variant: done ? "default" : "outline" }))} onClick={next}>
+                  {steps.every((x, k) => k === i || settled(x)) && (done || skipped.includes(s.key)) ? "Hoàn tất" : "Bước tiếp"}<ArrowRight aria-hidden />
+                </button>
               </div>
             </li>
           )

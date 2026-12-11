@@ -41,6 +41,7 @@ import { useRecentContacts } from "@/hooks/use-recent-contacts"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { useSetupStatus } from "@/hooks/use-setup-status"
 import { withSetupMenu } from "@/components/app-shell/menu-setup"
+import { useOnboardingDone } from "@/hooks/use-onboarding-done"
 import { usePermissions } from "@/lib/rbac"
 import { cn } from "@/lib/utils"
 import { ModuleIcon } from "@/components/ui/module-icon"
@@ -71,9 +72,10 @@ export function ShellSidebar() {
   // chưa dựng quy trình ⇒ chỉ Bắt đầu · Kết nối · Cài đặt; đang dựng ⇒ thêm "Bắt đầu" lên đầu.
   const { status: setupStatus } = useSetupStatus()
   const blank = setupStatus === "chua_dung"
+  const onboardingDone = useOnboardingDone(setupStatus === "da_dung")
   const baseItems = useMemo(
-    () => withSetupMenu(withCustomObjectItems(withExtraMenuItems(menuItems), customNav ?? []), setupStatus),
-    [customNav, setupStatus],
+    () => withSetupMenu(withCustomObjectItems(withExtraMenuItems(menuItems), customNav ?? []), setupStatus, onboardingDone),
+    [customNav, setupStatus, onboardingDone],
   )
   const { features, isLoading: featuresLoading } = useOrgFeatures()
   // Lần tải đầu: chưa biết tính năng nào bật ⇒ tạm ẩn mục có công tắc (tránh menu đầy đủ nháy rồi thu gọn).

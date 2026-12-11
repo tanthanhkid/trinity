@@ -18,48 +18,47 @@
 
   /* 1. Vào trang: các khối của vùng nội dung trồi lên lần lượt.
         CSS animation chạy mỗi khi React gắn phần tử mới ⇒ đổi trang, tải xong dữ liệu đều có nhịp, không cần JS. */
-  html[data-motion] main > div > *,
-  html[data-motion] main > div > div > div.min-w-0 > div > * {
+  html[data-motion][data-enter] main > div > *,
+  html[data-motion][data-enter] main > div > div > div.min-w-0 > div > * {
     animation: am-rise 0.48s var(--am-enter) backwards;
   }
-  html[data-motion] main > div > :nth-child(2), html[data-motion] main > div > div > div.min-w-0 > div > :nth-child(2) { animation-delay: 60ms; }
-  html[data-motion] main > div > :nth-child(3), html[data-motion] main > div > div > div.min-w-0 > div > :nth-child(3) { animation-delay: 120ms; }
-  html[data-motion] main > div > :nth-child(4), html[data-motion] main > div > div > div.min-w-0 > div > :nth-child(4) { animation-delay: 180ms; }
-  html[data-motion] main > div > :nth-child(n+5), html[data-motion] main > div > div > div.min-w-0 > div > :nth-child(n+5) { animation-delay: 240ms; }
+  html[data-motion][data-enter] main > div > :nth-child(2), html[data-motion][data-enter] main > div > div > div.min-w-0 > div > :nth-child(2) { animation-delay: 60ms; }
+  html[data-motion][data-enter] main > div > :nth-child(3), html[data-motion][data-enter] main > div > div > div.min-w-0 > div > :nth-child(3) { animation-delay: 120ms; }
+  html[data-motion][data-enter] main > div > :nth-child(4), html[data-motion][data-enter] main > div > div > div.min-w-0 > div > :nth-child(4) { animation-delay: 180ms; }
+  html[data-motion][data-enter] main > div > :nth-child(n+5), html[data-motion][data-enter] main > div > div > div.min-w-0 > div > :nth-child(n+5) { animation-delay: 240ms; }
   /* Khung cố định (thanh thao tác mobile) và menu dính không được mang transform lúc trồi. */
   html[data-motion] main [data-slot="mobile-action-bar"],
   html[data-motion] main nav.sticky { animation-name: none; }
 
   /* Icon module cạnh tiêu đề trang bật ra. */
-  html[data-motion] main .app-mod-ico { animation: am-pop 0.48s var(--am-snap) 0.12s backwards; }
+  html[data-motion][data-enter] main .app-mod-ico { animation: am-pop 0.48s var(--am-snap) 0.12s backwards; }
 
   /* 2. Lưới thẻ (thẻ số, thẻ Việc cần làm…): lệch nhịp từng thẻ. */
-  html[data-motion] main .grid > :is(section, .ax-card, [data-slot="card"], a) { animation: am-tile 0.48s var(--am-enter) backwards; }
-  html[data-motion] main .grid > :nth-child(2):is(section, .ax-card, [data-slot="card"], a) { animation-delay: 50ms; }
-  html[data-motion] main .grid > :nth-child(3):is(section, .ax-card, [data-slot="card"], a) { animation-delay: 100ms; }
-  html[data-motion] main .grid > :nth-child(4):is(section, .ax-card, [data-slot="card"], a) { animation-delay: 150ms; }
-  html[data-motion] main .grid > :nth-child(n+5):is(section, .ax-card, [data-slot="card"], a) { animation-delay: 200ms; }
+  html[data-motion][data-enter] main .grid > :is(section, .ax-card, [data-slot="card"], a) { animation: am-tile 0.48s var(--am-enter) backwards; }
+  html[data-motion][data-enter] main .grid > :nth-child(2):is(section, .ax-card, [data-slot="card"], a) { animation-delay: 50ms; }
+  html[data-motion][data-enter] main .grid > :nth-child(3):is(section, .ax-card, [data-slot="card"], a) { animation-delay: 100ms; }
+  html[data-motion][data-enter] main .grid > :nth-child(4):is(section, .ax-card, [data-slot="card"], a) { animation-delay: 150ms; }
+  html[data-motion][data-enter] main .grid > :nth-child(n+5):is(section, .ax-card, [data-slot="card"], a) { animation-delay: 200ms; }
 
   /* Dòng trong danh sách có vạch chia: trượt vào nhẹ. */
-  html[data-motion] main .divide-y > * { animation: am-row 0.32s var(--am-enter) backwards; }
-  html[data-motion] main .divide-y > :nth-child(2) { animation-delay: 40ms; }
-  html[data-motion] main .divide-y > :nth-child(3) { animation-delay: 80ms; }
-  html[data-motion] main .divide-y > :nth-child(4) { animation-delay: 120ms; }
-  html[data-motion] main .divide-y > :nth-child(n+5) { animation-delay: 160ms; }
+  html[data-motion][data-enter] main .divide-y > * { animation: am-row 0.32s var(--am-enter) backwards; }
+  html[data-motion][data-enter] main .divide-y > :nth-child(2) { animation-delay: 40ms; }
+  html[data-motion][data-enter] main .divide-y > :nth-child(3) { animation-delay: 80ms; }
+  html[data-motion][data-enter] main .divide-y > :nth-child(4) { animation-delay: 120ms; }
+  html[data-motion][data-enter] main .divide-y > :nth-child(n+5) { animation-delay: 160ms; }
 
   /* 3. Thẻ: nhấc nhẹ + vệt sáng theo con trỏ (biến --am-x/--am-y do lib/app-motion.ts đặt). */
   html[data-motion] main :is(.shadow-ax-card, .ax-card) {
-    transition: transform 0.24s var(--am-enter), box-shadow 0.24s var(--am-enter);
+    transition: box-shadow 0.24s var(--am-enter);
   }
   html[data-motion] main :is(.shadow-ax-card, .ax-card):hover {
-    transform: translateY(-2px);
     box-shadow: var(--shadow-pop, 0 14px 34px -14px rgba(40, 40, 90, 0.28));
     background-image: radial-gradient(420px circle at var(--am-x, 50%) var(--am-y, 0%), color-mix(in srgb, var(--color-ax-primary, #5b5bf0) 7%, transparent), transparent 60%);
   }
 
   /* 4. Thẻ "Tuần này" (hero): vệt sáng lướt khi hiện + khi rê chuột, quầng sáng trôi chậm, ô số bật lên. */
-  html[data-motion] [data-slot="hero-card"] { animation: am-rise 0.48s var(--am-enter) backwards; }
-  html[data-motion] [data-slot="hero-card"]::after {
+  html[data-motion][data-enter] [data-slot="hero-card"] { animation: am-rise 0.48s var(--am-enter) backwards; }
+  html[data-motion][data-enter] [data-slot="hero-card"]::after {
     content: ""; position: absolute; z-index: 1; inset: -20% auto -20% 0; width: 32%; pointer-events: none;
     background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
     transform: translateX(-130%) skewX(-18deg);
@@ -71,14 +70,13 @@
     background: radial-gradient(closest-side, rgba(255, 255, 255, 0.16), transparent);
     animation: am-orb 9s ease-in-out infinite;
   }
-  html[data-motion] [data-slot="hero-card-tile"] {
+  html[data-motion][data-enter] [data-slot="hero-card-tile"] {
     animation: am-tile 0.48s var(--am-snap) backwards;
-    transition: transform 0.24s var(--am-enter), background-color 0.24s;
+    transition: background-color 0.24s;
   }
-  html[data-motion] [data-slot="hero-card-tile"]:nth-child(1) { animation-delay: 0.25s; }
-  html[data-motion] [data-slot="hero-card-tile"]:nth-child(2) { animation-delay: 0.33s; }
-  html[data-motion] [data-slot="hero-card-tile"]:nth-child(n+3) { animation-delay: 0.41s; }
-  html[data-motion] [data-slot="hero-card-tile"]:hover { transform: translateY(-3px); }
+  html[data-motion][data-enter] [data-slot="hero-card-tile"]:nth-child(1) { animation-delay: 0.25s; }
+  html[data-motion][data-enter] [data-slot="hero-card-tile"]:nth-child(2) { animation-delay: 0.33s; }
+  html[data-motion][data-enter] [data-slot="hero-card-tile"]:nth-child(n+3) { animation-delay: 0.41s; }
 
   /* 5. Nền trượt cho mục đang chọn (menu trái, menu Marketing) — lib/app-motion.ts gắn .am-pill. */
   html[data-motion] .am-pill {
@@ -97,11 +95,6 @@
     animation: am-ring 0.9s ease-in-out 1s 2;
   }
 
-  /* 7. Nút chính: nhấn có lún (đã có ở globals.css), thêm nhô nhẹ khi rê. */
-  html[data-motion] main a.group\/button, html[data-motion] main [data-slot="button"] {
-    transition: transform 0.16s var(--am-enter), box-shadow 0.16s, background-color 0.16s, color 0.16s;
-  }
-  html[data-motion] main a.group\/button:hover, html[data-motion] main [data-slot="button"]:hover:not(:disabled) { transform: translateY(-1px); }
 
   /* 8. Nền nhiều lớp (styles/app-depth.css): cực quang trôi rất chậm. */
   @keyframes am-aurora { 0% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(-2%, 1.5%, 0) scale(1.06); } 100% { transform: translate3d(2%, -1%, 0) scale(1.03); } }
@@ -109,5 +102,5 @@
 
   /* 9. Ô chỉ số (styles/ax-kpi.css): icon chìm xoay vào khi ô hiện. */
   @keyframes am-wm { from { opacity: 0; transform: rotate(-40deg) scale(0.7); } }
-  html[data-motion] .ax-kpi .ax-kpi-wm { animation: am-wm 0.9s var(--am-enter) 0.25s backwards; }
+  html[data-motion][data-enter] .ax-kpi .ax-kpi-wm { animation: am-wm 0.9s var(--am-enter) 0.25s backwards; }
 }

@@ -113,11 +113,29 @@ function syncPill(spec: PillSpec) {
   }
 }
 
+let enterTimer: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * Mở «cửa sổ vào trang» ~1 giây: hiệu ứng trồi lên / đếm số / vẽ nét CHỈ chạy trong cửa sổ này (CSS bám `html[data-enter]`).
+ * Gọi khi mở app và mỗi lần đổi đường dẫn. Ngoài cửa sổ (dữ liệu tự làm mới, React gắn lại danh sách) trang đứng yên —
+ * trước đây hiệu ứng chạy lại mỗi lần làm mới làm nút xê dịch dưới con trỏ, bấm trượt.
+ */
+export function pulseEnter(ms = 1000) {
+  if (typeof document === "undefined") return
+  const root = document.documentElement
+  if (!root.hasAttribute("data-motion")) return
+  root.setAttribute("data-enter", "")
+  clearTimeout(enterTimer)
+  enterTimer = setTimeout(() => root.removeAttribute("data-enter"), ms)
+}
+const entering = () => document.documentElement.hasAttribute("data-enter")
+
 export function installAppMotion(): () => void {
   if (typeof window === "undefined") return () => {}
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return () => {}
   const root = document.documentElement
   root.setAttribute("data-motion", "")
+  pulseEnter()
 
   // Đếm số cho các ô số đang có, rồi cho mọi ô mới gắn / đổi số sau này.
   document.querySelectorAll(COUNT_SEL).forEach((e) => countUp(e))
@@ -139,6 +157,7 @@ export function installAppMotion(): () => void {
         layout = true
         m.addedNodes.forEach((n) => {
           if (!(n instanceof Element)) return
+          if (!entering()) return // ngoài lúc vào trang: số hiện ngay, không đếm lại
           if (n.matches(COUNT_SEL)) countUp(n)
           n.querySelectorAll(COUNT_SEL).forEach((e) => countUp(e))
         })
@@ -178,6 +197,8 @@ export function installAppMotion(): () => void {
     document.querySelectorAll(".am-pill").forEach((p) => p.remove())
     document.querySelectorAll("[data-am-on]").forEach((e) => e.removeAttribute("data-am-on"))
     document.querySelectorAll("[data-am-pill-host]").forEach((e) => e.removeAttribute("data-am-pill-host"))
+    clearTimeout(enterTimer)
+    root.removeAttribute("data-enter")
     root.removeAttribute("data-motion")
   }
 }

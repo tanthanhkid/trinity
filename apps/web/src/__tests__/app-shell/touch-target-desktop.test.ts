@@ -27,7 +27,6 @@ describe("vùng chạm desktop khung app ≥ 40 px", () => {
   it("topbar, chuông, tab, nút ghim ≥ 40", () => {
     const top = src("components/app-shell/topbar.tsx")
     expect(top).not.toMatch(/size-\[34px\]|size-7 |h-\[34px\]/)
-    expect(top).toContain("hidden h-10 min-w-0")
     expect(src("components/notifications-bell.tsx")).not.toContain("inline-flex size-8 max-sm")
     expect(src("components/app-shell/tabs.tsx")).toContain('"h-10 flex-none')
     expect(src("components/ui/tabs.tsx")).toContain("group-data-horizontal/tabs:h-10")

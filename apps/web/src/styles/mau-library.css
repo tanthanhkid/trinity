@@ -48,7 +48,7 @@
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s, border-color 0.2s, background-color 0.2s;
 }
 .mau-goal::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(80% 120% at 100% 0%, color-mix(in srgb, var(--g-soft) 90%, transparent), transparent 65%); opacity: 0.8; transition: opacity 0.2s; }
-.mau-goal:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--g) 40%, transparent); box-shadow: 0 14px 28px -16px color-mix(in srgb, var(--g) 55%, transparent); }
+.mau-goal:hover { border-color: color-mix(in srgb, var(--g) 40%, transparent); box-shadow: 0 14px 28px -16px color-mix(in srgb, var(--g) 55%, transparent); }
 .mau-goal:focus-visible { box-shadow: var(--ax-focus-ring); }
 .mau-goal[aria-pressed="true"] { border-color: var(--g); background: color-mix(in srgb, var(--g-soft) 60%, var(--card, #fff)); box-shadow: 0 0 0 1px var(--g), 0 14px 28px -16px color-mix(in srgb, var(--g) 60%, transparent); }
 .mau-goal[aria-pressed="true"]::before { opacity: 1; }
@@ -79,7 +79,7 @@
 .mau-card[data-loai="kb"] { --l: #7c3aed; --l-soft: #f1eafe; }
 .mau-card[data-loai="ld"] { --l: #ea580c; --l-soft: #fff0e6; }
 .mau-card::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: linear-gradient(var(--l), color-mix(in srgb, var(--l) 30%, transparent)); }
-.mau-card:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--l) 35%, transparent); box-shadow: 0 18px 34px -20px color-mix(in srgb, var(--l) 55%, transparent); }
+.mau-card:hover { border-color: color-mix(in srgb, var(--l) 35%, transparent); box-shadow: 0 18px 34px -20px color-mix(in srgb, var(--l) 55%, transparent); }
 .mau-card:focus-visible { box-shadow: var(--ax-focus-ring); }
 .mau-card-loai { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--l); background: var(--l-soft); }
 .mau-card-pho { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: #a15c07; background: #fdf3df; }
@@ -96,9 +96,9 @@
 
 @media (prefers-reduced-motion: no-preference) {
   @keyframes mau-in { from { opacity: 0; transform: translateY(10px); } }
-  .mau-lib .mau-goal, .mau-lib li > .mau-card { animation: mau-in 0.42s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
-  .mau-lib .mau-goal:nth-child(2), .mau-lib li:nth-child(2) > .mau-card { animation-delay: 0.04s; }
-  .mau-lib .mau-goal:nth-child(3), .mau-lib li:nth-child(3) > .mau-card { animation-delay: 0.08s; }
-  .mau-lib .mau-goal:nth-child(4), .mau-lib li:nth-child(4) > .mau-card { animation-delay: 0.12s; }
-  .mau-lib .mau-goal:nth-child(n+5), .mau-lib li:nth-child(n+5) > .mau-card { animation-delay: 0.16s; }
+  html[data-enter] .mau-lib .mau-goal, html[data-enter] .mau-lib li > .mau-card { animation: mau-in 0.42s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  html[data-enter] .mau-lib .mau-goal:nth-child(2), html[data-enter] .mau-lib li:nth-child(2) > .mau-card { animation-delay: 0.04s; }
+  html[data-enter] .mau-lib .mau-goal:nth-child(3), html[data-enter] .mau-lib li:nth-child(3) > .mau-card { animation-delay: 0.08s; }
+  html[data-enter] .mau-lib .mau-goal:nth-child(4), html[data-enter] .mau-lib li:nth-child(4) > .mau-card { animation-delay: 0.12s; }
+  html[data-enter] .mau-lib .mau-goal:nth-child(n+5), html[data-enter] .mau-lib li:nth-child(n+5) > .mau-card { animation-delay: 0.16s; }
 }

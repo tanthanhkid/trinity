@@ -9,7 +9,7 @@ import {
   flattenNotificationPages,
   type NotificationItem,
 } from '@/hooks/use-notifications-list'
-import { EVENT_CONFIG, DEFAULT_EVENT_CONFIG, formatRelativeTime } from '@/lib/notification-display'
+import { LEVEL_UI, notificationStyle, formatRelativeTime } from '@/lib/notification-display'
 import { AnimatePresence, motion } from 'motion/react'
 import { motionTokens } from '@/lib/motion-tokens'
 import { LoadingBlock } from '@/components/ui/loading-block'
@@ -38,21 +38,35 @@ function NotificationRow({
   n: NotificationItem
   onClick: () => void
 }) {
-  const config = EVENT_CONFIG[n.event_type ?? ''] ?? DEFAULT_EVENT_CONFIG
+  const config = notificationStyle(n.event_type)
   const Icon = config.icon
+  const lv = LEVEL_UI[config.level]
 
   return (
     <button
       type="button"
-      className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 ${
+      data-level={config.level}
+      className={`relative flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 ${
         !n.is_read ? 'bg-muted/30' : ''
       }`}
       onClick={onClick}
     >
-      <div className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full ${config.iconClass}`}>
-        <Icon className="size-4" />
+      {/* vạch màu mức quan trọng (chỉ tin chưa đọc, để mắt quét nhanh) */}
+      {!n.is_read && <span aria-hidden className={`absolute top-3 bottom-3 left-0 w-[3px] rounded-r-full ${lv.bar}`} />}
+      <div className={`relative mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl ${config.iconClass}`}>
+        <Icon className="size-[18px]" />
+        {config.level === 'critical' && !n.is_read && (
+          <span aria-hidden className="absolute -top-1 -right-1 size-3 rounded-full border-2 border-popover bg-red-500 motion-safe:animate-pulse" />
+        )}
       </div>
       <div className="min-w-0 flex-1">
+        <div className="mb-1 flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-semibold text-muted-foreground">{config.topic}</span>
+          {config.level !== 'info' && (
+            <span className={`rounded-full px-1.5 py-px text-xs font-semibold ring-1 ring-inset ${lv.badge}`}>{lv.label}</span>
+          )}
+          <span className="ml-auto text-xs text-muted-foreground/70">{formatRelativeTime(n.created_at)}</span>
+        </div>
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`text-sm truncate ${!n.is_read ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}
@@ -73,9 +87,6 @@ function NotificationRow({
         <p className={`mt-0.5 text-xs leading-relaxed line-clamp-2 ${!n.is_read ? 'text-foreground/70' : 'text-muted-foreground'}`}>
           {n.body}
         </p>
-        <span className="mt-1 block text-sm text-muted-foreground/60">
-          {formatRelativeTime(n.created_at)}
-        </span>
       </div>
     </button>
   )

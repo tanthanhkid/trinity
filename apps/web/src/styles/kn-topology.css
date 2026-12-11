@@ -1,0 +1,166 @@
+/* ============================================================================
+   «Kết nối của Fanpage này» dạng SƠ ĐỒ (dashboard-home.tsx `<KnTopology>`, 12/2026) — prefix `kn-`.
+   Fanpage là nút gốc; thanh dọc + dây ngang nối tới từng kênh. Theo `data-tone` của kênh:
+   ok = dây chạy hạt sáng + 4 vạch sóng xanh · warn = hạt chậm, 2 vạch cam · bad = dây đứt nét đỏ, 1 vạch · off = xám.
+   Nền thẻ có lưới mạch mờ ở góc. Chuyển động tắt khi máy bật «giảm chuyển động».
+   ========================================================================== */
+.kn-card { position: relative; isolation: isolate; overflow: hidden; }
+.kn-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ax-primary, #3a75a6) 28%, transparent) 1px, transparent 1.6px),
+    linear-gradient(color-mix(in srgb, var(--ax-primary, #3a75a6) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--ax-primary, #3a75a6) 7%, transparent) 1px, transparent 1px);
+  background-size: 18px 18px, 36px 36px, 36px 36px;
+  -webkit-mask-image: radial-gradient(ellipse 60% 80% at 100% 0%, #000, transparent 70%);
+  mask-image: radial-gradient(ellipse 60% 80% at 100% 0%, #000, transparent 70%);
+}
+.kn-row, .kn-hub-node, .kn-badge { --t: var(--ax-ink-3, #8a8d96); --t-soft: color-mix(in srgb, var(--ax-ink-3, #8a8d96) 12%, transparent); }
+:is(.kn-row, .kn-hub-node, .kn-badge)[data-tone="ok"] { --t: var(--ax-success, #2f7a4f); --t-soft: var(--ax-success-soft, #eaf6ef); }
+:is(.kn-row, .kn-hub-node, .kn-badge)[data-tone="warn"] { --t: var(--ax-warn, #a15c07); --t-soft: var(--ax-warn-soft, #fbf3e4); }
+:is(.kn-row, .kn-hub-node, .kn-badge)[data-tone="bad"] { --t: var(--ax-danger, #c2413b); --t-soft: var(--ax-danger-soft, #fbedec); }
+
+.kn-topo { margin-top: 6px; }
+.kn-hub { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--ax-sunken, #f5f5f3) 75%, transparent); border: 1px solid var(--ax-line, #ebebe8); }
+.kn-hub-node {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, #1877f2, #3a75a6 60%, #6d5df0);
+  box-shadow: 0 8px 18px -8px rgba(24, 119, 242, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+/* chấm trạng thái tổng ở góc nút gốc */
+.kn-hub-node::after { content: ""; position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--t); border: 2px solid var(--card, #fff); }
+.kn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--t);
+  background: var(--t-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t) 22%, transparent);
+}
+.kn-dot { position: relative; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--t); }
+
+.kn-list { position: relative; margin: 0; padding: 6px 0 0 34px; list-style: none; }
+/* thanh dọc từ nút gốc xuống */
+.kn-list::before {
+  content: "";
+  position: absolute;
+  left: 29px;
+  top: -2px;
+  bottom: 24px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(var(--ax-line, #dcdcd8), color-mix(in srgb, var(--ax-primary, #3a75a6) 30%, var(--ax-line, #dcdcd8)));
+}
+.kn-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 4px 6px 22px; }
+.kn-row + .kn-row { border-top: 1px dashed color-mix(in srgb, var(--ax-line, #ebebe8) 90%, transparent); }
+/* dây ngang từ thanh dọc tới icon kênh */
+.kn-wire {
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  width: 27px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--t) 35%, transparent), var(--t));
+}
+.kn-row[data-tone="bad"] .kn-wire { background: repeating-linear-gradient(90deg, var(--t) 0 4px, transparent 4px 8px); }
+.kn-row[data-tone="off"] .kn-wire { background: repeating-linear-gradient(90deg, var(--t) 0 2px, transparent 2px 5px); opacity: 0.6; }
+.kn-ico {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  color: var(--t);
+  background: var(--t-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t) 20%, transparent);
+}
+.kn-row[data-tone="bad"] .kn-ico, .kn-row[data-tone="off"] .kn-ico { filter: saturate(0.6); }
+/* vạch sóng 4 nấc */
+.kn-signal { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; flex: none; }
+.kn-signal i { width: 3px; border-radius: 1px; background: color-mix(in srgb, var(--ax-ink-3, #8a8d96) 25%, transparent); }
+.kn-signal i:nth-child(1) { height: 4px; } .kn-signal i:nth-child(2) { height: 7px; } .kn-signal i:nth-child(3) { height: 10px; } .kn-signal i:nth-child(4) { height: 14px; }
+.kn-signal i[data-on] { background: var(--t); }
+.kn-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--t);
+  background: var(--t-soft);
+}
+@media (max-width: 640px) {
+  .kn-list { padding-left: 24px; }
+  .kn-list::before { left: 19px; }
+  .kn-row { flex-wrap: wrap; padding-left: 18px; row-gap: 4px; }
+  .kn-wire { width: 23px; }
+  .kn-signal { display: none; }
+  .kn-status { margin-left: 44px; }
+  .kn-badge { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* hạt sáng chạy trên dây khi kênh đang chạy */
+  @keyframes kn-packet { from { transform: translateX(-6px); opacity: 0; } 20% { opacity: 1; } 80% { opacity: 1; } to { transform: translateX(26px); opacity: 0; } }
+  .kn-row[data-tone="ok"] .kn-wire::after,
+  .kn-row[data-tone="warn"] .kn-wire::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: -2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--t);
+    box-shadow: 0 0 8px 2px color-mix(in srgb, var(--t) 60%, transparent);
+    animation: kn-packet 1.6s linear infinite;
+  }
+  .kn-row[data-tone="warn"] .kn-wire::after { animation-duration: 3.2s; }
+  .kn-row:nth-child(2) .kn-wire::after { animation-delay: 0.5s; }
+  .kn-row:nth-child(3) .kn-wire::after { animation-delay: 1s; }
+  /* dây đứt: nhấp nháy chậm */
+  @keyframes kn-break { 50% { opacity: 0.35; } }
+  .kn-row[data-tone="bad"] .kn-wire { animation: kn-break 1.4s ease-in-out infinite; }
+  /* chấm trạng thái: vòng lan */
+  @keyframes kn-ping { from { transform: scale(1); opacity: 0.55; } to { transform: scale(2.8); opacity: 0; } }
+  :is(.kn-status, .kn-badge) .kn-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--t); animation: kn-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
+  .kn-row[data-tone="off"] .kn-dot::after { animation: none; }
+  /* vạch sóng nhảy nhẹ khi kênh chạy */
+  @keyframes kn-bar { 50% { transform: scaleY(0.6); } }
+  .kn-row[data-tone="ok"] .kn-signal i[data-on] { transform-origin: bottom; animation: kn-bar 1.2s ease-in-out infinite; }
+  .kn-row[data-tone="ok"] .kn-signal i:nth-child(2) { animation-delay: 0.15s; }
+  .kn-row[data-tone="ok"] .kn-signal i:nth-child(3) { animation-delay: 0.3s; }
+  .kn-row[data-tone="ok"] .kn-signal i:nth-child(4) { animation-delay: 0.45s; }
+  /* hàng hiện lần lượt, dây vẽ từ trái sang */
+  @keyframes kn-in { from { opacity: 0; transform: translateX(-8px); } }
+  @keyframes kn-wire-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+  .kn-row { animation: kn-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .kn-row:nth-child(2) { animation-delay: 0.08s; } .kn-row:nth-child(3) { animation-delay: 0.16s; }
+  .kn-row .kn-wire { animation: kn-wire-in 0.5s cubic-bezier(0.65, 0, 0.35, 1) 0.2s backwards; }
+  .kn-row[data-tone="bad"] .kn-wire { animation: kn-wire-in 0.5s cubic-bezier(0.65, 0, 0.35, 1) 0.2s backwards, kn-break 1.4s ease-in-out 0.7s infinite; }
+}

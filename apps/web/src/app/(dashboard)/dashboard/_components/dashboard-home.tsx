@@ -7,7 +7,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Hourglass, Inbox, MessagesSquare, type LucideIcon } from 'lucide-react'
+import { Hourglass, Inbox, MessageCircle, MessageSquareText, MessagesSquare, Send, type LucideIcon } from 'lucide-react'
 import { HoverLink as Link } from '@/components/app-shell/hover-link'
 import { buttonVariants } from '@/components/ui/button-variants'
 import { useAuth } from '@/hooks/use-auth'
@@ -28,7 +28,6 @@ import { moduleTone, type ModuleTone } from '@/lib/module-tone'
 const nf = (n: number) => n.toLocaleString('vi-VN')
 const noopSubscribe = () => () => {}
 
-const DOT: Record<ConnTone, string> = { ok: 'bg-ax-success', warn: 'bg-ax-warn', bad: 'bg-ax-danger', off: 'bg-ax-ink-3' }
 const BADGE: Record<'warn' | 'bad', string> = { warn: 'bg-ax-warn-soft text-ax-ink', bad: 'bg-ax-danger-soft text-ax-ink' }
 
 /** Ô chỉ số; `module` = phân hệ nguồn của số (ô icon + màu nhấn cùng tông menu trái — `styles/ax-kpi.css`).
@@ -48,6 +47,45 @@ function Kpi({ label, value, note, module, icon, tone: toneProp }: {
       <span className="ax-amount ax-kpi-num">{value}</span>
       {note && <span className="ax-kpi-note">{note}</span>}
       <ModuleIcon module={module} icon={icon} tone={tone} className="ax-kpi-wm" />
+    </div>
+  )
+}
+
+const KN_ICON: Record<string, LucideIcon> = { messenger: MessageCircle, comments: MessageSquareText, posting: Send }
+const KN_BARS: Record<ConnTone, number> = { ok: 4, warn: 2, bad: 1, off: 0 }
+
+/** «Kết nối của Fanpage này» dạng sơ đồ: Fanpage ở gốc, dây nối tới từng kênh (dây chạy hạt khi đang chạy, đứt khi mất quyền),
+ *  vạch sóng + nhãn trạng thái mỗi kênh, nhãn tổng ở đầu. Chỉ trình bày lại `pageConnectionRows` — không thêm dữ liệu. */
+function KnTopology({ name, rows }: { name: string; rows: ReturnType<typeof pageConnectionRows> }) {
+  const ok = rows.filter((r) => r.tone === 'ok').length
+  const overall: ConnTone = rows.some((r) => r.tone === 'bad') ? 'bad' : ok === rows.length ? 'ok' : 'warn'
+  const overallText = overall === 'ok' ? 'Trực tuyến' : overall === 'bad' ? 'Gián đoạn' : 'Một phần'
+  return (
+    <div className="kn-topo">
+      <div className="kn-hub">
+        <span className="kn-hub-node" data-tone={overall} aria-hidden>{(name.trim()[0] ?? 'F').toUpperCase()}</span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-ax-ink">{name}</p>
+          <p className="text-xs text-ax-ink-3 tabular-nums">Fanpage · {ok}/{rows.length} kênh đang chạy</p>
+        </div>
+        <span className="kn-badge" data-tone={overall}><span className="kn-dot" aria-hidden />{overallText}</span>
+      </div>
+      <ul className="kn-list">
+        {rows.map((r) => {
+          const Icon = KN_ICON[r.key] ?? MessageCircle
+          return (
+            <li key={r.key} className="kn-row" data-tone={r.tone}>
+              <span className="kn-wire" aria-hidden />
+              <span className="kn-ico" aria-hidden><Icon className="size-4" /></span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-ax-ink">{r.label}</span>
+              <span className="kn-signal" aria-hidden>
+                {[1, 2, 3, 4].map((b) => <i key={b} data-on={b <= KN_BARS[r.tone] ? '' : undefined} />)}
+              </span>
+              <span className="kn-status"><span className="kn-dot" aria-hidden />{r.note}</span>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
@@ -166,7 +204,7 @@ export function DashboardHome() {
         </section>
 
         {fp.enabled && (
-          <section aria-labelledby="kn-t" className="ax-card px-5 py-[18px]">
+          <section aria-labelledby="kn-t" className="ax-card kn-card px-5 py-[18px]">
             <div className="mb-2 flex items-center gap-2">
               <h2 id="kn-t" className="flex flex-1 items-center gap-2.5 text-base font-semibold">
                 <ModuleIcon module="connections" size="sm" />
@@ -188,15 +226,7 @@ export function DashboardHome() {
                 </Link>
               </div>
             ) : (
-              <ul>
-                {pageConnectionRows(page).map((r) => (
-                  <li key={r.key} className="flex min-h-11 items-center gap-3 border-t border-ax-divider py-2 first:border-t-0">
-                    <span className="min-w-0 flex-1 text-sm text-ax-ink">{r.label}</span>
-                    <span className="text-xs text-ax-ink-2">{r.note}</span>
-                    <span className={cn('size-2.5 shrink-0 rounded-full', DOT[r.tone])} aria-hidden />
-                  </li>
-                ))}
-              </ul>
+              <KnTopology name={page.name} rows={pageConnectionRows(page)} />
             )}
           </section>
         )}

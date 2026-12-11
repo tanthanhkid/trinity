@@ -718,14 +718,13 @@
 
   html[data-motion] .ibx-row { transition: background-color 0.15s ease-out; }
   html[data-motion] .ibx-row::before { transition: opacity 0.2s, transform 0.32s var(--am-enter, cubic-bezier(0.16, 1, 0.3, 1)); }
-  html[data-motion] .ibx-row:hover .ibx-ava { transform: translateY(-1px); }
   html[data-motion] .ibx-ava { transition: transform 0.2s var(--am-enter, ease-out); }
-  html[data-motion] .ibx-group li { animation: ibx-in 0.34s var(--am-enter, ease-out) backwards; }
-  html[data-motion] .ibx-group li:nth-child(2) { animation-delay: 30ms; }
-  html[data-motion] .ibx-group li:nth-child(3) { animation-delay: 60ms; }
-  html[data-motion] .ibx-group li:nth-child(4) { animation-delay: 90ms; }
-  html[data-motion] .ibx-group li:nth-child(5) { animation-delay: 120ms; }
-  html[data-motion] .ibx-group li:nth-child(n+6) { animation-delay: 150ms; }
+  html[data-motion][data-enter] .ibx-group li { animation: ibx-in 0.34s var(--am-enter, ease-out) backwards; }
+  html[data-motion][data-enter] .ibx-group li:nth-child(2) { animation-delay: 30ms; }
+  html[data-motion][data-enter] .ibx-group li:nth-child(3) { animation-delay: 60ms; }
+  html[data-motion][data-enter] .ibx-group li:nth-child(4) { animation-delay: 90ms; }
+  html[data-motion][data-enter] .ibx-group li:nth-child(5) { animation-delay: 120ms; }
+  html[data-motion][data-enter] .ibx-group li:nth-child(n+6) { animation-delay: 150ms; }
   html[data-motion] .ibx-pulse::after { animation: ibx-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite; }
   html[data-motion] .ibx-live-dot::after { animation: ibx-ping 2.4s cubic-bezier(0, 0, 0.2, 1) infinite; }
   html[data-motion] .ibx-live[data-busy] .ibx-live-dot::after { animation-duration: 1s; }
@@ -735,11 +734,11 @@
   html[data-motion] .ibx-art-core::before { animation: ibx-breathe 3.6s ease-in-out infinite; }
   html[data-motion] .ibx-art-sat[data-n="1"] { animation: ibx-float 4.2s ease-in-out infinite; }
   html[data-motion] .ibx-art-sat[data-n="2"] { animation: ibx-float 5s ease-in-out -1.6s infinite; }
-  html[data-motion] .ibx-idle-inner > * { animation: ibx-rise 0.46s var(--am-enter, ease-out) backwards; }
-  html[data-motion] .ibx-idle-inner > :nth-child(2) { animation-delay: 50ms; }
-  html[data-motion] .ibx-idle-inner > :nth-child(3) { animation-delay: 90ms; }
-  html[data-motion] .ibx-idle-inner > :nth-child(4) { animation-delay: 140ms; }
-  html[data-motion] .ibx-idle-inner > :nth-child(n+5) { animation-delay: 190ms; }
+  html[data-motion][data-enter] .ibx-idle-inner > * { animation: ibx-rise 0.46s var(--am-enter, ease-out) backwards; }
+  html[data-motion][data-enter] .ibx-idle-inner > :nth-child(2) { animation-delay: 50ms; }
+  html[data-motion][data-enter] .ibx-idle-inner > :nth-child(3) { animation-delay: 90ms; }
+  html[data-motion][data-enter] .ibx-idle-inner > :nth-child(4) { animation-delay: 140ms; }
+  html[data-motion][data-enter] .ibx-idle-inner > :nth-child(n+5) { animation-delay: 190ms; }
   html[data-motion] .ibx-stat::after { transition: width 0.32s var(--am-enter, ease-out); }
   html[data-motion] .ibx-stat:hover::after { width: 48px; }
   html[data-motion] .ibx-await, html[data-motion] .ibx-cta { transition: background-color 0.15s, border-color 0.15s, color 0.15s, transform 0.15s; }

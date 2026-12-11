@@ -102,4 +102,12 @@
     transition: transform 0.16s var(--am-enter), box-shadow 0.16s, background-color 0.16s, color 0.16s;
   }
   html[data-motion] main a.group\/button:hover, html[data-motion] main [data-slot="button"]:hover:not(:disabled) { transform: translateY(-1px); }
+
+  /* 8. Nền nhiều lớp (styles/app-depth.css): cực quang trôi rất chậm. */
+  @keyframes am-aurora { 0% { transform: translate3d(0, 0, 0) scale(1); } 50% { transform: translate3d(-2%, 1.5%, 0) scale(1.06); } 100% { transform: translate3d(2%, -1%, 0) scale(1.03); } }
+  html[data-motion][data-ui="app"] [data-slot="sidebar-inset"]::before { animation: am-aurora 28s ease-in-out infinite alternate; }
+
+  /* 9. Ô chỉ số (styles/ax-kpi.css): icon chìm xoay vào khi ô hiện. */
+  @keyframes am-wm { from { opacity: 0; transform: rotate(-40deg) scale(0.7); } }
+  html[data-motion] .ax-kpi .ax-kpi-wm { animation: am-wm 0.9s var(--am-enter) 0.25s backwards; }
 }

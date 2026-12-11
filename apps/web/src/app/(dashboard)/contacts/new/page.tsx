@@ -7,14 +7,13 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
 import { useMutation } from "@tanstack/react-query"
 import { toast } from "sonner"
-import { Loader2, ArrowLeft, Save } from "lucide-react"
+import {
+  Loader2, ArrowLeft, Save, Phone, PhoneCall, UserRound, CircleCheck, Circle, Megaphone, CalendarHeart, Briefcase, BellRing, Sparkles,
+} from "lucide-react"
 import {
   Accordion, AccordionContent, AccordionItem, AccordionTrigger,
 } from "@/components/ui/accordion"
 import { Button } from "@/components/ui/button"
-import {
-  Card, CardContent, CardHeader, CardTitle,
-} from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { FieldError } from "@/components/ui/field"
@@ -34,6 +33,8 @@ import { VnDateInput } from "@/components/ui/vn-date-input"
 import { VnDateTimeInput } from "@/components/ui/vn-datetime-input"
 import { errorMessage } from "@/lib/error-messages"
 import { CONTACT_GENDERS } from "@/lib/contact-gender"
+import { ModuleIcon } from "@/components/ui/module-icon"
+import { cn } from "@/lib/utils"
 
 /**
  * Form tạo contact mới.
@@ -86,6 +87,65 @@ interface CreateContactResponse {
 
 const GENDERS = CONTACT_GENDERS
 
+const PHONE_RE = /^(0|\+84)\d{9}$/
+
+/** Khối của form: số bước + tiêu đề + một câu nói khối này để làm gì. */
+function FormSection({ step, title, desc, children }: { step: number; title: string; desc: string; children: React.ReactNode }) {
+  return (
+    <section className="ax-card ncf-section p-5 max-sm:p-4">
+      <header className="mb-5 flex items-start gap-3">
+        <span className="ncf-step" aria-hidden>{step}</span>
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-ax-ink">{title}</h2>
+          <p className="mt-0.5 text-sm text-ax-ink-3">{desc}</p>
+        </div>
+      </header>
+      {children}
+    </section>
+  )
+}
+
+/** Một trường: nhãn (bắt buộc / tuỳ chọn) · ô nhập · gợi ý hoặc lỗi ngay dưới ô. */
+function Field({
+  htmlFor, label, required, optional, hint, error, className, children,
+}: {
+  htmlFor?: string; label: string; required?: boolean; optional?: boolean; hint?: string; error?: string
+  className?: string; children: React.ReactNode
+}) {
+  return (
+    <div className={cn("flex flex-col gap-1.5", className)}>
+      <Label htmlFor={htmlFor} className="text-sm font-medium text-ax-ink">
+        {label}
+        {required && <span className="text-destructive" aria-hidden>*</span>}
+        {optional && <span className="ml-1 rounded-full bg-ax-sunken px-2 py-px text-xs font-normal text-ax-ink-3">tuỳ chọn</span>}
+      </Label>
+      {children}
+      {error ? <FieldError>{error}</FieldError> : hint ? <p className="text-xs text-ax-ink-3">{hint}</p> : null}
+    </div>
+  )
+}
+
+/** Ô nhập có icon bên trái và dấu ✓ bên phải khi giá trị đã hợp lệ. */
+function IconInput({ icon: Icon, ok, children }: { icon: React.ElementType; ok?: boolean; children: React.ReactNode }) {
+  return (
+    <div className="ncf-input relative">
+      <Icon className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ax-ink-3" aria-hidden />
+      {children}
+      {ok && <CircleCheck className="ncf-ok pointer-events-none absolute top-1/2 right-3.5 size-4 -translate-y-1/2 text-ax-success" aria-hidden />}
+    </div>
+  )
+}
+
+/** Tên viết tắt cho ảnh đại diện xem trước. */
+function initialsOf(name?: string) {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return ""
+  const a = parts.length > 1 ? parts[parts.length - 2][0] : ""
+  return (a + parts[parts.length - 1][0]).toUpperCase()
+}
+
+const INPUT = "h-11 rounded-xl pl-10 pr-10 text-[15px]"
+
 function NewContactForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -127,6 +187,15 @@ function NewContactForm() {
   const gender = watch("gender")
   const dealAssignedTo = watch("deal_assigned_to")
   const birthday = watch("birthday")
+  const phone = watch("phone")
+  const phone2 = watch("phone_2")
+  const fullName = watch("full_name")
+  const email = watch("email")
+  const address = watch("current_address")
+  const company = watch("company_name")
+  const jobTitle = watch("job_title")
+  const reminderAt = watch("reminder_at")
+  const reminderNotes = watch("reminder_notes")
 
   // Nguồn khoá: tìm option theo value (vd "facebook"). null khi không truyền
   // param hoặc option chưa tồn tại trên môi trường → fallback dropdown tự chọn.
@@ -176,95 +245,135 @@ function NewContactForm() {
   }
   if (!allowed) return <Forbidden message="Cần quyền Thêm khách hàng." />
 
+  // Chỉ để HIỂN THỊ (xem trước + đếm ô đã điền); kiểm hợp lệ thật vẫn là zod ở trên.
+  const phoneOk = PHONE_RE.test((phone ?? "").trim())
+  const phone2Ok = !!phone2 && PHONE_RE.test(phone2.trim())
+  const sourceLabel = lockedSource?.label ?? sources.find((o) => o.id === sourceId)?.label
+  const stageLabel = stages.find((o) => o.id === stageId)?.label
+  const statusLabel = statuses.find((o) => o.id === contactStatusId)?.label
+  const ready = phoneOk && !!sourceLabel
+  const filled = (...v: unknown[]) => v.filter((x) => typeof x === "string" ? x.trim() !== "" : x != null).length
+  const personalCount = filled(birthday, gender, address, email)
+  const workCount = filled(company, jobTitle)
+  const reminderCount = filled(reminderAt, reminderNotes)
+  const initials = initialsOf(fullName)
+
+  const MORE = [
+    { value: "personal", icon: CalendarHeart, title: "Thông tin cá nhân", sub: "Ngày sinh, giới tính, địa chỉ, email", count: personalCount },
+    { value: "work", icon: Briefcase, title: "Thông tin công việc", sub: "Công ty, chức danh", count: workCount },
+    { value: "reminder", icon: BellRing, title: "Nhắc việc", sub: "Hẹn ngày giờ nhắc chăm sóc khách", count: reminderCount },
+  ] as const
+
+  const moreTrigger = (m: (typeof MORE)[number]) => (
+    <AccordionTrigger className="ncf-more-trigger rounded-xl px-4 py-3.5 hover:no-underline max-sm:min-h-11">
+      <span className="flex min-w-0 flex-1 items-center gap-3">
+        <span className="ncf-more-ico" aria-hidden><m.icon className="size-[18px]" /></span>
+        <span className="min-w-0 text-left">
+          <span className="block font-semibold text-ax-ink">{m.title}</span>
+          <span className="block truncate text-xs font-normal text-ax-ink-3">{m.sub}</span>
+        </span>
+        {m.count > 0 && <span className="ml-auto mr-2 shrink-0 rounded-full bg-ax-primary-soft px-2.5 py-0.5 text-xs font-semibold text-ax-primary-ink">Đã điền {m.count}</span>}
+      </span>
+    </AccordionTrigger>
+  )
+
   return (
-    <div className="mx-auto max-w-5xl space-y-4">
+    <div className="ncf mx-auto max-w-5xl space-y-5">
       <Link
         href="/contacts"
         className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground w-fit max-sm:min-h-11"
       >
         <ArrowLeft className="h-4 w-4" /> Quay lại khách hàng
       </Link>
-      <h1 className="text-3xl font-bold max-sm:text-2xl">Thêm khách hàng mới</h1>
-      {/* 2 cột (form chính + rail hướng dẫn) — Rail xếp XUỐNG DƯỚI form trên màn hẹp. */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)] lg:items-start">
+      <header className="flex items-start gap-4">
+        <ModuleIcon module="contacts" size="xl" className="max-sm:hidden" />
+        <div className="min-w-0">
+          <h1 className="text-3xl font-bold tracking-[-0.02em] text-ax-ink max-sm:text-2xl">Thêm khách hàng mới</h1>
+          <p className="mt-1 text-sm text-ax-ink-2">
+            Chỉ cần <b className="font-semibold text-ax-ink">số điện thoại</b> và <b className="font-semibold text-ax-ink">nguồn khách</b> là lưu được — phần còn lại điền sau cũng được.
+          </p>
+        </div>
+      </header>
+      {/* 2 cột (form chính + cột xem trước) — cột xem trước xếp XUỐNG DƯỚI form trên màn hẹp. */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)] lg:items-start">
       <form
         onSubmit={handleSubmit((data) => mutation.mutate(data))}
         className="space-y-4"
       >
-        <Card className="shadow-[0_4px_16px_rgba(0,0,0,0.06)] rounded-2xl">
-          <CardHeader>
-            <CardTitle>Thông tin bắt buộc</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="phone">
-                Số điện thoại <span className="text-destructive" aria-hidden>*</span>
-              </Label>
-              <Input
-                id="phone"
-                placeholder="0900000001"
-                inputMode="tel"
-                pattern="[0-9+]*"
-                {...register("phone")}
-              />
-              {errors.phone && (
-                <FieldError>{errors.phone.message}</FieldError>
-              )}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="phone_2">Số điện thoại 2 (dự phòng)</Label>
-              <Input
-                id="phone_2"
-                placeholder="0900000003 (tuỳ chọn)"
-                inputMode="tel"
-                pattern="[0-9+]*"
-                {...register("phone_2")}
-              />
-              {errors.phone_2 && (
-                <FieldError>{errors.phone_2.message}</FieldError>
-              )}
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="full_name">Họ và tên</Label>
-              <Input
-                id="full_name"
-                placeholder="Nhập họ và tên"
-                {...register("full_name")}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label>
-                Nguồn (Thủ công) <span className="text-destructive" aria-hidden>*</span>
-              </Label>
+        <FormSection step={1} title="Liên hệ" desc="Số điện thoại dùng để nhận ra khách ở mọi kênh, không sửa được sau khi tạo.">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field htmlFor="phone" label="Số điện thoại" required error={errors.phone?.message} hint="Bắt đầu bằng 0 hoặc +84, đủ 10 số">
+              <IconInput icon={Phone} ok={phoneOk}>
+                <Input
+                  id="phone"
+                  placeholder="0900000001"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  pattern="[0-9+]*"
+                  className={INPUT}
+                  aria-invalid={!!errors.phone}
+                  {...register("phone")}
+                />
+              </IconInput>
+            </Field>
+            <Field htmlFor="phone_2" label="Số dự phòng" optional error={errors.phone_2?.message}>
+              <IconInput icon={PhoneCall} ok={phone2Ok}>
+                <Input
+                  id="phone_2"
+                  placeholder="0900000003"
+                  inputMode="tel"
+                  pattern="[0-9+]*"
+                  className={INPUT}
+                  aria-invalid={!!errors.phone_2}
+                  {...register("phone_2")}
+                />
+              </IconInput>
+            </Field>
+            <Field htmlFor="full_name" label="Họ và tên" optional className="sm:col-span-2">
+              <IconInput icon={UserRound}>
+                <Input
+                  id="full_name"
+                  placeholder="Nhập họ và tên"
+                  autoComplete="name"
+                  className={INPUT}
+                  {...register("full_name")}
+                />
+              </IconInput>
+            </Field>
+          </div>
+        </FormSection>
+
+        <FormSection step={2} title="Nguồn & người phụ trách" desc="Khách đến từ đâu, ai chăm sóc và đang ở bước nào.">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field
+              htmlFor="source_id"
+              label="Nguồn khách"
+              required
+              className="sm:col-span-2"
+              error={errors.source_id?.message}
+              hint={lockedSource ? "Nguồn được gán sẵn." : "Chọn nguồn có sẵn hoặc gõ tên nguồn mới (Quản trị thêm được nguồn mới)."}
+            >
               {lockedSource ? (
-                <>
-                  <Input value={lockedSource.label} disabled readOnly className="bg-muted" />
-                  <p className="text-xs text-muted-foreground">
-                    Nguồn được gán sẵn.
-                  </p>
-                </>
+                <IconInput icon={Megaphone} ok>
+                  <Input value={lockedSource.label} disabled readOnly className={cn(INPUT, "bg-muted")} />
+                </IconInput>
               ) : (
-                <>
-                  <p className="text-xs text-muted-foreground">
-                    Chọn nguồn có sẵn hoặc gõ tên nguồn mới (Quản trị thêm được nguồn mới).
-                  </p>
-                  <SourcePicker
-                    id="source_id"
-                    value={sourceId ? String(sourceId) : ""}
-                    onChange={(v) => setValue("source_id", v ? Number(v) : 0, { shouldValidate: true })}
-                    options={sources}
-                  />
-                </>
+                <SourcePicker
+                  id="source_id"
+                  value={sourceId ? String(sourceId) : ""}
+                  onChange={(v) => setValue("source_id", v ? Number(v) : 0, { shouldValidate: true })}
+                  options={sources}
+                />
               )}
-              {errors.source_id && (
-                <FieldError>
-                  {errors.source_id.message}
-                </FieldError>
-              )}
-            </div>
+            </Field>
             {canAssignDeal && (
-              <div className="flex flex-col gap-1.5">
-                <Label>Gán thương vụ cho người phụ trách</Label>
+              <Field
+                label="Gán thương vụ cho người phụ trách"
+                optional
+                className="sm:col-span-2"
+                error={errors.deal_assigned_to?.message}
+                hint="Chọn người phụ trách để tự tạo thương vụ và chia sẻ khách hàng với người được gán."
+              >
                 <DealAssigneePicker
                   value={dealAssignedTo}
                   invalid={!!errors.deal_assigned_to}
@@ -272,82 +381,72 @@ function NewContactForm() {
                     setValue("deal_assigned_to", next, { shouldValidate: true })
                   }}
                 />
-                {errors.deal_assigned_to && (
-                  <FieldError>{errors.deal_assigned_to.message}</FieldError>
-                )}
-                <p className="text-xs text-muted-foreground">
-                  Chọn người phụ trách để tự tạo thương vụ và chia sẻ khách hàng với người được gán.
-                </p>
-              </div>
+              </Field>
             )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="flex flex-col gap-1.5">
-                <Label>Giai đoạn</Label>
-                <Select
-                  value={stageId ? String(stageId) : ""}
-                  onValueChange={(v) =>
-                    setValue(
-                      "stage_id",
-                      v ? Number(v) : undefined,
-                    )
-                  }
-                  items={stages.map((o) => ({ value: String(o.id), label: o.label }))}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Mặc định: Mới">
-                      {(v) => {
-                        if (typeof v !== "string" || !v) return null
-                        return stages.find((o) => String(o.id) === v)?.label ?? null
-                      }}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {stages.map((o) => (
-                      <SelectItem key={o.id} value={String(o.id)}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label>Trạng thái chi tiết</Label>
-                <Select
-                  value={contactStatusId ? String(contactStatusId) : ""}
-                  onValueChange={(v) =>
-                    setValue(
-                      "contact_status_id",
-                      v ? Number(v) : undefined,
-                    )
-                  }
-                  items={statuses.map((o) => ({ value: String(o.id), label: o.label }))}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="Chưa chọn">
-                      {(v) => {
-                        if (typeof v !== "string" || !v) return null
-                        return statuses.find((o) => String(o.id) === v)?.label ?? null
-                      }}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {statuses.map((o) => (
-                      <SelectItem key={o.id} value={String(o.id)}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+            <Field label="Giai đoạn" optional>
+              <Select
+                value={stageId ? String(stageId) : ""}
+                onValueChange={(v) =>
+                  setValue(
+                    "stage_id",
+                    v ? Number(v) : undefined,
+                  )
+                }
+                items={stages.map((o) => ({ value: String(o.id), label: o.label }))}
+              >
+                <SelectTrigger className="h-11 w-full rounded-xl">
+                  <SelectValue placeholder="Mặc định: Mới">
+                    {(v) => {
+                      if (typeof v !== "string" || !v) return null
+                      return stages.find((o) => String(o.id) === v)?.label ?? null
+                    }}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {stages.map((o) => (
+                    <SelectItem key={o.id} value={String(o.id)}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Trạng thái chi tiết" optional>
+              <Select
+                value={contactStatusId ? String(contactStatusId) : ""}
+                onValueChange={(v) =>
+                  setValue(
+                    "contact_status_id",
+                    v ? Number(v) : undefined,
+                  )
+                }
+                items={statuses.map((o) => ({ value: String(o.id), label: o.label }))}
+              >
+                <SelectTrigger className="h-11 w-full rounded-xl">
+                  <SelectValue placeholder="Chưa chọn">
+                    {(v) => {
+                      if (typeof v !== "string" || !v) return null
+                      return statuses.find((o) => String(o.id) === v)?.label ?? null
+                    }}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {statuses.map((o) => (
+                    <SelectItem key={o.id} value={String(o.id)}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
+        </FormSection>
 
+        <section className="ax-card ncf-section p-2">
+          <p className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wide text-ax-ink-3 uppercase">Thêm chi tiết · tuỳ chọn</p>
         <Accordion multiple className="w-full">
-          <AccordionItem value="personal">
-            <AccordionTrigger className="rounded-lg px-4 max-sm:min-h-11">
-              Thông tin cá nhân
-            </AccordionTrigger>
+          <AccordionItem value="personal" className="border-none">
+            {moreTrigger(MORE[0])}
             <AccordionContent className="px-4 pt-2">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="flex flex-col gap-1.5">
@@ -406,10 +505,8 @@ function NewContactForm() {
             </AccordionContent>
           </AccordionItem>
 
-          <AccordionItem value="work">
-            <AccordionTrigger className="rounded-lg px-4 max-sm:min-h-11">
-              Thông tin công việc
-            </AccordionTrigger>
+          <AccordionItem value="work" className="border-none">
+            {moreTrigger(MORE[1])}
             <AccordionContent className="px-4 pt-2">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="flex flex-col gap-1.5">
@@ -432,17 +529,15 @@ function NewContactForm() {
             </AccordionContent>
           </AccordionItem>
 
-          <AccordionItem value="reminder">
-            <AccordionTrigger className="rounded-lg px-4 max-sm:min-h-11">
-              Nhắc việc
-            </AccordionTrigger>
+          <AccordionItem value="reminder" className="border-none">
+            {moreTrigger(MORE[2])}
             <AccordionContent className="px-4 pt-2 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="reminder_at">Lịch hẹn nhắc</Label>
                   <VnDateTimeInput
                     id="reminder_at"
-                    value={watch("reminder_at")}
+                    value={reminderAt}
                     onChange={(v) => setValue("reminder_at", v, { shouldDirty: true })}
                   />
                 </div>
@@ -459,8 +554,16 @@ function NewContactForm() {
             </AccordionContent>
           </AccordionItem>
         </Accordion>
+        </section>
 
-        <MobileActionBar className="sm:gap-3 sm:pt-2">
+        <MobileActionBar className="ncf-bar sm:items-center sm:gap-3">
+          <p className="mr-auto flex items-center gap-2 text-sm max-sm:hidden" aria-live="polite">
+            {ready ? (
+              <><CircleCheck className="size-4 text-ax-success" aria-hidden /><span className="font-medium text-ax-ink">Đủ thông tin để lưu</span></>
+            ) : (
+              <><Sparkles className="size-4 text-ax-ink-3" aria-hidden /><span className="text-ax-ink-3">Còn thiếu: {[!phoneOk && "số điện thoại", !sourceLabel && "nguồn khách"].filter(Boolean).join(", ")}</span></>
+            )}
+          </p>
           <Button
             type="button"
             variant="ghost"
@@ -472,7 +575,7 @@ function NewContactForm() {
           </Button>
           <Button
             type="submit"
-            className="h-11"
+            className="h-11 px-6"
             disabled={mutation.isPending}
           >
             {mutation.isPending ? (
@@ -485,19 +588,47 @@ function NewContactForm() {
         </MobileActionBar>
       </form>
 
-      {/* Rail phải — hướng dẫn tĩnh, KHÔNG có logic/state riêng nên không rủi ro
-          với luồng submit của form bên trái. */}
+      {/* Cột phải — XEM TRƯỚC thẻ khách đang tạo (chỉ đọc giá trị form) + hai điều kiện để lưu + lưu ý.
+          Không có logic/state riêng nên không rủi ro với luồng submit của form bên trái. */}
       <aside className="space-y-4 lg:sticky lg:top-4">
-        <Card className="shadow-[0_4px_16px_rgba(0,0,0,0.06)] rounded-2xl bg-[var(--color-app-primary-soft)] border-none">
-          <CardContent className="space-y-2 pt-6 text-sm text-[var(--color-app-primary-ink)]">
-            <p className="font-semibold">Trước khi lưu</p>
-            <ul className="list-disc space-y-1 pl-4">
+        <div className="ncf-preview" aria-label="Xem trước khách hàng">
+          <p className="text-xs font-semibold tracking-wide text-white/70 uppercase">Xem trước</p>
+          <div className="mt-3 flex items-center gap-3">
+            <span className="ncf-avatar" aria-hidden>{initials || <UserRound className="size-6" />}</span>
+            <div className="min-w-0">
+              <p className="truncate text-lg font-semibold text-white">{fullName?.trim() || "Khách chưa có tên"}</p>
+              <p className="truncate text-sm text-white/75 tabular-nums">{phone?.trim() || "Chưa có số điện thoại"}</p>
+            </div>
+          </div>
+          <div className="mt-4 flex flex-wrap gap-1.5">
+            <span className="ncf-chip">{sourceLabel ?? "Chưa chọn nguồn"}</span>
+            <span className="ncf-chip">{stageLabel ?? "Mới"}</span>
+            {statusLabel && <span className="ncf-chip">{statusLabel}</span>}
+          </div>
+        </div>
+
+        <div className="ax-card p-4">
+          <p className="text-sm font-semibold text-ax-ink">Để lưu được</p>
+          <ul className="mt-2 space-y-2 text-sm">
+            {[
+              { ok: phoneOk, label: "Số điện thoại hợp lệ" },
+              { ok: !!sourceLabel, label: "Đã chọn nguồn khách" },
+            ].map((c) => (
+              <li key={c.label} className={cn("flex items-center gap-2", c.ok ? "text-ax-ink" : "text-ax-ink-3")}>
+                {c.ok ? <CircleCheck className="ncf-ok size-4 text-ax-success" aria-hidden /> : <Circle className="size-4" aria-hidden />}
+                {c.label}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4 border-t border-ax-line pt-3 text-xs text-ax-ink-3">
+            <p className="font-semibold text-ax-ink-2">Trước khi lưu</p>
+            <ul className="mt-1.5 list-disc space-y-1 pl-4">
               <li>Số điện thoại là bắt buộc và không sửa được sau khi tạo.</li>
               <li>Điền càng đủ thông tin, việc chăm sóc khách càng chính xác.</li>
               <li>Khách hàng trùng SĐT với người khác sẽ bị từ chối lưu.</li>
             </ul>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </aside>
       </div>
     </div>

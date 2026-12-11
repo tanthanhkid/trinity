@@ -1,0 +1,63 @@
+/* ============================================================================
+   NỀN VÙNG NỘI DUNG NHIỀU LỚP (12/2026) — chồng lên `--ax-grad-page` sẵn có của `[data-slot="sidebar-inset"]`.
+   ::before = cực quang 6 quầng màu lệch nhau (xanh thép chủ đạo + cyan, tím, đào, ngọc rất nhạt) mờ dần xuống dưới.
+   ::after  = lưới mảnh + hạt nhiễu, chỉ hiện quanh đỉnh trang (mask) — tạo chiều sâu, khử vệt banding của gradient.
+   Nằm dưới nội dung (isolation + z-index:-1), không bắt chuột. Chuyển động trôi chậm ở styles/app-motion.css.
+   ========================================================================== */
+html[data-ui="app"] [data-slot="sidebar-inset"] { isolation: isolate; }
+html[data-ui="app"] [data-slot="sidebar-inset"]::before,
+html[data-ui="app"] [data-slot="sidebar-inset"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: min(900px, 100%);
+  z-index: -1;
+  pointer-events: none;
+}
+html[data-ui="app"] [data-slot="sidebar-inset"]::before {
+  background:
+    radial-gradient(34% 52% at 6% -4%, rgba(58, 117, 166, 0.30), transparent 72%),
+    radial-gradient(26% 40% at 30% -10%, rgba(56, 189, 248, 0.20), transparent 72%),
+    radial-gradient(30% 44% at 58% -2%, rgba(129, 140, 248, 0.17), transparent 72%),
+    radial-gradient(28% 46% at 94% -6%, rgba(111, 163, 207, 0.32), transparent 72%),
+    radial-gradient(22% 32% at 78% 22%, rgba(251, 146, 120, 0.11), transparent 72%),
+    radial-gradient(36% 30% at 22% 30%, rgba(45, 212, 191, 0.08), transparent 72%),
+    conic-gradient(from 210deg at 70% -10%, rgba(58, 117, 166, 0.10), rgba(167, 139, 250, 0.08), rgba(56, 189, 248, 0.06), rgba(58, 117, 166, 0.10));
+  -webkit-mask-image: linear-gradient(#000 30%, rgba(0, 0, 0, 0.55) 60%, transparent);
+  mask-image: linear-gradient(#000 30%, rgba(0, 0, 0, 0.55) 60%, transparent);
+  transform-origin: 50% 0;
+}
+html[data-ui="app"] [data-slot="sidebar-inset"]::after {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.12 0 0 0 0 0.16 0 0 0 0 0.28 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+    linear-gradient(rgba(30, 58, 96, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(30, 58, 96, 0.05) 1px, transparent 1px);
+  background-size: 180px 180px, 36px 36px, 36px 36px;
+  background-position: 0 0, -1px -1px, -1px -1px;
+  opacity: 0.9;
+  -webkit-mask-image: radial-gradient(ellipse 75% 62% at 50% 0%, #000 25%, transparent 78%);
+  mask-image: radial-gradient(ellipse 75% 62% at 50% 0%, #000 25%, transparent 78%);
+}
+/* tối: cùng bố cục, màu sáng hơn trên nền đen, cường độ thấp */
+html[data-ui="app"].dark [data-slot="sidebar-inset"]::before {
+  background:
+    radial-gradient(34% 52% at 6% -4%, rgba(96, 165, 250, 0.16), transparent 72%),
+    radial-gradient(26% 40% at 30% -10%, rgba(34, 211, 238, 0.10), transparent 72%),
+    radial-gradient(30% 44% at 58% -2%, rgba(129, 140, 248, 0.12), transparent 72%),
+    radial-gradient(28% 46% at 94% -6%, rgba(96, 165, 250, 0.14), transparent 72%),
+    radial-gradient(22% 32% at 78% 22%, rgba(251, 146, 120, 0.06), transparent 72%);
+}
+html[data-ui="app"].dark [data-slot="sidebar-inset"]::after {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.12 0 0 0 0 0.16 0 0 0 0 0.28 0 0 0 0.55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"),
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  opacity: 0.6;
+}
+@media (max-width: 640px) {
+  html[data-ui="app"] [data-slot="sidebar-inset"]::before,
+  html[data-ui="app"] [data-slot="sidebar-inset"]::after { height: min(560px, 100%); }
+  html[data-ui="app"] [data-slot="sidebar-inset"]::after { background-size: 180px 180px, 28px 28px, 28px 28px; }
+}

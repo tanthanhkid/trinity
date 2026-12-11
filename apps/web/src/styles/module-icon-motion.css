@@ -1,0 +1,122 @@
+/* ============================================================================
+   ICON ĐỘNG cho icon phân hệ `.app-mod-ico` (menu trái, tiêu đề trang, ô chỉ số, ⌘K…) — 12/2026.
+   Thuộc lớp chuyển động: chỉ chạy khi <html data-motion> và máy không bật «giảm chuyển động».
+   Ba lúc icon cử động:
+     1. vừa hiện ra (mở app / vào trang): nét icon tự vẽ lại;
+     2. rê chuột lên mục chứa nó: ô nảy nhẹ + nét vẽ lại + cử động riêng theo từng icon (kim đồng hồ quay, tên lửa phóng…);
+     3. mục vừa được chọn (`data-active`): chạy cử động riêng một lần.
+   Nhận icon theo class lucide trên <svg> (`lucide-gauge`…), không đổi component. Icon chưa có cử động riêng vẫn có 1 và 2.
+   ========================================================================== */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes mi-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+  @keyframes mi-tile { 0% { transform: none; } 40% { transform: scale(1.12) rotate(-6deg); } 70% { transform: scale(0.97) rotate(2deg); } 100% { transform: none; } }
+
+  html[data-motion] .app-mod-ico { transition: transform 0.35s cubic-bezier(0.34, 1.4, 0.64, 1), background-color 0.15s, color 0.15s; }
+
+  /* 1. vẽ nét khi icon vừa gắn vào trang (menu trái lệch nhịp theo thứ tự mục) */
+  html[data-motion] .app-mod-ico > svg > * { stroke-dasharray: 100; animation: mi-draw 0.9s cubic-bezier(0.65, 0, 0.35, 1) backwards; }
+  html[data-motion] [data-slot="sidebar-menu-item"]:nth-child(2) .app-mod-ico > svg > * { animation-delay: 0.06s; }
+  html[data-motion] [data-slot="sidebar-menu-item"]:nth-child(3) .app-mod-ico > svg > * { animation-delay: 0.12s; }
+  html[data-motion] [data-slot="sidebar-menu-item"]:nth-child(4) .app-mod-ico > svg > * { animation-delay: 0.18s; }
+  html[data-motion] [data-slot="sidebar-menu-item"]:nth-child(5) .app-mod-ico > svg > * { animation-delay: 0.24s; }
+  html[data-motion] [data-slot="sidebar-menu-item"]:nth-child(n+6) .app-mod-ico > svg > * { animation-delay: 0.3s; }
+  /* icon chìm trong ô chỉ số không vẽ nét (đã có xoay vào riêng) */
+  html[data-motion] .app-mod-ico.ax-kpi-wm > svg > * { animation: none; stroke-dasharray: none; }
+
+  /* 2. rê chuột: ô nảy + nét vẽ lại. `--mi` = tên cử động riêng (đặt theo icon ở dưới). */
+  html[data-motion] :is(a, button, [role="tab"], [role="option"], .ax-kpi):hover .app-mod-ico:not(.ax-kpi-wm),
+  html[data-motion] .app-mod-ico:not(.ax-kpi-wm):hover { animation: mi-tile 0.55s cubic-bezier(0.34, 1.4, 0.64, 1); }
+  html[data-motion] :is(a, button, [role="tab"], [role="option"], .ax-kpi):hover .app-mod-ico:not(.ax-kpi-wm) > svg > *,
+  html[data-motion] .app-mod-ico:not(.ax-kpi-wm):hover > svg > * { animation: mi-draw 0.7s cubic-bezier(0.65, 0, 0.35, 1) both; }
+
+  /* ---------- cử động riêng: chạy khi rê chuột HOẶC khi mục vừa được chọn ---------- */
+  /* Tổng quan — kim đồng hồ vọt lên rồi dừng */
+  @keyframes mi-needle { 0% { transform: rotate(-120deg); } 55% { transform: rotate(18deg); } 75% { transform: rotate(-8deg); } 100% { transform: rotate(0); } }
+  html[data-motion] .lucide-gauge > path:first-child { transform-box: view-box; transform-origin: 12px 14px; }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-gauge > path:first-child,
+  html[data-motion] .app-mod-ico:hover .lucide-gauge > path:first-child,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-gauge > path:first-child { animation: mi-needle 0.9s cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+
+  /* Hộp thư — khay nhún như vừa có thư rơi vào */
+  @keyframes mi-drop { 0% { transform: translateY(-3px); } 45% { transform: translateY(2px) scaleY(0.92); } 70% { transform: translateY(-1px); } 100% { transform: none; } }
+  html[data-motion] .lucide-inbox { transform-origin: 50% 100%; }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-inbox,
+  html[data-motion] .app-mod-ico:hover .lucide-inbox,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-inbox { animation: mi-drop 0.7s cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+
+  /* Tự động — hai khối đổi chỗ chạm nhau rồi về */
+  @keyframes mi-flow-a { 50% { transform: translate(2px, 2px); } }
+  @keyframes mi-flow-b { 50% { transform: translate(-2px, -2px); } }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-workflow > rect:first-child,
+  html[data-motion] .app-mod-ico:hover .lucide-workflow > rect:first-child,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-workflow > rect:first-child { animation: mi-flow-a 0.7s ease-in-out both; }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-workflow > rect:last-of-type,
+  html[data-motion] .app-mod-ico:hover .lucide-workflow > rect:last-of-type,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-workflow > rect:last-of-type { animation: mi-flow-b 0.7s ease-in-out both; }
+
+  /* Lịch đăng bài — lật tờ lịch */
+  @keyframes mi-flip { 0% { transform: perspective(60px) rotateX(0); } 50% { transform: perspective(60px) rotateX(-180deg); } 100% { transform: perspective(60px) rotateX(-360deg); } }
+  html[data-motion] :is(a, button, .ax-kpi):hover :is(.lucide-calendar-days, .lucide-calendar),
+  html[data-motion] .app-mod-ico:hover :is(.lucide-calendar-days, .lucide-calendar),
+  html[data-motion] [data-active] > .app-mod-ico :is(.lucide-calendar-days, .lucide-calendar) { animation: mi-flip 0.8s cubic-bezier(0.65, 0, 0.35, 1) both; }
+
+  /* Bắt đầu — tên lửa rung rồi phóng ra góc, quay lại từ góc đối diện */
+  @keyframes mi-launch { 0% { transform: none; } 15% { transform: translate(-1px, 1px) rotate(-4deg); } 25% { transform: translate(1px, -1px) rotate(4deg); } 55% { transform: translate(14px, -14px); opacity: 0; } 56% { transform: translate(-14px, 14px); opacity: 0; } 100% { transform: none; opacity: 1; } }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-rocket,
+  html[data-motion] .app-mod-ico:hover .lucide-rocket,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-rocket { animation: mi-launch 0.95s cubic-bezier(0.65, 0, 0.35, 1) both; }
+  html[data-motion] .app-mod-ico:has(.lucide-rocket) { overflow: hidden; }
+
+  /* Khách hàng — gật đầu chào */
+  @keyframes mi-nod { 0%, 100% { transform: none; } 30% { transform: rotate(-10deg); } 60% { transform: rotate(6deg); } }
+  html[data-motion] :is(a, button, .ax-kpi):hover :is(.lucide-contact-round, .lucide-contact, .lucide-user-round, .lucide-users),
+  html[data-motion] .app-mod-ico:hover :is(.lucide-contact-round, .lucide-contact, .lucide-user-round, .lucide-users),
+  html[data-motion] [data-active] > .app-mod-ico :is(.lucide-contact-round, .lucide-contact, .lucide-user-round, .lucide-users) { transform-origin: 50% 90%; animation: mi-nod 0.7s ease-in-out both; }
+
+  /* Báo cáo — miếng bánh tách ra rồi khớp lại */
+  @keyframes mi-slice { 50% { transform: translate(1.6px, -1.6px); } }
+  html[data-motion] :is(a, button, .ax-kpi):hover :is(.lucide-chart-pie, .lucide-pie-chart) > path:first-child,
+  html[data-motion] .app-mod-ico:hover :is(.lucide-chart-pie, .lucide-pie-chart) > path:first-child,
+  html[data-motion] [data-active] > .app-mod-ico :is(.lucide-chart-pie, .lucide-pie-chart) > path:first-child { animation: mi-slice 0.7s cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+
+  /* Công việc — các cột thẻ nhảy lệch nhịp */
+  @keyframes mi-col { 50% { transform: translateY(-2.5px); } }
+  html[data-motion] :is(a, button, .ax-kpi):hover :is(.lucide-square-kanban, .lucide-kanban-square, .lucide-kanban) > path,
+  html[data-motion] .app-mod-ico:hover :is(.lucide-square-kanban, .lucide-kanban-square, .lucide-kanban) > path,
+  html[data-motion] [data-active] > .app-mod-ico :is(.lucide-square-kanban, .lucide-kanban-square, .lucide-kanban) > path { animation: mi-col 0.5s ease-in-out both; }
+  html[data-motion] :is(.lucide-square-kanban, .lucide-kanban-square, .lucide-kanban) > path:nth-of-type(2) { animation-delay: 0.08s !important; }
+  html[data-motion] :is(.lucide-square-kanban, .lucide-kanban-square, .lucide-kanban) > path:nth-of-type(3) { animation-delay: 0.16s !important; }
+
+  /* Bảng tin — tờ báo lắc nhẹ như vừa lật */
+  @keyframes mi-paper { 0%, 100% { transform: none; } 35% { transform: rotate(-8deg) translateY(-1px); } 70% { transform: rotate(4deg); } }
+  /* Marketing — loa rung */
+  @keyframes mi-shout { 0%, 100% { transform: none; } 20% { transform: rotate(-12deg) scale(1.05); } 40% { transform: rotate(10deg) scale(1.05); } 60% { transform: rotate(-6deg); } 80% { transform: rotate(3deg); } }
+  /* Kết nối — tia điện chớp */
+  @keyframes mi-zap { 0%, 100% { opacity: 1; } 20%, 60% { opacity: 0.15; } 40%, 80% { opacity: 1; } }
+  /* Cài đặt — bánh răng quay nửa vòng */
+  @keyframes mi-spin { from { transform: rotate(0); } to { transform: rotate(180deg); } }
+  /* Sản phẩm, cửa hàng, việc làm — nảy lên */
+  @keyframes mi-hop { 0%, 100% { transform: none; } 40% { transform: translateY(-3px); } 70% { transform: translateY(1px); } }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-newspaper,
+  html[data-motion] .app-mod-ico:hover .lucide-newspaper,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-newspaper { animation: mi-paper 0.7s ease-in-out both; }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-megaphone,
+  html[data-motion] .app-mod-ico:hover .lucide-megaphone,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-megaphone { transform-origin: 30% 60%; animation: mi-shout 0.75s ease-in-out both; }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-plug-zap > path:last-child,
+  html[data-motion] .app-mod-ico:hover .lucide-plug-zap > path:last-child,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-plug-zap > path:last-child { animation: mi-zap 0.6s steps(1) both; }
+  html[data-motion] :is(a, button, .ax-kpi):hover .lucide-settings,
+  html[data-motion] .app-mod-ico:hover .lucide-settings,
+  html[data-motion] [data-active] > .app-mod-ico .lucide-settings { animation: mi-spin 0.8s cubic-bezier(0.34, 1.2, 0.64, 1) both; }
+  html[data-motion] :is(a, button, .ax-kpi):hover :is(.lucide-package, .lucide-store, .lucide-briefcase, .lucide-boxes),
+  html[data-motion] .app-mod-ico:hover :is(.lucide-package, .lucide-store, .lucide-briefcase, .lucide-boxes),
+  html[data-motion] [data-active] > .app-mod-ico :is(.lucide-package, .lucide-store, .lucide-briefcase, .lucide-boxes) { animation: mi-hop 0.6s cubic-bezier(0.34, 1.4, 0.64, 1) both; }
+
+  /* Thanh trên cùng: chuông lắc, tìm kiếm phóng to, tin nhắn nảy khi rê */
+  @keyframes mi-bell { 0%, 100% { transform: none; } 15% { transform: rotate(16deg); } 30% { transform: rotate(-14deg); } 45% { transform: rotate(9deg); } 60% { transform: rotate(-5deg); } }
+  html[data-motion] header button:hover .lucide-bell { transform-origin: 50% 8%; animation: mi-bell 0.8s ease-in-out both; }
+  html[data-motion] header button:hover .lucide-search { animation: mi-hop 0.5s ease-out both; }
+  html[data-motion] header button:hover :is(.lucide-message-square, .lucide-message-circle, .lucide-messages-square) { animation: mi-hop 0.5s ease-out both; }
+  html[data-motion] header :is(a, button):hover :is(.lucide-house, .lucide-home) { animation: mi-hop 0.5s ease-out both; }
+}

@@ -1,0 +1,98 @@
+/* ============================================================================
+   Ô CHỈ SỐ «Tổng quan» — `.ax-kpi` (dashboard-home.tsx `<Kpi>`), đi kèm `.ax-card` (nền, bo góc, bóng giữ nguyên).
+   Màu nhấn theo phân hệ của số (`data-tone` = moduleTone, cùng tông icon menu trái). Lớp trang trí:
+   quầng màu góc phải · icon phân hệ chìm cỡ lớn · vạch nhấn đáy. Số 0/«—» (`data-empty`) nhạt màu để số thật nổi lên.
+   ========================================================================== */
+.ax-kpi {
+  --kpi: #475569; --kpi-soft: #f1f5f9; --kpi-solid: #475569;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 132px;
+  padding: 16px 18px 18px;
+  border: 1px solid color-mix(in srgb, var(--kpi) 14%, transparent);
+}
+.ax-kpi[data-tone="amber"] { --kpi: var(--color-app-mod-amber); --kpi-soft: var(--color-app-mod-amber-soft); --kpi-solid: var(--color-app-mod-amber-solid); }
+.ax-kpi[data-tone="blue"] { --kpi: var(--color-app-mod-blue); --kpi-soft: var(--color-app-mod-blue-soft); --kpi-solid: var(--color-app-mod-blue-solid); }
+.ax-kpi[data-tone="cyan"] { --kpi: var(--color-app-mod-cyan); --kpi-soft: var(--color-app-mod-cyan-soft); --kpi-solid: var(--color-app-mod-cyan-solid); }
+.ax-kpi[data-tone="emerald"] { --kpi: var(--color-app-mod-emerald); --kpi-soft: var(--color-app-mod-emerald-soft); --kpi-solid: var(--color-app-mod-emerald-solid); }
+.ax-kpi[data-tone="fuchsia"] { --kpi: var(--color-app-mod-fuchsia); --kpi-soft: var(--color-app-mod-fuchsia-soft); --kpi-solid: var(--color-app-mod-fuchsia-solid); }
+.ax-kpi[data-tone="green"] { --kpi: var(--color-app-mod-green); --kpi-soft: var(--color-app-mod-green-soft); --kpi-solid: var(--color-app-mod-green-solid); }
+.ax-kpi[data-tone="indigo"] { --kpi: var(--color-app-mod-indigo); --kpi-soft: var(--color-app-mod-indigo-soft); --kpi-solid: var(--color-app-mod-indigo-solid); }
+.ax-kpi[data-tone="lime"] { --kpi: var(--color-app-mod-lime); --kpi-soft: var(--color-app-mod-lime-soft); --kpi-solid: var(--color-app-mod-lime-solid); }
+.ax-kpi[data-tone="orange"] { --kpi: var(--color-app-mod-orange); --kpi-soft: var(--color-app-mod-orange-soft); --kpi-solid: var(--color-app-mod-orange-solid); }
+.ax-kpi[data-tone="pink"] { --kpi: var(--color-app-mod-pink); --kpi-soft: var(--color-app-mod-pink-soft); --kpi-solid: var(--color-app-mod-pink-solid); }
+.ax-kpi[data-tone="purple"] { --kpi: var(--color-app-mod-purple); --kpi-soft: var(--color-app-mod-purple-soft); --kpi-solid: var(--color-app-mod-purple-solid); }
+.ax-kpi[data-tone="red"] { --kpi: var(--color-app-mod-red); --kpi-soft: var(--color-app-mod-red-soft); --kpi-solid: var(--color-app-mod-red-solid); }
+.ax-kpi[data-tone="rose"] { --kpi: var(--color-app-mod-rose); --kpi-soft: var(--color-app-mod-rose-soft); --kpi-solid: var(--color-app-mod-rose-solid); }
+.ax-kpi[data-tone="sky"] { --kpi: var(--color-app-mod-sky); --kpi-soft: var(--color-app-mod-sky-soft); --kpi-solid: var(--color-app-mod-sky-solid); }
+.ax-kpi[data-tone="slate"] { --kpi: var(--color-app-mod-slate); --kpi-soft: var(--color-app-mod-slate-soft); --kpi-solid: var(--color-app-mod-slate-solid); }
+.ax-kpi[data-tone="teal"] { --kpi: var(--color-app-mod-teal); --kpi-soft: var(--color-app-mod-teal-soft); --kpi-solid: var(--color-app-mod-teal-solid); }
+.ax-kpi[data-tone="violet"] { --kpi: var(--color-app-mod-violet); --kpi-soft: var(--color-app-mod-violet-soft); --kpi-solid: var(--color-app-mod-violet-solid); }
+.ax-kpi[data-tone="yellow"] { --kpi: var(--color-app-mod-yellow); --kpi-soft: var(--color-app-mod-yellow-soft); --kpi-solid: var(--color-app-mod-yellow-solid); }
+/* quầng màu: hai lớp lệch nhau để có chiều sâu, không phải một mảng phẳng */
+.ax-kpi::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(70% 90% at 100% 0%, color-mix(in srgb, var(--kpi-soft) 95%, transparent), transparent 62%),
+    radial-gradient(50% 60% at 82% 18%, color-mix(in srgb, var(--kpi) 10%, transparent), transparent 70%),
+    linear-gradient(180deg, transparent 55%, color-mix(in srgb, var(--kpi-soft) 35%, transparent));
+}
+/* vạch nhấn đáy, dài ra khi rê chuột */
+.ax-kpi::after {
+  content: "";
+  position: absolute;
+  left: 18px;
+  bottom: 0;
+  width: 28px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(90deg, var(--kpi-solid), color-mix(in srgb, var(--kpi) 45%, transparent));
+  transition: width 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ax-kpi:hover::after { width: 64px; }
+.ax-kpi-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.ax-kpi-label { font-size: 0.875rem; font-weight: 600; line-height: 1.35; color: var(--color-ax-ink-2, #4b5563); padding-top: 2px; }
+.ax-kpi-top .app-mod-ico { box-shadow: 0 6px 14px -8px var(--kpi), inset 0 0 0 1px color-mix(in srgb, var(--kpi) 18%, transparent); }
+.ax-kpi-num {
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: 2.125rem;
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ax-ink, #17181c);
+}
+.ax-kpi[data-empty] .ax-kpi-num { color: color-mix(in srgb, var(--color-ax-ink-3, #6b7280) 70%, transparent); }
+.ax-kpi-note { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 0.875rem; color: var(--color-ax-ink-3, #6b7280); }
+.ax-kpi-note::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--kpi); opacity: 0.7; flex: none; }
+/* icon phân hệ chìm: cỡ lớn, nghiêng, gần như trong suốt */
+.ax-kpi .app-mod-ico.ax-kpi-wm {
+  --mod-box: 104px;
+  --mod-glyph: 92px;
+  position: absolute;
+  right: -18px;
+  bottom: -22px;
+  z-index: -1;
+  background: none;
+  color: var(--kpi);
+  opacity: 0.075;
+  transform: rotate(-14deg);
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.3s;
+  pointer-events: none;
+}
+.ax-kpi:hover .app-mod-ico.ax-kpi-wm { transform: rotate(-6deg) scale(1.06); opacity: 0.11; }
+.ax-kpi .app-mod-ico.ax-kpi-wm > svg { stroke-width: 1.4; }
+@media (max-width: 640px) {
+  .ax-kpi { min-height: 118px; padding: 14px 14px 16px; }
+  .ax-kpi-num { font-size: 1.75rem; }
+  .ax-kpi-top .app-mod-ico { --mod-box: 30px; --mod-glyph: 17px; }
+  .ax-kpi .app-mod-ico.ax-kpi-wm { --mod-box: 84px; --mod-glyph: 74px; }
+}

@@ -1,0 +1,121 @@
+/* ============================================================================
+   FORM «Thêm khách hàng mới» (contacts/new/page.tsx, 12/2026) — dáng riêng, prefix `ncf-`.
+   Khối có số bước · ô nhập cao 44px có icon + dấu ✓ khi hợp lệ · mục tuỳ chọn dạng hàng có icon + đếm ô đã điền ·
+   thanh Lưu dính đáy trên máy tính · thẻ xem trước khách đang tạo (nền nhiều lớp cùng họ màu với thẻ hero).
+   ========================================================================== */
+.ncf-section { position: relative; }
+.ncf-step {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, var(--ax-primary, #3a75a6), color-mix(in srgb, var(--ax-primary, #3a75a6) 55%, #8b7aec));
+  box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--ax-primary, #3a75a6) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* ô nhập: nền hơi chìm, rê/đang nhập thì sáng lên + quầng màu chủ đạo */
+.ncf-input input {
+  background: color-mix(in srgb, var(--ax-sunken, #f5f5f3) 70%, var(--card, #fff));
+  transition: background-color 0.16s, border-color 0.16s, box-shadow 0.2s;
+}
+.ncf-input input:hover:not(:disabled) { background: var(--card, #fff); }
+.ncf-input input:focus-visible {
+  background: var(--card, #fff);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--ax-primary, #3a75a6) 16%, transparent);
+}
+.ncf-input:focus-within > svg:first-child { color: var(--ax-primary, #3a75a6); }
+.ncf-input > svg:first-child { transition: color 0.16s; }
+
+/* mục «Thêm chi tiết» */
+.ncf-more-ico {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  color: var(--color-ax-primary-ink, #2b5b85);
+  background: var(--color-ax-primary-soft, #e8f0f7);
+}
+.ncf-more-trigger:hover { background: color-mix(in srgb, var(--ax-sunken, #f5f5f3) 80%, transparent); }
+
+/* thanh Lưu: dính đáy, nền kính mờ (máy tính; điện thoại đã có thanh cố định riêng) */
+@media (min-width: 640px) {
+  .ncf-bar {
+    position: sticky;
+    bottom: 12px;
+    z-index: 10;
+    padding: 10px 12px 10px 16px;
+    border: 1px solid var(--ax-line, #ebebe8);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--card, #fff) 82%, transparent);
+    -webkit-backdrop-filter: blur(14px) saturate(1.4);
+    backdrop-filter: blur(14px) saturate(1.4);
+    box-shadow: 0 18px 40px -22px rgba(30, 40, 80, 0.45);
+  }
+}
+
+/* thẻ xem trước: nhiều lớp màu + lưới hạt, chữ trắng */
+.ncf-preview {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 18px 18px 20px;
+  border-radius: 20px;
+  color: #fff;
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(167, 139, 250, 0.55), transparent 55%),
+    radial-gradient(90% 80% at 0% 100%, rgba(56, 189, 248, 0.45), transparent 60%),
+    radial-gradient(60% 50% at 70% 85%, rgba(251, 146, 120, 0.28), transparent 70%),
+    linear-gradient(150deg, #1f4e79, #2f5f8f 45%, #3b4f9a);
+  box-shadow: 0 24px 50px -24px rgba(31, 78, 121, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.ncf-preview::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 100% 0%, #000, transparent 75%);
+  mask-image: radial-gradient(ellipse 80% 70% at 100% 0%, #000, transparent 75%);
+}
+.ncf-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fff;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.08));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35), 0 10px 22px -12px rgba(0, 0, 0, 0.5);
+}
+.ncf-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes ncf-ok { from { opacity: 0; transform: translateY(-50%) scale(0.4) rotate(-40deg); } }
+  @keyframes ncf-ok-li { from { opacity: 0; transform: scale(0.4) rotate(-40deg); } }
+  .ncf-input .ncf-ok { animation: ncf-ok 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); }
+  li > .ncf-ok { animation: ncf-ok-li 0.4s cubic-bezier(0.34, 1.56, 0.64, 1); }
+  .ncf-avatar { transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); }
+  .ncf-preview:hover .ncf-avatar { transform: rotate(-4deg) scale(1.05); }
+}

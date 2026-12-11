@@ -23,6 +23,7 @@ import { useCanSeeOverview, useDashboardOverview } from './use-dashboard-overvie
 import { AWAITING_LIMIT, useAwaitingConversations, useRecentPostsForPage } from './use-fb-home'
 import { attentionItems, awaitingSummary, countFailedPosts, pageConnectionRows, type ConnTone } from './fb-home-utils'
 import { ModuleIcon } from '@/components/ui/module-icon'
+import { moduleTone } from '@/lib/module-tone'
 
 const nf = (n: number) => n.toLocaleString('vi-VN')
 const noopSubscribe = () => () => {}
@@ -30,16 +31,18 @@ const noopSubscribe = () => () => {}
 const DOT: Record<ConnTone, string> = { ok: 'bg-ax-success', warn: 'bg-ax-warn', bad: 'bg-ax-danger', off: 'bg-ax-ink-3' }
 const BADGE: Record<'warn' | 'bad', string> = { warn: 'bg-ax-warn-soft text-ax-ink', bad: 'bg-ax-danger-soft text-ax-ink' }
 
-/** Ô chỉ số; `module` = phân hệ nguồn của số (ô icon cùng màu menu trái). */
+/** Ô chỉ số; `module` = phân hệ nguồn của số (ô icon + màu nhấn cùng tông menu trái — `styles/ax-kpi.css`).
+ *  Số 0 / «—» hiện màu nhạt để ô có số thật nổi lên; icon phân hệ lặp lại thành hình chìm ở góc. */
 function Kpi({ label, value, note, module }: { label: string; value: string; note?: string; module: string }) {
   return (
-    <div className="ax-card flex flex-col gap-1 px-4 py-3.5">
-      <span className="flex items-center gap-2 text-sm text-ax-ink-2">
-        <ModuleIcon module={module} size="sm" />
-        {label}
+    <div className="ax-card ax-kpi" data-tone={moduleTone(module)} data-empty={value === '0' || value === '—' ? '' : undefined}>
+      <span className="ax-kpi-top">
+        <span className="ax-kpi-label">{label}</span>
+        <ModuleIcon module={module} size="lg" />
       </span>
-      <span className="ax-amount text-2xl font-bold leading-tight text-ax-ink">{value}</span>
-      {note && <span className="text-xs text-ax-ink-3">{note}</span>}
+      <span className="ax-amount ax-kpi-num">{value}</span>
+      {note && <span className="ax-kpi-note">{note}</span>}
+      <ModuleIcon module={module} className="ax-kpi-wm" />
     </div>
   )
 }

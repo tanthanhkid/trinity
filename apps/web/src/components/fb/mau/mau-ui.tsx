@@ -1,7 +1,7 @@
 "use client"
 
 import type { LucideIcon } from "lucide-react"
-import { CalendarDays, ChevronDown, Clock, LayoutTemplate, MessageSquareReply, Pencil, Plus, Workflow } from "lucide-react"
+import { ArrowRight, CalendarDays, ChevronDown, Clock, LayoutTemplate, MessageSquareReply, Pencil, Plus, Star, Workflow } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { Button } from "@/components/ui/button"
 import { buttonVariants } from "@/components/ui/button-variants"
@@ -12,28 +12,36 @@ import { LOAI_MAU, MAU, mauPhoBien, type LoaiMau, type Mau } from "./mau-data"
 export const MAU_ROUTE = "/marketing/tu-dong/mau"
 export const LOAI_ICON: Record<LoaiMau, LucideIcon> = { bl: MessageSquareReply, kb: Workflow, ld: CalendarDays }
 
-/** Thẻ mẫu: nhãn loại, «Phổ biến», tên, một câu «khách làm gì → Fanpage làm gì», thời gian cài. */
+/** Thẻ mẫu: loại (icon màu) · «Phổ biến» · thời gian cài · tên · luồng «Khách làm gì → Fanpage làm gì» tách 2 dòng · lời mời xem thử. */
 export function MauCard({ m }: { m: Mau }) {
   const Icon = LOAI_ICON[m.loai]
+  const i = m.cau.indexOf("→")
+  const khach = i > 0 ? m.cau.slice(0, i).trim() : ""
+  const page = i > 0 ? m.cau.slice(i + 1).trim() : m.cau
   return (
-    <Link href={`${MAU_ROUTE}?mau=${m.id}`} data-testid="mau-card"
-      className="flex h-full flex-col gap-2 rounded-[var(--ax-radius-card)] border border-ax-line bg-ax-surface p-4 shadow-ax-card outline-none transition-colors hover:border-ax-field-border hover:bg-ax-hover focus-visible:shadow-[var(--ax-focus-ring)]">
-      <span className="flex flex-wrap items-center gap-1.5">
-        <span className="inline-flex items-center gap-1 rounded-full border border-ax-line px-2 py-0.5 text-xs font-medium text-ax-ink-2">
-          <Icon className="size-3.5" aria-hidden />{LOAI_MAU[m.loai].label}
-        </span>
-        {m.pho && <span className="rounded-full bg-ax-primary-soft px-2 py-0.5 text-xs font-medium text-ax-primary-ink">Phổ biến</span>}
+    <Link href={`${MAU_ROUTE}?mau=${m.id}`} data-testid="mau-card" data-loai={m.loai} className="mau-card group">
+      <span className="flex items-center gap-1.5">
+        <span className="mau-card-loai"><Icon className="size-3.5" aria-hidden />{LOAI_MAU[m.loai].label}</span>
+        {m.pho && <span className="mau-card-pho"><Star className="size-3" aria-hidden />Phổ biến</span>}
+        <span className="ml-auto inline-flex items-center gap-1 text-xs text-ax-ink-3"><Clock className="size-3.5" aria-hidden />~{m.phut} phút</span>
       </span>
       <b className="text-[16px] leading-snug font-semibold text-ax-ink">{m.ten}</b>
-      <span className="flex-1 text-sm text-ax-ink-2">{m.cau}</span>
-      <span className="inline-flex items-center gap-1 text-xs text-ax-ink-2"><Clock className="size-3.5" aria-hidden />~{m.phut} phút cài</span>
+      {khach ? (
+        <span className="mau-flow">
+          <span className="mau-flow-row"><span className="mau-flow-who">Khách</span><span>{khach}</span></span>
+          <span className="mau-flow-row"><span className="mau-flow-who" data-page="">Fanpage</span><span>{page}</span></span>
+        </span>
+      ) : (
+        <span className="flex-1 text-sm text-ax-ink-2">{m.cau}</span>
+      )}
+      <span className="mau-card-go">Xem thử &amp; dùng<ArrowRight className="size-4" aria-hidden /></span>
     </Link>
   )
 }
 
 export function MauGrid({ list }: { list: readonly Mau[] }) {
   return (
-    <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+    <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 [&>li]:h-full">
       {list.map((m) => <li key={m.id}><MauCard m={m} /></li>)}
     </ul>
   )

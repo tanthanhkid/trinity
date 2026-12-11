@@ -16,6 +16,7 @@
 @import "../styles/ax-kpi.css";
 @import "../styles/contact-form.css";
 @import "../styles/kn-topology.css";
+@import "../styles/mau-library.css";
 /* Lớp chuyển động (12/2026): chỉ chạy khi <html data-motion> — components/app-motion.tsx gắn. */
 @import "../styles/app-motion.css";
 @import "../styles/module-icon-motion.css";

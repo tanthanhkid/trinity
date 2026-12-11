@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { useSearchParams } from "next/navigation"
-import { ArrowLeft, Loader2 } from "lucide-react"
+import { ArrowLeft, CalendarDays, Hand, LayoutGrid, Loader2, PartyPopper, Phone, Search, ShoppingBag, Tag, type LucideIcon } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -13,9 +13,8 @@ import { Segmented } from "@/components/fb/segmented"
 import { useCurrentFanpage } from "@/hooks/use-current-fanpage"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { usePermissions } from "@/lib/rbac"
-import { cn } from "@/lib/utils"
 import { mauPreview } from "./mau-build"
-import { LOAI_MAU, MAU, MUC_MAU, NGANH, fill, mauValues, timMau, type LoaiMau, type Mau, type MauValues, type Nganh } from "./mau-data"
+import { LOAI_MAU, MAU, MUC_MAU, NGANH, fill, mauValues, timMau, type LoaiMau, type Mau, type MauValues, type MucMau, type Nganh } from "./mau-data"
 import { useApplyMau } from "./mau-apply"
 import { LOAI_ICON, MAU_ROUTE, MauGrid, PageLockNote, pageUsable } from "./mau-ui"
 
@@ -98,7 +97,22 @@ function MauPreview({ m, back }: { m: Mau; back: string }) {
   )
 }
 
-/** Tự động › Thư viện mẫu. `?loai=bl|kb|ld` chỉ hiện mẫu loại đó; `?mau=<id>` mở xem trước một mẫu. */
+/** Mục tiêu: icon + tông màu + một câu lợi ích — để người dùng chọn theo VIỆC MUỐN LÀM, không phải theo tên kỹ thuật. */
+const MUC_META: Record<MucMau, { icon: LucideIcon; tone: string; desc: string }> = {
+  gia: { icon: Tag, tone: "blue", desc: "Khách hỏi giá là có câu trả lời ngay" },
+  chot: { icon: ShoppingBag, tone: "emerald", desc: "Dẫn khách từ hỏi tới đặt hàng" },
+  minigame: { icon: PartyPopper, tone: "fuchsia", desc: "Kéo bình luận, tăng tương tác bài" },
+  chao: { icon: Hand, tone: "cyan", desc: "Tin đầu tiên của khách luôn được đáp" },
+  sdt: { icon: Phone, tone: "orange", desc: "Gom số điện thoại để chăm sóc sau" },
+  lich: { icon: CalendarDays, tone: "violet", desc: "Fanpage có bài đều mỗi tuần" },
+}
+
+/** Bỏ dấu + chữ thường để gõ «hoi gia» vẫn ra «Hỏi giá». */
+const norm = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase()
+const byPho = (a: Mau, b: Mau) => Number(!!b.pho) - Number(!!a.pho)
+
+/** Tự động › Thư viện mẫu. `?loai=bl|kb|ld` chỉ hiện mẫu loại đó; `?mau=<id>` mở xem trước một mẫu.
+ *  Chọn nhanh theo 3 lớp: loại (thanh trên) → mục tiêu (ô lớn có icon + lợi ích) → ô tìm; khi chưa lọc thì xếp nhóm theo mục tiêu. */
 export function MauLibrary() {
   const params = useSearchParams()
   const rawLoai = params.get("loai")
@@ -106,30 +120,94 @@ export function MauLibrary() {
   const visible = useVisibleMau()
   const open = timMau(params.get("mau"))
   const [muc, setMuc] = useState<string>("")
+  const [q, setQ] = useState("")
   const back = loai ? `${MAU_ROUTE}?loai=${loai}` : MAU_ROUTE
   if (open && visible.includes(open)) return <MauPreview key={open.id} m={open} back={back} />
   const ofLoai = visible.filter((m) => !loai || m.loai === loai)
-  const chips = MUC_MAU.filter((x) => ofLoai.some((m) => m.muc === x.key))
-  const list = ofLoai.filter((m) => !muc || m.muc === muc)
+  const goals = MUC_MAU.filter((x) => ofLoai.some((m) => m.muc === x.key))
+  const nq = norm(q.trim())
+  const list = ofLoai.filter((m) => (!muc || m.muc === muc) && (!nq || norm(`${m.ten} ${m.cau} ${LOAI_MAU[m.loai].label}`).includes(nq))).sort(byPho)
+  const grouped = !muc && !nq
+  const loaiTabs = [
+    { key: null, label: "Mọi loại", n: visible.length },
+    ...(Object.keys(LOAI_MAU) as LoaiMau[]).map((k) => ({ key: k, label: LOAI_MAU[k].label, n: visible.filter((m) => m.loai === k).length })),
+  ].filter((t) => t.n > 0)
+  const mucLabel = MUC_MAU.find((x) => x.key === muc)?.label
   return (
-    <div className="space-y-4">
-      <p className="text-sm text-ax-ink-2">Chọn mẫu dựng sẵn, sửa vài chữ là chạy. Mẫu mới luôn bắt đầu ở chế độ thử — chưa gửi cho khách thật.</p>
-      {loai && (
-        <p className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="rounded-full border border-ax-line px-2 py-0.5 text-xs font-medium text-ax-ink-2">Mẫu {LOAI_MAU[loai].label}</span>
-          <Link href={MAU_ROUTE} className="inline-flex min-h-11 items-center font-medium text-ax-primary-ink hover:underline">Xem mọi loại mẫu</Link>
-        </p>
-      )}
-      <div role="group" aria-label="Lọc theo mục tiêu" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
-        {[{ key: "", label: "Tất cả" }, ...chips].map((c) => (
-          <button key={c.key} type="button" aria-pressed={muc === c.key} onClick={() => setMuc(c.key)}
-            className={cn("min-h-11 shrink-0 cursor-pointer rounded-full border px-4 text-sm font-medium outline-none focus-visible:shadow-[var(--ax-focus-ring)] sm:min-h-9",
-              muc === c.key ? "border-ax-primary bg-ax-primary-soft text-ax-primary-ink" : "border-ax-line bg-ax-surface text-ax-ink hover:bg-ax-hover")}>
-            {c.label}
-          </button>
-        ))}
+    <div className="mau-lib space-y-6">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <p className="text-sm text-ax-ink-2">Chọn mẫu dựng sẵn, sửa vài chữ là chạy. Mẫu mới luôn bắt đầu ở chế độ thử — chưa gửi cho khách thật.</p>
+        <label className="mau-search relative w-full lg:w-80">
+          <span className="sr-only">Tìm mẫu</span>
+          <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-ax-ink-3" aria-hidden />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm: hỏi giá, minigame, số điện thoại…" className="h-11 rounded-xl pl-10" data-show-placeholder />
+        </label>
       </div>
-      <MauGrid list={list} />
+
+      <nav aria-label="Loại mẫu" className="mau-tabs -mx-4 flex gap-1.5 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+        {loaiTabs.map((t) => {
+          const Icon = t.key ? LOAI_ICON[t.key] : LayoutGrid
+          const on = loai === t.key
+          return (
+            <Link key={t.key ?? "all"} href={t.key ? `${MAU_ROUTE}?loai=${t.key}` : MAU_ROUTE} aria-current={on ? "page" : undefined} data-on={on ? "" : undefined} className="mau-tab">
+              <Icon className="size-4" aria-hidden />{t.label}<span className="mau-tab-n">{t.n}</span>
+            </Link>
+          )
+        })}
+      </nav>
+
+      <section aria-labelledby="muc-t" className="space-y-3">
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 id="muc-t" className="text-[15px] font-semibold text-ax-ink">Bạn muốn làm gì?</h2>
+          {muc && <button type="button" onClick={() => setMuc("")} className="min-h-11 text-sm font-medium text-ax-primary-ink hover:underline sm:min-h-0">Bỏ chọn · xem tất cả</button>}
+        </div>
+        <div role="group" aria-label="Lọc theo mục tiêu" className="grid grid-cols-2 gap-2.5 md:grid-cols-3">
+          {goals.map((g) => {
+            const meta = MUC_META[g.key]
+            const n = ofLoai.filter((m) => m.muc === g.key).length
+            return (
+              <button key={g.key} type="button" aria-pressed={muc === g.key} aria-label={g.label} onClick={() => setMuc(muc === g.key ? "" : g.key)}
+                className="mau-goal" data-tone={meta.tone}>
+                <span className="mau-goal-ico" aria-hidden><meta.icon className="size-5" /></span>
+                <span className="min-w-0 text-left">
+                  <span className="block font-semibold leading-snug text-ax-ink">{g.label}</span>
+                  <span className="mt-0.5 block text-xs text-ax-ink-2 max-sm:hidden">{meta.desc}</span>
+                </span>
+                <span className="mau-goal-n" aria-hidden>{n}</span>
+              </button>
+            )
+          })}
+        </div>
+      </section>
+
+      {list.length === 0 ? (
+        <div className="rounded-[var(--ax-radius-card)] border border-dashed border-ax-line px-4 py-10 text-center">
+          <p className="font-semibold text-ax-ink">Chưa có mẫu khớp «{q.trim()}»</p>
+          <p className="mt-1 text-sm text-ax-ink-2">Thử từ khác, hoặc chọn một mục tiêu ở trên.</p>
+          <Button variant="ax-secondary" size="ax-sm" className="mt-3 max-sm:min-h-11" onClick={() => { setQ(""); setMuc("") }}>Xoá tìm kiếm</Button>
+        </div>
+      ) : grouped ? (
+        goals.map((g) => {
+          const meta = MUC_META[g.key]
+          const items = list.filter((m) => m.muc === g.key)
+          return (
+            <section key={g.key} aria-labelledby={`nhom-${g.key}`} className="space-y-3">
+              <h3 id={`nhom-${g.key}`} className="mau-group-h" data-tone={meta.tone}>
+                <span className="mau-goal-ico" aria-hidden><meta.icon className="size-4" /></span>
+                {g.label}<span className="font-normal text-ax-ink-3">· {items.length} mẫu</span>
+              </h3>
+              <MauGrid list={items} />
+            </section>
+          )
+        })
+      ) : (
+        <section aria-live="polite" className="space-y-3">
+          <h3 className="text-sm font-medium text-ax-ink-2">
+            {list.length} mẫu{mucLabel ? ` cho «${mucLabel}»` : ""}{nq ? ` khớp «${q.trim()}»` : ""}
+          </h3>
+          <MauGrid list={list} />
+        </section>
+      )}
     </div>
   )
 }

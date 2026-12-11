@@ -122,7 +122,7 @@ export function MarketingHub() {
           {!channelsLoading && !line && (
             isAdmin
               ? <Link href="/connections" className={cn(buttonVariants({ variant: "ax-on-hero", size: "ax" }), "mt-2")}>Đến Kết nối</Link>
-              : <p className="text-sm text-[var(--ax-on-hero-ink-2)]">Nhờ Quản trị viên nối Fanpage hoặc Zalo OA ở Kết nối.</p>
+              : <p className="text-sm text-[var(--ax-on-hero-ink-2)]">Nhờ Quản trị viên nối Fanpage ở Kết nối.</p>
           )}
         </div>
         <div className="flex w-full flex-wrap gap-2 lg:w-auto">

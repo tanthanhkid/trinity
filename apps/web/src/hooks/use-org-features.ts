@@ -35,7 +35,9 @@ export function useOrgFeatures(): {
     staleTime: 60_000,
   })
   // useMemo: giữ tham chiếu ổn định để các useMemo phụ thuộc `features` (sidebar) không tính lại mỗi render.
-  const features = useMemo(() => resolveOrgFeatures(data), [data])
+  // Zalo OA đã gỡ khỏi sản phẩm (12/2026): luôn coi là TẮT trên giao diện — mọi menu/màn/nút gắn công tắc `zalo_oa` tự ẩn.
+  // Máy chủ và API Zalo giữ nguyên; dữ liệu cũ (nhãn nguồn «Zalo OA», báo cáo cũ) vẫn đọc được.
+  const features = useMemo(() => ({ ...resolveOrgFeatures(data), zalo_oa: false }), [data])
   return { features, isLoading, isResolved: data !== undefined }
 }
 

@@ -92,7 +92,8 @@ export function SettingsFeatures() {
         dữ liệu vẫn giữ nguyên, bật lại là thấy. Chủ sở hữu và Quản trị viên là người đổi được các công tắc này.
       </p>
       {ORG_FEATURE_GROUPS.map((group) => {
-        const keys = ORG_FEATURE_KEYS.filter((k) => ORG_FEATURES[k].group === group.key)
+        // Zalo OA đã gỡ khỏi sản phẩm — không còn công tắc.
+        const keys = ORG_FEATURE_KEYS.filter((k) => ORG_FEATURES[k].group === group.key && k !== "zalo_oa")
         const on = keys.filter((k) => features[k]).length
         return (
           <section key={group.key} aria-labelledby={`feature-group-${group.key}`} className="space-y-2">

@@ -211,7 +211,7 @@ export function ChannelsHub({ loading, error, data }: { loading: boolean; error:
           testId="channels-empty"
           action={<Link href="/settings?tab=features" className={SMALL_BTN}>Bật tính năng kênh</Link>}
         >
-          Chưa bật kênh nào. Bật Fanpage, Zalo OA hoặc đăng đa kênh ở Cài đặt › Tính năng để khách và đơn tự đổ về đây.
+          Chưa bật kênh nào. Bật Fanpage hoặc đăng đa kênh ở Cài đặt › Tính năng để khách và đơn tự đổ về đây.
         </HomeEmpty>
       )}
       {!loading && !error && channels.length > 0 && (
@@ -256,7 +256,7 @@ export function ChannelsHub({ loading, error, data }: { loading: boolean; error:
 /* ------------------------------------------------------------------ */
 
 /** Tính năng hay dùng nhất để gợi ý, theo thứ tự ưu tiên. */
-export const SUGGESTED_FEATURES: readonly OrgFeatureKey[] = ['facebook_page', 'zalo_oa', 'social_posting', 'online_store', 'products']
+export const SUGGESTED_FEATURES: readonly OrgFeatureKey[] = ['facebook_page', 'social_posting', 'online_store', 'products']
 const DISMISS_KEY = 'trinity.home.feature-suggest.dismissed'
 const noopSubscribe = () => () => {}
 function readDismissed(): boolean {

@@ -102,8 +102,8 @@ export const menuItems: readonly MenuItem[] = [
     ],
   },
   // ── Phân hệ khác (thu gọn) ──────────────────────────────────────────────
-  // Trung tâm Marketing cũ (ZNS Zalo, khách theo kênh…) — chỉ còn cho tổ chức bật Zalo OA; phần Facebook đã nằm ở các mục trên.
-  { key: "marketing_hub", group: "khac", title: "Marketing", icon: Megaphone, href: "/marketing", iconColor: "text-sky-600 dark:text-sky-400", anyOf: ["contacts.update", "integrations.webhooks"], anyFeature: ["zalo_oa"] },
+  // Trung tâm Marketing (tổng quan đăng bài, tự động, chiến dịch, khách theo kênh). Zalo OA đã gỡ (12/2026) ⇒ gắn theo Fanpage / đăng bài.
+  { key: "marketing_hub", group: "khac", title: "Marketing", icon: Megaphone, href: "/marketing", iconColor: "text-sky-600 dark:text-sky-400", anyOf: ["contacts.update", "integrations.webhooks"], anyFeature: ["facebook_page", "social_posting"] },
   // Menu "Dự án" — ẩn khỏi sidebar để menu gọn hơn. Page /projects vẫn truy cập qua URL trực tiếp.
   { key: "projects", group: "khac", title: "Dự án", icon: Briefcase, href: "/projects", iconColor: "text-orange-500 dark:text-orange-400", hidden: true, permission: "products.view", feature: "products" },
   // "Bảng tin" — mở cho mọi role đã đăng nhập (mirror @AuthOnly phía BE).

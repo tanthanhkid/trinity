@@ -849,6 +849,7 @@ async fn upsert_page(
 ) -> Result<(), AppError> {
     let state = pre.state.as_ref();
     // Nhánh update: Page người dùng chỉ TẮT (còn token) giữ nguyên tắt; Page đã GỠ (hết token) mà khách chọn lại ở hộp thoại thì tự bật.
+    // Page đã XOÁ khỏi danh sách (`archived_at`, `purge`) mà chọn lại thì hiện lại như mới nối.
     sqlx::query(
         "INSERT INTO facebook_pages (page_id, name, token_enc, subscribed, token_status, token_checked_at, token_expires_at, \
          data_access_expires_at, is_active, default_assignee_id, contact_source_id, connected_by, updated_at) \
@@ -856,7 +857,7 @@ async fn upsert_page(
          ON CONFLICT (org_id, page_id) DO UPDATE SET name = EXCLUDED.name, token_enc = EXCLUDED.token_enc, subscribed = EXCLUDED.subscribed, \
          token_status = EXCLUDED.token_status, token_checked_at = EXCLUDED.token_checked_at, \
          token_expires_at = EXCLUDED.token_expires_at, data_access_expires_at = EXCLUDED.data_access_expires_at, \
-         is_active = facebook_pages.is_active OR facebook_pages.token_enc = '', updated_at = now()",
+         is_active = facebook_pages.is_active OR facebook_pages.token_enc = '', archived_at = NULL, updated_at = now()",
     )
     .bind(&p.id)
     .bind(utf16_prefix(&p.name, 200))
@@ -976,10 +977,10 @@ async fn view_of(conn: &mut PgConnection, row: FacebookPage) -> Result<PageView,
     Ok(to_page_view(row, posting))
 }
 
-/// `GET /facebook/pages` ⇒ `{ data }`: theo `id`, không lộ token.
+/// `GET /facebook/pages` ⇒ `{ data }`: theo `id`, không lộ token; Page đã xoá khỏi danh sách (`archived_at`) không hiện.
 pub async fn list(conn: &mut PgConnection) -> Result<Vec<PageView>, AppError> {
     let rows = sqlx::query_as::<_, FacebookPage>(sqlx::AssertSqlSafe(format!(
-        "SELECT {PAGE_COLS} FROM facebook_pages ORDER BY id ASC"
+        "SELECT {PAGE_COLS} FROM facebook_pages WHERE archived_at IS NULL ORDER BY id ASC"
     )))
     .fetch_all(&mut *conn)
     .await
@@ -997,7 +998,7 @@ pub async fn list(conn: &mut PgConnection) -> Result<Vec<PageView>, AppError> {
 
 async fn find(conn: &mut PgConnection, id: i32) -> Result<FacebookPage, AppError> {
     sqlx::query_as::<_, FacebookPage>(sqlx::AssertSqlSafe(format!(
-        "SELECT {PAGE_COLS} FROM facebook_pages WHERE id = $1"
+        "SELECT {PAGE_COLS} FROM facebook_pages WHERE id = $1 AND archived_at IS NULL"
     )))
     .bind(id)
     .fetch_optional(conn)
@@ -1090,6 +1091,130 @@ pub async fn disconnect(ctx: &Ctx<'_>, id: i32) -> Result<(), AppError> {
         .await
         .map_err(db)?;
     Ok(())
+}
+
+/// Câu 409 khi xoá Page còn đang dùng (chưa gỡ, hoặc mới tắt mà còn token).
+pub const PURGE_IN_USE: &str = "Fanpage còn đang dùng — bấm «Gỡ Fanpage» trước rồi mới xoá được.";
+
+/// Kết quả `POST /facebook/pages/:id/purge`: số cấu hình riêng của Page đã xoá (bài đã gửi, khách, hội thoại giữ nguyên).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct PurgeResult {
+    pub id: i32,
+    pub page_id: String,
+    pub comment_rules: u64,
+    pub flows: u64,
+    pub chat_links: u64,
+    pub broadcast_drafts: u64,
+    pub broadcasts_cancelled: u64,
+}
+
+/// `POST /facebook/pages/:id/purge`: xoá Page ĐÃ GỠ khỏi danh sách (dọn rác). Chỉ Page đã gỡ (tắt và hết token); còn đang
+/// dùng ⇒ 409 [`PURGE_IN_USE`]. Một giao dịch:
+/// - XOÁ cấu hình chỉ thuộc Page này: luật bình luận gắn đúng Page (luật «mọi Page» giữ), kịch bản + lượt chạy của chúng, link mở
+///   chat (hội thoại đã vào qua link bỏ gắn link như khi xoá link), lượt gửi hàng loạt còn nháp; lượt đang chờ/đang gửi ⇒ huỷ.
+/// - GIỮ khách hàng, hội thoại, tin nhắn, bình luận, phiếu lead, lượt gửi đã xong và phần đăng bài (`social_accounts`).
+/// - Dòng Page KHÔNG bị DELETE mà ẩn (`archived_at`, migration 0041): tên Page còn được đọc bằng join mềm ở nhãn nguồn khách,
+///   báo cáo khách theo Page và Hộp thư cũ. Chọn lại Page ở hộp thoại Facebook thì hiện lại (upsert đặt `archived_at = NULL`).
+pub async fn purge(pool: &Db, company: CompanyRef, id: i32, actor_user_id: i32) -> Result<PurgeResult, AppError> {
+    let mut tx = pool
+        .tenant(company)
+        .await
+        .map_err(platform_db)?
+        .begin()
+        .await
+        .map_err(platform_db)?;
+    // Khoá dòng rồi mới xét: nối lại cùng lúc thì một trong hai chờ, không xoá nhầm Page vừa có token mới.
+    let row: Option<(String, String, bool, bool)> = sqlx::query_as(
+        "SELECT page_id, name, is_active, token_enc <> '' FROM facebook_pages WHERE id = $1 AND archived_at IS NULL FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db)?;
+    let Some((page_id, name, active, has_token)) = row else {
+        return Err(HttpError::not_found("Không tìm thấy Fanpage").into());
+    };
+    if active || has_token {
+        return Err(HttpError::conflict(PURGE_IN_USE).into());
+    }
+    let mut out = PurgeResult {
+        id,
+        page_id: page_id.clone(),
+        ..PurgeResult::default()
+    };
+    let run = |sql: &'static str| sqlx::query(sql).bind(page_id.clone());
+    out.comment_rules = run("DELETE FROM facebook_comment_rules WHERE page_id = $1")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?
+        .rows_affected();
+    run("DELETE FROM facebook_flow_runs WHERE flow_id IN (SELECT id FROM facebook_flows WHERE page_id = $1)")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    out.flows = run("DELETE FROM facebook_flows WHERE page_id = $1")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?
+        .rows_affected();
+    out.chat_links = run("WITH c AS (UPDATE facebook_conversations SET entry_link_id = NULL \
+                     WHERE entry_link_id IN (SELECT id FROM facebook_chat_links WHERE page_id = $1)) \
+         DELETE FROM facebook_chat_links WHERE page_id = $1")
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?
+    .rows_affected();
+    run(
+        "UPDATE facebook_broadcast_recipients SET status = 'skipped', note = 'Fanpage đã bị xoá khỏi Trinity' \
+         WHERE status = 'queued' AND broadcast_id IN \
+               (SELECT id FROM facebook_broadcasts WHERE page_id = $1 AND status IN ('scheduled', 'sending'))",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    out.broadcasts_cancelled = run(
+        "UPDATE facebook_broadcasts SET status = 'cancelled', finished_at = now(), updated_at = now() \
+         WHERE page_id = $1 AND status IN ('scheduled', 'sending')",
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?
+    .rows_affected();
+    run("DELETE FROM facebook_broadcast_recipients \
+         WHERE broadcast_id IN (SELECT id FROM facebook_broadcasts WHERE page_id = $1 AND status = 'draft')")
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    out.broadcast_drafts = run("DELETE FROM facebook_broadcasts WHERE page_id = $1 AND status = 'draft'")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?
+        .rows_affected();
+    sqlx::query("UPDATE facebook_pages SET archived_at = now(), updated_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    let meta = serde_json::json!({
+        "page_id": page_id,
+        "page_name": name,
+        "comment_rules": out.comment_rules,
+        "flows": out.flows,
+        "chat_links": out.chat_links,
+        "broadcast_drafts": out.broadcast_drafts,
+        "broadcasts_cancelled": out.broadcasts_cancelled,
+    });
+    sqlx::query(
+        "INSERT INTO audit_logs (user_id, action, resource, resource_id, metadata) VALUES ($1, 'purge', 'facebook_pages', $2, $3::text::jsonb)",
+    )
+    .bind(actor_user_id)
+    .bind(id)
+    .bind(meta.to_string())
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+    tx.commit().await.map_err(platform_db)?;
+    Ok(out)
 }
 
 /// Đăng ký Page nhận webhook; thành công thì bật nút "Bắt đầu" (lỗi bật nút chỉ ghi log, không làm hỏng kết nối).

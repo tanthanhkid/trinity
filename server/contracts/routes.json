@@ -3168,6 +3168,33 @@
       "validation": "strict"
     },
     {
+      "access": "admin",
+      "body_limit_bytes": 5242880,
+      "cached": false,
+      "controller": "FacebookController",
+      "deprecated": false,
+      "guards": [
+        "OrgFeatureGuard"
+      ],
+      "handler": "purge",
+      "headers": {},
+      "interceptors": [],
+      "method": "POST",
+      "min_samples": 50,
+      "org_feature": "facebook_page",
+      "param_pipes": [
+        "param.id:ParseIntPipe"
+      ],
+      "path": "/api/v1/facebook/pages/:id/purge",
+      "raw_response": false,
+      "res_passthrough": false,
+      "safe_for_shadow": false,
+      "status_ok": 200,
+      "transforms": [],
+      "upload": null,
+      "validation": "strict"
+    },
+    {
       "access": "member",
       "body_limit_bytes": 5242880,
       "cached": false,

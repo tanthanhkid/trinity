@@ -878,11 +878,13 @@ impl FacebookIngest {
                 false
             } else {
                 let mut c = self.acquire(company).await?;
-                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM facebook_pages WHERE page_id = $1)")
-                    .bind(page_id)
-                    .fetch_one(&mut *c)
-                    .await
-                    .map_err(db)?
+                sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM facebook_pages WHERE page_id = $1 AND archived_at IS NULL)",
+                )
+                .bind(page_id)
+                .fetch_one(&mut *c)
+                .await
+                .map_err(db)?
             };
             if !found {
                 return Err(bad("Chọn Fanpage đã kết nối").into());

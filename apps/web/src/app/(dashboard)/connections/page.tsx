@@ -54,7 +54,7 @@ function ConnectionsContent() {
 }
 
 /**
- * Kết nối (menu chính, thiết kế «Chỉ Facebook»): mặc định là quản lý Fanpage Facebook; các kết nối khác (trợ lý AI, Zalo OA,
+ * Kết nối (menu chính, thiết kế «Chỉ Facebook»): mặc định là quản lý Fanpage Facebook; các kết nối khác (trợ lý AI,
  * webhook, trang bán hàng, nhật ký) gom vào «Cài đặt nâng cao» (`?muc=nang-cao`). Link cũ `?muc=<mục>` và tham số quay về từ
  * OAuth vẫn mở đúng chỗ; `/settings?tab=integrations…` chuyển hướng về đây.
  */

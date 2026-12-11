@@ -178,7 +178,7 @@ async fn assert_page(conn: &mut PgConnection, page_id: Option<&str>) -> Result<S
     let found: bool = if page_id.is_empty() {
         false
     } else {
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM facebook_pages WHERE page_id = $1)")
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM facebook_pages WHERE page_id = $1 AND archived_at IS NULL)")
             .bind(page_id)
             .fetch_one(conn)
             .await

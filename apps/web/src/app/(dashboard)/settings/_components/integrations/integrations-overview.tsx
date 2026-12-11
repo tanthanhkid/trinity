@@ -7,13 +7,11 @@ import { useOrgRole } from "@/lib/rbac"
 import { ConnectionGroup, ConnectionLogo, ConnectionRow, StatusPill, type ConnectionTone } from "@/components/ui/connection-row"
 import { STATUS_LABEL } from "@/components/ui/status-tag"
 import { useFacebookPages, useFacebookStatus } from "./use-facebook"
-import { useZaloOaStatus } from "./zalo-oa/use-zalo-oa"
 import { useAiConnections } from "./use-ai-connections"
 import { useInboundSources, useWebhookEndpoints } from "./use-webhooks"
 import type { IntegrationSection, IntegrationsStatus } from "./integrations-meta"
 
 type Open = (s: IntegrationSection) => void
-const httpStatus = (e: unknown) => (e as { response?: { status?: number } } | null)?.response?.status
 interface RowState {
   tone: ConnectionTone
   label: string
@@ -23,7 +21,6 @@ interface RowState {
 /** Mức đã thử thật — khớp `docs/integrations/status.md` của repo. */
 const TESTED: Partial<Record<IntegrationSection, string>> = {
   facebook: "Đã thử với tài khoản thật (13/10/2026)",
-  "zalo-oa": "Nhận tin đã thử thật (15/10/2026); trả lời + đọc hồ sơ cần OA gói Tier (chưa thử)",
 }
 
 function Row({ section, open, logo, title, description, state, connectLabel = "Kết nối", orgLevel = true }: {
@@ -34,7 +31,7 @@ function Row({ section, open, logo, title, description, state, connectLabel = "K
   description: string
   state: RowState | null
   connectLabel?: string
-  /** Kết nối cấp tổ chức (Fanpage, Zalo OA, webhook): chỉ Quản trị/Chủ sở hữu kết nối, Thành viên chỉ mở xem (máy chủ cũng 403). */
+  /** Kết nối cấp tổ chức (Fanpage, webhook): chỉ Quản trị/Chủ sở hữu kết nối, Thành viên chỉ mở xem (máy chủ cũng 403). */
   orgLevel?: boolean
 }) {
   const { isAdmin } = useOrgRole()
@@ -76,23 +73,6 @@ function FacebookRow({ open }: { open: Open }) {
         : { tone: "connected", label: "Đã kết nối", detail: active.length === 1 ? active[0].name : `${active.length} Fanpage` }
   }
   return <Row section="facebook" open={open} logo={<ConnectionLogo brand="facebook" color="#1877F2" text="f" />} title="Fanpage Facebook" description="Tin nhắn Messenger, bình luận, gửi hàng loạt" state={state} />
-}
-
-function ZaloRow({ open }: { open: Open }) {
-  const s = useZaloOaStatus()
-  let state: RowState | null = null
-  // 403 = tính năng Zalo OA của tổ chức đang tắt / ngoài gói — không phải lỗi.
-  if (s.isError) state = httpStatus(s.error) === 403 ? { tone: "off", label: "Tính năng đang tắt" } : { tone: "warning", label: "Không đọc được trạng thái" }
-  else if (s.data) {
-    state = !s.data.configured
-      ? { tone: "off", label: "Máy chủ chưa cấu hình" }
-      : s.data.connected && s.data.status === "active"
-        ? { tone: "connected", label: "Đã kết nối" }
-        : s.data.status === "needs_reauth"
-          ? { tone: "warning", label: STATUS_LABEL.reauth }
-          : { tone: "off", label: "Chưa kết nối" }
-  }
-  return <Row section="zalo-oa" open={open} logo={<ConnectionLogo brand="zalo" color="#0068FF" text="Z" />} title="Zalo Official Account" description="Hộp thư Zalo OA và thông báo ZNS" state={state} />
 }
 
 // Ba dòng dưới đây gọi dữ liệu ngay khi mở trang (`enabled !== false`), KHÔNG đợi `GET /integrations/status` về rồi mới gọi:
@@ -141,7 +121,7 @@ export function IntegrationsOverview({ visible, status, statusError, open, audit
   // undefined = chưa biết (đang tải / lỗi) — dòng hiện "Đang kiểm tra…", không kết luận "chưa bật".
   const hooks = status?.webhooks_enabled
   const mcp = status?.mcp_enabled
-  const channels = visible.has("facebook") || visible.has("zalo-oa")
+  const channels = visible.has("facebook")
   const data = visible.has("webhook-out") || visible.has("webhook-in")
   return (
     <div className="flex flex-col gap-6">
@@ -153,7 +133,6 @@ export function IntegrationsOverview({ visible, status, statusError, open, audit
       {channels && (
         <ConnectionGroup label="Kênh trò chuyện với khách">
           {visible.has("facebook") && <FacebookRow open={open} />}
-          {visible.has("zalo-oa") && <ZaloRow open={open} />}
         </ConnectionGroup>
       )}
       {visible.has("ai") && (

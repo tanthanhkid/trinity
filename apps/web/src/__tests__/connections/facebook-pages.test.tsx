@@ -5,7 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { useAuthStore } from "@/store/auth"
 
-/** Kết nối Facebook (thiết kế «Chỉ Facebook»): danh sách Fanpage, trạng thái, quyền, nối lại, cách sửa, gỡ có Hoàn tác, agent. */
+/** Kết nối Facebook (thiết kế «Chỉ Facebook»): danh sách Fanpage, trạng thái, quyền, nối lại, cách sửa, gỡ có Hoàn tác, xoá Page đã gỡ, agent. */
 const mockGet = vi.fn()
 const mockPost = vi.fn()
 const mockDelete = vi.fn()
@@ -178,6 +178,60 @@ describe("<FacebookPages>", () => {
     expect(screen.getByTestId("fb-group-live").textContent).not.toMatch(/Page Gỡ/)
     fireEvent.click(within(screen.getByTestId("fb-row-3")).getByRole("button", { name: /Kiểm tra lại/ }))
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/pages/3/check"))
+  })
+
+  it("Page đã gỡ có nút «Xoá» cạnh «Nối lại»; Page đang nối không có; bấm Xoá mở hộp xác nhận, Huỷ thì không gọi máy chủ", async () => {
+    setup([OK, page({ id: 5, name: "Page Gỡ", disconnected: true, is_active: false })])
+    renderPages()
+    await screen.findByText("Page Gỡ")
+    const row = screen.getByTestId("fb-row-5")
+    expect(within(row).getByRole("button", { name: /Nối lại/ })).toBeTruthy()
+    expect(within(screen.getByTestId("fb-row-1")).queryByRole("button", { name: /Xoá/ })).toBeNull()
+    fireEvent.click(within(row).getByRole("button", { name: "Xoá Page Gỡ khỏi danh sách" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("Xoá «Page Gỡ» khỏi Trinity?")).toBeTruthy()
+    const text = screen.getByTestId("fb-purge-confirm").textContent ?? ""
+    expect(text).toMatch(/Sẽ xoá:.*luật trả lời bình luận, kịch bản tin nhắn, link mở chat/)
+    expect(text).toMatch(/Vẫn giữ:.*khách hàng, hội thoại, tin nhắn, bình luận và báo cáo cũ/)
+    expect(text).toMatch(/Không hoàn tác được/)
+    fireEvent.click(within(dialog).getByRole("button", { name: "Huỷ" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(mockPost).not.toHaveBeenCalled()
+  })
+
+  it("Xác nhận «Xoá Fanpage» ⇒ POST purge, làm mới danh sách, báo thành công và đóng hộp", async () => {
+    let pages: unknown[] = [OK, page({ id: 5, name: "Page Gỡ", disconnected: true, is_active: false })]
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/status") return { data: STATUS }
+      if (url === "/facebook/pages") return { data: { data: pages } }
+      throw new Error(`unexpected GET ${url}`)
+    })
+    mockPost.mockImplementation(async (url: string) => {
+      pages = [OK]
+      return { data: { id: 5, page_id: "555", comment_rules: 1, flows: 0, chat_links: 0, broadcast_drafts: 0, broadcasts_cancelled: 0, url } }
+    })
+    renderPages()
+    await screen.findByText("Page Gỡ")
+    fireEvent.click(screen.getByTestId("fb-purge-5"))
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Xoá Fanpage" }))
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/pages/5/purge"))
+    await waitFor(() => expect(screen.queryByText("Page Gỡ")).toBeNull())
+    expect(screen.queryByTestId("fb-group-removed")).toBeNull()
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(toasts.success).toHaveBeenCalledWith("Đã xoá «Page Gỡ» khỏi danh sách — khách hàng và hội thoại cũ vẫn giữ")
+  })
+
+  it("Xoá thất bại ⇒ báo lỗi tiếng Việt, hộp xác nhận vẫn mở để thử lại, Page còn trong danh sách", async () => {
+    setup([OK, page({ id: 5, name: "Page Gỡ", disconnected: true, is_active: false })])
+    mockPost.mockRejectedValue(new Error("mạng"))
+    toasts.error.mockReset()
+    renderPages()
+    await screen.findByText("Page Gỡ")
+    fireEvent.click(screen.getByTestId("fb-purge-5"))
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Xoá Fanpage" }))
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("Không xoá được «Page Gỡ», thử lại sau"))
+    expect(screen.getByRole("dialog")).toBeTruthy()
+    expect(screen.getByTestId("fb-row-5")).toBeTruthy()
   })
 
   it("chưa nối Page nào ⇒ trạng thái trống; người không có mục nâng cao thì không có link", async () => {

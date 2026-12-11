@@ -110,7 +110,8 @@ export type ConnectionsView = { kind: "facebook" } | { kind: "facebook-page"; pa
  *  - mặc định (không `?muc=`) và người dùng thấy được Fanpage ⇒ quản lý Fanpage Facebook (thiết kế «Chỉ Facebook»);
  *  - `?muc=facebook` hoặc quay về từ OAuth Facebook (`?facebook=…`) ⇒ cũng là quản lý Fanpage; kèm `&page=<id>` ⇒ cài đặt
  *    nhận khách của Page đó;
- *  - mọi `?muc=` khác (ai, webhook-out, zalo-oa, nang-cao…) và `?zalo_oa=` ⇒ «Cài đặt nâng cao» (trang Kết nối cũ);
+ *  - mọi `?muc=` khác (ai, webhook-out, nang-cao…) và `?zalo_oa=` ⇒ «Cài đặt nâng cao» (trang Kết nối cũ); Zalo OA đã bỏ khỏi
+ *    màn nên link cũ `?muc=zalo-oa` / `?zalo_oa=` chỉ mở tổng quan;
  *  - người không thấy Fanpage (thiếu quyền / tính năng tắt / hệ thống chưa dựng) ⇒ «Cài đặt nâng cao» như trước.
  */
 export function connectionsView(params: URLSearchParams, facebookVisible: boolean): ConnectionsView {

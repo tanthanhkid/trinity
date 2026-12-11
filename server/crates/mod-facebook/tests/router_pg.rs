@@ -69,7 +69,7 @@ async fn app(feature_on: bool) -> Router {
         guards: Default::default(),
     });
     let (router, table) = api_router(deps).into_parts();
-    assert_eq!(table.len(), 37);
+    assert_eq!(table.len(), 38);
     router.with_state(state)
 }
 
@@ -148,6 +148,9 @@ async fn teardown() {
          DELETE FROM facebook_flows WHERE page_id LIKE 'xrf%';
          DELETE FROM facebook_chat_links WHERE page_id LIKE 'xrf%';
          DELETE FROM facebook_comment_rules WHERE name LIKE 'xrf%';
+         DELETE FROM facebook_messages WHERE conversation_id IN (SELECT id FROM facebook_conversations WHERE page_id LIKE 'xrf%');
+         DELETE FROM facebook_conversations WHERE page_id LIKE 'xrf%';
+         DELETE FROM audit_logs WHERE resource = 'facebook_pages' AND metadata->>'page_id' LIKE 'xrf%';
          DELETE FROM facebook_pages WHERE page_id LIKE 'xrf%';
          DELETE FROM setting_options WHERE value LIKE 'xrf%';
          DELETE FROM users WHERE id BETWEEN 9701 AND 9799",
@@ -513,5 +516,165 @@ async fn tim_bai_cua_page_quyen_va_kiem_tham_so() {
     // Tính năng tổ chức tắt ⇒ 403.
     let off = app(false).await;
     assert_eq!(call(&off, Method::GET, &path, Some(ADMIN), None).await.status, 403);
+    teardown().await;
+}
+
+/// Xoá Page đã gỡ (`POST /pages/:id/purge`): chỉ Quản trị; Page còn dùng ⇒ 409; xoá cấu hình riêng của Page (luật, kịch bản,
+/// link chat, lượt gửi nháp), giữ luật «mọi Page», hội thoại + tin nhắn, lượt gửi đã xong; dòng Page ẩn khỏi danh sách nhưng còn
+/// tên cho dữ liệu cũ; xoá lần nữa ⇒ 404.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "cần Postgres"]
+async fn xoa_page_da_go_don_cau_hinh_giu_hoi_thoai() {
+    setup().await;
+    let a = app(true).await;
+    let id: i32 = {
+        let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
+        sqlx::query_scalar("SELECT id FROM facebook_pages WHERE page_id = 'xrfp'")
+            .fetch_one(&mut c)
+            .await
+            .unwrap()
+    };
+    let path = format!("{B}/pages/{id}/purge");
+    // Đăng nhập + Quản trị; tính năng tổ chức tắt ⇒ 403.
+    assert_eq!(call(&a, Method::POST, &path, None, None).await.status, 401);
+    assert_eq!(call(&a, Method::POST, &path, Some(NOBODY), None).await.status, 403);
+    let off = app(false).await;
+    assert_eq!(call(&off, Method::POST, &path, Some(ADMIN), None).await.status, 403);
+    // Page lạ ⇒ 404; id chữ ⇒ 400.
+    let r = call(
+        &a,
+        Method::POST,
+        &format!("{B}/pages/2147483647/purge"),
+        Some(ADMIN),
+        None,
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 404, "{}", r.body);
+    let r = call(&a, Method::POST, &format!("{B}/pages/abc/purge"), Some(ADMIN), None).await;
+    assert_eq!(r.status.as_u16(), 400, "{}", r.body);
+    // Còn đang dùng ⇒ 409 với câu tiếng Việt; chỉ TẮT mà còn token cũng là còn dùng.
+    let r = call(&a, Method::POST, &path, Some(ADMIN), None).await;
+    assert_eq!(r.status.as_u16(), 409, "{}", r.body);
+    assert!(r.body.to_string().contains("Gỡ Fanpage"), "{}", r.body);
+    exec("UPDATE facebook_pages SET is_active = false WHERE page_id = 'xrfp'").await;
+    assert_eq!(
+        call(&a, Method::POST, &path, Some(ADMIN), None).await.status.as_u16(),
+        409
+    );
+
+    // Đã gỡ (tắt + hết token) và có đủ loại dữ liệu gắn Page.
+    exec(
+        "UPDATE facebook_pages SET token_enc = '', subscribed = false WHERE page_id = 'xrfp';
+         INSERT INTO facebook_comment_rules (name, page_id, created_by) VALUES ('xrf luật riêng', 'xrfp', 9701), ('xrf luật mọi Page', NULL, 9701);
+         INSERT INTO facebook_chat_links (code, name, page_id, created_by, updated_at) VALUES ('xrfcode1', 'xrf link', 'xrfp', 9701, now());
+         INSERT INTO facebook_flows (name, page_id, trigger, steps, created_by, updated_at) VALUES ('xrf kịch bản', 'xrfp', 'keyword', '[]', 9701, now());
+         INSERT INTO facebook_conversations (page_id, psid, customer_name, entry_link_id)
+           SELECT 'xrfp', 'xrfpsid', 'Khách XRF', id FROM facebook_chat_links WHERE code = 'xrfcode1';
+         INSERT INTO facebook_messages (conversation_id, mid, direction, text)
+           SELECT id, 'xrfmid1', 'in', 'chào shop' FROM facebook_conversations WHERE page_id = 'xrfp';
+         INSERT INTO facebook_flow_runs (flow_id, conversation_id, status, updated_at)
+           SELECT f.id, c.id, 'waiting', now() FROM facebook_flows f, facebook_conversations c WHERE f.page_id = 'xrfp' AND c.page_id = 'xrfp';
+         INSERT INTO facebook_broadcasts (name, page_id, text, status, created_by) VALUES
+           ('xrf nháp', 'xrfp', 'x', 'draft', 9701), ('xrf đã gửi', 'xrfp', 'x', 'done', 9701), ('xrf hẹn giờ', 'xrfp', 'x', 'scheduled', 9701);",
+    )
+    .await;
+    let r = call(&a, Method::POST, &path, Some(ADMIN), None).await;
+    assert_eq!(r.status.as_u16(), 200, "{}", r.body);
+    assert_eq!(
+        (
+            r.body["comment_rules"].as_u64(),
+            r.body["flows"].as_u64(),
+            r.body["chat_links"].as_u64(),
+            r.body["broadcast_drafts"].as_u64(),
+            r.body["broadcasts_cancelled"].as_u64()
+        ),
+        (Some(1), Some(1), Some(1), Some(1), Some(1)),
+        "{}",
+        r.body
+    );
+    let mut c = trinity_db::testing::connect_org1(&url()).await.unwrap();
+    let n = |sql: &'static str| sqlx::query_scalar::<_, i64>(sql);
+    let counts = (
+        n("SELECT count(*) FROM facebook_comment_rules WHERE name LIKE 'xrf%'").fetch_one(&mut c).await.unwrap(),
+        n("SELECT count(*) FROM facebook_flows WHERE page_id = 'xrfp'").fetch_one(&mut c).await.unwrap(),
+        n("SELECT count(*) FROM facebook_flow_runs r JOIN facebook_conversations c ON c.id = r.conversation_id WHERE c.page_id = 'xrfp'")
+            .fetch_one(&mut c)
+            .await
+            .unwrap(),
+        n("SELECT count(*) FROM facebook_chat_links WHERE page_id = 'xrfp'").fetch_one(&mut c).await.unwrap(),
+        n("SELECT count(*) FROM facebook_conversations WHERE page_id = 'xrfp' AND entry_link_id IS NULL")
+            .fetch_one(&mut c)
+            .await
+            .unwrap(),
+        n("SELECT count(*) FROM facebook_messages m JOIN facebook_conversations c ON c.id = m.conversation_id WHERE c.page_id = 'xrfp'")
+            .fetch_one(&mut c)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        counts,
+        (1, 0, 0, 0, 1, 1),
+        "còn luật mọi Page, hội thoại (bỏ gắn link) và tin nhắn"
+    );
+    let bc: Vec<(String, String)> =
+        sqlx::query_as("SELECT name, status FROM facebook_broadcasts WHERE page_id = 'xrfp' ORDER BY status")
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+    assert_eq!(
+        bc,
+        vec![
+            ("xrf hẹn giờ".to_owned(), "cancelled".to_owned()),
+            ("xrf đã gửi".to_owned(), "done".to_owned())
+        ]
+    );
+    // Dòng Page còn (giữ tên cho dữ liệu cũ) nhưng đã ẩn; có nhật ký.
+    let (name, archived): (String, bool) =
+        sqlx::query_as("SELECT name, archived_at IS NOT NULL FROM facebook_pages WHERE page_id = 'xrfp'")
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+    assert_eq!((name.as_str(), archived), ("Quán XRF", true));
+    let audit: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'purge' AND resource = 'facebook_pages' AND resource_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut c)
+    .await
+    .unwrap();
+    assert_eq!(audit, 1);
+    drop(c);
+    // Danh sách Fanpage không còn Page này; xoá lần nữa, sửa hay gỡ ⇒ 404; không tạo được link chat mới cho Page đã xoá.
+    let r = call(&a, Method::GET, &format!("{B}/pages"), Some(ADMIN), None).await;
+    assert_eq!(r.status.as_u16(), 200);
+    assert!(
+        !r.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["page_id"] == "xrfp"),
+        "{}",
+        r.body
+    );
+    assert_eq!(
+        call(&a, Method::POST, &path, Some(ADMIN), None).await.status.as_u16(),
+        404
+    );
+    assert_eq!(
+        call(&a, Method::DELETE, &format!("{B}/pages/{id}"), Some(ADMIN), None)
+            .await
+            .status
+            .as_u16(),
+        404
+    );
+    let r = call(
+        &a,
+        Method::POST,
+        &format!("{B}/chat-links"),
+        Some(ADMIN),
+        Some(json!({ "name": "xrf link mới", "page_id": "xrfp" })),
+    )
+    .await;
+    assert_eq!(r.status.as_u16(), 400, "{}", r.body);
     teardown().await;
 }

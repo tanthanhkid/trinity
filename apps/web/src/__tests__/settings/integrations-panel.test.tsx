@@ -96,6 +96,10 @@ describe("<SettingsIntegrations> — Tổng quan", () => {
     const out = screen.getByTestId("conn-webhook-out")
     await waitFor(() => expect(out.textContent).toContain("Chưa có"))
     expect(screen.getByTestId("conn-facebook")).toBeTruthy()
+    // Zalo OA đã bỏ khỏi màn Kết nối: không có dòng ở tổng quan, không có mục ở cột trái.
+    expect(screen.queryByTestId("conn-zalo-oa")).toBeNull()
+    expect(screen.queryByRole("button", { name: "Zalo OA" })).toBeNull()
+    expect(document.body.textContent).not.toMatch(/Zalo/)
     expect(screen.queryByTestId("conn-ai")).toBeNull()
     expect(screen.queryByText("SePay")).toBeNull()
     fireEvent.click(within(out).getByRole("button", { name: "Thêm" }))
@@ -157,13 +161,14 @@ describe("<SettingsIntegrations> — Nhật ký tích hợp", () => {
 })
 
 describe("sectionFromParams — quay về từ OAuth mở đúng mục ở trang Kết nối", () => {
-  it("muc ưu tiên; facebook/zalo_oa suy ra mục; google (Sheets đã gỡ) về tổng quan; không có gì ⇒ tổng quan", async () => {
+  it("muc ưu tiên; facebook suy ra mục; Zalo OA và google (đã gỡ khỏi màn) về tổng quan; không có gì ⇒ tổng quan", async () => {
     const { sectionFromParams } = await import("@/app/(dashboard)/settings/_components/settings-integrations")
     const q = (s: string) => sectionFromParams(new URLSearchParams(s))
     expect(q("muc=payments&google=connected")).toBe("overview")
     expect(q("google=connected")).toBe("overview")
     expect(q("facebook=connected&pages=2")).toBe("facebook")
-    expect(q("zalo_oa=connected")).toBe("zalo-oa")
+    expect(q("zalo_oa=connected")).toBe("overview")
+    expect(q("muc=zalo-oa")).toBe("overview")
     // Phần mềm bán hàng đã gỡ (G06): link cũ ket_noi=… / muc=ban-hang về tổng quan.
     expect(q("ket_noi=ok")).toBe("overview")
     expect(q("")).toBe("overview")

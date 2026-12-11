@@ -26,18 +26,16 @@ import {
 const PanelSkeleton = () => <Skeleton className="h-64 w-full rounded-2xl" />
 const AiConnectionsPanel = dynamic(() => import("./integrations/ai-connections-panel").then((m) => ({ default: m.AiConnectionsPanel })), { loading: PanelSkeleton })
 const IntegrationAuditLogs = dynamic(() => import("./integrations/integration-audit-logs").then((m) => ({ default: m.IntegrationAuditLogs })), { loading: PanelSkeleton })
-const ZaloOaPanel = dynamic(() => import("./integrations/zalo-oa/zalo-oa-panel").then((m) => ({ default: m.ZaloOaPanel })), { loading: PanelSkeleton })
 const StorePanel = dynamic(() => import("./integrations/store/store-panel").then((m) => ({ default: m.StorePanel })), { loading: PanelSkeleton })
 const FacebookPanel = dynamic(() => import("./integrations/facebook-panel").then((m) => ({ default: m.FacebookPanel })), { loading: PanelSkeleton })
 const WebhookInPanel = dynamic(() => import("./integrations/webhook-in-panel").then((m) => ({ default: m.WebhookInPanel })), { loading: PanelSkeleton })
 const WebhookOutPanel = dynamic(() => import("./integrations/webhook-out-panel").then((m) => ({ default: m.WebhookOutPanel })), { loading: PanelSkeleton })
 
-/** Tham số quay về từ OAuth (Facebook / Zalo) ⇒ mục cần mở; mục không còn (vd thanh toán, phần mềm bán hàng đã gỡ) ⇒ tổng quan. */
+/** Tham số quay về từ OAuth Facebook ⇒ mục cần mở; mục không còn (vd Zalo OA, thanh toán, phần mềm bán hàng đã gỡ) ⇒ tổng quan. */
 export function sectionFromParams(params: URLSearchParams): IntegrationSection | "overview" {
   const muc = params.get("muc")
   if (muc && INTEGRATION_SECTIONS.some((x) => x.value === muc)) return muc as IntegrationSection
   if (params.get("facebook") !== null) return "facebook"
-  if (params.get("zalo_oa") !== null) return "zalo-oa"
   return "overview"
 }
 
@@ -173,8 +171,6 @@ export function SettingsIntegrations() {
 
       {status.data && enabled && !overview && current.value === "webhook-out" && <WebhookOutPanel keyReady={status.data.secret_key_configured !== false} />}
       {status.data && enabled && !overview && current.value === "webhook-in" && <WebhookInPanel keyReady={status.data.secret_key_configured !== false} />}
-
-      {status.data && enabled && !overview && current.value === "zalo-oa" && <ZaloOaPanel />}
 
       {status.data && enabled && !overview && current.value === "ai" && (
         <AiConnectionsPanel mcpUrl={status.data.mcp_url ?? null} baseUrlConfigured={status.data.mcp_base_url_configured !== false} />

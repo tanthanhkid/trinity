@@ -160,7 +160,27 @@ export function useFacebookPageMutations() {
     }),
     check: useMutation({ mutationFn: async (id: number) => (await apiClient.post<FacebookPageView>(`/facebook/pages/${id}/check`)).data, onSuccess: refresh }),
     remove: useMutation({ mutationFn: async (id: number) => { await apiClient.delete(`/facebook/pages/${id}`) }, onSuccess: refresh }),
+    /** Xoá hẳn Page ĐÃ GỠ khỏi danh sách: máy chủ xoá cấu hình riêng của Page (luật, kịch bản, link chat, lượt gửi nháp). */
+    purge: useMutation({
+      mutationFn: async (id: number) => (await apiClient.post<FacebookPagePurge>(`/facebook/pages/${id}/purge`)).data,
+      onSuccess: () => {
+        for (const key of [FB_KEYS.pages, FB_KEYS.commentRules, FB_KEYS.flows, FB_KEYS.chatLinks, FB_KEYS.broadcasts]) {
+          void qc.invalidateQueries({ queryKey: key })
+        }
+      },
+    }),
   }
+}
+
+/** Kết quả `POST /facebook/pages/:id/purge`: số cấu hình riêng của Page đã xoá; khách, hội thoại, báo cáo cũ giữ nguyên. */
+export interface FacebookPagePurge {
+  id: number
+  page_id: string
+  comment_rules: number
+  flows: number
+  chat_links: number
+  broadcast_drafts: number
+  broadcasts_cancelled: number
 }
 
 /** Hộp thư: làm mới 15 giây/lần khi đang mở (không dùng socket — hộp thư đơn giản). */

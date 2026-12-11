@@ -41,7 +41,7 @@ use crate::{chat_links, comments};
 
 const ID: &[&str] = &["param.id:ParseIntPipe"];
 
-/// Mọi route Facebook đã có service (37): kết nối và hộp thư (20), bình luận (7), gửi hàng loạt (9), `tick`. 6 route `flows` ở `flows::flow_routes`
+/// Mọi route Facebook đã có service (38): kết nối và hộp thư (21), bình luận (7), gửi hàng loạt (9), `tick`. 6 route `flows` ở `flows::flow_routes`
 /// (M50b). `trinity-bin` khai bảng này.
 pub fn routes() -> Vec<RouteSpec> {
     let mut v = connect_routes();
@@ -75,6 +75,8 @@ pub fn connect_routes() -> Vec<RouteSpec> {
         manage(Method::POST, "/api/v1/facebook/pages/:id/check", 200).param_pipes(ID),
         manage(Method::POST, "/api/v1/facebook/pages/:id/admin-guide", 200).param_pipes(ID),
         manage(Method::DELETE, "/api/v1/facebook/pages/:id", 204).param_pipes(ID),
+        // Xoá hẳn Page ĐÃ GỠ khỏi danh sách (dọn rác); còn đang dùng ⇒ 409.
+        manage(Method::POST, "/api/v1/facebook/pages/:id/purge", 200).param_pipes(ID),
         // Tìm bài của Fanpage để gắn vào luật bình luận (chỉ đọc từ Facebook).
         r(Method::GET, "/api/v1/facebook/pages/:id/posts", 200).param_pipes(ID),
         // Hộp thư Messenger (M48).
@@ -437,6 +439,20 @@ async fn disconnect(
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => fail(e),
     }
+}
+
+/// Xoá Page đã gỡ khỏi danh sách: cấu hình riêng của Page bị xoá, khách/hội thoại/báo cáo cũ giữ ([`pages::purge`]).
+async fn purge(
+    State(s): State<Arc<FacebookState>>,
+    Extension(u): Extension<CurrentUser>,
+    Path(id): Path<String>,
+) -> Response {
+    let company = company!(u);
+    let id = match id_of(&id) {
+        Ok(id) => id,
+        Err(e) => return fail(e),
+    };
+    ok(pages::purge(&s.db, company, id, u.user.user_id).await)
 }
 
 fn param<'a>(q: &'a HashMap<String, String>, key: &str) -> Option<&'a str> {
@@ -980,7 +996,7 @@ async fn tick(State(s): State<Arc<FacebookState>>, Extension(u): Extension<Curre
     ok(s.ingest.facebook_tick(company, chrono::Utc::now()).await)
 }
 
-/// Router của module: 37 route, quyền và mã thành công khớp `routes.json`.
+/// Router của module: 38 route, quyền và mã thành công khớp `routes.json`.
 pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<FacebookState>> {
     let table = routes();
     let spec = |m: &Method, p: &str| {
@@ -999,6 +1015,7 @@ pub fn api_router(deps: Arc<AccessDeps>) -> ApiRouter<Arc<FacebookState>> {
         .route(spec(&Method::POST, "/api/v1/facebook/pages/:id/check"), check)
         .route(spec(&Method::POST, "/api/v1/facebook/pages/:id/admin-guide"), admin_guide)
         .route(spec(&Method::DELETE, "/api/v1/facebook/pages/:id"), disconnect)
+        .route(spec(&Method::POST, "/api/v1/facebook/pages/:id/purge"), purge)
         .route(spec(&Method::GET, "/api/v1/facebook/pages/:id/posts"), search_posts)
         .route(spec(&Method::GET, "/api/v1/facebook/oauth/callback"), callback)
         .route(spec(&Method::GET, "/api/v1/facebook/webhook"), webhook_verify)
@@ -1041,9 +1058,9 @@ mod tests {
     #[test]
     fn khop_hop_dong_routes_json() {
         let table = routes();
-        assert_eq!(table.len(), 37);
+        assert_eq!(table.len(), 38);
         let rep = trinity_http::router::check::check_embedded(&table, false);
         assert!(rep.ok(), "{:#?}", rep.problems);
-        assert_eq!(rep.declared, 37);
+        assert_eq!(rep.declared, 38);
     }
 }

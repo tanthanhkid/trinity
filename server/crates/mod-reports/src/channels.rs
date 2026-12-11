@@ -102,7 +102,8 @@ pub async fn get_at(ctx: &Ctx, actor: &Actor, at: DateTime<Utc>) -> R<Value> {
 async fn facebook(c: &mut PgConnection, t: VnRange) -> R<Section> {
     type Page = (i32, String, String, bool, Option<String>, bool, Option<String>);
     let pages: Vec<Page> = sqlx::query_as(
-        "SELECT id, page_id, name, is_active, token_status, subscribed, token_enc FROM facebook_pages ORDER BY id ASC LIMIT 20",
+        "SELECT id, page_id, name, is_active, token_status, subscribed, token_enc FROM facebook_pages WHERE archived_at IS NULL \
+         ORDER BY id ASC LIMIT 20",
     )
     .fetch_all(&mut *c)
     .await
@@ -229,7 +230,7 @@ async fn social(c: &mut PgConnection, t: VnRange) -> R<Section> {
     // Tài khoản đăng bài của một Fanpage đã có thẻ Page ở nhóm facebook_page (kèm `posting`) ⇒ không đếm thành kênh riêng.
     let all: Vec<(i32, String, String, String, bool)> = sqlx::query_as(
         "SELECT a.id, a.network, a.name, a.status,
-                (a.network = 'facebook' AND EXISTS (SELECT 1 FROM facebook_pages p WHERE p.page_id = a.external_id))
+                (a.network = 'facebook' AND EXISTS (SELECT 1 FROM facebook_pages p WHERE p.page_id = a.external_id AND p.archived_at IS NULL))
            FROM social_accounts a WHERE a.network = ANY($1) ORDER BY a.id ASC LIMIT 20",
     )
     .bind(&networks)

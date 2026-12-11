@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
-import { Check, Copy, Loader2, Minus, Plus, RefreshCw, Settings2, SlidersHorizontal, X } from "lucide-react"
+import { Check, Copy, Loader2, Minus, Plus, RefreshCw, Settings2, SlidersHorizontal, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ErrorState } from "@/components/ui/error-state"
 import { deferWithUndo, flushUndoables } from "@/lib/undo"
@@ -101,13 +102,15 @@ interface RowProps {
   connecting: boolean
   connectDisabled: boolean
   onRemove: (p: FacebookPageView) => void
+  /** Page đã gỡ: mở hộp xác nhận xoá hẳn khỏi danh sách. */
+  onPurge: (p: FacebookPageView) => void
   onCheck: (p: FacebookPageView) => void
   checking: boolean
   guideOpen: boolean
   onGuideToggle: (open: boolean) => void
 }
 
-function FanpageRow({ page, now, commentAutomation, connect, connecting, connectDisabled, onRemove, onCheck, checking, guideOpen, onGuideToggle }: RowProps) {
+function FanpageRow({ page, now, commentAutomation, connect, connecting, connectDisabled, onRemove, onPurge, onCheck, checking, guideOpen, onGuideToggle }: RowProps) {
   const st = fanpageStatus(page, now)
   const tone = FANPAGE_STATUS_TONE[st]
   const reconnect = st === "lost" || st === "expiring" || st === "removed"
@@ -126,9 +129,16 @@ function FanpageRow({ page, now, commentAutomation, connect, connecting, connect
         </span>
         <div className="flex flex-wrap gap-2 max-md:ml-11">
           {reconnect ? (
-            <Button variant={st === "lost" ? "ax-primary" : "ax-secondary"} size="ax-sm" onClick={connect} disabled={connectDisabled}>
-              {connecting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}Nối lại
-            </Button>
+            <>
+              <Button variant={st === "lost" ? "ax-primary" : "ax-secondary"} size="ax-sm" onClick={connect} disabled={connectDisabled}>
+                {connecting ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}Nối lại
+              </Button>
+              {st === "removed" && (
+                <Button variant="ax-danger" size="ax-sm" onClick={() => onPurge(page)} aria-label={`Xoá ${page.name} khỏi danh sách`} data-testid={`fb-purge-${page.id}`}>
+                  <Trash2 className="size-4" aria-hidden />Xoá
+                </Button>
+              )}
+            </>
           ) : (
             <>
               {st === "pending" && (
@@ -218,6 +228,7 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
   const legacy = useFacebookReturn()
   const { hidden, remove } = useDeferredRemove()
   const [guideFor, setGuideFor] = useState<number | null>(null)
+  const [purging, setPurging] = useState<FacebookPageView | null>(null)
   // Mốc «bây giờ» = lúc tải danh sách (danh sách tự làm mới), không gọi Date.now() trong render.
   const now = pages.dataUpdatedAt
 
@@ -231,6 +242,17 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
   const off = live.filter((p) => fanpageStatus(p, now) === "off")
   const on = live.length - off.length
   const commentAutomation = status.data?.comment_automation === true
+  const purge = () => {
+    const p = purging
+    if (!p) return
+    m.purge.mutate(p.id, {
+      onSuccess: () => {
+        setPurging(null)
+        toast.success(`Đã xoá «${p.name}» khỏi danh sách — khách hàng và hội thoại cũ vẫn giữ`)
+      },
+      onError: (e) => toast.error(apiErrorMessage(e, `Không xoá được «${p.name}», thử lại sau`)),
+    })
+  }
   const checkOne = (p: FacebookPageView) =>
     m.check.mutate(p.id, { onSuccess: (r) => toast.success(`${p.name}: ${TOKEN_STATUS_LABELS[r.token_status]}`), onError: (e) => toast.error(apiErrorMessage(e, `Không kiểm tra được ${p.name}`)) })
 
@@ -342,6 +364,7 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
                 connecting={m.connect.isPending}
                 connectDisabled={connectDisabled}
                 onRemove={remove}
+                onPurge={setPurging}
                 onCheck={checkOne}
                 checking={m.check.isPending && m.check.variables === p.id}
                 guideOpen={guideFor === p.id}
@@ -352,6 +375,22 @@ export function FacebookPages({ advancedVisible }: { advancedVisible: boolean })
         </section>
       ))}
       {all.length > 0 && <p className="text-[13px] text-ax-ink-2">Gỡ Fanpage chỉ ngừng nhận tin mới; khách hàng, hội thoại và báo cáo cũ vẫn giữ.</p>}
+
+      <ConfirmDialog
+        open={purging !== null}
+        onOpenChange={(o) => { if (!o) setPurging(null) }}
+        title={purging ? `Xoá «${purging.name}» khỏi Trinity?` : "Xoá Fanpage?"}
+        description={
+          <span className="flex flex-col gap-2" data-testid="fb-purge-confirm">
+            <span className="block"><b>Sẽ xoá:</b> Fanpage khỏi danh sách cùng cấu hình riêng của nó — luật trả lời bình luận, kịch bản tin nhắn, link mở chat và lượt gửi hàng loạt còn nháp; lượt gửi đang hẹn giờ bị huỷ.</span>
+            <span className="block"><b>Vẫn giữ:</b> khách hàng, hội thoại, tin nhắn, bình luận và báo cáo cũ.</span>
+            <span className="block">Không hoàn tác được. Muốn dùng lại Fanpage này thì nối lại từ đầu.</span>
+          </span>
+        }
+        confirmLabel="Xoá Fanpage"
+        pending={m.purge.isPending}
+        onConfirm={purge}
+      />
 
       {advancedVisible && (
         <Link href={ADVANCED_HREF} className="ax-card flex items-center gap-3 px-5 py-4 hover:bg-ax-hover max-md:px-4" data-testid="fb-advanced-link">

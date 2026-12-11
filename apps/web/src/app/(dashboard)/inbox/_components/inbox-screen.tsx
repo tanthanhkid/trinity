@@ -14,6 +14,7 @@ import { FacebookHopThu, type FbInboxControl, type FbInboxType } from "./faceboo
 import { inboxChannels, pickInboxView, zaloThreadFromUrl } from "./inbox-access"
 import { useInboxUrl, useUrlText } from "./use-inbox-url"
 import { ModuleIcon } from "@/components/ui/module-icon"
+import "@/styles/inbox-ui.css"
 
 /** Khung 3 cột chiếm gần hết chiều cao màn hình (trừ topbar + tiêu đề). */
 const FRAME = "h-[calc(100dvh-11.25rem)] max-h-none min-h-[480px] lg:h-[calc(100dvh-10.75rem)]" // +1.25rem: pt-5 của <main> (#29)
@@ -74,6 +75,7 @@ export function InboxScreen() {
     openComment: tt && !tt.startsWith("fb-conv:") ? tt : null,
     onOpenConversation: (id) => (id === null ? url.close(url.get("tt") ? "tt" : "hoi_thoai") : url.open("hoi_thoai", String(id), OPEN_KEYS)),
     onOpenComment: (key) => (key === null ? url.close("tt") : url.open("tt", key, OPEN_KEYS)),
+    onClearFilters: () => url.go({ loai: null, cho: null, chua_tra_loi: null, q: null }),
   }
   const zaloControl: InboxListControl<number> = {
     q: qText,
@@ -87,7 +89,7 @@ export function InboxScreen() {
   if (isLoading) return <Skeleton className="h-96 rounded-[var(--radius)]" />
 
   return (
-    <div className="space-y-4">
+    <div className="ibx-screen space-y-4">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="flex items-center gap-3 text-[22px] font-[650] leading-tight tracking-[-0.02em] text-ax-ink">
           <ModuleIcon module="inbox" size="lg" />

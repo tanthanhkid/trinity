@@ -60,8 +60,8 @@ export function CommentThread({ i, onBack, onOpenConversation }: { i: Interactio
           <CustomerProfile contactId={meta.contactId} fallbackName={name} channelLabel="Bình luận Facebook" variant="sheet" />
         </ProfileSheet>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto bg-ax-surface px-3 py-4 max-lg:bg-transparent sm:px-4 lg:p-4" data-testid="comment-thread">
-        <p className="mb-3 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[12px] text-ax-ink-3">
+      <div data-inbox-part="thread" className="min-h-0 flex-1 overflow-y-auto bg-ax-surface px-3 py-4 max-lg:bg-transparent sm:px-4 lg:p-4" data-testid="comment-thread">
+        <p className="ibx-post-note mb-3 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[12px] text-ax-ink-3">
           <MessageSquareReply className="size-3.5" aria-hidden />
           Bình luận dưới bài đăng của Fanpage
           {meta.postUrl && (
@@ -77,24 +77,24 @@ export function CommentThread({ i, onBack, onOpenConversation }: { i: Interactio
         ) : (
           <div className="flex flex-col gap-3">
             {(thread.data?.comments ?? []).map((c) => (
-              <div key={c.id} className="flex flex-col items-start gap-1.5">
-                <div className="max-w-[82%] whitespace-pre-wrap break-words rounded-2xl bg-ax-sunken px-3.5 py-2.5 text-base leading-[1.45] text-ax-ink lg:max-w-[72%] lg:rounded-[14px] lg:text-[15px]">
+              <div key={c.id} data-inbox-dir="in" data-inbox-run="start" className="flex flex-col items-start gap-1.5">
+                <div data-inbox-part="bubble" className="max-w-[82%] whitespace-pre-wrap break-words rounded-2xl bg-ax-sunken px-3.5 py-2.5 text-base leading-[1.45] text-ax-ink lg:max-w-[72%] lg:rounded-[14px] lg:text-[15px]">
                   {c.message || "[không có chữ]"}
                 </div>
-                <p className="flex items-center gap-1 px-1 text-[12px] text-ax-ink-3">
+                <p data-inbox-part="meta" className="flex items-center gap-1 px-1 text-[12px] text-ax-ink-3">
                   {formatDateTimeVn(c.at)}
                   {c.hidden && <><EyeOff className="size-3" aria-hidden />đã ẩn vì có số điện thoại</>}
                 </p>
-                {c.id === i.ref.comment_id && i.auto_result && <p className="px-1 text-[12px] text-ax-ink-2">{i.auto_result}</p>}
+                {c.id === i.ref.comment_id && i.auto_result && <p className="ibx-auto-note px-1 text-[12px] text-ax-ink-2">{i.auto_result}</p>}
                 <ReplyBox c={{ id: c.id, can_private_reply: c.can_private_reply }} onSent={refresh} />
               </div>
             ))}
             {thread.data?.conversation && (
-              <div className="mt-2 flex flex-col gap-2 border-t border-ax-divider pt-3">
+              <div className="ibx-private mt-2 flex flex-col gap-2 border-t border-ax-divider pt-3">
                 <p className="text-[12px] font-semibold text-ax-ink-3">Tin nhắn riêng</p>
                 <ul className="flex flex-col gap-1.5">
                   {thread.data.messages.map((m) => (
-                    <li key={m.id} className={cn("max-w-[85%] rounded-2xl px-3 py-1.5 text-sm", m.direction === "in" ? "bg-ax-sunken text-ax-ink" : "ml-auto bg-ax-primary text-white")}>{m.text || "[tệp]"}</li>
+                    <li key={m.id} data-inbox-part="bubble" data-inbox-dir={m.direction} className={cn("max-w-[85%] rounded-2xl px-3 py-1.5 text-sm", m.direction === "in" ? "bg-ax-sunken text-ax-ink" : "ml-auto bg-ax-primary text-white")}>{m.text || "[tệp]"}</li>
                   ))}
                 </ul>
                 <button

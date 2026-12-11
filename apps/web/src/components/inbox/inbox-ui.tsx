@@ -212,7 +212,7 @@ export function ThreadHeader({
         </div>
         {chips ? <div className="flex gap-2 overflow-x-auto px-2 pt-2 pb-2.5">{chips}</div> : <div className="h-2" />}
       </HeroCard>
-      <div className="hidden items-center justify-between gap-3 border-b border-ax-line px-4 py-3 lg:flex">
+      <div data-inbox-part="head" className="hidden items-center justify-between gap-3 border-b border-ax-line px-4 py-3 lg:flex">
         <div className="flex min-w-0 items-center gap-3">
           <InboxAvatar name={name} src={avatarUrl} channel={channel} />
           <div className="min-w-0">
@@ -301,7 +301,7 @@ export function MessageThread({
   const today = todayVn()
   const days = messages.map((m) => vnDateKey(m.at))
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-ax-surface px-3 py-4 max-lg:bg-transparent sm:px-4 lg:p-4">
+    <div data-inbox-part="thread" className="min-h-0 flex-1 overflow-y-auto bg-ax-surface px-3 py-4 max-lg:bg-transparent sm:px-4 lg:p-4">
       {loading && (
         <div className="flex items-center justify-center gap-2 py-6 text-sm text-ax-ink-2">
           <Loader2 className="size-4 animate-spin" /> Đang tải...
@@ -317,10 +317,12 @@ export function MessageThread({
           const out = m.direction === "out"
           const time = formatTimeVn(m.at)
           const failed = m.failed !== undefined && m.failed !== null
+          // Đầu một lượt (người gửi đổi so với tin trước, hoặc sang ngày mới) — chỉ để CSS giãn khoảng giữa các lượt.
+          const runStart = i === 0 || sep || messages[i - 1].direction !== m.direction
           return (
-            <div key={m.id}>
+            <div key={m.id} data-inbox-dir={m.direction} data-inbox-run={runStart ? "start" : undefined}>
               {sep && (
-                <div className="my-2 flex justify-center">
+                <div data-inbox-part="day" className="my-2 flex justify-center">
                   <span className="rounded-full bg-ax-sunken px-2.5 py-0.5 text-[12px] font-medium text-ax-ink-2 max-lg:bg-ax-surface">
                     {inboxDayLabel(day, today)}
                   </span>
@@ -328,6 +330,7 @@ export function MessageThread({
               )}
               <div className={cn("flex flex-col gap-1.5", out ? "items-end" : "items-start")}>
                 <div
+                  data-inbox-part="bubble"
                   className={cn(
                     "max-w-[82%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-base leading-[1.45] lg:max-w-[72%] lg:rounded-[14px] lg:text-[15px]",
                     out ? "bg-ax-primary text-white" : "bg-ax-sunken text-ax-ink max-lg:bg-ax-surface max-lg:shadow-[var(--ax-shadow-soft)]",
@@ -336,7 +339,7 @@ export function MessageThread({
                 >
                   {m.text}
                 </div>
-                <p className="px-1 text-[12px] text-ax-ink-3">
+                <p data-inbox-part="meta" className="px-1 text-[12px] text-ax-ink-3">
                   {m.who ? `${m.who} · ${time}` : time}
                   {failed && <span className="text-[var(--ax-danger-ink)]"> · Lỗi{m.failed ? `: ${m.failed}` : ""}</span>}
                 </p>

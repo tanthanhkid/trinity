@@ -2,15 +2,12 @@
 
 import { useMemo, useState } from "react"
 import { useInfiniteQuery } from "@tanstack/react-query"
-import { Inbox, Loader2 } from "lucide-react"
+import { FilterX, Link2, Search } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { Button } from "@/components/ui/button"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { ErrorState } from "@/components/ui/error-state"
-import { Segmented } from "@/components/fb/segmented"
-import {
-  ConversationItem, InboxEmpty, InboxFrame, InboxListToolbar, SideSection, inboxTimeLabel, useMinuteNow,
-} from "@/components/inbox/inbox-ui"
+import { InboxFrame, InboxListToolbar, inboxTimeLabel, useMinuteNow } from "@/components/inbox/inbox-ui"
 import { useCurrentFanpage } from "@/hooks/use-current-fanpage"
 import { isChannelOff } from "@/lib/channel-off"
 import { cn } from "@/lib/utils"
@@ -19,6 +16,9 @@ import { useFacebookMessages, type FacebookConversation } from "@/app/(dashboard
 import { FacebookCustomerSide, FacebookThread } from "@/app/(dashboard)/settings/_components/integrations/facebook-inbox"
 import { CommentCustomerSide, CommentThread } from "./comment-thread"
 import { listSignal } from "./reply-window"
+import {
+  IbxEmpty, IbxGroupHead, IbxIdle, IbxListSkeleton, IbxRow, IbxSideIdle, IbxTypeTabs, groupByDay, inboxPulse, waitInfo,
+} from "./ibx-parts"
 
 export type FbInboxType = FacebookInboxFilter["type"]
 
@@ -40,6 +40,8 @@ export interface FbInboxControl {
   openComment: string | null
   onOpenConversation: (id: number | null) => void
   onOpenComment: (key: string | null) => void
+  /** Bỏ mọi bộ lọc + ô tìm trong MỘT lần (màn `/inbox` ghi URL một lần, tránh ba lần ghi đè nhau). Không có ⇒ gọi từng cái. */
+  onClearFilters?: () => void
 }
 
 function useLocalControl(): FbInboxControl {
@@ -126,37 +128,77 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
   }
   const back = () => (openComment ? ctl.onOpenComment(null) : ctl.onOpenConversation(null))
 
+  // ---- Số hiển thị: chỉ suy ra từ các dòng ĐÃ TẢI (còn trang sau thì thêm «+»), không hỏi máy chủ thêm gì. ----
+  const more = !!list.hasNextPage
+  const plus = more ? "+" : ""
+  const nMsg = rows.filter((r) => r.type === "message").length
+  const typeCounts: Partial<Record<FbInboxType, string>> = loading
+    ? {}
+    : ctl.type === ""
+      ? { "": `${rows.length}${plus}`, message: nMsg ? `${nMsg}${plus}` : "0", comment: rows.length - nMsg ? `${rows.length - nMsg}${plus}` : "0" }
+      : { [ctl.type]: `${rows.length}${plus}` }
+  const nWaiting = ctl.unanswered ? rows.length : rows.filter((r) => r.status === "unanswered").length
+  const signalOf = (r: Interaction) => (r.type === "message" ? listSignal(r, now) : null)
+  const pulse = loading || rows.length === 0 ? null : inboxPulse(rows, now, (r) => signalOf(r) !== null, more)
+  // Khách chờ lâu nhất trong danh sách đang tải (dòng «chưa trả lời» có mốc chờ cũ nhất).
+  const oldest = rows.reduce<{ r: Interaction; ms: number } | null>((best, r) => {
+    const w = waitInfo(r, now)
+    return w && (!best || w.ms > best.ms) ? { r, ms: w.ms } : best
+  }, null)
+  const clearFilters = ctl.onClearFilters ?? (() => { ctl.onType(""); ctl.onUnanswered(false); ctl.onQ("") })
+
   const listPane = (
     <>
+      <div className="ibx-listhead">
+        <span className="ibx-listhead-title">Hội thoại</span>
+        {!loading && rows.length > 0 ? <span className="ibx-listhead-count">{rows.length}{plus}</span> : null}
+        <span className="ibx-live" data-busy={list.isFetching ? "" : undefined} title="Danh sách tự cập nhật mỗi 30 giây">
+          <span className="ibx-live-dot" aria-hidden />
+          {list.isFetching ? "Đang cập nhật" : "Tự cập nhật"}
+        </span>
+      </div>
       <InboxListToolbar q={ctl.q} onQ={ctl.onQ} />
-      <div className="flex flex-wrap items-center gap-2 border-b border-ax-line px-3 pb-3" role="group" aria-label="Lọc hội thoại">
-        <Segmented value={ctl.type} options={TYPE_OPTIONS} onChange={ctl.onType} label="Loại" />
+      <div className="ibx-filters" role="group" aria-label="Lọc hội thoại">
+        <IbxTypeTabs value={ctl.type} options={TYPE_OPTIONS} counts={typeCounts} onChange={ctl.onType} />
         <button
           type="button"
           aria-pressed={ctl.unanswered}
           onClick={() => ctl.onUnanswered(!ctl.unanswered)}
           data-testid="inbox-awaiting"
-          className={cn(
-            "h-9 cursor-pointer rounded-full border px-3 text-[13px] font-semibold outline-none transition-colors duration-150 focus-visible:shadow-[var(--ax-focus-ring)] max-sm:h-11",
-            ctl.unanswered ? "border-ax-primary bg-ax-primary-soft text-ax-primary-ink" : "border-ax-btn-border bg-ax-surface text-ax-ink-2 hover:bg-ax-hover",
-          )}
+          className="ibx-await"
         >
+          <span className="ibx-await-dot" aria-hidden />
           Chưa trả lời
+          {!loading && nWaiting > 0 ? <span className="ibx-await-count">{nWaiting}{plus}</span> : null}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="fb-inbox-list">
-        {loading && <div className="flex justify-center py-6"><Loader2 className="size-4 animate-spin" aria-label="Đang tải" /></div>}
+      <div className="ibx-list min-h-0 flex-1 overflow-y-auto" data-testid="fb-inbox-list">
+        {loading && <IbxListSkeleton />}
         {!loading && list.isError && rows.length === 0 && !fbOff && (
           <ErrorState compact className="px-2 py-4" title="Không tải được hộp thư" error={list.error} onRetry={() => void list.refetch()} retrying={list.isFetching} />
         )}
         {!loading && (!list.isError || fbOff) && rows.length === 0 && (
           noPages && !fbOff ? (
-            <InboxEmpty icon={<Inbox aria-hidden />} title="Chưa nối Fanpage nào">
-              Nối Fanpage để tin nhắn Messenger và bình luận của khách về đây.{" "}
-              <Link href="/connections?muc=facebook" className={cn(buttonVariants({ variant: "ax-secondary", size: "ax" }), "mt-3")}>Kết nối Fanpage</Link>
-            </InboxEmpty>
+            <IbxEmpty
+              title="Chưa nối Fanpage nào"
+              action={(
+                <Link href="/connections?muc=facebook" className={cn(buttonVariants({ variant: "ax-secondary", size: "ax" }), "gap-1.5")}>
+                  <Link2 className="size-4" aria-hidden />Kết nối Fanpage
+                </Link>
+              )}
+            >
+              Nối Fanpage để tin nhắn Messenger và bình luận của khách về đây.
+            </IbxEmpty>
           ) : (
-            <InboxEmpty icon={<Inbox aria-hidden />}>
+            <IbxEmpty
+              tone={fbOff ? "muted" : "primary"}
+              title={fbOff ? undefined : ctl.unanswered && !search.trim() ? "Đã trả lời hết" : filtered ? "Không có kết quả" : "Hộp thư đang trống"}
+              action={!fbOff && filtered ? (
+                <Button variant="ax-secondary" size="ax" className="gap-1.5" onClick={clearFilters}>
+                  {search.trim() ? <Search className="size-4" aria-hidden /> : <FilterX className="size-4" aria-hidden />}Bỏ lọc
+                </Button>
+              ) : undefined}
+            >
               {fbOff
                 ? "Kênh Fanpage Facebook chưa bật cho tổ chức. Khi quản trị bật và kết nối Fanpage, hội thoại sẽ hiện ở đây."
                 : ctl.unanswered && !search.trim()
@@ -164,37 +206,28 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
                   : filtered
                     ? "Không có hội thoại nào khớp."
                     : "Chưa có tin nhắn hay bình luận nào. Khi khách nhắn tin hoặc bình luận trên Fanpage, hội thoại sẽ hiện ở đây."}
-            </InboxEmpty>
+            </IbxEmpty>
           )
         )}
-        <ul>
-          {rows.map((r) => {
-            const signal = r.type === "message" ? listSignal(r, now) : null
-            const name = r.customer_name || "Khách"
-            const preview = r.type === "comment" ? `Bình luận: ${r.text || "[không có chữ]"}` : r.text || "—"
-            const active = r.type === "comment" ? openComment?.key === r.key : openConvId !== null && openConvId === r.ref.conversation_id
-            return (
-              <li key={r.key}>
-                <ConversationItem
-                  name={name}
-                  preview={preview}
-                  time={inboxTimeLabel(r.at)}
-                  unread={r.unread_count ?? 0}
-                  active={active}
-                  channel="facebook"
-                  meta={signal ? (
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[var(--ax-warn)]">
-                      <span aria-hidden className="size-1.5 rounded-full bg-current" />{signal}
-                    </span>
-                  ) : null}
-                  onClick={() => pick(r)}
-                />
-              </li>
-            )
-          })}
-        </ul>
+        {!loading && groupByDay(rows).map(({ group, rows: part }) => (
+          <section key={group} className="ibx-group">
+            <IbxGroupHead group={group} count={part.length} />
+            <ul>
+              {part.map((r) => {
+                const name = r.customer_name || "Khách"
+                const preview = r.type === "comment" ? `Bình luận: ${r.text || "[không có chữ]"}` : r.text || "—"
+                const active = r.type === "comment" ? openComment?.key === r.key : openConvId !== null && openConvId === r.ref.conversation_id
+                return (
+                  <li key={r.key}>
+                    <IbxRow r={r} name={name} preview={preview} time={inboxTimeLabel(r.at)} active={active} now={now} signal={signalOf(r)} onClick={() => pick(r)} />
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        ))}
         {list.hasNextPage && (
-          <Button variant="ax-secondary" size="ax" className="m-3 w-[calc(100%-1.5rem)]" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+          <Button variant="ax-secondary" size="ax" className="ibx-more m-3 w-[calc(100%-1.5rem)]" disabled={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
             Xem thêm hội thoại cũ
           </Button>
         )}
@@ -205,7 +238,7 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
   return (
     <InboxFrame
       threadOpen={openComment !== null || openConvId !== null}
-      className={className}
+      className={cn("ibx-frame", className)}
       list={listPane}
       thread={
         openComment ? (
@@ -213,7 +246,7 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
         ) : openConvId !== null ? (
           <FacebookThread key={openConvId} id={openConvId} onBack={back} currentPageId={pageId} />
         ) : (
-          <InboxEmpty icon={<Inbox aria-hidden />} title="Chưa mở hội thoại">Chọn một hội thoại bên trái để xem tin và trả lời khách.</InboxEmpty>
+          <IbxIdle pulse={pulse} onOpenOldest={oldest ? () => pick(oldest.r) : undefined} />
         )
       }
       side={
@@ -222,7 +255,7 @@ export function FacebookHopThu({ control, className }: { control?: FbInboxContro
         ) : selectedConv ? (
           <FacebookCustomerSide c={selectedConv} currentPageId={pageId} />
         ) : (
-          <SideSection title="Khách hàng"><p className="text-sm text-ax-ink-2">Chọn một hội thoại để xem thông tin khách.</p></SideSection>
+          <IbxSideIdle />
         )
       }
     />

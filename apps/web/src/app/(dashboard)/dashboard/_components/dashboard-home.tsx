@@ -7,7 +7,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Inbox } from 'lucide-react'
+import { Hourglass, Inbox, MessagesSquare, type LucideIcon } from 'lucide-react'
 import { HoverLink as Link } from '@/components/app-shell/hover-link'
 import { buttonVariants } from '@/components/ui/button-variants'
 import { useAuth } from '@/hooks/use-auth'
@@ -23,7 +23,7 @@ import { useCanSeeOverview, useDashboardOverview } from './use-dashboard-overvie
 import { AWAITING_LIMIT, useAwaitingConversations, useRecentPostsForPage } from './use-fb-home'
 import { attentionItems, awaitingSummary, countFailedPosts, pageConnectionRows, type ConnTone } from './fb-home-utils'
 import { ModuleIcon } from '@/components/ui/module-icon'
-import { moduleTone } from '@/lib/module-tone'
+import { moduleTone, type ModuleTone } from '@/lib/module-tone'
 
 const nf = (n: number) => n.toLocaleString('vi-VN')
 const noopSubscribe = () => () => {}
@@ -33,16 +33,21 @@ const BADGE: Record<'warn' | 'bad', string> = { warn: 'bg-ax-warn-soft text-ax-i
 
 /** Ô chỉ số; `module` = phân hệ nguồn của số (ô icon + màu nhấn cùng tông menu trái — `styles/ax-kpi.css`).
  *  Số 0 / «—» hiện màu nhạt để ô có số thật nổi lên; icon phân hệ lặp lại thành hình chìm ở góc. */
-function Kpi({ label, value, note, module }: { label: string; value: string; note?: string; module: string }) {
+function Kpi({ label, value, note, module, icon, tone: toneProp }: {
+  label: string; value: string; note?: string; module: string
+  /** Hai ô cùng phân hệ (vd hai ô Hộp thư) phải khác icon + tông để không trùng nhau. */
+  icon?: LucideIcon; tone?: ModuleTone
+}) {
+  const tone = toneProp ?? moduleTone(module)
   return (
-    <div className="ax-card ax-kpi" data-tone={moduleTone(module)} data-empty={value === '0' || value === '—' ? '' : undefined}>
+    <div className="ax-card ax-kpi" data-tone={tone} data-empty={value === '0' || value === '—' ? '' : undefined}>
       <span className="ax-kpi-top">
         <span className="ax-kpi-label">{label}</span>
-        <ModuleIcon module={module} size="lg" />
+        <ModuleIcon module={module} icon={icon} tone={tone} size="lg" />
       </span>
       <span className="ax-amount ax-kpi-num">{value}</span>
       {note && <span className="ax-kpi-note">{note}</span>}
-      <ModuleIcon module={module} className="ax-kpi-wm" />
+      <ModuleIcon module={module} icon={icon} tone={tone} className="ax-kpi-wm" />
     </div>
   )
 }
@@ -118,9 +123,9 @@ export function DashboardHome() {
 
       {/* Ba ô đầu: `/interactions/stats` chưa lọc theo Page ⇒ ghi rõ là số mọi Fanpage. */}
       <section aria-label="Chỉ số hôm nay" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi module="inbox" label="Tin nhắn + bình luận" value={s ? nf(s.messages_today + s.comments_today) : '—'} note="hôm nay · mọi Fanpage" />
+        <Kpi module="inbox" icon={MessagesSquare} label="Tin nhắn + bình luận" value={s ? nf(s.messages_today + s.comments_today) : '—'} note="hôm nay · mọi Fanpage" />
         <Kpi module="automation" label="Tự động trả lời" value={s ? nf(s.auto_handled_today) : '—'} note="hôm nay · mọi Fanpage" />
-        <Kpi module="inbox" label="Chưa trả lời" value={s ? nf(s.unanswered_7d) : '—'} note="7 ngày · mọi Fanpage" />
+        <Kpi module="inbox" icon={Hourglass} tone="amber" label="Chưa trả lời" value={s ? nf(s.unanswered_7d) : '—'} note="7 ngày · mọi Fanpage" />
         {canOverview ? (
           <Kpi module="contacts" label="Khách mới" value={ov ? nf(ov.customers.new_this_month) : '—'} note="tháng này" />
         ) : (

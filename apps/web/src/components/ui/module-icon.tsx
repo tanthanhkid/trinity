@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import type { LucideIcon } from "lucide-react"
-import { moduleTone } from "@/lib/module-tone"
+import { moduleTone, type ModuleTone } from "@/lib/module-tone"
 import { moduleIconFor } from "@/components/module-registry"
 import { cn } from "@/lib/utils"
 
@@ -20,6 +20,7 @@ export function ModuleIcon({
   icon,
   size = "md",
   active,
+  tone,
   className,
 }: {
   /** Khoá phân hệ (= khoá mục menu): `dashboard`, `inbox`, `contacts`, `custom_<key>`… */
@@ -29,12 +30,14 @@ export function ModuleIcon({
   /** sm 24 · md 30 (menu) · lg 36 (tiêu đề/thẻ) · xl 48 (empty state). */
   size?: ModuleIconSize
   active?: boolean
+  /** Bỏ trống = tông của phân hệ. Đặt khi hai ô cùng phân hệ đứng cạnh nhau cần phân biệt (ô chỉ số Tổng quan). */
+  tone?: ModuleTone
   className?: string
 }) {
   return (
     <span
       className={cn("app-mod-ico", className)}
-      data-tone={moduleTone(module)}
+      data-tone={tone ?? moduleTone(module)}
       data-size={size}
       data-active={active ? "" : undefined}
       aria-hidden

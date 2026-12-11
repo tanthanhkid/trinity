@@ -11,6 +11,8 @@
 @import "../styles/module-icon.css";
 /* Thành phần dùng chung của bản «Tương tác Facebook» (12/2026): tab trang, segmented, khung giả lập, agent thu gọn. */
 @import "../styles/fb.css";
+/* Lớp chuyển động (12/2026): chỉ chạy khi <html data-motion> — components/app-motion.tsx gắn. */
+@import "../styles/app-motion.css";
 
 @custom-variant dark (&:is(.dark *));
 

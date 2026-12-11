@@ -7,6 +7,7 @@ import { AiAgentGate } from "@/components/ai-agent-gate"
 import dynamic from "next/dynamic"
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
 import { NotificationSocket } from "@/components/notification-socket"
+import { AppMotion } from "@/components/app-motion"
 import { OfflineBanner } from "@/components/offline-banner"
 import { ChannelGuardBanner } from "@/components/channel-guard-banner"
 import { ClientIpBanner } from "@/components/client-ip-banner"
@@ -101,6 +102,7 @@ export default function DashboardLayout({
         </main>
       </SidebarInset>
       <NotificationSocket />
+      <AppMotion />
       <ScreenAgentPanel />
       <MobileBottomNav />
       <Suspense fallback={null}><OAuthResultBanner /></Suspense>

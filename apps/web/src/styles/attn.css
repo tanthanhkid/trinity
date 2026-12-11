@@ -1,0 +1,28 @@
+/* «Cần xử lý» trên Tổng quan (dashboard-home.tsx, 12/2026) — prefix `attn-`.
+   Mỗi việc là một hàng nổi: vạch màu trái theo mức (đỏ = hỏng, cam = sắp hỏng), ô icon theo loại việc, nhãn mức đậm,
+   tiêu đề to, nút hành động chính bên phải. Không việc gì ⇒ ô xanh «Mọi thứ đang ổn». Không có hiệu ứng tự chạy. */
+.attn-card { --a: var(--ax-success, #2f7a4f); --a-soft: var(--ax-success-soft, #eaf6ef); }
+.attn-card[data-state="warn"] { --a: var(--ax-warn, #a15c07); --a-soft: var(--ax-warn-soft, #fbf3e4); }
+.attn-card[data-state="bad"] { --a: var(--ax-danger, #c2413b); --a-soft: var(--ax-danger-soft, #fbedec); }
+.attn-head-ico { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; color: var(--a); background: var(--a-soft); }
+.attn-count { margin-left: auto; padding: 2px 10px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; color: var(--a); background: var(--a-soft); }
+
+.attn-item {
+  --t: var(--ax-warn, #a15c07); --t-soft: var(--ax-warn-soft, #fbf3e4);
+  position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+  padding: 14px 14px 14px 18px; border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--t) 22%, var(--ax-line, #ebebe8));
+  background: linear-gradient(100deg, color-mix(in srgb, var(--t-soft) 85%, transparent), transparent 70%), var(--card, #fff);
+  list-style: none;
+}
+.attn-item[data-tone="bad"] { --t: var(--ax-danger, #c2413b); --t-soft: var(--ax-danger-soft, #fbedec); }
+.attn-item::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 4px; border-radius: 0 4px 4px 0; background: var(--t); }
+.attn-ico { display: grid; flex: none; place-items: center; width: 42px; height: 42px; border-radius: 12px; color: var(--t); background: var(--t-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t) 22%, transparent); }
+.attn-badge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px; border-radius: 999px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em; color: var(--t); background: var(--t-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t) 25%, transparent); }
+.attn-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--t); }
+.attn-cta { flex: none; }
+.attn-item[data-tone="bad"] .attn-cta { background: var(--t) !important; color: #fff !important; }
+@media (max-width: 520px) { .attn-cta { width: 100%; margin-left: 56px; width: calc(100% - 56px); } }
+
+.attn-ok { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--ax-success-soft, #eaf6ef); }
+.attn-ok-ico { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 11px; color: #fff; background: var(--ax-success, #2f7a4f); }

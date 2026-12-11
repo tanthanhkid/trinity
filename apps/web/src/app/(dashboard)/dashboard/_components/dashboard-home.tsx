@@ -7,7 +7,8 @@
 
 import { useSyncExternalStore } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Hourglass, Inbox, MessageCircle, MessageSquareText, MessagesSquare, Send, type LucideIcon } from 'lucide-react'
+import { ArrowRight, CalendarX, Clock, Hourglass, Inbox, ListChecks, MessageCircle, MessageSquareText, MessagesSquare, Send, ShieldCheck, TriangleAlert, Unplug, type LucideIcon } from 'lucide-react'
+import '@/styles/attn.css'
 import { HoverLink as Link } from '@/components/app-shell/hover-link'
 import { buttonVariants } from '@/components/ui/button-variants'
 import { useAuth } from '@/hooks/use-auth'
@@ -28,7 +29,7 @@ import { moduleTone, type ModuleTone } from '@/lib/module-tone'
 const nf = (n: number) => n.toLocaleString('vi-VN')
 const noopSubscribe = () => () => {}
 
-const BADGE: Record<'warn' | 'bad', string> = { warn: 'bg-ax-warn-soft text-ax-ink', bad: 'bg-ax-danger-soft text-ax-ink' }
+const ATTN_ICON: Record<string, LucideIcon> = { page: Unplug, expiring: Clock, posts: CalendarX, ai: ListChecks }
 
 /** Ô chỉ số; `module` = phân hệ nguồn của số (ô icon + màu nhấn cùng tông menu trái — `styles/ax-kpi.css`).
  *  Số 0 / «—» hiện màu nhạt để ô có số thật nổi lên; icon phân hệ lặp lại thành hình chìm ở góc. */
@@ -172,10 +173,11 @@ export function DashboardHome() {
       </section>
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
-        <section aria-labelledby="xl-t" className="ax-card px-5 py-[18px]">
-          <h2 id="xl-t" className="mb-2 flex items-center gap-2.5 text-base font-semibold">
-            <ModuleIcon module="dashboard" size="sm" />
+        <section aria-labelledby="xl-t" className="ax-card attn-card px-5 py-[18px]" data-state={items.some((i) => i.tone === 'bad') ? 'bad' : items.length ? 'warn' : 'ok'}>
+          <h2 id="xl-t" className="mb-3 flex items-center gap-2.5 text-base font-semibold">
+            <span className="attn-head-ico" aria-hidden><TriangleAlert className="size-4" /></span>
             Cần xử lý
+            {items.length > 0 && <span className="attn-count">{items.length} việc</span>}
           </h2>
           {items.length === 0 ? (
             attnLoading ? (
@@ -183,22 +185,29 @@ export function DashboardHome() {
             ) : attnError ? (
               <p className="py-2 text-sm text-ax-ink-2">Chưa kiểm được hết — thử tải lại trang.</p>
             ) : (
-              <p className="py-2 text-sm text-ax-ink-2">Không có gì cần xử lý lúc này.</p>
+              <div className="attn-ok">
+                <span className="attn-ok-ico" aria-hidden><ShieldCheck className="size-5" /></span>
+                <div><p className="text-sm font-semibold text-ax-ink">Mọi thứ đang ổn</p><p className="text-xs text-ax-ink-3">Không có gì cần xử lý lúc này.</p></div>
+              </div>
             )
           ) : (
-            <ul>
-              {items.map((it) => (
-                <li key={it.key} className="flex flex-wrap items-center gap-3 border-t border-ax-divider py-3 first:border-t-0">
-                  <span className={cn('shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold', BADGE[it.tone])}>{it.badge}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-ax-ink">{it.title}</p>
-                    {it.sub && <p className="text-xs text-ax-ink-3">{it.sub}</p>}
-                  </div>
-                  <Link href={it.href} className={cn(buttonVariants({ variant: 'ax-secondary', size: 'ax-sm' }), 'max-sm:min-h-11')}>
-                    {it.cta}
-                  </Link>
-                </li>
-              ))}
+            <ul className="space-y-2.5">
+              {items.map((it) => {
+                const Icon = ATTN_ICON[it.key] ?? TriangleAlert
+                return (
+                  <li key={it.key} className="attn-item" data-tone={it.tone}>
+                    <span className="attn-ico" aria-hidden><Icon className="size-5" /></span>
+                    <div className="min-w-0 flex-1">
+                      <span className="attn-badge">{it.badge}</span>
+                      <p className="mt-1 text-[15px] font-semibold leading-snug text-ax-ink">{it.title}</p>
+                      {it.sub && <p className="mt-0.5 text-sm text-ax-ink-2">{it.sub}</p>}
+                    </div>
+                    <Link href={it.href} className={cn(buttonVariants({ variant: 'ax-primary', size: 'ax-sm' }), 'attn-cta max-sm:min-h-11')}>
+                      {it.cta}<ArrowRight className="size-4" aria-hidden />
+                    </Link>
+                  </li>
+                )
+              })}
             </ul>
           )}
         </section>

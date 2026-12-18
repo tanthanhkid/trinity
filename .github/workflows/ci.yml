@@ -440,9 +440,12 @@ jobs:
       - name: Check web export
         run: scripts/check-web-export.sh apps/web/out
 
+      # Chỉ dựng binary (như release.yml / contract-rust.yml): test, bench đã biên dịch ở Rust unit / clippy. Dựng
+      # `--workspace --all-targets` ở hồ sơ release (LTO, codegen-units=1) quá 30 phút khi chưa có cache ⇒ job bị huỷ
+      # trước khi lưu cache, lần sau lại chưa có cache (main đỏ từ 11/12).
       - name: cargo build --release
         working-directory: server
-        run: cargo build --release --locked --workspace --all-targets
+        run: cargo build --release --locked -p trinity-bin
 
       - name: trinity --version
         working-directory: server

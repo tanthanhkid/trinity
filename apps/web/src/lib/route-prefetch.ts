@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { EMPTY_FB_INBOX_FILTER, facebookInboxKey, fetchFacebookInbox, type InteractionPage } from './inbox-queries'
-import { fanpageStorageKey, pickCurrentFanpage, readStoredFanpage } from '@/hooks/use-current-fanpage'
+import { fanpageStorageKey, pickCurrentFanpage, readStoredFanpage } from '@/lib/current-fanpage-store'
 import type { FacebookPageView } from '@/app/(dashboard)/settings/_components/integrations/use-facebook'
 import { useAuthStore } from '@/store/auth'
 

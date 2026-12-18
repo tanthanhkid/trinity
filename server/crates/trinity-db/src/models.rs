@@ -2255,6 +2255,7 @@ pub struct FacebookPage {
     pub connected_by: i32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+    pub archived_at: Option<Timestamp>,
 }
 
 impl Model for FacebookPage {
@@ -2278,6 +2279,7 @@ impl Model for FacebookPage {
             Column { name: "connected_by", pg_type: "int4", nullable: false },
             Column { name: "created_at", pg_type: "timestamptz", nullable: false },
             Column { name: "updated_at", pg_type: "timestamptz", nullable: false },
+            Column { name: "archived_at", pg_type: "timestamptz", nullable: true },
         ],
     };
 }

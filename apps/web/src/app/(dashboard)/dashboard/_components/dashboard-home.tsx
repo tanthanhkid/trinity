@@ -153,7 +153,7 @@ export function DashboardHome() {
           </div>
         </div>
         {canInbox && (
-          <Link href="/inbox?kenh=facebook" className={cn(buttonVariants({ variant: 'ax-primary', size: 'ax' }), 'shrink-0 gap-2')}>
+          <Link href="/inbox?kenh=facebook" className={cn(buttonVariants({ variant: 'ax-primary', size: 'ax' }), 'shrink-0 gap-2 max-sm:min-h-11')}>
             <Inbox className="size-4" aria-hidden />
             {waitingText !== null && sum.waiting > 0 ? `Trả lời ${waitingText} tin chờ` : 'Mở Hộp thư'}
           </Link>

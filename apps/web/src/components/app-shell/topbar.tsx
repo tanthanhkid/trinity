@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useSidebar } from "@/components/ui/sidebar"
 import { NotificationsBell } from "@/components/notifications-bell"
-import { SocialDueTicker } from "@/components/app-shell/social-due-ticker"
 import { AgentTopbarButton } from "@/components/fb/screen-agent"
 import { useAuth } from "@/hooks/use-auth"
 import { logout } from "@/lib/auth-api"
@@ -23,6 +22,10 @@ import { usePermissions, useOrgRole } from "@/lib/rbac"
 import { OrgMenuItems, useOrgMenu } from "@/components/org/org-menu"
 import { useAuthStore } from "@/store/auth"
 import { getUserDisplayName, getUserEmailTooltip } from "@/lib/user-identity"
+import dynamic from "next/dynamic"
+
+// Không vẽ gì (nhắc máy chủ ở chế độ poll): tải riêng, không nằm trong JS tải lần đầu.
+const SocialDueTicker = dynamic(() => import("@/components/app-shell/social-due-ticker").then((m) => ({ default: m.SocialDueTicker })), { ssr: false })
 
 /**
  * Thanh trên của giao diện v2 — cao 58px, nền TRONG SUỐT hoà

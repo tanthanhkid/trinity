@@ -431,3 +431,11 @@ html:root[data-ui="app"]
   .app-side-theme {
   display: none;
 }
+
+/* Mục đang mở bỏ box-shadow (ở trên và `.app-nav-active`) ⇒ mất luôn vòng focus `ring-2` của Tailwind (cũng là box-shadow).
+   Trả vòng focus bàn phím bằng outline (WCAG 2.4.7; e2e/premium/ui-audit.mjs kiểm). */
+html:root[data-ui="app"] .app-nav-active:focus-visible,
+html:root[data-ui="app"] [data-slot="sidebar-menu-button"][data-active]:focus-visible {
+  outline: 2px solid var(--sidebar-ring);
+  outline-offset: 2px;
+}

@@ -287,18 +287,22 @@ jobs:
     env:
       SQLX_OFFLINE: "true"
       CARGO_INCREMENTAL: "0"
+      # Ghim ngày nightly: nightly trôi làm job đỏ vì lỗi của trình dịch, không phải của mã — bản nightly-2026-12-18
+      # (rustc 781473635) báo «higher-ranked lifetime error» ở handler axum của mod-social; bản ghim (rustc 09a4ad6b6) dịch được.
+      # Đổi ngày: chạy tay nightly.yml (fuzz_seconds nhỏ) trên nhánh, xanh mới gộp.
+      FUZZ_TOOLCHAIN: nightly-2026-12-17
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install nightly + cargo-fuzz
         run: |
-          rustup toolchain install nightly --profile minimal
+          rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
           cargo install cargo-fuzz --locked
       - name: cargo fuzz run ${{ matrix.target }}
         working-directory: server
         env:
           FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '600' }}
         run: |
-          cargo +nightly fuzz run "${{ matrix.target }}" -- \
+          cargo "+$FUZZ_TOOLCHAIN" fuzz run "${{ matrix.target }}" -- \
             -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=2048 -timeout=10 \
             "fuzz/seeds/${{ matrix.target }}"
       - name: Upload crash artifacts

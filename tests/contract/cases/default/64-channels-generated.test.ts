@@ -25,7 +25,7 @@ const MINIMAL_BODY: Record<string, unknown> = {
 }
 /** POST không nhận thân (hành động theo id): không có "thân sai". Điền sau khi quan sát. */
 const NO_BODY = new Set<string>([
-  'POST /facebook/broadcasts/:id/cancel', 'POST /facebook/connect-url', 'POST /facebook/pages/:id/check', 'POST /facebook/tick',
+  'POST /facebook/broadcasts/:id/cancel', 'POST /facebook/connect-url', 'POST /facebook/pages/:id/check', 'POST /facebook/pages/:id/purge', 'POST /facebook/tick',
   'POST /social/accounts/:id/enable', 'POST /social/media/:id/hide', 'POST /social/posts/:id/cancel', 'POST /social/posts/:id/metrics',
   'POST /social/posts/sync', 'POST /social/recurrences/:id/pause', 'POST /social/recurrences/:id/resume', 'POST /social/targets/:id/retry',
   'POST /social/tick', 'POST /zalo-oa/connect', 'POST /zalo-oa/threads/:id/read',

@@ -405,7 +405,7 @@ async fn dem_khach_nhieu_cong_ty_mot_lan_goi_chi_platform_va_co_chi_muc_email() 
     assert_eq!(after, None);
     // Kết nối CÔNG TY không được gọi (không đếm lén công ty khác).
     let mut tc = e.t.org_conn(a.company).await;
-    let denied = sqlx::query("SELECT * FROM platform_contact_counts($1, $2)")
+    let denied = sqlx::query("SELECT 1 FROM platform_contact_counts($1, $2)")
         .bind(vec![i64::from(b.company.id())])
         .bind(vec![Some(10_i64)])
         .fetch_all(&mut tc)

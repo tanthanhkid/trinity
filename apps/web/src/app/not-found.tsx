@@ -1,4 +1,6 @@
-import { HoverLink as Link } from "@/components/app-shell/hover-link"
+// `next/link` thường, KHÔNG HoverLink: not-found gốc nằm trong JS tải lần đầu của MỌI trang, còn HoverLink kéo theo bộ nạp
+// trước dữ liệu (route-prefetch → Hộp thư, Fanpage) mà trang 404 không cần.
+import Link from "next/link"
 import { Compass, Home } from "lucide-react"
 import { buttonVariants } from "@/components/ui/button-variants"
 import { cn } from "@/lib/utils"

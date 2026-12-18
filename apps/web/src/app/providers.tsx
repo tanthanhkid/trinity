@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { QueryClient, QueryClientProvider, QueryCache, MutationCache } from '@tanstack/react-query'
-import { Toaster } from 'sonner'
+import dynamic from 'next/dynamic'
 import axios from 'axios'
 import { usePathname, useRouter } from 'next/navigation'
 import { useAuthStore } from '@/store/auth'
@@ -17,6 +17,14 @@ import { ServiceWorkerRegister } from '@/components/sw-register'
 import { persistKey, restoreQueries, startPersisting } from '@/lib/query-persist'
 import { onWipe } from '@/lib/local-cache'
 import { NO_ORG_PATH, isNoOrgAllowedPath } from '@/lib/landing'
+
+// Hộp thông báo nạp lười, gắn cố định cả phiên; thông báo gọi trước khi gắn được phát lại (components/app-toaster.tsx).
+// Mã hộp thông báo không tải được (bản cũ đã gỡ, rớt mạng) ⇒ bỏ hộp, KHÔNG để lỗi nạp làm sập cả layout gốc
+// (lazyToast tự báo lỗi bằng alert khi hộp không gắn được).
+const Toaster = dynamic(
+  () => import('@/components/app-toaster').then((m) => ({ default: m.AppToaster })).catch(() => ({ default: () => null })),
+  { ssr: false },
+)
 
 function makeQueryClient(): QueryClient {
   return new QueryClient({
@@ -168,7 +176,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       {children}
-      <Toaster richColors position="top-right" />
+      <Toaster />
       <BuildIdWatcher />
       <ChunkErrorWatcher />
       <TokenRefreshScheduler />

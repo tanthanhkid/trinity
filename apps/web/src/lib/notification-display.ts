@@ -105,7 +105,6 @@ export const EVENT_CONFIG: Record<string, EventStyle> = {
   'social_post.failed': S('dang', CalendarX, 'critical'),
   'newsfeed.post.created': S('tin', Newspaper, 'info'),
   // Tiền
-  'payment.received': S('tien', Wallet, 'success'),
   'pos.order.completed': S('tien', Receipt, 'success'),
   // AI / chương trình con (đã gỡ — giữ kiểu cho thông báo cũ trong DB)
   'ai_action.created': S('ai', Bot, 'action'),

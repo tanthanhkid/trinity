@@ -17,10 +17,9 @@ import { ServiceWorkerRegister } from '@/components/sw-register'
 import { persistKey, restoreQueries, startPersisting } from '@/lib/query-persist'
 import { onWipe } from '@/lib/local-cache'
 import { NO_ORG_PATH, isNoOrgAllowedPath } from '@/lib/landing'
-import { useHasShellToaster } from '@/lib/toaster-host'
 
-// Hộp thông báo cho trang NGOÀI vỏ ứng dụng, nạp lười (vỏ ứng dụng gắn bản tĩnh của mình): xem lib/toaster-host.ts.
-const LazyToaster = dynamic(() => import('@/components/app-toaster').then((m) => ({ default: m.AppToaster })), { ssr: false })
+// Hộp thông báo nạp lười, gắn cố định cả phiên; thông báo gọi trước khi gắn được phát lại (components/app-toaster.tsx).
+const Toaster = dynamic(() => import('@/components/app-toaster').then((m) => ({ default: m.AppToaster })), { ssr: false })
 
 function makeQueryClient(): QueryClient {
   return new QueryClient({
@@ -137,7 +136,6 @@ function NoOrgGuard() {
 export default function Providers({ children }: { children: React.ReactNode }) {
   const [queryClient] = useState(() => getQueryClient())
   const hasHydrated = useAuthStore((s: { _hasHydrated: boolean }) => s._hasHydrated)
-  const shellToaster = useHasShellToaster()
 
   // Init global frontend error handlers → send to /api/fe-logging → ELK
   useEffect(() => { initGlobalErrorHandlers() }, [])
@@ -173,7 +171,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       {children}
-      {!shellToaster && <LazyToaster />}
+      <Toaster />
       <BuildIdWatcher />
       <ChunkErrorWatcher />
       <TokenRefreshScheduler />

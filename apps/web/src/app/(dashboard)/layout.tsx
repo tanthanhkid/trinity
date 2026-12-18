@@ -14,7 +14,6 @@ import { MobileBottomNav } from "@/components/fb/mobile-bottom-nav"
 import { useWizard } from "@/hooks/use-onboarding-wizard"
 import { useAppDocumentTheme, useAppNavMini } from "@/hooks/use-app-shell"
 import { appFont } from "@/lib/app-font"
-import { AppToaster } from "@/components/app-toaster"
 
 const WIZARD_LOADING = (
   <div role="status" aria-busy="true" className="flex min-h-dvh items-center justify-center text-sm text-muted-foreground">Đang tải…</div>
@@ -75,12 +74,10 @@ export default function DashboardLayout({
   // Wizard bắt đầu: chưa đi hết thì MỌI trang trong ứng dụng (kể cả URL gõ tay) chỉ hiện wizard toàn màn hình.
   // Đang tải ⇒ chờ (không nháy ứng dụng); lỗi ⇒ fail-open, vào ứng dụng như cũ.
   const wizard = useWizard()
-  // Hộp thông báo của vỏ ứng dụng gắn TĨNH, trước nội dung trang, ở mọi nhánh (xem lib/toaster-host.ts).
-  if (wizard.isLoading) return <><AppToaster shell />{WIZARD_LOADING}</>
+  if (wizard.isLoading) return WIZARD_LOADING
   if (wizard.data?.enabled && !wizard.data.completed) {
     return (
       <>
-        <AppToaster shell />
         <Suspense fallback={null}><OAuthResultBanner /></Suspense>
         <Suspense fallback={null}><FacebookReturnHandler /></Suspense>
         <OnboardingWizard wizard={wizard.data} />
@@ -96,7 +93,6 @@ export default function DashboardLayout({
       onOpenChange={onOpenChange}
       style={APP_SIDEBAR_STYLE}
     >
-      <AppToaster shell />
       <ShellSidebar />
       <SidebarInset className="bg-background">
         <ShellTopbar />

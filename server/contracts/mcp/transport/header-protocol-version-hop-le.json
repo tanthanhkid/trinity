@@ -8134,7 +8134,7 @@
         {
           "name": "create_comment_rule",
           "title": "Thêm luật tự xử lý bình luận Fanpage / Create comment automation rule",
-          "description": "Thêm một luật xử lý bình luận dưới bài Fanpage (kiểu ManyChat): bình luận khớp keywords ⇒ trả lời công khai (public_replies), nhắn riêng qua Messenger (private_reply), và/hoặc ẩn bình luận có SĐT (hide_if_phone). Cần name và ít nhất một việc (public_replies, private_reply hoặc hide_if_phone). Phạm vi: page_id (bỏ trống = mọi Page), post_link (bỏ trống = mọi bài). mode mặc định \"test\": chỉ ghi lại việc sẽ làm (xem bằng list_facebook_comments, status=test), không gửi gì ra Facebook — dùng cho tới khi người dùng muốn chạy thật. mode \"live\" (và active, mặc định bật) thì gọi lần đầu KHÔNG có confirmed_by_user để lấy bản xem trước, đưa người dùng xem, rồi gọi lại kèm câu đồng ý nguyên văn. Kết quả có manage_url. Cần scope crm.write. / Adds a Facebook Page comment automation rule (keywords ⇒ public reply, private Messenger reply, hide comments with phone numbers). Defaults to mode \"test\" (records only). A live, active rule needs confirmed_by_user after the user sees a preview.",
+          "description": "Thêm một luật xử lý bình luận dưới bài Fanpage (kiểu ManyChat): bình luận khớp keywords ⇒ trả lời công khai (public_replies), nhắn riêng qua Messenger (private_reply), và/hoặc ẩn bình luận có SĐT (hide_if_phone). Kèm ảnh/video: public_reply_media_key (ảnh), private_reply_media_key (ảnh/video), media_key lấy từ upload_social_media. Cần name và ít nhất một việc (public_replies, private_reply, tệp kèm hoặc hide_if_phone). Phạm vi: page_id (bỏ trống = mọi Page), post_link (bỏ trống = mọi bài). mode mặc định \"test\": chỉ ghi lại việc sẽ làm (xem bằng list_facebook_comments, status=test), không gửi gì ra Facebook — dùng cho tới khi người dùng muốn chạy thật. mode \"live\" (và active, mặc định bật) thì gọi lần đầu KHÔNG có confirmed_by_user để lấy bản xem trước, đưa người dùng xem, rồi gọi lại kèm câu đồng ý nguyên văn. Kết quả có manage_url. Cần scope crm.write. / Adds a Facebook Page comment automation rule (keywords ⇒ public reply, private Messenger reply, hide comments with phone numbers). Defaults to mode \"test\" (records only). A live, active rule needs confirmed_by_user after the user sees a preview.",
           "inputSchema": {
             "$schema": "http://json-schema.org/draft-07/schema#",
             "type": "object",
@@ -8205,6 +8205,30 @@
                   {
                     "type": "string",
                     "maxLength": 2000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "public_reply_media_key": {
+                "description": "media_key của một ẢNH (lấy từ upload_social_media) gửi kèm câu trả lời công khai; Facebook không nhận video trong bình luận; null = bỏ ảnh / Image media_key attached to the public reply (no video); null removes it",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "private_reply_media_key": {
+                "description": "media_key của một ảnh hoặc video (lấy từ upload_social_media) nhắn riêng qua Messenger. Facebook chỉ cho nhắn riêng MỘT tin: có cả private_reply thì gửi chữ trước, ảnh/video gửi tự động khi khách nhắn lại (trong 7 ngày); không có chữ thì ảnh/video là tin nhắn riêng; null = bỏ / Image or video media_key sent privately; with text, the file follows once the person replies",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200
                   },
                   {
                     "type": "null"
@@ -8359,6 +8383,30 @@
                   {
                     "type": "string",
                     "maxLength": 2000
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "public_reply_media_key": {
+                "description": "media_key của một ẢNH (lấy từ upload_social_media) gửi kèm câu trả lời công khai; Facebook không nhận video trong bình luận; null = bỏ ảnh / Image media_key attached to the public reply (no video); null removes it",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "private_reply_media_key": {
+                "description": "media_key của một ảnh hoặc video (lấy từ upload_social_media) nhắn riêng qua Messenger. Facebook chỉ cho nhắn riêng MỘT tin: có cả private_reply thì gửi chữ trước, ảnh/video gửi tự động khi khách nhắn lại (trong 7 ngày); không có chữ thì ảnh/video là tin nhắn riêng; null = bỏ / Image or video media_key sent privately; with text, the file follows once the person replies",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200
                   },
                   {
                     "type": "null"

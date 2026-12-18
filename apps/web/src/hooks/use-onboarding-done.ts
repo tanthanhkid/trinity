@@ -4,7 +4,7 @@ import { useOnboarding } from "@/hooks/use-onboarding"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
 import { useOnboardingSkipped } from "@/lib/onboarding-skip"
-import { visibleOnboardingSteps } from "@/app/(dashboard)/bat-dau/_components/onboarding-checklist"
+import { visibleOnboardingSteps } from "@/app/(dashboard)/bat-dau/_components/onboarding-steps"
 
 /** Hướng dẫn «Bắt đầu» đã xong hết (mỗi bước xong theo dữ liệu thật hoặc đã bỏ qua) ⇒ menu ẩn mục Bắt đầu. */
 export function useOnboardingDone(enabled: boolean): boolean {

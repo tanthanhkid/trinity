@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { toast } from 'sonner'
+import { lazyToast } from '@/lib/lazy-toast'
 import { logFrontendEvent } from '@/lib/fe-logger'
 
 const RELOAD_GUARD_KEY = 'trinity_chunk_reload_at'
@@ -53,7 +53,7 @@ export function ChunkErrorWatcher() {
         extra: { reason },
       })
       if (shouldSkipReload()) {
-        toast.error('Có lỗi tải mã giao diện. Vui lòng tải lại trang (F5).', {
+        lazyToast('error', 'Có lỗi tải mã giao diện. Vui lòng tải lại trang (F5).', {
           duration: Infinity,
           action: {
             label: 'Tải lại',
@@ -63,7 +63,7 @@ export function ChunkErrorWatcher() {
         return
       }
       markReload()
-      toast.warning('Phát hiện bản cập nhật, đang tải lại...', {
+      lazyToast('warning', 'Phát hiện bản cập nhật, đang tải lại...', {
         description: 'Trang sẽ tự làm mới trong vài giây.',
         duration: RELOAD_DELAY_MS,
       })

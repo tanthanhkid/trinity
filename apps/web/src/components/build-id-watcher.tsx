@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { toast } from 'sonner'
+import { lazyToast } from '@/lib/lazy-toast'
 import { fromBootstrap } from '@/lib/bootstrap'
 
 const POLL_INTERVAL_MS = 5 * 60 * 1000
@@ -39,7 +39,7 @@ export function BuildIdWatcher() {
       }
       if (id === initialBuildId.current) return
       notified.current = true
-      toast.info('Có bản cập nhật mới', {
+      lazyToast('info', 'Có bản cập nhật mới', {
         description: 'Vui lòng tải lại trang để áp dụng các sửa lỗi.',
         duration: Infinity,
         action: {

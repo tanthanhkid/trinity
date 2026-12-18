@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { QueryClient, QueryClientProvider, QueryCache, MutationCache } from '@tanstack/react-query'
-import { Toaster } from 'sonner'
+import dynamic from 'next/dynamic'
 import axios from 'axios'
 import { usePathname, useRouter } from 'next/navigation'
 import { useAuthStore } from '@/store/auth'
@@ -17,6 +17,9 @@ import { ServiceWorkerRegister } from '@/components/sw-register'
 import { persistKey, restoreQueries, startPersisting } from '@/lib/query-persist'
 import { onWipe } from '@/lib/local-cache'
 import { NO_ORG_PATH, isNoOrgAllowedPath } from '@/lib/landing'
+
+// Hộp thông báo nạp lười: trang công khai không tải sonner khi không có thông báo (xem lib/lazy-toast.ts).
+const Toaster = dynamic(() => import('sonner').then((m) => ({ default: m.Toaster })), { ssr: false })
 
 function makeQueryClient(): QueryClient {
   return new QueryClient({

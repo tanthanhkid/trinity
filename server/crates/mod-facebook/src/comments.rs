@@ -89,6 +89,10 @@ pub const MEDIA_PENDING: &str = "pending";
 pub const MEDIA_SENDING: &str = "sending";
 pub const MEDIA_SENT: &str = "sent";
 pub const MEDIA_FAILED: &str = "failed";
+/// Luật đã tắt/xoá/đổi tệp trước khi khách nhắn lại ⇒ không gửi tệp cũ.
+pub const MEDIA_CANCELLED: &str = "cancelled";
+/// Messenger chỉ nhận tệp đính kèm qua URL tới khoảng 25 MB.
+pub const MAX_MESSENGER_MEDIA_BYTES: i64 = 25 * 1024 * 1024;
 
 /// Chữ thay cho tin chỉ có tệp (xem trước hội thoại, ghi chú khách).
 pub fn media_label(m: Option<&MediaRef>) -> String {
@@ -125,6 +129,9 @@ pub struct PublicReply {
     /// Ảnh kèm câu trả lời công khai.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media: Option<MediaRef>,
+    /// Không kèm được ảnh (thiếu URL công khai) nhưng chữ vẫn đã gửi.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1131,9 +1138,19 @@ impl FacebookIngest {
                     Err(msg) => Err(Err(msg)),
                 },
             };
+            // Không dựng được link ảnh mà có chữ ⇒ vẫn trả lời bằng chữ, ghi lỗi ảnh riêng.
+            let mut media_error = None;
+            let sent = match sent {
+                Err(Err(msg)) if !p.text.is_empty() => {
+                    media_error = Some(msg);
+                    graph.reply_to_comment(token, comment_id, &p.text).await.map_err(Ok)
+                }
+                other => other,
+            };
             out.public_reply = Some(match sent {
                 Ok(id) => PublicReply {
                     id: Some(id),
+                    media_error,
                     ..p.clone()
                 },
                 Err(Ok(e)) => PublicReply {
@@ -1228,14 +1245,27 @@ impl FacebookIngest {
         let Some(psid) = str_of(ev.pointer("/sender/id")) else {
             return Ok(0);
         };
-        let claimed: Vec<(i64, String)> = {
+        // Kênh đang khoá/tạm dừng ⇒ không giành gì, tệp vẫn chờ (khách nhắn tiếp lúc mở lại thì gửi).
+        if let Some(g) = &self.guard
+            && g.assert_outbound(company, OutboundMode::Auto, OutboundScope::Meta)
+                .await
+                .is_err()
+        {
+            return Ok(0);
+        }
+        // Giành: `pending`, hoặc `sending` bị bỏ dở quá 10 phút (tiến trình chết giữa chừng).
+        let claimed: Vec<(i64, Option<i32>, String)> = {
             let mut c = self.acquire(company).await?;
             sqlx::query_as(
-                "UPDATE facebook_comments SET actions = jsonb_set(actions, '{private_reply,media_status}', '\"sending\"') \
+                "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', '\"sending\"'), \
+                   '{private_reply,media_claimed_at}', to_jsonb(now())) \
                  WHERE id IN (SELECT id FROM facebook_comments WHERE page_id = $1 \
-                   AND actions #>> '{private_reply,psid}' = $2 AND actions #>> '{private_reply,media_status}' = 'pending' \
-                   AND created_at > now() - interval '7 days' ORDER BY id DESC LIMIT 3) \
-                 AND actions #>> '{private_reply,media_status}' = 'pending' RETURNING id, actions::text",
+                   AND actions #>> '{private_reply,psid}' = $2 AND created_at > now() - interval '7 days' \
+                   AND (actions #>> '{private_reply,media_status}' = 'pending' \
+                        OR (actions #>> '{private_reply,media_status}' = 'sending' \
+                            AND COALESCE((actions #>> '{private_reply,media_claimed_at}')::timestamptz, 'epoch') < now() - interval '10 minutes')) \
+                   ORDER BY id DESC LIMIT 3 FOR UPDATE SKIP LOCKED) \
+                 RETURNING id, rule_id, actions::text",
             )
             .bind(page_id)
             .bind(&psid)
@@ -1246,46 +1276,87 @@ impl FacebookIngest {
         if claimed.is_empty() {
             return Ok(0);
         }
-        let found = {
-            let mut c = self.acquire(company).await?;
-            pages::active_page_with_token(&mut c, &self.env, page_id).await?
+        // Từ đây KHÔNG dùng `?`: mọi dòng đã giành đều phải được ghi kết quả (gửi được / lỗi / huỷ).
+        let found = match self.acquire(company).await {
+            Ok(mut c) => pages::active_page_with_token(&mut c, &self.env, page_id)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
         };
         let graph = (self.graph_for)(company);
         let mut sent = 0;
-        for (row_id, text) in claimed {
+        for (row_id, rule_id, text) in claimed {
             let actions = PlannedActions::from_json(&serde_json::from_str::<Value>(&text).unwrap_or(Value::Null));
             let media = actions.private_reply.as_ref().and_then(|p| p.media.clone());
-            let result: Result<(), String> = match (&found, &media) {
-                (None, _) => Err("Fanpage chưa kết nối hoặc đã tắt".to_owned()),
-                (_, None) => Err("Luật không còn tệp để gửi".to_owned()),
-                (Some((page, token)), Some(m)) => match media_url(&self.env, company, m) {
-                    Err(msg) => Err(msg),
+            let still = self.rule_still_sends(company, rule_id, media.as_ref()).await;
+            let result: Result<(), (&str, String)> = match (&found, &media, still) {
+                (_, None, _) => Err((MEDIA_CANCELLED, "Luật không còn tệp để gửi".to_owned())),
+                (_, _, Err(why)) => Err((MEDIA_CANCELLED, why)),
+                (Err(e), _, _) => Err((MEDIA_FAILED, utf16_prefix(e, 200))),
+                (Ok(None), _, _) => Err((MEDIA_FAILED, "Fanpage chưa kết nối hoặc đã tắt".to_owned())),
+                (Ok(Some((page, token))), Some(m), Ok(())) => match media_url(&self.env, company, m) {
+                    Err(msg) => Err((MEDIA_FAILED, msg)),
                     Ok(url) => match graph.send_attachment(token, &psid, &m.kind, &url).await {
                         Ok(_) => Ok(()),
-                        Err(e) => Err(explain_graph(&self.db, company, &e, &page.page_id, "gửi ảnh/video").await),
+                        Err(e) => Err((
+                            MEDIA_FAILED,
+                            explain_graph(&self.db, company, &e, &page.page_id, "gửi ảnh/video").await,
+                        )),
                     },
                 },
             };
             let (status, err) = match &result {
                 Ok(()) => (MEDIA_SENT, Value::Null),
-                Err(m) => (MEDIA_FAILED, json!(utf16_prefix(m, 300))),
+                Err((st, m)) => (*st, json!(utf16_prefix(m, 300))),
             };
             if result.is_ok() {
                 sent += 1;
             }
-            let mut c = self.acquire(company).await?;
-            sqlx::query(
-                "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', \
-                 to_jsonb($2::text)), '{private_reply,media_error}', $3::text::jsonb) WHERE id = $1",
-            )
-            .bind(row_id)
-            .bind(status)
-            .bind(trinity_kernel::json::js_json(&err))
-            .execute(&mut *c)
-            .await
-            .map_err(db)?;
+            let saved = match self.acquire(company).await {
+                Ok(mut c) => sqlx::query(
+                    "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', \
+                     to_jsonb($2::text)), '{private_reply,media_error}', $3::text::jsonb) WHERE id = $1",
+                )
+                .bind(row_id)
+                .bind(status)
+                .bind(trinity_kernel::json::js_json(&err))
+                .execute(&mut *c)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            if let Err(e) = saved {
+                // Dòng còn `sending`: quá 10 phút sẽ được giành lại.
+                tracing::warn!("Ghi kết quả gửi tệp chờ của bình luận {row_id} lỗi: {e}");
+            }
         }
         Ok(sent)
+    }
+
+    /// Luật của bình luận còn bật, chạy thật, và vẫn gắn đúng tệp này? Không ⇒ lý do (tệp chờ bị huỷ, không gửi).
+    async fn rule_still_sends(
+        &self,
+        company: CompanyRef,
+        rule_id: Option<i32>,
+        media: Option<&MediaRef>,
+    ) -> Result<(), String> {
+        let gone = || "Luật đã xoá, tắt, chuyển sang chạy thử hoặc đổi tệp nên không gửi tệp cũ.".to_owned();
+        let (Some(id), Some(m)) = (rule_id, media) else {
+            return Err(gone());
+        };
+        let mut c = self.acquire(company).await.map_err(|e| e.to_string())?;
+        let row: Option<(bool, String, Option<String>)> = sqlx::query_as(
+            "SELECT is_active, mode, private_reply_media->>'key' FROM facebook_comment_rules WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *c)
+        .await
+        .map_err(|e| e.to_string())?;
+        match row {
+            Some((true, mode, Some(key))) if mode == "live" && key == m.key => Ok(()),
+            _ => Err(gone()),
+        }
     }
 
     /// `ChannelNotificationsService.notify` cho bình luận: người phụ trách khách + người nhận mặc định của Page + người quản lý kết nối.
@@ -1755,13 +1826,14 @@ async fn resolve_media(conn: &mut PgConnection, key: Option<String>, public: boo
     let Some(key) = key else {
         return Ok(None);
     };
-    let row: Option<(String, String, String)> =
-        sqlx::query_as("SELECT type, content_type, name FROM social_media_assets WHERE key = $1 AND hidden_at IS NULL")
-            .bind(&key)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(db)?;
-    let Some((kind, content_type, name)) = row else {
+    let row: Option<(String, String, String, i32)> = sqlx::query_as(
+        "SELECT type, content_type, name, size FROM social_media_assets WHERE key = $1 AND hidden_at IS NULL",
+    )
+    .bind(&key)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db)?;
+    let Some((kind, content_type, name, size)) = row else {
         return Err(HttpError::bad_request(
             "Không tìm thấy ảnh/video này trong thư viện (đã ẩn hoặc chưa tải xong). Tải lại tệp.",
         )
@@ -1775,6 +1847,12 @@ async fn resolve_media(conn: &mut PgConnection, key: Option<String>, public: boo
     }
     if kind != "image" && kind != "video" {
         return Err(HttpError::bad_request("Chỉ kèm được ảnh hoặc video").into());
+    }
+    if !public && i64::from(size) > MAX_MESSENGER_MEDIA_BYTES {
+        return Err(HttpError::bad_request(
+            "Tệp quá lớn cho tin nhắn Messenger (tối đa 25 MB). Chọn video ngắn hơn hoặc nén lại.",
+        )
+        .into());
     }
     let m = MediaRef {
         key,
@@ -1857,8 +1935,23 @@ pub async fn update_rule(
     id: i32,
     body: &Map<String, Value>,
 ) -> Result<FacebookCommentRule, AppError> {
-    find_rule(&mut *conn, id).await?;
+    let cur = find_rule(&mut *conn, id).await?;
     let d = sanitize_rule(body, false)?;
+    let key_of = |v: &Option<trinity_db::types::JsonValue>| {
+        v.as_ref()
+            .and_then(|j| j.0.get("key"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    // Tệp không đổi ⇒ giữ nguyên (tệp đã bị ẩn khỏi thư viện vẫn cho lưu phần khác của luật).
+    let public_media = match d.public_reply_media {
+        Some(k) if k != key_of(&cur.public_reply_media) => Some(resolve_media(&mut *conn, k, true).await?),
+        _ => None,
+    };
+    let private_media = match d.private_reply_media {
+        Some(k) if k != key_of(&cur.private_reply_media) => Some(resolve_media(&mut *conn, k, false).await?),
+        _ => None,
+    };
     let mut qb: QueryBuilder<Postgres> = QueryBuilder::new("UPDATE facebook_comment_rules SET updated_at = now()");
     if let Some(v) = d.name {
         qb.push(", name = ").push_bind(v);
@@ -1881,12 +1974,10 @@ pub async fn update_rule(
     if let Some(v) = d.private_reply {
         qb.push(", private_reply = ").push_bind(v);
     }
-    if let Some(k) = d.public_reply_media {
-        let v = resolve_media(&mut *conn, k, true).await?;
+    if let Some(v) = public_media {
         qb.push(", public_reply_media = ").push_bind(v).push("::text::jsonb");
     }
-    if let Some(k) = d.private_reply_media {
-        let v = resolve_media(&mut *conn, k, false).await?;
+    if let Some(v) = private_media {
         qb.push(", private_reply_media = ").push_bind(v).push("::text::jsonb");
     }
     if let Some(v) = d.hide_if_phone {

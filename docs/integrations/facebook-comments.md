@@ -90,8 +90,12 @@ commenter is known or left a phone number.
   - private reply: one image or video. Facebook allows a **single** private reply per comment (within 7 days), and a message is either
     text or one attachment. Text + file ⇒ the text goes as the private reply and the file waits (`actions.private_reply.media_status =
     pending`); when that person next messages the Page (webhook, within 7 days of the comment) Trinity sends the file with the Send API
-    (`RESPONSE`, 24-hour window) exactly once (`sent` / `failed` + `media_error`). File only (no text) ⇒ the file itself is the private
-    reply and goes at once.
+    (`RESPONSE`, 24-hour window) exactly once (`sent` / `failed` + `media_error`). Before sending it re-checks that the rule is still
+    active, live and carries the same file (otherwise `cancelled`), and waits while the channel is paused or locked; a claim left in
+    `sending` for more than 10 minutes is taken again. File only (no text) ⇒ the file itself is the private reply and goes at once.
+    Messenger takes URL attachments up to about 25 MB, so larger files are refused when saved.
+  - if the public link cannot be built (missing settings), a public reply that has text is still sent as text and the image error is
+    recorded separately; saving a rule whose file was later hidden from the library keeps the file as long as it is unchanged.
 - AI tools: `list_facebook_comment_rules`, `create_comment_rule`, `update_comment_rule` (preview, then `confirmed_by_user`;
   `public_reply_media_key` / `private_reply_media_key` take a `media_key` from `upload_social_media`),
   `test_comment_rule` (dry run on a sample comment, sends nothing). There is no delete tool; rules are switched off or removed in the UI.

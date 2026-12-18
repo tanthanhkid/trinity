@@ -362,6 +362,17 @@ describe("Luật kèm ảnh/video (#749) và «Trả lời khi» (#746)", () => 
     expect((await screen.findAllByText(/Ảnh: menu.png/)).length).toBeGreaterThan(0)
   })
 
+  it("video nhắn riêng quá 25 MB bị chặn ngay, không tải lên", async () => {
+    setup()
+    await openNew()
+    mockUpload({ key: "social/lon.mp4", type: "video", content_type: "video/mp4" })
+    const big = new File(["x"], "lon.mp4", { type: "video/mp4" })
+    Object.defineProperty(big, "size", { value: 30 * 1024 * 1024 })
+    fireEvent.change(screen.getByLabelText("Kèm ảnh hoặc video từ máy"), { target: { files: [big] } })
+    expect((await screen.findByRole("alert")).textContent).toMatch(/tối đa 25 MB/)
+    expect(mockPost).not.toHaveBeenCalled()
+  })
+
   it("luật có từ khoá hiện «Bình luận có từ khoá»; chọn «Mọi bình luận» thì lưu không từ khoá", async () => {
     setup()
     await screen.findByTestId("rule-editor")

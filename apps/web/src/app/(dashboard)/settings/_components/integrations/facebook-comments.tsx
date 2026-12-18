@@ -78,7 +78,11 @@ function quoteWithMedia(text: string, m?: CommentRuleMedia): string {
 function ActionLines({ a, planned }: { a: CommentActions; planned?: boolean }) {
   const verb = planned ? "Sẽ" : "Đã"
   const rows: Array<{ k: string; text: string; error?: string }> = []
-  if (a.public_reply) rows.push({ k: "pub", text: `${verb} trả lời công khai: ${quoteWithMedia(a.public_reply.text, a.public_reply.media)}`, error: a.public_reply.error })
+  if (a.public_reply) {
+    const pub = a.public_reply
+    rows.push({ k: "pub", text: `${verb} trả lời công khai: ${quoteWithMedia(pub.text, pub.media_error ? undefined : pub.media)}`, error: pub.error })
+    if (pub.media_error && pub.media) rows.push({ k: "pubm", text: `Chưa kèm được ${mediaWord(pub.media)} «${pub.media.name}»`, error: pub.media_error })
+  }
   if (a.private_reply) {
     const pr = a.private_reply
     const waits = !!pr.media && !!pr.text
@@ -88,6 +92,8 @@ function ActionLines({ a, planned }: { a: CommentActions; planned?: boolean }) {
       if (planned) rows.push({ k: "prim", text: `Sẽ gửi ${what} khi khách nhắn lại (Facebook chỉ cho một tin nhắn riêng)` })
       else if (pr.media_status === "sent") rows.push({ k: "prim", text: `Đã gửi ${what} sau khi khách nhắn lại` })
       else if (pr.media_status === "failed") rows.push({ k: "prim", text: `Chưa gửi được ${what}`, error: pr.media_error ?? "Facebook từ chối" })
+      else if (pr.media_status === "cancelled") rows.push({ k: "prim", text: `Không gửi ${what}: ${pr.media_error ?? "luật đã đổi"}` })
+      else if (pr.media_status === "sending") rows.push({ k: "prim", text: `Đang gửi ${what}` })
       else if (pr.message_id) rows.push({ k: "prim", text: `Chờ khách nhắn lại để gửi ${what}` })
     }
   }
@@ -206,6 +212,8 @@ function CommentPreview({ pageName, sample, publicReply, privateReply, hide, pub
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif"
 const VIDEO_ACCEPT = "video/mp4,video/quicktime,video/webm"
+/** Messenger chỉ nhận tệp đính kèm tới khoảng 25 MB (máy chủ cũng chặn). */
+const MESSENGER_MAX_BYTES = 25 * 1024 * 1024
 
 /** Chọn MỘT ảnh/video từ máy: tải vào thư viện media rồi gắn `key` vào luật. `allowVideo = false` ⇒ chỉ ảnh. */
 export function MediaPicker({ label, value, onChange, allowVideo }: { label: string; value: CommentRuleMedia | null; onChange: (m: CommentRuleMedia | null) => void; allowVideo: boolean }) {
@@ -219,6 +227,7 @@ export function MediaPicker({ label, value, onChange, allowVideo }: { label: str
     const isVideo = f.type.startsWith("video/")
     if (!f.type.startsWith("image/") && !isVideo) return setError("Chỉ nhận ảnh (JPG, PNG, WebP, GIF) hoặc video (MP4, MOV, WebM).")
     if (isVideo && !allowVideo) return setError("Facebook không cho gửi video trong bình luận. Gửi video bằng tin nhắn riêng.")
+    if (allowVideo && f.size > MESSENGER_MAX_BYTES) return setError("Tệp quá lớn cho tin nhắn Messenger (tối đa 25 MB). Chọn video ngắn hơn hoặc nén lại.")
     setProgress(0)
     try {
       const item = await uploadSocialFile(f, setProgress)

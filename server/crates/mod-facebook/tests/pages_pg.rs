@@ -532,7 +532,11 @@ async fn ket_noi_fanpage_day_du() {
             .await
             .unwrap();
     // Page đã GỠ (hết token) mà người dùng chọn lại ở hộp thoại nối thì tự bật lại (#624, upsert trong `handle_callback`).
-    assert_eq!(c_row, (true, true), "Page đã gỡ được chọn lại ⇒ có token mới và bật lại");
+    assert_eq!(
+        c_row,
+        (true, true),
+        "Page đã gỡ được chọn lại ⇒ có token mới và bật lại"
+    );
     let sa: String = sqlx::query_scalar("SELECT status FROM social_accounts WHERE external_id = 'm46a'")
         .fetch_one(&mut *c)
         .await

@@ -262,14 +262,14 @@ export type CommentRuleInput = Omit<CommentRule, "id" | "position" | "public_rep
 export type CommentStatus = "received" | "done" | "test" | "skipped" | "failed" | "replied"
 
 export interface CommentActions {
-  public_reply?: { text: string; id?: string; error?: string; media?: CommentRuleMedia }
+  public_reply?: { text: string; id?: string; error?: string; media?: CommentRuleMedia; media_error?: string | null }
   private_reply?: {
     text: string
     message_id?: string
     error?: string
     media?: CommentRuleMedia
     /** Tệp gửi sau chữ: chờ khách nhắn lại / đã gửi / lỗi. */
-    media_status?: "pending" | "sending" | "sent" | "failed"
+    media_status?: "pending" | "sending" | "sent" | "failed" | "cancelled"
     media_error?: string | null
   }
   hide?: { done?: boolean; error?: string }

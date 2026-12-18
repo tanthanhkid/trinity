@@ -623,6 +623,117 @@ async fn luat_kem_anh_video() {
     assert_eq!(a1["private_reply"]["media_status"], "sent");
     assert!(a1["private_reply"]["media_error"].is_null());
 
+    // Tệp «sending» bị bỏ dở quá 10 phút ⇒ lần khách nhắn sau giành lại và gửi; luật chuyển chạy thử ⇒ tệp chờ bị huỷ, không gửi.
+    for (u, psid, n) in [("u3", "m49psid3", 1_u64), ("u4", "m49psid4", 0)] {
+        Mock::given(method("POST"))
+            .and(path("/v25.0/m49p/messages"))
+            .and(body_string_contains(format!("Chào m49 {u}")))
+            .respond_with(ok(json!({ "recipient_id": psid, "message_id": format!("m49.k{u}") })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v25.0/me/messages"))
+            .and(body_string_contains(format!("\"id\":\"{psid}\"")))
+            .respond_with(ok(json!({ "recipient_id": psid, "message_id": format!("m49.ks{u}") })))
+            .expect(n)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path_regex(r"^/v25\.0/m49c[34]/comments$"))
+        .respond_with(ok(json!({ "id": "m49reply2" })))
+        .mount(&server)
+        .await;
+    let inbound = |psid: &str, mid: &str| {
+        json!({ "id": "m49p", "messaging": [{
+            "sender": { "id": psid }, "recipient": { "id": "m49p" }, "timestamp": 1_800_000_200_000_i64,
+            "message": { "mid": mid, "text": "ok" }
+        }] })
+    };
+    for (cid, u) in [("m49c3", "u3"), ("m49c4", "u4")] {
+        assert_eq!(
+            ingest
+                .process(company, &[comment("m49p", cid, "m49p_1", u, "menu đâu")])
+                .await
+                .unwrap(),
+            1
+        );
+    }
+    {
+        let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+        exec(&mut c, "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', '\"sending\"'), '{private_reply,media_claimed_at}', '\"2000-01-01T00:00:00Z\"') WHERE comment_id = 'm49c3'").await;
+        comments::update_rule(&mut c, r1.id, &rule_body(json!({ "mode": "test" })))
+            .await
+            .unwrap();
+    }
+    ingest
+        .process(company, &[inbound("m49psid3", "m49.kin3")])
+        .await
+        .unwrap();
+    ingest
+        .process(company, &[inbound("m49psid4", "m49.kin4")])
+        .await
+        .unwrap();
+    // c3 gửi khi luật đã sang thử ⇒ cũng huỷ; bật lại chạy thật rồi giành lại tệp «sending» cũ.
+    let a3 = actions("m49c3").await;
+    assert_eq!(a3["private_reply"]["media_status"], "cancelled");
+    let a4 = actions("m49c4").await;
+    assert_eq!(a4["private_reply"]["media_status"], "cancelled");
+    assert!(
+        a4["private_reply"]["media_error"]
+            .as_str()
+            .unwrap()
+            .contains("chạy thử")
+    );
+    {
+        let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+        comments::update_rule(&mut c, r1.id, &rule_body(json!({ "mode": "live" })))
+            .await
+            .unwrap();
+        exec(&mut c, "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', '\"sending\"'), '{private_reply,media_claimed_at}', '\"2000-01-01T00:00:00Z\"') WHERE comment_id = 'm49c3'").await;
+        // Đang «sending» mới giành (chưa quá 10 phút) ⇒ không giành.
+        exec(&mut c, "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', '\"sending\"'), '{private_reply,media_claimed_at}', to_jsonb(now())) WHERE comment_id = 'm49c4'").await;
+    }
+    ingest
+        .process(company, &[inbound("m49psid3", "m49.kin5")])
+        .await
+        .unwrap();
+    ingest
+        .process(company, &[inbound("m49psid4", "m49.kin6")])
+        .await
+        .unwrap();
+    assert_eq!(actions("m49c3").await["private_reply"]["media_status"], "sent");
+    assert_eq!(actions("m49c4").await["private_reply"]["media_status"], "sending");
+
+    // Tệp bị ẩn khỏi thư viện: lưu phần khác của luật vẫn được; video > 25 MB không gắn được vào nhắn riêng.
+    {
+        let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+        exec(
+            &mut c,
+            "UPDATE social_media_assets SET hidden_at = now() WHERE key = 'm49/menu.png'",
+        )
+        .await;
+        let r = comments::update_rule(
+            &mut c,
+            r1.id,
+            &rule_body(json!({ "name": "m49 menu 2", "public_reply_media": "m49/menu.png", "private_reply_media": "m49/clip.mp4" })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.public_reply_media.unwrap().0["key"], "m49/menu.png");
+        exec(&mut c, &format!("INSERT INTO social_media_assets (key, type, content_type, size, name, uploaded_by) VALUES ('m49/lon.mp4', 'video', 'video/mp4', 30000000, 'lon.mp4', {user})")).await;
+        assert!(
+            comments::update_rule(
+                &mut c,
+                r1.id,
+                &rule_body(json!({ "private_reply_media": "m49/lon.mp4" }))
+            )
+            .await
+            .is_err()
+        );
+    }
+
     // Link trong body trỏ đúng route công khai, ký đúng tệp.
     let sent = server.received_requests().await.unwrap();
     let body = sent

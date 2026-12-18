@@ -967,7 +967,7 @@ async fn posting_map(
 }
 
 const PAGE_COLS: &str = "id, page_id, name, token_enc, token_status, token_checked_at, token_expires_at, data_access_expires_at, subscribed, \
-                         default_assignee_id, contact_source_id, project_id, is_active, connected_by, created_at, updated_at";
+                         default_assignee_id, contact_source_id, project_id, is_active, connected_by, created_at, updated_at, archived_at";
 
 async fn view_of(conn: &mut PgConnection, row: FacebookPage) -> Result<PageView, AppError> {
     let posting = posting_map(conn, std::slice::from_ref(&row.page_id))

@@ -87,13 +87,15 @@ describe('trạng thái DB sau kịch bản ghi', () => {
     expect(rows, 'dòng cũ bị sửa phải có trong dump').toHaveLength(1)
     // Cột `date` thật (social_recurrences.starts_on, chèn bằng SQL): phải ra nhãn ngày, không thành timestamp.
     await q(
-      `INSERT INTO social_recurrences (title, template, rule, starts_on, created_by, updated_at) VALUES ('DB state lặp', '{}', '{}', now()::date - 1, $1, now())`,
+      `INSERT INTO social_recurrences (title, template, rule, starts_on, created_by, updated_at) VALUES ('DB state lặp', '{}', '{}', (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date - 1, $1, now())`,
       [userId],
     )
-    const withDate = await dump(TABLES, before)
+    // Ngày theo giờ VN như bộ chuẩn hoá (`<vn-day:n>`): `now()::date` của DB (UTC) lệch một ngày khi chạy sau 17:00 UTC.
+    const withDate = await dump(TABLES, before).finally(() =>
+      // Dòng lặp giả (template/rule rỗng) chỉ để kiểm nhãn ngày: xoá ngay, kể cả khi dump lỗi, để không làm hỏng ca bài lặp của file sau.
+      q(`DELETE FROM social_recurrences WHERE title = 'DB state lặp'`),
+    )
     expect((withDate.social_recurrences as { starts_on: string }[])[0].starts_on).toBe('<vn-day:-1>')
-    // Dòng lặp giả (template/rule rỗng) chỉ để kiểm nhãn ngày: xoá ngay để không làm hỏng ca bài lặp của file sau.
-    await q(`DELETE FROM social_recurrences WHERE title = 'DB state lặp'`)
     dbGolden('contact-modified-existing', withDate)
   })
 })

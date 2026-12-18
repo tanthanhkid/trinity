@@ -1,14 +1,8 @@
 "use client"
 
 import { Suspense, useCallback, type CSSProperties } from "react"
-import { FacebookReturnHandler } from "@/components/facebook-return-handler"
-import { OAuthResultBanner } from "@/components/oauth-result-banner"
-import { AiAgentGate } from "@/components/ai-agent-gate"
 import dynamic from "next/dynamic"
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
-import { NotificationSocket } from "@/components/notification-socket"
-import { AppMotion } from "@/components/app-motion"
-import { SupportFab } from "@/components/app-shell/support-fab"
 import { OfflineBanner } from "@/components/offline-banner"
 import { ChannelGuardBanner } from "@/components/channel-guard-banner"
 import { ClientIpBanner } from "@/components/client-ip-banner"
@@ -16,7 +10,6 @@ import { ShellSidebar } from "@/components/app-shell/sidebar"
 import { FeatureRouteGate } from "@/components/feature-route-gate"
 import { SetupGate } from "@/components/setup-gate"
 import { ShellTopbar } from "@/components/app-shell/topbar"
-import { ScreenAgentPanel } from "@/components/fb/screen-agent"
 import { MobileBottomNav } from "@/components/fb/mobile-bottom-nav"
 import { useWizard } from "@/hooks/use-onboarding-wizard"
 import { useAppDocumentTheme, useAppNavMini } from "@/hooks/use-app-shell"
@@ -30,6 +23,16 @@ const OnboardingWizard = dynamic(
   () => import("@/components/onboarding-wizard/onboarding-wizard").then((m) => ({ default: m.OnboardingWizard })),
   { loading: () => WIZARD_LOADING },
 )
+
+// Phần nền của vỏ ứng dụng không vẽ gì lúc đầu (socket/poll thông báo, chuyển động, kết quả OAuth, khay AI, ngăn
+// «Nhờ Agent», nút Hỗ trợ): tải riêng sau khi trang hiện, không nằm trong JS tải lần đầu của mọi trang (route-js-budget).
+const NotificationSocket = dynamic(() => import("@/components/notification-socket").then((m) => ({ default: m.NotificationSocket })), { ssr: false })
+const AppMotion = dynamic(() => import("@/components/app-motion").then((m) => ({ default: m.AppMotion })), { ssr: false })
+const SupportFab = dynamic(() => import("@/components/app-shell/support-fab").then((m) => ({ default: m.SupportFab })), { ssr: false })
+const ScreenAgentPanel = dynamic(() => import("@/components/fb/screen-agent-panel").then((m) => ({ default: m.ScreenAgentPanel })), { ssr: false })
+const OAuthResultBanner = dynamic(() => import("@/components/oauth-result-banner").then((m) => ({ default: m.OAuthResultBanner })), { ssr: false })
+const FacebookReturnHandler = dynamic(() => import("@/components/facebook-return-handler").then((m) => ({ default: m.FacebookReturnHandler })), { ssr: false })
+const AiAgentGate = dynamic(() => import("@/components/ai-agent-gate").then((m) => ({ default: m.AiAgentGate })), { ssr: false })
 
 // Sidebar pinned trên desktop (>=768px): luôn mở mặc định, bỏ qua cookie
 // `sidebar_state=false` cũ. Lý do: Header chỉ render `SidebarTrigger` trên

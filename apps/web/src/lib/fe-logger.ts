@@ -13,7 +13,10 @@ function flush() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(entry),
         keepalive: true,
-      }).catch(() => {}),
+      })
+        // Không cần phản hồi: bỏ phần thân để kết nối không treo chờ trang đọc.
+        .then((res) => res.body?.cancel())
+        .catch(() => {}),
     ),
   ).finally(() => {
     flushing = false

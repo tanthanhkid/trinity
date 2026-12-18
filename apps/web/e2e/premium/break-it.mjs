@@ -75,12 +75,11 @@ export const CASES = [
   },
   {
     name: "api-500-cac-man",
-    expect: "API chính của Kanban, Đăng đa kênh, Tổng quan trả 500 ⇒ mỗi màn hiện khung lỗi + Thử lại, không nói 'chưa có'/'0'",
+    expect: "API chính của Kanban, Đăng đa kênh trả 500 ⇒ khung lỗi + Thử lại, không nói 'chưa có'; Tổng quan: API số liệu 500 ⇒ ô số ghi '—', không ghi 0",
     async run() {
       const cases = [
         ["/kanban", { "GET /kanban/boards": json(500, {}) }, /Chưa có board nào/],
         ["/marketing/noi-dung/bai-dang", { "GET /social/posts": json(500, {}) }, /Chưa có bài nào/],
-        ["/dashboard", { "GET /reports/dashboard-overview": json(500, {}) }, /0 ₫/],
       ]
       const parts = []
       let ok = true
@@ -91,6 +90,17 @@ export const CASES = [
           const good = /Không tải được/.test(t) && /máy chủ đang gặp sự cố/i.test(t) && (await visible(h.page.getByRole("button", { name: "Thử lại" }))) && !lie.test(t)
           ok &&= good
           parts.push(`${path}: ${good ? "đúng" : "LỆCH"}`)
+        } finally { await h.close() }
+      }
+      // Tổng quan (bản 12/2026): các ô số độc lập, không còn khung lỗi chung — API số liệu lỗi thì ô ghi «—», KHÔNG ghi 0.
+      {
+        const h = await open("/dashboard", { "GET /interactions/stats": json(500, {}), "GET /reports/dashboard-overview": json(500, {}) })
+        try {
+          const lines = (await text(h.page)).split("\n").map((s) => s.trim()).filter(Boolean)
+          const vals = ["Tin nhắn + bình luận", "Tự động trả lời", "Chưa trả lời", "Khách mới"].map((l) => lines[lines.indexOf(l) + 1])
+          const good = vals.every((v) => v === "—")
+          ok &&= good
+          parts.push(`/dashboard: ${good ? "đúng" : `LỆCH (${vals.join(", ")})`}`)
         } finally { await h.close() }
       }
       return { ok, actual: parts.join("; ") }
@@ -233,13 +243,15 @@ export const CASES = [
   },
   {
     name: "token-kenh-het-han",
-    expect: "Fanpage hết hạn token ⇒ 'Fanpage … cần kết nối lại' + lý do + nút Kết nối lại; Fanpage mất quyền ở Đăng đa kênh cũng vậy",
+    expect: "Fanpage hết hạn token ⇒ thẻ Fanpage ghi 'Mất quyền' + lý do (hết hạn) + nút Nối lại; Fanpage mất quyền ở Đăng đa kênh có thông báo",
     async run() {
       const a = await open("/connections?muc=facebook")
       let fb
       try {
-        const notice = a.page.getByTestId("reconnect-notice")
-        fb = (await visible(notice)) && /cần kết nối lại/.test(await notice.first().innerText()) && (await visible(notice.getByRole("button", { name: /Kết nối lại/ })))
+        // Màn Kết nối (12/2026): mỗi Fanpage một thẻ ghi trạng thái + lý do + nút «Nối lại» ngay trên thẻ.
+        const card = a.page.locator("main").last().locator("li").filter({ hasText: "Trinity Coffee Quận 3" }).filter({ has: a.page.getByRole("button", { name: /Nối lại/ }) })
+        const t = (await visible(card)) ? await card.first().innerText() : ""
+        fb = /Mất quyền/.test(t) && /hết hạn/.test(t)
       } finally { await a.close() }
       const b = await open("/marketing/noi-dung/kenh")
       let social

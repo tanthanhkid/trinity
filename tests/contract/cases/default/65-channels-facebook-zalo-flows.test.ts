@@ -43,7 +43,13 @@ describe('Facebook: Page, trạng thái, kết nối', () => {
     ok(await api.post(`/facebook/pages/${pid}/check`, t()), 200, 'kiểm tra token Page')
     ok(await api.post('/facebook/connect-url', t()), 200, 'link kết nối')
     ok(await api.post('/facebook/tick', t()), 200, 'tick')
+    ok(await api.post(`/facebook/pages/${pid}/purge`, t()), 409, 'xoá hẳn Page còn dùng bị chặn')
     ok(await api.del(`/facebook/pages/${pid}`, t()), 204, 'xoá Page')
+    // Page đã gỡ (tắt, hết token) thì xoá hẳn được; xoá rồi thì không còn trong danh sách và gọi lại ⇒ 404.
+    ok(await api.post(`/facebook/pages/${pid}/purge`, t()), 200, 'xoá hẳn Page đã gỡ')
+    const after = ok<{ data?: { id: number }[] } | { id: number }[]>(await api.get('/facebook/pages', t()), 200, 'danh sách sau khi xoá hẳn')
+    expect((Array.isArray(after) ? after : (after.data ?? [])).some((p) => p.id === pid)).toBe(false)
+    ok(await api.post(`/facebook/pages/${pid}/purge`, t()), 404, 'xoá hẳn lần hai')
   })
 })
 

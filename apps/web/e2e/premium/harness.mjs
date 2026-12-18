@@ -46,7 +46,10 @@ export async function launch({ viewport = { width: 1280, height: 800 } } = {}) {
 export async function signIn(context) {
   const url = new URL(BASE_URL)
   await context.addCookies([{ name: "access_token", value: FAKE_JWT, domain: url.hostname, path: "/" }])
+  // Gắn MỘT lần mỗi tab: gắn lại ở mọi lần tải trang thì app đăng xuất (401) xong về /login vẫn thấy "có phiên".
   await context.addInitScript((jwt) => {
+    if (sessionStorage.getItem("e2e-signed-in")) return
+    sessionStorage.setItem("e2e-signed-in", "1")
     localStorage.setItem("trinity_access_token", jwt)
     localStorage.setItem("trinity_refresh_token", "fake-refresh")
   }, FAKE_JWT)

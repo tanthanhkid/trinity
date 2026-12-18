@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { Toaster, toast } from 'sonner'
+import { markToasterMounted } from '@/lib/toaster-mounted'
 
 /**
  * `<Toaster />` của Trinity — layout gốc nạp LƯỜI (`app/providers.tsx`) để trang công khai không tải sonner khi không có
@@ -13,6 +14,7 @@ import { Toaster, toast } from 'sonner'
  */
 export function AppToaster() {
   useEffect(() => {
+    markToasterMounted()
     for (const t of toast.getToasts()) {
       if ('dismiss' in t && t.dismiss) continue
       if (!('title' in t)) continue

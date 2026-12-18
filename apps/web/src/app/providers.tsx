@@ -19,7 +19,12 @@ import { onWipe } from '@/lib/local-cache'
 import { NO_ORG_PATH, isNoOrgAllowedPath } from '@/lib/landing'
 
 // Hộp thông báo nạp lười, gắn cố định cả phiên; thông báo gọi trước khi gắn được phát lại (components/app-toaster.tsx).
-const Toaster = dynamic(() => import('@/components/app-toaster').then((m) => ({ default: m.AppToaster })), { ssr: false })
+// Mã hộp thông báo không tải được (bản cũ đã gỡ, rớt mạng) ⇒ bỏ hộp, KHÔNG để lỗi nạp làm sập cả layout gốc
+// (lazyToast tự báo lỗi bằng alert khi hộp không gắn được).
+const Toaster = dynamic(
+  () => import('@/components/app-toaster').then((m) => ({ default: m.AppToaster })).catch(() => ({ default: () => null })),
+  { ssr: false },
+)
 
 function makeQueryClient(): QueryClient {
   return new QueryClient({

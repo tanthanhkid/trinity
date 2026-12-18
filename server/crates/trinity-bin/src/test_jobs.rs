@@ -100,7 +100,10 @@ pub fn register(
                 let data = mod_briefings::aggregate::collect(&mut conn, &owners, slot, now)
                     .await
                     .map_err(s)?;
-                serde_json::to_value(data).map_err(s)
+                // Qua chuỗi JSON như phản hồi HTTP thật (lint K10: không `to_value` trên model).
+                serde_json::to_string(&data)
+                    .and_then(|t| serde_json::from_str(&t))
+                    .map_err(s)
             }
         })?;
     Ok(hooks)

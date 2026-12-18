@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { closeDb, q, seedContact, seedUser } from '../../lib/db.js'
 import { crossCursor } from '../../lib/cursor.js'
-import { golden, snap, type Role } from '../../lib/golden.js'
+import { golden, snap, type Role, type Snapshot } from '../../lib/golden.js'
 import { api, freshIp, type Res } from '../../lib/http.js'
 import { loginSeeded } from '../../lib/session.js'
 import { makeUser, type U } from '../../lib/users.js'
@@ -19,6 +19,16 @@ const ok = <T>(res: Res, status: number | number[], what: string): T => {
 }
 const t = (u: U) => ({ token: u.token, ip: freshIp() })
 const qs = (p: string, query: Record<string, string>): string => `${p}?${new URLSearchParams(query).toString()}`
+
+/**
+ * `trend` của báo cáo khách đếm theo THÁNG LỊCH, còn khách seed theo «N ngày trước»: số từng tháng đổi theo ngày chạy (đầu tháng thì
+ * khách 10 ngày trước rơi về tháng trước). Golden giữ phần không đổi theo ngày: số tháng của khoảng và tổng số khách.
+ */
+const trendTotals = (s: Snapshot): Snapshot => {
+  const body = s.body as { trend?: { count: number }[] }
+  if (!Array.isArray(body.trend)) return s
+  return { ...s, body: { ...body, trend: { months: body.trend.length, total: body.trend.reduce((n, m) => n + m.count, 0) } } }
+}
 
 const ADMIN_GRANTS = {
   'custom_objects.manage': true,
@@ -142,7 +152,7 @@ describe('báo cáo khách hàng và nhân viên: golden theo ba vai', () => {
       for (const [role, token] of tokens) {
         const res = await api.get(qs(p, range()), { token, ip: freshIp() })
         expect(res.status, `${p} (${role}): ${JSON.stringify(res.body).slice(0, 200)}`).toBe(200)
-        golden(name, role, snap(res))
+        golden(name, role, name === 'report-customers-overview' ? trendTotals(snap(res)) : snap(res))
         if (name === 'report-customers-uncontacted') {
           const text = JSON.stringify(res.body)
           expect(text, `${role} phải thấy SĐT đầy đủ`).toContain('0933111222')

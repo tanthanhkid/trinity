@@ -54,8 +54,9 @@ describe('POST /kanban/boards — mức Thành viên', () => {
 })
 
 describe('GET /reports/overview — mức Thành viên', () => {
-  // Khoảng ngày tương đối so với hôm nay (máy chủ chạy TZ=UTC), không hằng ngày cứng.
-  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+  // Khoảng ngày tương đối so với hôm nay THEO GIỜ VN (máy chủ đọc date_from/date_to là ngày VN), không hằng ngày cứng: lấy ngày UTC
+  // thì sau 17:00 UTC `date_to` hụt một ngày và dữ liệu vừa seed rơi ra ngoài khoảng.
+  const day = (offset: number) => new Date(Date.now() + 7 * 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10)
   const RANGE = `?date_from=${day(-27)}&date_to=${day(0)}`
 
   it('không token → 401', async () => {

@@ -8,11 +8,17 @@ afterAll(closeDb)
 /**
  * C08, từ `deals-won-date.e2e-spec.ts` (1 ca). Bản tin đếm deal thắng theo NGÀY THẮNG (`won_at`), dữ liệu cũ (`won_at` NULL) rơi về
  * `updated_at`. Ca gốc gọi `BriefingAggregatorService.collect(…, NOW)` trong tiến trình; ở đây đi qua API điều khiển test
- * (`briefings.collect` với `now`), là một trong đúng hai chỗ mã nhận giờ làm đối số. Mốc thời gian là tuyệt đối vì `now` do ca truyền.
+ * (`briefings.collect` với `now`), là một trong đúng hai chỗ mã nhận giờ làm đối số.
+ *
+ * Mốc thời gian lùi một khoảng CỐ ĐỊNH so với giờ chạy (không phải ngày cứng): các deal này còn nằm trong DB khi `60-…` ghi golden
+ * `GET /deals`, nhãn `<time:-60d>`/`<time:-76d>` phải giống nhau mọi ngày chạy. Slot sáng tổng kết trọn NGÀY VN hôm trước của `now`,
+ * và `now - 24h` luôn rơi vào ngày đó dù chạy giờ nào.
  */
-const NOW = '2026-10-07T01:00:00Z' // 08:00 VN sáng, kỳ = 06/10 VN
-const IN_PERIOD = '2026-10-06T03:00:00Z'
-const BEFORE = '2026-09-20T03:00:00Z'
+const DAY_MS = 86_400_000
+const NOW_MS = Date.now() - 59 * DAY_MS
+const NOW = new Date(NOW_MS).toISOString()
+const IN_PERIOD = new Date(NOW_MS - DAY_MS).toISOString() // ⇒ `<time:-60d>`
+const BEFORE = new Date(NOW_MS - 17 * DAY_MS).toISOString() // ⇒ `<time:-76d>`, trước kỳ
 
 describe('deal thắng theo ngày thắng', () => {
   it('chuyển sang won qua API ghi won_at; bản tin đếm theo won_at, dữ liệu cũ theo updated_at', async () => {

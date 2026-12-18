@@ -1539,6 +1539,8 @@ model FacebookPage {
   connected_by           Int
   created_at             DateTime  @default(now()) @db.Timestamptz(3)
   updated_at             DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
+  /// Người dùng đã xoá Page (đã gỡ) khỏi danh sách (`POST /facebook/pages/:id/purge`, migration 0041); NULL = còn hiện.
+  archived_at            DateTime? @db.Timestamptz(3)
 
   @@map("facebook_pages")
 }

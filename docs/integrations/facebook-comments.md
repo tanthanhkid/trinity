@@ -77,8 +77,30 @@ commenter is known or left a phone number.
   with the Page token). A Page that is disconnected or switched off is 400; missing permission or an expired token is 422 and asks to
   reconnect the Page; any other Facebook error is 502, always with a plain Vietnamese message. No database connection is held during
   the Facebook calls. AI tool: `search_facebook_page_posts`.
-- AI tools: `list_facebook_comment_rules`, `create_comment_rule`, `update_comment_rule` (preview, then `confirmed_by_user`),
+- **Matching.** «Trả lời khi» is either «Mọi bình luận» (no keywords: every comment except excluded words) or «Bình luận có từ khoá»
+  (at least one keyword required). When no rule matches but the Page/post has active rules, the comment's note says so and names the
+  rules ("Bình luận không có từ khoá nào của luật «…»…"), so a rule that was meant for every comment but still carries keywords is easy
+  to spot.
+- **Image / video attachments.** The file is uploaded from the computer into the media library (`POST /api/v1/social/media`, same
+  library as Multi-channel posting, so the organisation needs that feature on) and the rule stores its `key`
+  (`public_reply_media`, `private_reply_media` in the rule body: a library key or `null`; the API returns
+  `{key,type,content_type,name}` taken from the library, migration `0042`). Facebook fetches the file through a signed public link
+  (`/api/v1/social/media-link/:token/:name`, 2 hours, needs `INTEGRATIONS_PUBLIC_BASE_URL` and `JWT_SECRET`):
+  - public reply: one **image** (JPG/PNG/WebP/GIF) with the text (`attachment_url`); Facebook comments do not accept video;
+  - private reply: one image or video. Facebook allows a **single** private reply per comment (within 7 days), and a message is either
+    text or one attachment. Text + file ⇒ the text goes as the private reply and the file waits (`actions.private_reply.media_status =
+    pending`); when that person next messages the Page (webhook, within 7 days of the comment) Trinity sends the file with the Send API
+    (`RESPONSE`, 24-hour window) exactly once (`sent` / `failed` + `media_error`). Before sending it re-checks that the rule is still
+    active, live and carries the same file (otherwise `cancelled`), and waits while the channel is paused or locked; a claim left in
+    `sending` for more than 10 minutes is taken again. File only (no text) ⇒ the file itself is the private reply and goes at once.
+    Messenger takes URL attachments up to about 25 MB, so larger files are refused when saved.
+  - if the public link cannot be built (missing settings), a public reply that has text is still sent as text and the image error is
+    recorded separately; saving a rule whose file was later hidden from the library keeps the file as long as it is unchanged.
+- AI tools: `list_facebook_comment_rules`, `create_comment_rule`, `update_comment_rule` (preview, then `confirmed_by_user`;
+  `public_reply_media_key` / `private_reply_media_key` take a `media_key` from `upload_social_media`),
   `test_comment_rule` (dry run on a sample comment, sends nothing). There is no delete tool; rules are switched off or removed in the UI.
+- Keyword-triggered Messenger replies (e.g. send the menu when a customer types «menu») are message flows with the `keyword` trigger
+  (`/marketing/tu-dong/kich-ban`), not comment rules.
 
 ## Notifications (bell)
 A new comment, Messenger message or Zalo OA message creates a bell notification for: the customer's owner, the channel's default

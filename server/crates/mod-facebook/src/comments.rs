@@ -28,13 +28,15 @@ use trinity_kernel::error::{AppError, HttpError};
 use trinity_kernel::phone::phone_variants;
 use trinity_kernel::vi::{fold_vi, is_js_whitespace, trim_js};
 
-use crate::config::Env;
+use crate::config::{Env, load_facebook_config};
 use crate::graph::{GraphApiError, GraphClient};
 use crate::ingest::{FacebookIngest, db, platform_db, str_of, utf16_prefix};
+use crate::media_link::public_media_url;
 use crate::messenger::{
     MANAGER_PERMISSION, assigned_to, clip, find_vn_phone, notify_in_savepoint, owner_for, roster_with_permission,
 };
 use crate::pages;
+use crate::state::jwt_secret;
 
 /// Facebook chỉ cho nhắn riêng (Private Reply) trong 7 ngày kể từ lúc bình luận, mỗi bình luận một lần.
 pub const PRIVATE_REPLY_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -45,7 +47,7 @@ const MAX_WORDS: usize = 30;
 const COMMENT_COLS: &str = "id, comment_id, page_id, post_id, parent_id, from_id, from_name, message, commented_at, \
      contact_id, phone, rule_id, status, note, actions, hidden, created_at";
 const RULE_COLS: &str = "id, name, page_id, post_id, keywords, exclude_keywords, public_replies, private_reply, \
-     hide_if_phone, once_per_user, mode, is_active, \"position\", created_by, created_at, updated_at";
+     public_reply_media, private_reply_media, hide_if_phone, once_per_user, mode, is_active, \"position\", created_by, created_at, updated_at";
 
 fn len16(s: &str) -> usize {
     s.encode_utf16().count()
@@ -55,12 +57,89 @@ fn non_empty(s: &Option<String>) -> bool {
     s.as_deref().is_some_and(|x| !x.is_empty())
 }
 
+// ───────────────────────── Ảnh/video kèm luật (issue #749) ─────────────────────────
+
+/// Một tệp của thư viện media (`social_media_assets`) gắn vào luật: cột `public_reply_media` / `private_reply_media` và
+/// `actions.*.media`. Facebook nhận tệp qua URL công khai có chữ ký ([`crate::media_link::public_media_url`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaRef {
+    #[serde(default)]
+    pub key: String,
+    /// `image` hoặc `video`.
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub content_type: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+impl MediaRef {
+    /// Đọc cột jsonb; hỏng/thiếu key/loại lạ ⇒ `None` (luật vẫn chạy phần chữ).
+    pub fn from_json(v: &Value) -> Option<Self> {
+        serde_json::from_value::<Self>(v.clone())
+            .ok()
+            .filter(|m| !m.key.is_empty() && (m.kind == "image" || m.kind == "video"))
+    }
+}
+
+/// Tin nhắn riêng có cả chữ và tệp: Facebook chỉ cho MỘT tin Private Reply ⇒ gửi chữ trước, tệp chờ khách trả lời (cửa sổ 24 giờ
+/// mở ra) rồi gửi qua Send API ([`FacebookIngest::send_pending_comment_media`]).
+pub const MEDIA_PENDING: &str = "pending";
+pub const MEDIA_SENDING: &str = "sending";
+pub const MEDIA_SENT: &str = "sent";
+pub const MEDIA_FAILED: &str = "failed";
+/// Luật đã tắt/xoá/đổi tệp trước khi khách nhắn lại ⇒ không gửi tệp cũ.
+pub const MEDIA_CANCELLED: &str = "cancelled";
+/// Messenger chỉ nhận tệp đính kèm qua URL tới khoảng 25 MB.
+pub const MAX_MESSENGER_MEDIA_BYTES: i64 = 25 * 1024 * 1024;
+
+/// Chữ thay cho tin chỉ có tệp (xem trước hội thoại, ghi chú khách).
+pub fn media_label(m: Option<&MediaRef>) -> String {
+    match m.map(|m| m.kind.as_str()) {
+        Some("video") => "[Video]".to_owned(),
+        Some(_) => "[Ảnh]".to_owned(),
+        None => String::new(),
+    }
+}
+
+/// Kết quả kiểm lại luật trước khi gửi tệp chờ.
+enum RuleCheck {
+    /// Luật đã đổi: huỷ tệp chờ, kèm lý do.
+    Gone(String),
+    /// Lỗi tạm (DB): trả về chờ.
+    Transient(String),
+}
+
+/// URL công khai (hạn 2 giờ) để Facebook tải tệp `m`; thiếu URL gốc công khai hoặc khoá ký ⇒ câu báo lỗi tiếng Việt.
+pub fn media_url(env: &Env, company: CompanyRef, m: &MediaRef) -> Result<String, String> {
+    let base = load_facebook_config(env).base_url.ok_or_else(|| {
+        "Máy chủ chưa đặt địa chỉ công khai (INTEGRATIONS_PUBLIC_BASE_URL) nên Facebook không tải được ảnh/video."
+            .to_owned()
+    })?;
+    let secret = jwt_secret(env).map_err(|_| "Máy chủ thiếu khoá ký link tệp (JWT_SECRET).".to_owned())?;
+    Ok(public_media_url(
+        &base,
+        &secret,
+        &m.key,
+        &m.content_type,
+        company.id(),
+        Utc::now().timestamp_millis(),
+    ))
+}
+
 // ───────────────────────── Việc đã/ sẽ làm của một bình luận (cột `actions`) ─────────────────────────
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublicReply {
     #[serde(default)]
     pub text: String,
+    /// Ảnh kèm câu trả lời công khai.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaRef>,
+    /// Không kèm được ảnh (thiếu URL công khai) nhưng chữ vẫn đã gửi.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,6 +154,20 @@ pub struct PrivateReply {
     pub message_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Ảnh/video nhắn riêng.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaRef>,
+    /// Tệp gửi sau chữ: `pending` (chờ khách trả lời), `sending`, `sent`, `failed`. Vắng = tệp đi chung lần nhắn riêng.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_error: Option<String>,
+    /// PSID Facebook trả về sau lần nhắn riêng: khách nhắn lại từ PSID này thì gửi tệp đang chờ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psid: Option<String>,
+    /// Lúc giành để gửi tệp (`sending` quá 10 phút thì giành lại). Giữ nguyên khi ghi lại `actions` (trả lời tay).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_claimed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,7 +377,15 @@ pub fn auto_result_line(rule_name: Option<&str>, status: &str, a: &PlannedAction
         done.push("đã trả lời công khai");
     }
     if a.private_id() {
-        done.push("đã nhắn riêng");
+        let waits = a
+            .private_reply
+            .as_ref()
+            .is_some_and(|p| p.media_status.as_deref() == Some(MEDIA_PENDING));
+        done.push(if waits {
+            "đã nhắn riêng (ảnh/video gửi khi khách trả lời)"
+        } else {
+            "đã nhắn riêng"
+        });
     }
     if a.hide.as_ref().is_some_and(|h| h.done == Some(true)) {
         done.push("đã ẩn vì có SĐT");
@@ -314,15 +415,32 @@ pub fn auto_result_line(rule_name: Option<&str>, status: &str, a: &PlannedAction
 pub fn plan(rule: &FacebookCommentRule, name: Option<&str>, phone: Option<&str>, pick: usize) -> PlannedActions {
     let mut a = PlannedActions::default();
     let replies = &rule.public_replies.0;
-    if !replies.is_empty() {
+    // Bình luận Facebook chỉ nhận ảnh: tệp khác loại (dữ liệu cũ/sửa tay) bị bỏ qua.
+    let public_media = rule
+        .public_reply_media
+        .as_ref()
+        .and_then(|v| MediaRef::from_json(&v.0))
+        .filter(|m| m.kind == "image");
+    if !replies.is_empty() || public_media.is_some() {
         a.public_reply = Some(PublicReply {
-            text: fill_template(&replies[pick % replies.len()], name),
+            text: if replies.is_empty() {
+                String::new()
+            } else {
+                fill_template(&replies[pick % replies.len()], name)
+            },
+            media: public_media,
             ..PublicReply::default()
         });
     }
-    if let Some(p) = rule.private_reply.as_deref().filter(|p| !trim_js(p).is_empty()) {
+    let private_media = rule
+        .private_reply_media
+        .as_ref()
+        .and_then(|v| MediaRef::from_json(&v.0));
+    let private_text = rule.private_reply.as_deref().filter(|p| !trim_js(p).is_empty());
+    if private_text.is_some() || private_media.is_some() {
         a.private_reply = Some(PrivateReply {
-            text: fill_template(p, name),
+            text: private_text.map(|p| fill_template(p, name)).unwrap_or_default(),
+            media: private_media,
             ..PrivateReply::default()
         });
     }
@@ -452,6 +570,37 @@ pub async fn match_rule(
     Ok(rules
         .into_iter()
         .find(|r| matches_keywords(message, &r.keywords.0, &r.exclude_keywords.0)))
+}
+
+/// Không luật nào khớp: còn luật đang bật cho Page/bài này nhưng bình luận không có từ khoá của luật (hoặc có từ bị loại trừ) ⇒
+/// câu giải thích cho người dùng (#746: tưởng luật áp mọi bình luận trong khi luật có danh sách từ khoá). Không có luật ⇒ `None`.
+async fn unmatched_note(conn: &mut PgConnection, page_id: &str, post_id: &str) -> Result<Option<String>, AppError> {
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM facebook_comment_rules WHERE is_active \
+         AND (page_id IS NULL OR page_id = $1) AND (post_id IS NULL OR post_id = $2) \
+         ORDER BY \"position\" ASC, id ASC LIMIT 3",
+    )
+    .bind(page_id)
+    .bind(post_id)
+    .fetch_all(conn)
+    .await
+    .map_err(db)?;
+    Ok(unmatched_text(&names))
+}
+
+/// Câu của [`unmatched_note`] theo tên các luật đang bật.
+pub fn unmatched_text(names: &[String]) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    let list = names.iter().map(|n| format!("«{n}»")).collect::<Vec<_>>().join(", ");
+    Some(utf16_prefix(
+        &format!(
+            "Bình luận không có từ khoá nào của luật {list} (hoặc có từ bị loại trừ). Muốn trả lời mọi bình luận: mở luật, \
+             ở «Trả lời khi» chọn «Mọi bình luận»."
+        ),
+        500,
+    ))
 }
 
 /// Khách sẵn có của người bình luận: SĐT trùng khách cũ ⇒ khách đó; đã bình luận trước ⇒ khách lần trước.
@@ -639,6 +788,8 @@ struct Saved {
     contact_id: Option<i32>,
     rule: Option<FacebookCommentRule>,
     dup: bool,
+    /// Không luật nào khớp mà Page/bài có luật đang bật (chỉ vì từ khoá) ⇒ lời giải thích hiện dưới bình luận (#746).
+    miss_note: Option<String>,
 }
 
 impl FacebookIngest {
@@ -711,6 +862,11 @@ impl FacebookIngest {
             // Khách có sẵn (SĐT, bình luận trước). Chưa có thì CHỜ nhắn riêng xong: PSID có thể trỏ tới khách Messenger cũ.
             let contact_id = find_contact(&mut tx, page_id, from_id.as_deref(), phone.as_deref()).await?;
             let rule = match_rule(&mut tx, page_id, &post_id, message.as_deref()).await?;
+            let miss_note = if rule.is_none() {
+                unmatched_note(&mut tx, page_id, &post_id).await?
+            } else {
+                None
+            };
             let mut dup = false;
             if let (Some(r), Some(f)) = (&rule, &from_id)
                 && r.once_per_user
@@ -733,13 +889,14 @@ impl FacebookIngest {
                 contact_id,
                 rule,
                 dup,
+                miss_note,
             }
         };
 
         // Bước 3: quyết định việc làm và gọi Graph (không giữ kết nối).
         let rule = saved.rule.as_ref();
         let mut status = "received".to_owned();
-        let mut note: Option<String> = None;
+        let mut note: Option<String> = saved.miss_note.clone();
         let mut actions = PlannedActions::default();
         let mut psid: Option<String> = None;
         if let Some(rule) = rule {
@@ -853,7 +1010,12 @@ impl FacebookIngest {
             && let Some(mid) = pr.message_id.as_deref().filter(|m| !m.is_empty())
             && sp_begin(&mut tx, "fb_c_conv").await
         {
-            let r = remember_conversation(&mut tx, page_id, p, mid, &pr.text, contact_id).await;
+            let shown = if pr.text.is_empty() {
+                media_label(pr.media.as_ref())
+            } else {
+                pr.text.clone()
+            };
+            let r = remember_conversation(&mut tx, page_id, p, mid, &shown, contact_id).await;
             sp_end(&mut tx, "fb_c_conv", r.is_ok()).await;
             if let Err(e) = r {
                 tracing::warn!("Lưu hội thoại sau nhắn riêng lỗi: {e}");
@@ -976,33 +1138,59 @@ impl FacebookIngest {
         let mut out = a.clone();
         let mut psid: Option<String> = None;
         if let Some(p) = &a.public_reply {
-            out.public_reply = Some(match graph.reply_to_comment(token, comment_id, &p.text).await {
+            // Lỗi: `Ok` = Facebook từ chối, `Err` = chưa gửi được (thiếu URL công khai).
+            let sent: Result<String, Result<GraphApiError, String>> = match &p.media {
+                None => graph.reply_to_comment(token, comment_id, &p.text).await.map_err(Ok),
+                Some(m) => match media_url(&self.env, company, m) {
+                    Ok(url) => graph
+                        .reply_to_comment_with_image(token, comment_id, &p.text, &url)
+                        .await
+                        .map_err(Ok),
+                    Err(msg) => Err(Err(msg)),
+                },
+            };
+            // Không dựng được link ảnh mà có chữ ⇒ vẫn trả lời bằng chữ, ghi lỗi ảnh riêng.
+            let mut media_error = None;
+            let sent = match sent {
+                Err(Err(msg)) if !p.text.is_empty() => {
+                    media_error = Some(msg);
+                    graph.reply_to_comment(token, comment_id, &p.text).await.map_err(Ok)
+                }
+                // Facebook từ chối ảnh (không tải được link, tệp quá cỡ…) ⇒ vẫn gửi chữ.
+                // Chỉ lỗi 4xx do chính tệp (không phải token/quyền/tần suất/mạng) mới bỏ ảnh gửi chữ.
+                Err(Ok(e))
+                    if !p.text.is_empty()
+                        && p.media.is_some()
+                        && (400..500).contains(&e.http_status)
+                        && e.http_status != 429
+                        && !e.is_token_error()
+                        && !e.is_permission_error()
+                        && !e.is_rate_limit()
+                        && !e.is_config_error() =>
+                {
+                    media_error = Some(explain_graph(&self.db, company, &e, &page.page_id, "kèm ảnh").await);
+                    graph.reply_to_comment(token, comment_id, &p.text).await.map_err(Ok)
+                }
+                other => other,
+            };
+            out.public_reply = Some(match sent {
                 Ok(id) => PublicReply {
                     id: Some(id),
+                    media_error,
                     ..p.clone()
                 },
-                Err(e) => PublicReply {
+                Err(Ok(e)) => PublicReply {
                     error: Some(explain_graph(&self.db, company, &e, &page.page_id, "trả lời bình luận").await),
+                    ..p.clone()
+                },
+                Err(Err(msg)) => PublicReply {
+                    error: Some(msg),
                     ..p.clone()
                 },
             });
         }
         if let Some(p) = &a.private_reply {
-            out.private_reply = Some(
-                match graph.private_reply(token, &page.page_id, comment_id, &p.text).await {
-                    Ok(r) => {
-                        psid = r.recipient_id;
-                        PrivateReply {
-                            message_id: Some(r.message_id),
-                            ..p.clone()
-                        }
-                    }
-                    Err(e) => PrivateReply {
-                        error: Some(explain_graph(&self.db, company, &e, &page.page_id, "nhắn riêng").await),
-                        ..p.clone()
-                    },
-                },
-            );
+            out.private_reply = Some(self.send_private(company, page, token, comment_id, p, &mut psid).await);
         }
         if a.hide.is_some() {
             out.hide = Some(match graph.hide_comment(token, comment_id).await {
@@ -1017,6 +1205,212 @@ impl FacebookIngest {
             });
         }
         (out, psid)
+    }
+
+    /// Nhắn riêng theo luật. Chỉ chữ ⇒ một tin chữ. Chỉ tệp ⇒ tệp là tin nhắn riêng. Chữ + tệp ⇒ Facebook chỉ cho MỘT tin
+    /// Private Reply nên gửi chữ, tệp chờ khách trả lời (`media_status = pending`, gửi ở [`Self::send_pending_comment_media`]).
+    async fn send_private(
+        &self,
+        company: CompanyRef,
+        page: &FacebookPage,
+        token: &str,
+        comment_id: &str,
+        p: &PrivateReply,
+        psid: &mut Option<String>,
+    ) -> PrivateReply {
+        let graph = (self.graph_for)(company);
+        let only_media = p.text.is_empty();
+        let sent: Result<crate::graph::SentMessage, Result<GraphApiError, String>> = match (&p.media, only_media) {
+            (Some(m), true) => match media_url(&self.env, company, m) {
+                Ok(url) => graph
+                    .private_reply_attachment(token, &page.page_id, comment_id, &m.kind, &url)
+                    .await
+                    .map_err(Ok),
+                Err(msg) => Err(Err(msg)),
+            },
+            _ => graph
+                .private_reply(token, &page.page_id, comment_id, &p.text)
+                .await
+                .map_err(Ok),
+        };
+        match sent {
+            Ok(r) => {
+                psid.clone_from(&r.recipient_id);
+                let waits = p.media.is_some() && !only_media;
+                // Facebook không trả PSID ⇒ không biết khách nào để gửi tệp sau: báo lỗi thay vì chờ mãi.
+                let no_psid = waits && r.recipient_id.is_none();
+                PrivateReply {
+                    message_id: Some(r.message_id),
+                    media_status: waits.then(|| if no_psid { MEDIA_FAILED } else { MEDIA_PENDING }.to_owned()),
+                    media_error: no_psid
+                        .then(|| "Facebook không trả mã người nhận nên không gửi được ảnh/video sau.".to_owned()),
+                    psid: if waits { r.recipient_id } else { None },
+                    ..p.clone()
+                }
+            }
+            Err(Ok(e)) => PrivateReply {
+                error: Some(explain_graph(&self.db, company, &e, &page.page_id, "nhắn riêng").await),
+                ..p.clone()
+            },
+            Err(Err(msg)) => PrivateReply {
+                error: Some(msg),
+                ..p.clone()
+            },
+        }
+    }
+
+    /// Khách vừa nhắn Page (tin MỚI, không phải echo): gửi ảnh/video của luật bình luận còn chờ cho đúng PSID này (nhắn riêng đã
+    /// gửi chữ trong 7 ngày qua). Giành từng bình luận bằng `UPDATE ... WHERE media_status = 'pending'` nên Meta gửi lại webhook
+    /// không gửi tệp hai lần. Trả số tệp đã gửi.
+    pub async fn send_pending_comment_media(
+        &self,
+        company: CompanyRef,
+        page_id: &str,
+        ev: &Value,
+        is_new: bool,
+    ) -> Result<usize, AppError> {
+        if !is_new || ev.pointer("/message/is_echo") == Some(&Value::Bool(true)) || ev.get("message").is_none() {
+            return Ok(0);
+        }
+        let Some(psid) = str_of(ev.pointer("/sender/id")) else {
+            return Ok(0);
+        };
+        // Kênh đang khoá/tạm dừng ⇒ không giành gì, tệp vẫn chờ (khách nhắn tiếp lúc mở lại thì gửi).
+        if let Some(g) = &self.guard
+            && g.assert_outbound(company, OutboundMode::Auto, OutboundScope::Meta)
+                .await
+                .is_err()
+        {
+            return Ok(0);
+        }
+        // Giành: `pending`, hoặc `sending` bị bỏ dở quá 10 phút (tiến trình chết giữa chừng).
+        let claimed: Vec<(i64, Option<i32>, String)> = {
+            let mut c = self.acquire(company).await?;
+            // Quá 7 ngày khách không nhắn lại ⇒ hết hạn (Meta không cho gửi theo bình luận nữa), không treo «chờ» mãi.
+            sqlx::query(
+                "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', '\"cancelled\"'), \
+                   '{private_reply,media_error}', to_jsonb('Quá 7 ngày khách không nhắn lại nên không gửi ảnh/video.'::text)) \
+                 WHERE page_id = $1 AND created_at <= now() - interval '7 days' \
+                   AND actions #>> '{private_reply,media_status}' IN ('pending', 'sending')",
+            )
+            .bind(page_id)
+            .execute(&mut *c)
+            .await
+            .map_err(db)?;
+            sqlx::query_as(
+                "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', '\"sending\"'), \
+                   '{private_reply,media_claimed_at}', to_jsonb(now())) \
+                 WHERE id IN (SELECT id FROM facebook_comments WHERE page_id = $1 \
+                   AND actions #>> '{private_reply,psid}' = $2 AND created_at > now() - interval '7 days' \
+                   AND (actions #>> '{private_reply,media_status}' = 'pending' \
+                        OR (actions #>> '{private_reply,media_status}' = 'sending' \
+                            AND COALESCE((actions #>> '{private_reply,media_claimed_at}')::timestamptz, 'epoch') < now() - interval '10 minutes')) \
+                   ORDER BY id DESC LIMIT 3 FOR UPDATE SKIP LOCKED) \
+                 RETURNING id, rule_id, actions::text",
+            )
+            .bind(page_id)
+            .bind(&psid)
+            .fetch_all(&mut *c)
+            .await
+            .map_err(db)?
+        };
+        if claimed.is_empty() {
+            return Ok(0);
+        }
+        // Từ đây KHÔNG dùng `?`: mọi dòng đã giành đều phải được ghi kết quả (gửi được / lỗi / huỷ).
+        let found = match self.acquire(company).await {
+            Ok(mut c) => pages::active_page_with_token(&mut c, &self.env, page_id)
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        let graph = (self.graph_for)(company);
+        let mut sent = 0;
+        // Cùng tệp chờ ở nhiều bình luận của cùng người (luật áp mọi bài) ⇒ chỉ gửi một lần.
+        let mut sent_keys: Vec<String> = Vec::new();
+        for (row_id, rule_id, text) in claimed {
+            let actions = PlannedActions::from_json(&serde_json::from_str::<Value>(&text).unwrap_or(Value::Null));
+            let media = actions.private_reply.as_ref().and_then(|p| p.media.clone());
+            let still = self.rule_still_sends(company, rule_id, media.as_ref()).await;
+            // `MEDIA_PENDING` = lỗi tạm (DB, Page đang tắt/nối lại): trả về chờ, lần khách nhắn sau thử lại.
+            let result: Result<(), (&str, String)> = match (&found, &media, still) {
+                (_, None, _) => Err((MEDIA_CANCELLED, "Luật không còn tệp để gửi".to_owned())),
+                (_, _, Err(RuleCheck::Gone(why))) => Err((MEDIA_CANCELLED, why)),
+                (_, _, Err(RuleCheck::Transient(e))) => Err((MEDIA_PENDING, utf16_prefix(&e, 200))),
+                (Err(e), _, _) => Err((MEDIA_PENDING, utf16_prefix(e, 200))),
+                (Ok(None), _, _) => Err((MEDIA_PENDING, "Fanpage chưa kết nối hoặc đang tắt".to_owned())),
+                (_, Some(m), Ok(())) if sent_keys.contains(&m.key) => Ok(()),
+                (Ok(Some((page, token))), Some(m), Ok(())) => match media_url(&self.env, company, m) {
+                    Err(msg) => Err((MEDIA_FAILED, msg)),
+                    Ok(url) => match graph.send_attachment(token, &psid, &m.kind, &url).await {
+                        Ok(_) => Ok(()),
+                        Err(e) => Err((
+                            MEDIA_FAILED,
+                            explain_graph(&self.db, company, &e, &page.page_id, "gửi ảnh/video").await,
+                        )),
+                    },
+                },
+            };
+            let (status, err) = match &result {
+                Ok(()) => (MEDIA_SENT, Value::Null),
+                Err((st, m)) => (*st, json!(utf16_prefix(m, 300))),
+            };
+            if result.is_ok()
+                && let Some(m) = &media
+                && !sent_keys.contains(&m.key)
+            {
+                sent_keys.push(m.key.clone());
+                sent += 1;
+            }
+            let saved = match self.acquire(company).await {
+                Ok(mut c) => sqlx::query(
+                    "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', \
+                     to_jsonb($2::text)), '{private_reply,media_error}', $3::text::jsonb) WHERE id = $1",
+                )
+                .bind(row_id)
+                .bind(status)
+                .bind(trinity_kernel::json::js_json(&err))
+                .execute(&mut *c)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            if let Err(e) = saved {
+                // Dòng còn `sending`: quá 10 phút sẽ được giành lại.
+                tracing::warn!("Ghi kết quả gửi tệp chờ của bình luận {row_id} lỗi: {e}");
+            }
+        }
+        Ok(sent)
+    }
+
+    /// Luật của bình luận còn bật, chạy thật, và vẫn gắn đúng tệp này? Không ⇒ `Gone` (tệp chờ bị huỷ); lỗi DB ⇒ `Transient`.
+    async fn rule_still_sends(
+        &self,
+        company: CompanyRef,
+        rule_id: Option<i32>,
+        media: Option<&MediaRef>,
+    ) -> Result<(), RuleCheck> {
+        let gone =
+            || RuleCheck::Gone("Luật đã xoá, tắt, chuyển sang chạy thử hoặc đổi tệp nên không gửi tệp cũ.".to_owned());
+        let (Some(id), Some(m)) = (rule_id, media) else {
+            return Err(gone());
+        };
+        let mut c = self
+            .acquire(company)
+            .await
+            .map_err(|e| RuleCheck::Transient(e.to_string()))?;
+        let row: Option<(bool, String, Option<String>)> = sqlx::query_as(
+            "SELECT is_active, mode, private_reply_media->>'key' FROM facebook_comment_rules WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *c)
+        .await
+        .map_err(|e| RuleCheck::Transient(e.to_string()))?;
+        match row {
+            Some((true, mode, Some(key))) if mode == "live" && key == m.key => Ok(()),
+            _ => Err(gone()),
+        }
     }
 
     /// `ChannelNotificationsService.notify` cho bình luận: người phụ trách khách + người nhận mặc định của Page + người quản lý kết nối.
@@ -1246,6 +1640,8 @@ pub fn validate_rule_body(v: &Value) -> Result<Map<String, Value>, HttpError> {
             "exclude_keywords",
             "public_replies",
             "private_reply",
+            "public_reply_media",
+            "private_reply_media",
             "hide_if_phone",
             "once_per_user",
             "mode",
@@ -1261,6 +1657,9 @@ pub fn validate_rule_body(v: &Value) -> Result<Map<String, Value>, HttpError> {
     opt_string_list(&mut e, o, "exclude_keywords", 30, 200, None);
     opt_string_list(&mut e, o, "public_replies", 10, 2000, Some("Mỗi mục tối đa 2000 ký tự"));
     opt_string(&mut e, o, "private_reply", 2000);
+    // Tệp kèm: `key` của thư viện media (chuỗi) hoặc null để bỏ.
+    opt_string(&mut e, o, "public_reply_media", 200);
+    opt_string(&mut e, o, "private_reply_media", 200);
     opt_bool(&mut e, o, "hide_if_phone");
     opt_bool(&mut e, o, "once_per_user");
     if !matches!(o.get("mode"), None | Some(Value::Null))
@@ -1381,6 +1780,9 @@ pub struct RuleData {
     pub exclude_keywords: Option<Vec<String>>,
     pub public_replies: Option<Vec<String>>,
     pub private_reply: Option<Option<String>>,
+    /// `key` thư viện media; `Some(None)` = bỏ tệp.
+    pub public_reply_media: Option<Option<String>>,
+    pub private_reply_media: Option<Option<String>>,
     pub hide_if_phone: Option<bool>,
     pub once_per_user: Option<bool>,
     pub mode: Option<String>,
@@ -1443,6 +1845,13 @@ pub fn sanitize_rule(o: &Map<String, Value>, creating: bool) -> Result<RuleData,
                 .filter(|t| !t.is_empty()),
         );
     }
+    let media_key = |k: &str| text_of(o, k).map(trim_js).filter(|t| !t.is_empty()).map(str::to_owned);
+    if o.contains_key("public_reply_media") {
+        d.public_reply_media = Some(media_key("public_reply_media"));
+    }
+    if o.contains_key("private_reply_media") {
+        d.private_reply_media = Some(media_key("private_reply_media"));
+    }
     let flag = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
     if o.contains_key("hide_if_phone") {
         d.hide_if_phone = Some(flag("hide_if_phone"));
@@ -1463,6 +1872,49 @@ pub fn sanitize_rule(o: &Map<String, Value>, creating: bool) -> Result<RuleData,
         d.position = Some(int_i32(p).unwrap_or(0));
     }
     Ok(d)
+}
+
+/// `key` thư viện media ⇒ JSON `{key,type,content_type,name}` để lưu vào luật (loại/tên lấy từ thư viện, không tin client).
+/// Không có/đã ẩn ⇒ 400; trả lời công khai mà là video ⇒ 400 (bình luận Facebook không nhận video).
+async fn resolve_media(conn: &mut PgConnection, key: Option<String>, public: bool) -> Result<Option<String>, AppError> {
+    let Some(key) = key else {
+        return Ok(None);
+    };
+    let row: Option<(String, String, String, i32)> = sqlx::query_as(
+        "SELECT type, content_type, name, size FROM social_media_assets WHERE key = $1 AND hidden_at IS NULL",
+    )
+    .bind(&key)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(db)?;
+    let Some((kind, content_type, name, size)) = row else {
+        return Err(HttpError::bad_request(
+            "Không tìm thấy ảnh/video này trong thư viện (đã ẩn hoặc chưa tải xong). Tải lại tệp.",
+        )
+        .into());
+    };
+    if public && kind != "image" {
+        return Err(HttpError::bad_request(
+            "Trả lời công khai chỉ kèm được ảnh — Facebook không nhận video trong bình luận. Gửi video bằng tin nhắn riêng.",
+        )
+        .into());
+    }
+    if kind != "image" && kind != "video" {
+        return Err(HttpError::bad_request("Chỉ kèm được ảnh hoặc video").into());
+    }
+    if !public && i64::from(size) > MAX_MESSENGER_MEDIA_BYTES {
+        return Err(HttpError::bad_request(
+            "Tệp quá lớn cho tin nhắn Messenger (tối đa 25 MB). Chọn video ngắn hơn hoặc nén lại.",
+        )
+        .into());
+    }
+    let m = MediaRef {
+        key,
+        kind,
+        content_type,
+        name,
+    };
+    Ok(Some(serde_json::to_string(&m).map_err(AppError::internal)?))
 }
 
 fn not_found_rule() -> AppError {
@@ -1497,12 +1949,16 @@ pub async fn create_rule(
     user_id: i32,
 ) -> Result<FacebookCommentRule, AppError> {
     let d = sanitize_rule(body, true)?;
+    let public_media = resolve_media(&mut *conn, d.public_reply_media.flatten(), true).await?;
+    let private_media = resolve_media(&mut *conn, d.private_reply_media.flatten(), false).await?;
     sqlx::query_as::<_, FacebookCommentRule>(sqlx::AssertSqlSafe(format!(
         "INSERT INTO facebook_comment_rules (name, page_id, post_id, keywords, exclude_keywords, public_replies, \
-         private_reply, hide_if_phone, once_per_user, mode, is_active, \"position\", created_by, updated_at) \
+         private_reply, hide_if_phone, once_per_user, mode, is_active, \"position\", created_by, updated_at, \
+         public_reply_media, private_reply_media) \
          VALUES ($1, $2, $3, COALESCE($4::text[], ARRAY[]::text[]), COALESCE($5::text[], ARRAY[]::text[]), \
          COALESCE($6::text[], ARRAY[]::text[]), $7, COALESCE($8::bool, false), COALESCE($9::bool, true), \
-         COALESCE($10::text, 'test'), COALESCE($11::bool, true), COALESCE($12::int, 0), $13, now()) \
+         COALESCE($10::text, 'test'), COALESCE($11::bool, true), COALESCE($12::int, 0), $13, now(), \
+         $14::text::jsonb, $15::text::jsonb) \
          RETURNING {RULE_COLS}"
     )))
     .bind(d.name)
@@ -1518,6 +1974,8 @@ pub async fn create_rule(
     .bind(d.is_active)
     .bind(d.position)
     .bind(user_id)
+    .bind(public_media)
+    .bind(private_media)
     .fetch_one(conn)
     .await
     .map_err(db)
@@ -1529,8 +1987,23 @@ pub async fn update_rule(
     id: i32,
     body: &Map<String, Value>,
 ) -> Result<FacebookCommentRule, AppError> {
-    find_rule(&mut *conn, id).await?;
+    let cur = find_rule(&mut *conn, id).await?;
     let d = sanitize_rule(body, false)?;
+    let key_of = |v: &Option<trinity_db::types::JsonValue>| {
+        v.as_ref()
+            .and_then(|j| j.0.get("key"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    // Tệp không đổi ⇒ giữ nguyên (tệp đã bị ẩn khỏi thư viện vẫn cho lưu phần khác của luật).
+    let public_media = match d.public_reply_media {
+        Some(k) if k != key_of(&cur.public_reply_media) => Some(resolve_media(&mut *conn, k, true).await?),
+        _ => None,
+    };
+    let private_media = match d.private_reply_media {
+        Some(k) if k != key_of(&cur.private_reply_media) => Some(resolve_media(&mut *conn, k, false).await?),
+        _ => None,
+    };
     let mut qb: QueryBuilder<Postgres> = QueryBuilder::new("UPDATE facebook_comment_rules SET updated_at = now()");
     if let Some(v) = d.name {
         qb.push(", name = ").push_bind(v);
@@ -1552,6 +2025,12 @@ pub async fn update_rule(
     }
     if let Some(v) = d.private_reply {
         qb.push(", private_reply = ").push_bind(v);
+    }
+    if let Some(v) = public_media {
+        qb.push(", public_reply_media = ").push_bind(v).push("::text::jsonb");
+    }
+    if let Some(v) = private_media {
+        qb.push(", private_reply_media = ").push_bind(v).push("::text::jsonb");
     }
     if let Some(v) = d.hide_if_phone {
         qb.push(", hide_if_phone = ").push_bind(v);
@@ -1899,6 +2378,8 @@ mod tests {
             exclude_keywords: list(&[]),
             public_replies: list(replies),
             private_reply: private.map(str::to_owned),
+            public_reply_media: None,
+            private_reply_media: None,
             hide_if_phone: hide,
             once_per_user: true,
             mode: "live".to_owned(),
@@ -1908,6 +2389,79 @@ mod tests {
             created_at: Timestamp(Utc::now()),
             updated_at: Timestamp(Utc::now()),
         }
+    }
+
+    fn media(kind: &str) -> trinity_db::types::JsonValue {
+        trinity_db::types::JsonValue(
+            json!({ "key": format!("social/a.{kind}"), "type": kind, "content_type": "image/png", "name": "a" }),
+        )
+    }
+
+    #[test]
+    fn ke_hoach_kem_anh_video() {
+        // Chỉ có ảnh công khai, không câu chữ ⇒ vẫn trả lời công khai (chữ rỗng + ảnh).
+        let mut r = rule(&[], None, false);
+        r.public_reply_media = Some(media("image"));
+        r.private_reply_media = Some(media("video"));
+        let a = plan(&r, Some("An"), None, 0);
+        let p = a.public_reply.unwrap();
+        assert_eq!((p.text.as_str(), p.media.unwrap().kind.as_str()), ("", "image"));
+        let pr = a.private_reply.unwrap();
+        assert_eq!((pr.text.as_str(), pr.media.unwrap().kind.as_str()), ("", "video"));
+        // Video ở trả lời công khai (dữ liệu lạ) bị bỏ; không chữ ⇒ không trả lời công khai.
+        let mut r = rule(&[], Some("Chào {ten}"), false);
+        r.public_reply_media = Some(media("video"));
+        let a = plan(&r, Some("An"), None, 0);
+        assert!(a.public_reply.is_none());
+        assert_eq!(a.private_reply.unwrap().text, "Chào An");
+        // Media hỏng ⇒ None.
+        assert!(MediaRef::from_json(&json!({ "key": "", "type": "image" })).is_none());
+        assert!(MediaRef::from_json(&json!({ "key": "k", "type": "pdf" })).is_none());
+        assert!(MediaRef::from_json(&json!("x")).is_none());
+    }
+
+    #[test]
+    fn dong_ket_qua_tep_cho_khach_tra_loi() {
+        let a = PlannedActions {
+            private_reply: Some(PrivateReply {
+                text: "x".into(),
+                message_id: Some("m1".into()),
+                media_status: Some(MEDIA_PENDING.into()),
+                ..PrivateReply::default()
+            }),
+            ..PlannedActions::default()
+        };
+        assert_eq!(
+            auto_result_line(Some("L"), "done", &a).unwrap(),
+            "Luật \"L\": đã nhắn riêng (ảnh/video gửi khi khách trả lời)"
+        );
+        assert_eq!(media_label(None), "");
+        assert_eq!(
+            media_label(MediaRef::from_json(&json!({ "key": "k", "type": "video" })).as_ref()),
+            "[Video]"
+        );
+    }
+
+    #[test]
+    fn giai_thich_khi_khong_khop_tu_khoa() {
+        assert_eq!(unmatched_text(&[]), None);
+        let t = unmatched_text(&["Noel AiiCafe".to_owned()]).unwrap();
+        assert!(
+            t.starts_with("Bình luận không có từ khoá nào của luật «Noel AiiCafe»"),
+            "{t}"
+        );
+        assert!(t.contains("«Mọi bình luận»"));
+    }
+
+    #[test]
+    fn luat_nhan_khoa_tep() {
+        let o =
+            validate_rule_body(&json!({ "public_reply_media": "social/a.png", "private_reply_media": null })).unwrap();
+        let d = sanitize_rule(&o, false).unwrap();
+        assert_eq!(d.public_reply_media, Some(Some("social/a.png".to_owned())));
+        assert_eq!(d.private_reply_media, Some(None));
+        assert!(validate_rule_body(&json!({ "public_reply_media": 5 })).is_err());
+        assert!(validate_rule_body(&json!({ "private_reply_media": "x".repeat(201) })).is_err());
     }
 
     fn s(v: &[&str]) -> Vec<String> {

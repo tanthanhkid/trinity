@@ -703,3 +703,21 @@ async fn tim_bai_cua_fanpage_tra_post_id_de_gan_vao_luat() {
         .unwrap();
     assert!(user_msg(e).contains("tìm bài của Fanpage"));
 }
+
+#[tokio::test]
+async fn luat_chi_co_anh_video_van_la_mot_viec() {
+    let (c, p) = comments_ports();
+    // Chỉ ảnh/video (media_key) ⇒ vẫn là một việc; khoá đầu vào đổi tên đúng trường của dịch vụ.
+    let args =
+        json!({ "name": "Menu", "public_reply_media_key": "social/a.png", "private_reply_media_key": "social/v.mp4" });
+    assert_eq!(data(create_comment_rule(&p, &args, &env()).await)["saved"], json!(true));
+    let sent = c.created.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(sent.get("public_reply_media"), Some(&json!("social/a.png")));
+    assert_eq!(sent.get("private_reply_media"), Some(&json!("social/v.mp4")));
+    // null = bỏ tệp; không còn việc nào ⇒ báo.
+    let e = create_comment_rule(&p, &json!({ "name": "x", "public_reply_media_key": null }), &env())
+        .await
+        .err()
+        .unwrap();
+    assert!(user_msg(e).contains("ít nhất một việc"));
+}

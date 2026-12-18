@@ -46,6 +46,7 @@ pub mod graph;
 pub mod inbox;
 pub mod ingest;
 pub mod leads;
+pub mod media_link;
 pub mod messenger;
 pub mod pages;
 pub mod post_search;

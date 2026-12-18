@@ -127,6 +127,10 @@ impl FacebookIngest {
                     if let Err(e) = self.handle_flow_event(company, &page_id, ev, is_new).await {
                         tracing::error!("Xử lý kịch bản nhắn tin lỗi: {e}");
                     }
+                    // Ảnh/video của luật bình luận chờ khách trả lời tin nhắn riêng (issue #749).
+                    if let Err(e) = self.send_pending_comment_media(company, &page_id, ev, is_new).await {
+                        tracing::error!("Gửi ảnh/video chờ của luật bình luận lỗi: {e}");
+                    }
                 }
             }
             if let Some(changes) = entry.get("changes").and_then(Value::as_array) {

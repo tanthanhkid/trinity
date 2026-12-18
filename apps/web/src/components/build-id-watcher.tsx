@@ -20,7 +20,11 @@ export function BuildIdWatcher() {
         // Lượt đầu lấy từ `GET /bootstrap` (đã gộp); các lượt poll sau đi thẳng endpoint.
         const data = await fromBootstrap<{ buildId?: string }>('build_id', async () => {
           const res = await fetch('/api/build-id', { cache: 'no-store' })
-          if (!res.ok) throw new Error('build-id')
+          if (!res.ok) {
+            // Bỏ phần thân không đọc (trang 404…): để nguyên thì kết nối treo tới khi trang đóng.
+            void res.body?.cancel().catch(() => {})
+            throw new Error('build-id')
+          }
           return (await res.json()) as { buildId?: string }
         })
         return data?.buildId ?? null

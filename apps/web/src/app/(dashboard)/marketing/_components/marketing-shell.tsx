@@ -166,7 +166,7 @@ function LegacyMarketingShell({ children }: { children: ReactNode }) {
           Trước là nút nổi, đè lên dòng đầu ô «Việc cần làm» ở màn 390px (#698). Từ 640px nút nằm trên đầu trang. */}
       {canPost && (home || (cur?.group === "noi-dung" && path !== MK.compose)) && (
         <MobileActionBar className="sm:hidden">
-          <Link href={MK.compose} className={buttonVariants({ variant: "ax-primary", size: "ax" })}>
+          <Link href={MK.compose} className={cn(buttonVariants({ variant: "ax-primary", size: "ax" }), "min-h-11")}>
             <Plus className="size-4" aria-hidden />Bài mới
           </Link>
         </MobileActionBar>

@@ -150,7 +150,7 @@ function FanpageRow({ page, now, commentAutomation, connect, connecting, connect
             </>
           )}
           {st !== "removed" && (
-            <Link href={pageSettingsHref(page.id)} aria-label={`Cài đặt nhận khách của ${page.name}`} className="inline-flex h-9 items-center gap-1.5 rounded-ax-field px-3 text-sm font-medium text-ax-primary-ink hover:bg-ax-hover">
+            <Link href={pageSettingsHref(page.id)} aria-label={`Cài đặt nhận khách của ${page.name}`} className="inline-flex h-9 max-sm:h-11 items-center gap-1.5 rounded-ax-field px-3 text-sm font-medium text-ax-primary-ink hover:bg-ax-hover">
               <Settings2 className="size-4" aria-hidden />Cài đặt nhận khách
             </Link>
           )}

@@ -189,7 +189,7 @@
 }
 .ibx-await[aria-pressed="true"] .ibx-await-count { color: #fff; background: var(--ax-warn); }
 @media (max-width: 639px) {
-  .ibx-tab { height: 38px; padding: 0 11px; }
+  .ibx-tab { height: 44px; padding: 0 11px; } /* vùng chạm ≥ 44px (ui-audit) */
   .ibx-await { height: 44px; }
 }
 

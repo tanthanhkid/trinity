@@ -1670,6 +1670,10 @@ model FacebookCommentRule {
   public_replies   String[]  @default([])
   /// Tin nhắn riêng gửi qua Messenger (Private Reply: 1 tin/bình luận, trong 7 ngày). Rỗng = không nhắn.
   private_reply    String?   @db.Text
+  /// Ảnh kèm trả lời công khai: {key,type,content_type,name} của social_media_assets; null = không kèm (#749).
+  public_reply_media  Json?
+  /// Ảnh/video nhắn riêng: {key,type,content_type,name}; có cả chữ thì tệp gửi khi khách nhắn lại; null = không kèm.
+  private_reply_media Json?
   /// Bình luận có SĐT thì ẩn đi (khách khác không thấy số).
   hide_if_phone    Boolean   @default(false)
   /// Mỗi người chỉ được xử lý một lần cho mỗi bài.

@@ -536,7 +536,7 @@ async fn luat_kem_anh_video() {
         .and(path("/v25.0/m49p/messages"))
         .and(body_string_contains("Chào m49 u1"))
         .respond_with(ok(json!({ "recipient_id": "m49psid", "message_id": "m49.km1" })))
-        .expect(1)
+        .expect(2)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -573,6 +573,44 @@ async fn luat_kem_anh_video() {
     assert_eq!(
         ingest
             .process(company, &[comment("m49p", "m49c2", "m49p_1", "u2", "xem clip")])
+            .await
+            .unwrap(),
+        1
+    );
+
+    // Cùng người bình luận bài khác (luật áp mọi bài) ⇒ thêm một tệp chờ cùng key: khách nhắn lại chỉ nhận video MỘT lần.
+    Mock::given(method("POST"))
+        .and(path("/v25.0/m49c5/comments"))
+        .respond_with(ok(json!({ "id": "m49reply5" })))
+        .mount(&server)
+        .await;
+    assert_eq!(
+        ingest
+            .process(company, &[comment("m49p", "m49c5", "m49p_2", "u1", "menu nữa")])
+            .await
+            .unwrap(),
+        1
+    );
+    // Facebook từ chối ảnh ⇒ vẫn trả lời bằng chữ, lỗi ảnh ghi riêng.
+    Mock::given(method("POST"))
+        .and(path("/v25.0/m49c6/comments"))
+        .and(body_string_contains("attachment_url"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(json!({ "error": { "message": "bad image", "code": 100 } })),
+        )
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v25.0/m49c6/comments"))
+        .respond_with(ok(json!({ "id": "m49reply6" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(
+        ingest
+            .process(company, &[comment("m49p", "m49c6", "m49p_1", "u6", "menu")])
             .await
             .unwrap(),
         1
@@ -621,6 +659,14 @@ async fn luat_kem_anh_video() {
     ingest.process(company, &[msg]).await.unwrap();
     let a1 = actions("m49c1").await;
     assert_eq!(a1["private_reply"]["media_status"], "sent");
+    assert_eq!(
+        actions("m49c5").await["private_reply"]["media_status"],
+        "sent",
+        "cùng tệp: ghi đã gửi, không gửi lại"
+    );
+    let a6 = actions("m49c6").await;
+    assert_eq!(a6["public_reply"]["id"], "m49reply6");
+    assert!(a6["public_reply"]["media_error"].is_string());
     assert!(a1["private_reply"]["media_error"].is_null());
 
     // Tệp «sending» bị bỏ dở quá 10 phút ⇒ lần khách nhắn sau giành lại và gửi; luật chuyển chạy thử ⇒ tệp chờ bị huỷ, không gửi.

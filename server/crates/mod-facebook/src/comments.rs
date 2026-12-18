@@ -103,6 +103,14 @@ pub fn media_label(m: Option<&MediaRef>) -> String {
     }
 }
 
+/// Kết quả kiểm lại luật trước khi gửi tệp chờ.
+enum RuleCheck {
+    /// Luật đã đổi: huỷ tệp chờ, kèm lý do.
+    Gone(String),
+    /// Lỗi tạm (DB): trả về chờ.
+    Transient(String),
+}
+
 /// URL công khai (hạn 2 giờ) để Facebook tải tệp `m`; thiếu URL gốc công khai hoặc khoá ký ⇒ câu báo lỗi tiếng Việt.
 pub fn media_url(env: &Env, company: CompanyRef, m: &MediaRef) -> Result<String, String> {
     let base = load_facebook_config(env).base_url.ok_or_else(|| {
@@ -157,6 +165,9 @@ pub struct PrivateReply {
     /// PSID Facebook trả về sau lần nhắn riêng: khách nhắn lại từ PSID này thì gửi tệp đang chờ.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub psid: Option<String>,
+    /// Lúc giành để gửi tệp (`sending` quá 10 phút thì giành lại). Giữ nguyên khi ghi lại `actions` (trả lời tay).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_claimed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1145,6 +1156,11 @@ impl FacebookIngest {
                     media_error = Some(msg);
                     graph.reply_to_comment(token, comment_id, &p.text).await.map_err(Ok)
                 }
+                // Facebook từ chối ảnh (không tải được link, tệp quá cỡ…) ⇒ vẫn gửi chữ.
+                Err(Ok(e)) if !p.text.is_empty() && p.media.is_some() && !e.is_token_error() => {
+                    media_error = Some(explain_graph(&self.db, company, &e, &page.page_id, "kèm ảnh").await);
+                    graph.reply_to_comment(token, comment_id, &p.text).await.map_err(Ok)
+                }
                 other => other,
             };
             out.public_reply = Some(match sent {
@@ -1285,15 +1301,20 @@ impl FacebookIngest {
         };
         let graph = (self.graph_for)(company);
         let mut sent = 0;
+        // Cùng tệp chờ ở nhiều bình luận của cùng người (luật áp mọi bài) ⇒ chỉ gửi một lần.
+        let mut sent_keys: Vec<String> = Vec::new();
         for (row_id, rule_id, text) in claimed {
             let actions = PlannedActions::from_json(&serde_json::from_str::<Value>(&text).unwrap_or(Value::Null));
             let media = actions.private_reply.as_ref().and_then(|p| p.media.clone());
             let still = self.rule_still_sends(company, rule_id, media.as_ref()).await;
+            // `MEDIA_PENDING` = lỗi tạm (DB, Page đang tắt/nối lại): trả về chờ, lần khách nhắn sau thử lại.
             let result: Result<(), (&str, String)> = match (&found, &media, still) {
                 (_, None, _) => Err((MEDIA_CANCELLED, "Luật không còn tệp để gửi".to_owned())),
-                (_, _, Err(why)) => Err((MEDIA_CANCELLED, why)),
-                (Err(e), _, _) => Err((MEDIA_FAILED, utf16_prefix(e, 200))),
-                (Ok(None), _, _) => Err((MEDIA_FAILED, "Fanpage chưa kết nối hoặc đã tắt".to_owned())),
+                (_, _, Err(RuleCheck::Gone(why))) => Err((MEDIA_CANCELLED, why)),
+                (_, _, Err(RuleCheck::Transient(e))) => Err((MEDIA_PENDING, utf16_prefix(&e, 200))),
+                (Err(e), _, _) => Err((MEDIA_PENDING, utf16_prefix(e, 200))),
+                (Ok(None), _, _) => Err((MEDIA_PENDING, "Fanpage chưa kết nối hoặc đang tắt".to_owned())),
+                (_, Some(m), Ok(())) if sent_keys.contains(&m.key) => Ok(()),
                 (Ok(Some((page, token))), Some(m), Ok(())) => match media_url(&self.env, company, m) {
                     Err(msg) => Err((MEDIA_FAILED, msg)),
                     Ok(url) => match graph.send_attachment(token, &psid, &m.kind, &url).await {
@@ -1309,7 +1330,11 @@ impl FacebookIngest {
                 Ok(()) => (MEDIA_SENT, Value::Null),
                 Err((st, m)) => (*st, json!(utf16_prefix(m, 300))),
             };
-            if result.is_ok() {
+            if result.is_ok()
+                && let Some(m) = &media
+                && !sent_keys.contains(&m.key)
+            {
+                sent_keys.push(m.key.clone());
                 sent += 1;
             }
             let saved = match self.acquire(company).await {
@@ -1334,25 +1359,29 @@ impl FacebookIngest {
         Ok(sent)
     }
 
-    /// Luật của bình luận còn bật, chạy thật, và vẫn gắn đúng tệp này? Không ⇒ lý do (tệp chờ bị huỷ, không gửi).
+    /// Luật của bình luận còn bật, chạy thật, và vẫn gắn đúng tệp này? Không ⇒ `Gone` (tệp chờ bị huỷ); lỗi DB ⇒ `Transient`.
     async fn rule_still_sends(
         &self,
         company: CompanyRef,
         rule_id: Option<i32>,
         media: Option<&MediaRef>,
-    ) -> Result<(), String> {
-        let gone = || "Luật đã xoá, tắt, chuyển sang chạy thử hoặc đổi tệp nên không gửi tệp cũ.".to_owned();
+    ) -> Result<(), RuleCheck> {
+        let gone =
+            || RuleCheck::Gone("Luật đã xoá, tắt, chuyển sang chạy thử hoặc đổi tệp nên không gửi tệp cũ.".to_owned());
         let (Some(id), Some(m)) = (rule_id, media) else {
             return Err(gone());
         };
-        let mut c = self.acquire(company).await.map_err(|e| e.to_string())?;
+        let mut c = self
+            .acquire(company)
+            .await
+            .map_err(|e| RuleCheck::Transient(e.to_string()))?;
         let row: Option<(bool, String, Option<String>)> = sqlx::query_as(
             "SELECT is_active, mode, private_reply_media->>'key' FROM facebook_comment_rules WHERE id = $1",
         )
         .bind(id)
         .fetch_optional(&mut *c)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| RuleCheck::Transient(e.to_string()))?;
         match row {
             Some((true, mode, Some(key))) if mode == "live" && key == m.key => Ok(()),
             _ => Err(gone()),

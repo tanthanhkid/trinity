@@ -220,8 +220,6 @@ export function MediaPicker({ label, value, onChange, allowVideo }: { label: str
   const input = useRef<HTMLInputElement>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [preview, setPreview] = useState<{ key: string; url: string } | null>(null)
-  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url) }, [preview])
   async function pick(f: File) {
     setError(null)
     const isVideo = f.type.startsWith("video/")
@@ -231,7 +229,6 @@ export function MediaPicker({ label, value, onChange, allowVideo }: { label: str
     setProgress(0)
     try {
       const item = await uploadSocialFile(f, setProgress)
-      setPreview({ key: item.key, url: URL.createObjectURL(f) })
       onChange({ key: item.key, type: item.type, content_type: item.content_type, name: f.name.slice(0, 200) })
     } catch (e) {
       setError(apiErrorMessage(e, "Không tải được tệp lên"))
@@ -240,17 +237,13 @@ export function MediaPicker({ label, value, onChange, allowVideo }: { label: str
       if (input.current) input.current.value = ""
     }
   }
-  const shown = value && preview?.key === value.key ? preview.url : null
   return (
     <div className="space-y-2" data-testid="media-picker">
       <input ref={input} type="file" hidden accept={allowVideo ? `${IMAGE_ACCEPT},${VIDEO_ACCEPT}` : IMAGE_ACCEPT} aria-label={label}
         onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f) }} />
       {value ? (
         <div className="flex items-center gap-3 rounded-md border border-ax-line p-2">
-          {shown && value.type === "image" ? (
-            // eslint-disable-next-line @next/next/no-img-element -- ảnh xem trước từ object URL của tệp vừa chọn
-            <img src={shown} alt="" className="size-12 shrink-0 rounded object-cover" />
-          ) : value.type === "video" ? <Film className="size-6 shrink-0 text-ax-ink-2" aria-hidden /> : <ImageIcon className="size-6 shrink-0 text-ax-ink-2" aria-hidden />}
+          {value.type === "video" ? <Film className="size-6 shrink-0 text-ax-ink-2" aria-hidden /> : <ImageIcon className="size-6 shrink-0 text-ax-ink-2" aria-hidden />}
           <span className="min-w-0 flex-1 truncate text-sm">{value.type === "video" ? "Video" : "Ảnh"}: {value.name}</span>
           <Button type="button" size="sm" variant="ghost" onClick={() => input.current?.click()} disabled={progress !== null} className="max-sm:h-11">Đổi</Button>
           <Button type="button" size="icon" variant="ghost" className="size-9 shrink-0 max-sm:size-11" onClick={() => onChange(null)} disabled={progress !== null} aria-label={`Bỏ ${value.type === "video" ? "video" : "ảnh"}`}><X className="size-4" /></Button>

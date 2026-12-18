@@ -1914,9 +1914,7 @@ async fn resolve_media(conn: &mut PgConnection, key: Option<String>, public: boo
         content_type,
         name,
     };
-    Ok(Some(trinity_kernel::json::js_json(
-        &serde_json::to_value(&m).unwrap_or(Value::Null),
-    )))
+    Ok(Some(serde_json::to_string(&m).map_err(AppError::internal)?))
 }
 
 fn not_found_rule() -> AppError {

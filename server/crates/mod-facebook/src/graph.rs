@@ -654,6 +654,34 @@ impl GraphClient {
         })
     }
 
+    /// Trả lời công khai kèm ảnh (`attachment_url`: Facebook tự tải ảnh từ URL công khai). Bình luận chỉ nhận ảnh/GIF, không nhận
+    /// video. `text` rỗng ⇒ chỉ gửi ảnh.
+    pub async fn reply_to_comment_with_image(
+        &self,
+        page_token: &str,
+        comment_id: &str,
+        text: &str,
+        image_url: &str,
+    ) -> Result<String, GraphApiError> {
+        let mut body = json!({ "attachment_url": image_url });
+        if !text.is_empty() {
+            body["message"] = json!(text);
+        }
+        let r = self
+            .post(
+                &format!("{comment_id}/comments"),
+                "{comment}/comments",
+                page_token,
+                Vec::new(),
+                Some(body),
+                true,
+            )
+            .await?;
+        self.finish(r, |v| {
+            Ok(v.get("id").and_then(Value::as_str).unwrap_or_default().to_owned())
+        })
+    }
+
     /// Private Reply: nhắn riêng người đã bình luận (1 tin mỗi bình luận, trong 7 ngày). Cần `pages_messaging`.
     pub async fn private_reply(
         &self,
@@ -672,6 +700,44 @@ impl GraphClient {
                 Some(body),
                 true,
             )
+            .await?;
+        self.finish(r, |v| Self::typed(v.clone()))
+    }
+
+    /// Private Reply là MỘT tệp (ảnh/video) thay cho chữ: `kind` = `image` | `video`, Facebook tải tệp từ `url`.
+    pub async fn private_reply_attachment(
+        &self,
+        page_token: &str,
+        page_id: &str,
+        comment_id: &str,
+        kind: &str,
+        url: &str,
+    ) -> Result<SentMessage, GraphApiError> {
+        let body = json!({ "recipient": { "comment_id": comment_id }, "message": attachment_message(kind, url) });
+        let r = self
+            .post(
+                &format!("{page_id}/messages"),
+                "{page}/messages",
+                page_token,
+                Vec::new(),
+                Some(body),
+                true,
+            )
+            .await?;
+        self.finish(r, |v| Self::typed(v.clone()))
+    }
+
+    /// Gửi một ảnh/video cho khách trong cửa sổ 24 giờ (`messaging_type: RESPONSE`), Facebook tải tệp từ `url`.
+    pub async fn send_attachment(
+        &self,
+        page_token: &str,
+        psid: &str,
+        kind: &str,
+        url: &str,
+    ) -> Result<SentMessage, GraphApiError> {
+        let body = json!({ "recipient": { "id": psid }, "messaging_type": "RESPONSE", "message": attachment_message(kind, url) });
+        let r = self
+            .post("me/messages", "me/messages", page_token, Vec::new(), Some(body), true)
             .await?;
         self.finish(r, |v| Self::typed(v.clone()))
     }
@@ -919,6 +985,11 @@ fn access_token(r: &Value) -> Result<String, GraphApiError> {
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| GraphApiError::plain("Facebook không trả access_token"))
+}
+
+/// Thân `message` của tin chỉ có một tệp: `{ attachment: { type, payload: { url, is_reusable: false } } }`.
+pub fn attachment_message(kind: &str, url: &str) -> Value {
+    json!({ "attachment": { "type": kind, "payload": { "url": url, "is_reusable": false } } })
 }
 
 /// `s.slice(0, n)` của JS tính theo đơn vị UTF-16 (không cắt giữa cặp thay thế).

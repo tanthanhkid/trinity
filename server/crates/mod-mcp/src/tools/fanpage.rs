@@ -707,6 +707,8 @@ fn rule_for_ai(r: &Value, names: &[PageRef]) -> Value {
         "exclude_keywords": json_field(r, "exclude_keywords"),
         "public_replies": json_field(r, "public_replies"),
         "private_reply": json_field(r, "private_reply"),
+        "public_reply_media": json_field(r, "public_reply_media"),
+        "private_reply_media": json_field(r, "private_reply_media"),
         "hide_if_phone": json_field(r, "hide_if_phone"),
         "once_per_user": json_field(r, "once_per_user"),
         "mode": json_field(r, "mode"),
@@ -818,6 +820,15 @@ fn rule_input(args: &Value) -> Map<String, Value> {
             if v.is_string() { v.clone() } else { Value::Null },
         );
     }
+    // Ảnh/video kèm (media_key lấy từ upload_social_media): chuỗi = gắn, null = bỏ.
+    for (arg, k) in [
+        ("public_reply_media_key", "public_reply_media"),
+        ("private_reply_media_key", "private_reply_media"),
+    ] {
+        if let Some(v) = args.get(arg) {
+            d.insert(k.into(), if v.is_string() { v.clone() } else { Value::Null });
+        }
+    }
     for k in ["hide_if_phone", "once_per_user"] {
         if let Some(Value::Bool(b)) = args.get(k) {
             d.insert(k.into(), json!(b));
@@ -855,8 +866,16 @@ fn str_list(v: Option<&Value>) -> Vec<Value> {
     }
 }
 
-fn has_action(public_replies: &[Value], private_reply: Option<&str>, hide_if_phone: bool) -> bool {
-    !clean_list(public_replies).is_empty() || private_reply.is_some_and(|t| !t.trim().is_empty()) || hide_if_phone
+fn has_action(public_replies: &[Value], private_reply: Option<&str>, hide_if_phone: bool, media: bool) -> bool {
+    !clean_list(public_replies).is_empty()
+        || private_reply.is_some_and(|t| !t.trim().is_empty())
+        || hide_if_phone
+        || media
+}
+
+/// Luật có gắn ảnh/video (khoá đầu vào hoặc giá trị đang lưu) — cũng là một việc.
+fn has_media(v: Option<&Value>) -> bool {
+    v.is_some_and(|x| !x.is_null() && x.as_str().is_none_or(|t| !t.trim().is_empty()))
 }
 
 /// Link bài đọc không được ⇒ báo ngay; id bài phải thuộc đúng Page của luật.
@@ -902,7 +921,8 @@ fn create_comment_rule<'a>(
         let pr = str_list(input.get("public_replies"));
         let private = input.get("private_reply").and_then(Value::as_str).map(str::to_owned);
         let hide = input.get("hide_if_phone").and_then(Value::as_bool).unwrap_or(false);
-        if !has_action(&pr, private.as_deref(), hide) {
+        let media = has_media(input.get("public_reply_media")) || has_media(input.get("private_reply_media"));
+        if !has_action(&pr, private.as_deref(), hide, media) {
             return Err(user(
                 "Luật cần ít nhất một việc: public_replies, private_reply hoặc hide_if_phone = true. / The rule needs at least one action.",
             ));
@@ -994,7 +1014,10 @@ fn update_comment_rule<'a>(
             .get("hide_if_phone")
             .and_then(Value::as_bool)
             .unwrap_or_else(|| bool_of(cur, "hide_if_phone"));
-        if active && !has_action(&after_replies, after_private.as_deref(), after_hide) {
+        let after_media = ["public_reply_media", "private_reply_media"]
+            .iter()
+            .any(|k| has_media(input.get(*k).or_else(|| cur.get(*k))));
+        if active && !has_action(&after_replies, after_private.as_deref(), after_hide, after_media) {
             return Err(user(
                 "Sau khi sửa luật không còn việc nào (public_replies, private_reply, hide_if_phone). Giữ ít nhất một việc, hoặc tắt luật (active=false). / The rule would have no action left.",
             ));

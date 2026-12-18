@@ -1157,7 +1157,17 @@ impl FacebookIngest {
                     graph.reply_to_comment(token, comment_id, &p.text).await.map_err(Ok)
                 }
                 // Facebook từ chối ảnh (không tải được link, tệp quá cỡ…) ⇒ vẫn gửi chữ.
-                Err(Ok(e)) if !p.text.is_empty() && p.media.is_some() && !e.is_token_error() => {
+                // Chỉ lỗi 4xx do chính tệp (không phải token/quyền/tần suất/mạng) mới bỏ ảnh gửi chữ.
+                Err(Ok(e))
+                    if !p.text.is_empty()
+                        && p.media.is_some()
+                        && (400..500).contains(&e.http_status)
+                        && e.http_status != 429
+                        && !e.is_token_error()
+                        && !e.is_permission_error()
+                        && !e.is_rate_limit()
+                        && !e.is_config_error() =>
+                {
                     media_error = Some(explain_graph(&self.db, company, &e, &page.page_id, "kèm ảnh").await);
                     graph.reply_to_comment(token, comment_id, &p.text).await.map_err(Ok)
                 }
@@ -1227,9 +1237,13 @@ impl FacebookIngest {
             Ok(r) => {
                 psid.clone_from(&r.recipient_id);
                 let waits = p.media.is_some() && !only_media;
+                // Facebook không trả PSID ⇒ không biết khách nào để gửi tệp sau: báo lỗi thay vì chờ mãi.
+                let no_psid = waits && r.recipient_id.is_none();
                 PrivateReply {
                     message_id: Some(r.message_id),
-                    media_status: waits.then(|| MEDIA_PENDING.to_owned()),
+                    media_status: waits.then(|| if no_psid { MEDIA_FAILED } else { MEDIA_PENDING }.to_owned()),
+                    media_error: no_psid
+                        .then(|| "Facebook không trả mã người nhận nên không gửi được ảnh/video sau.".to_owned()),
                     psid: if waits { r.recipient_id } else { None },
                     ..p.clone()
                 }
@@ -1272,6 +1286,17 @@ impl FacebookIngest {
         // Giành: `pending`, hoặc `sending` bị bỏ dở quá 10 phút (tiến trình chết giữa chừng).
         let claimed: Vec<(i64, Option<i32>, String)> = {
             let mut c = self.acquire(company).await?;
+            // Quá 7 ngày khách không nhắn lại ⇒ hết hạn (Meta không cho gửi theo bình luận nữa), không treo «chờ» mãi.
+            sqlx::query(
+                "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', '\"cancelled\"'), \
+                   '{private_reply,media_error}', to_jsonb('Quá 7 ngày khách không nhắn lại nên không gửi ảnh/video.'::text)) \
+                 WHERE page_id = $1 AND created_at <= now() - interval '7 days' \
+                   AND actions #>> '{private_reply,media_status}' IN ('pending', 'sending')",
+            )
+            .bind(page_id)
+            .execute(&mut *c)
+            .await
+            .map_err(db)?;
             sqlx::query_as(
                 "UPDATE facebook_comments SET actions = jsonb_set(jsonb_set(actions, '{private_reply,media_status}', '\"sending\"'), \
                    '{private_reply,media_claimed_at}', to_jsonb(now())) \

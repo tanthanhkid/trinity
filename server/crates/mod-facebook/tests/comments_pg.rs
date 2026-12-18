@@ -751,6 +751,18 @@ async fn luat_kem_anh_video() {
         .unwrap();
     assert_eq!(actions("m49c3").await["private_reply"]["media_status"], "sent");
     assert_eq!(actions("m49c4").await["private_reply"]["media_status"], "sending");
+    // Quá 7 ngày khách không nhắn lại ⇒ hết hạn, không treo «chờ».
+    {
+        let mut c = db.tenant(company).await.unwrap().acquire().await.unwrap();
+        exec(&mut c, "UPDATE facebook_comments SET created_at = now() - interval '8 days', actions = jsonb_set(actions, '{private_reply,media_status}', '\"pending\"') WHERE comment_id = 'm49c4'").await;
+    }
+    ingest
+        .process(company, &[inbound("m49psid3", "m49.kin7")])
+        .await
+        .unwrap();
+    let a4 = actions("m49c4").await;
+    assert_eq!(a4["private_reply"]["media_status"], "cancelled");
+    assert!(a4["private_reply"]["media_error"].as_str().unwrap().contains("7 ngày"));
 
     // Tệp bị ẩn khỏi thư viện: lưu phần khác của luật vẫn được; video > 25 MB không gắn được vào nhắn riêng.
     {

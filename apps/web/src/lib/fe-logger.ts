@@ -93,7 +93,18 @@ function safeExtra(
   return out
 }
 
+/**
+ * Không còn refresh token (đăng xuất ở tab khác, xoá storage, phiên hết): api-client đăng xuất và từ chối request bằng lỗi này,
+ * lỗi đi tiếp qua React Query / `unhandledrejection` / hàng đợi refresh. Đó là kết cục bình thường của phiên, không phải lỗi trang
+ * ⇒ bỏ ở MỘT chỗ chung này, không ghi log, không lên Sentry (Sentry TRINITY-WEB-H).
+ */
+export const NO_REFRESH_TOKEN = 'No refresh token'
+export function isNoRefreshToken(err: unknown): boolean {
+  return err instanceof Error && err.message === NO_REFRESH_TOKEN
+}
+
 export function logFrontendError(error: unknown, extra?: Record<string, unknown>) {
+  if (isNoRefreshToken(error)) return
   const err = error instanceof Error ? error : new Error(String(error))
   // Dynamic import: tránh vòng phụ thuộc với api-client và không kéo giám sát vào bundle chính.
   if (typeof window !== 'undefined') void import('./monitoring').then((m) => m.reportClientError(err)).catch(() => undefined)

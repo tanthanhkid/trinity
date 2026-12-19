@@ -10,6 +10,7 @@ import { ShellAvatar } from "@/components/app-shell/avatar"
 import { LEAD_LABEL_TEXT } from "@/components/lead-score-badge"
 import { resolveV2StageBadgeStyle } from "@/lib/contact-stage-badge"
 import { cn } from "@/lib/utils"
+import { activateOnKey } from "@/components/app-shell/list-card"
 import type { ContactSignal, ContactSignalTone } from "./contact-signals"
 
 /* =============================================================================
@@ -153,6 +154,8 @@ export const ContactRow = memo(function ContactRow({
       data-selected={selected || undefined}
       className="cursor-pointer border-b border-[var(--border)] text-sm transition-colors last:border-b-0 hover:bg-[var(--muted)] data-[selected]:bg-[var(--color-app-primary-soft)]"
       onClick={() => onNavigate(c.id)}
+      onKeyDown={activateOnKey(() => onNavigate(c.id))}
+      tabIndex={0}
       onMouseEnter={() => onHover(c.id)}
     >
       {showSelection ? (
@@ -222,6 +225,8 @@ export const ContactCard = memo(function ContactCard({
   return (
     <div
       onClick={() => onNavigate(c.id)}
+      onKeyDown={activateOnKey(() => onNavigate(c.id))}
+      tabIndex={0}
       data-selected={selected || undefined}
       className="cursor-pointer space-y-2 border-b border-[var(--border)] px-4 py-3 text-sm last:border-b-0 active:bg-[var(--muted)] data-[selected]:bg-[var(--color-app-primary-soft)]"
     >

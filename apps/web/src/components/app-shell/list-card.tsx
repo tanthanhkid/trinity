@@ -34,7 +34,7 @@ export function ShellListCard({
       tabIndex={onClick ? 0 : undefined}
       className={cn(
         "space-y-1.5 rounded-[var(--radius)] border border-[var(--border)] bg-card p-4 text-sm shadow-[var(--shadow-card)]",
-        onClick && "cursor-pointer active:bg-muted/40",
+        onClick && "ax-focus cursor-pointer active:bg-muted/40",
         className,
       )}
     >

@@ -10,6 +10,7 @@ import { ShellAvatar } from "@/components/app-shell/avatar"
 import { LEAD_LABEL_TEXT } from "@/components/lead-score-badge"
 import { resolveV2StageBadgeStyle } from "@/lib/contact-stage-badge"
 import { cn } from "@/lib/utils"
+import { activateOnKey } from "@/components/app-shell/list-card"
 import type { ContactSignal, ContactSignalTone } from "./contact-signals"
 
 /* =============================================================================
@@ -168,7 +169,18 @@ export const ContactRow = memo(function ContactRow({
         <div className="flex min-w-0 max-w-[300px] items-center gap-2.5">
           <ShellAvatar name={c.full_name} size="md" className="text-sm" />
           <div className="min-w-0">
-            <div className="truncate font-medium text-foreground" title={c.full_name || undefined}>{c.full_name || "—"}</div>
+            {/* Nút thật cho bàn phím/trình đọc màn hình; chuột vẫn bấm cả dòng (onClick của <tr>). */}
+            <button
+              type="button"
+              className="ax-focus block max-w-full truncate rounded-sm text-left font-medium text-foreground"
+              title={c.full_name || undefined}
+              onClick={(e) => {
+                e.stopPropagation()
+                onNavigate(c.id)
+              }}
+            >
+              {c.full_name || "—"}
+            </button>
             {sub && <div className="truncate text-sm text-muted-foreground" title={sub}>{sub}</div>}
           </div>
         </div>
@@ -222,8 +234,10 @@ export const ContactCard = memo(function ContactCard({
   return (
     <div
       onClick={() => onNavigate(c.id)}
+      onKeyDown={activateOnKey(() => onNavigate(c.id))}
+      tabIndex={0}
       data-selected={selected || undefined}
-      className="cursor-pointer space-y-2 border-b border-[var(--border)] px-4 py-3 text-sm last:border-b-0 active:bg-[var(--muted)] data-[selected]:bg-[var(--color-app-primary-soft)]"
+      className="ax-focus cursor-pointer space-y-2 border-b border-[var(--border)] px-4 py-3 text-sm last:border-b-0 active:bg-[var(--muted)] data-[selected]:bg-[var(--color-app-primary-soft)]"
     >
       <div className="flex items-center gap-2.5">
         {showSelection && (

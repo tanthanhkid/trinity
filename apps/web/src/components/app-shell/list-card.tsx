@@ -1,5 +1,17 @@
-import type { ReactNode } from "react"
+import type { KeyboardEvent, ReactNode } from "react"
 import { cn } from "@/lib/utils"
+
+/**
+ * Enter/Space trên chính phần tử (không phải nút/link con) ⇒ gọi `fn`: cho thẻ/dòng bấm được
+ * mà vẫn giữ nút con riêng (không đặt role="button" vì sẽ che nút con với trình đọc màn hình).
+ */
+export function activateOnKey(fn: () => void) {
+  return (e: KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return
+    e.preventDefault()
+    fn()
+  }
+}
 
 /**
  * Thẻ dùng chung cho danh sách dạng thẻ trên điện thoại — 1 thẻ =
@@ -18,9 +30,11 @@ export function ShellListCard({
   return (
     <div
       onClick={onClick}
+      onKeyDown={onClick ? activateOnKey(onClick) : undefined}
+      tabIndex={onClick ? 0 : undefined}
       className={cn(
         "space-y-1.5 rounded-[var(--radius)] border border-[var(--border)] bg-card p-4 text-sm shadow-[var(--shadow-card)]",
-        onClick && "cursor-pointer active:bg-muted/40",
+        onClick && "ax-focus cursor-pointer active:bg-muted/40",
         className,
       )}
     >

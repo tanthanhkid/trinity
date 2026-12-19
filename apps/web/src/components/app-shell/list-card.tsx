@@ -15,22 +15,14 @@ export function ShellListCard({
   onClick?: () => void
   className?: string
 }) {
-  const base = "space-y-1.5 rounded-[var(--radius)] border border-[var(--border)] bg-card p-4 text-sm shadow-[var(--shadow-card)]"
-  if (!onClick) return <div className={cn(base, className)}>{children}</div>
-  // Thẻ bấm được: role/tabIndex/Enter-Space để dùng được bằng bàn phím (không đổi thẻ
-  // sang <button> vì bên trong có thể có nút con).
   return (
     <div
-      role="button"
-      tabIndex={0}
       onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-          e.preventDefault()
-          onClick()
-        }
-      }}
-      className={cn(base, "cursor-pointer active:bg-muted/40", className)}
+      className={cn(
+        "space-y-1.5 rounded-[var(--radius)] border border-[var(--border)] bg-card p-4 text-sm shadow-[var(--shadow-card)]",
+        onClick && "cursor-pointer active:bg-muted/40",
+        className,
+      )}
     >
       {children}
     </div>

@@ -328,15 +328,7 @@ export function KanbanCardDialog({ cardId, onClose, onDeleted }: KanbanCardDialo
                   {descPreview ? (
                     <div
                       className="min-h-[84px] cursor-text rounded-md border border-border/60 p-3 text-sm [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_li]:my-0.5 [&_ol]:my-1 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1 [&_ul]:my-1 [&_ul]:list-disc [&_ul]:pl-5"
-                      role="button"
-                      tabIndex={0}
                       onClick={() => setDescPreview(false)}
-                      onKeyDown={(e) => {
-                        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
-                          e.preventDefault()
-                          setDescPreview(false)
-                        }
-                      }}
                     >
                       {description.trim() ? (
                         <MarkdownWithMentions text={description} />

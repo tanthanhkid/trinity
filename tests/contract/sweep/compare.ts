@@ -6,6 +6,9 @@
  */
 export type DiffKind = 'type' | 'missing_in_rust' | 'missing_in_node' | 'array_length' | 'value' | 'content_type' | 'body'
 
+/** Thứ tự theo code unit (như `sort()` mặc định với chuỗi) — giữ output từng byte như cũ. */
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+
 export interface Captured {
   status: number
   contentType: string
@@ -66,7 +69,7 @@ function diffJson(a: unknown, b: unknown, path: string, nowMs: number, out: Set<
   if (a !== null && b !== null && typeof a === 'object' && typeof b === 'object') {
     const x = a as Record<string, unknown>
     const y = b as Record<string, unknown>
-    for (const k of [...new Set([...Object.keys(x), ...Object.keys(y)])].sort()) {
+    for (const k of [...new Set([...Object.keys(x), ...Object.keys(y)])].sort(byCodeUnit)) {
       const p = `${path}.${k}`
       if (k in x && k in y) diffJson(x[k], y[k], p, nowMs, out)
       else out.add(`${p}|${k in x ? 'missing_in_rust' : 'missing_in_node'}`)
@@ -95,5 +98,5 @@ export function compare(node: Captured, rust: Captured, nowMs: number = Date.now
   }
   if (parsed) diffJson(parsed[0], parsed[1], '$', nowMs, entries)
   else if (Buffer.compare(Buffer.from(node.bytes), Buffer.from(rust.bytes)) !== 0) entries.add('<body>|body')
-  return { statusMismatch: node.status !== rust.status, entries: [...entries].sort().slice(0, MAX_PATHS) }
+  return { statusMismatch: node.status !== rust.status, entries: [...entries].sort(byCodeUnit).slice(0, MAX_PATHS) }
 }

@@ -22,7 +22,7 @@
 .attn-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--t); }
 .attn-cta { flex: none; }
 .attn-item[data-tone="bad"] .attn-cta { background: var(--t) !important; color: #fff !important; }
-@media (max-width: 520px) { .attn-cta { width: 100%; margin-left: 56px; width: calc(100% - 56px); } }
+@media (max-width: 520px) { .attn-cta { margin-left: 56px; width: calc(100% - 56px); } }
 
 .attn-ok { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--ax-success-soft, #eaf6ef); }
 .attn-ok-ico { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 11px; color: #fff; background: var(--ax-success, #2f7a4f); }

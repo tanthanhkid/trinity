@@ -211,6 +211,15 @@ function processQueue(error: unknown, token: string | null): void {
  * Mục đích: request KHÔNG đi qua axios interceptor (vd `fetch()` thô)
  * luôn đọc được token còn hiệu lực → diệt lỗi 401 "Token hết hạn" rải rác.
  */
+/**
+ * Không còn refresh token (đã đăng xuất ở tab khác, xoá storage, phiên hết): kết cục bình thường của phiên, nhánh gọi tự
+ * đăng xuất/giữ phiên như đã định — không phải lỗi của trang, nên không ghi log lỗi / Sentry (Sentry TRINITY-WEB-H).
+ */
+const NO_REFRESH_TOKEN = 'No refresh token'
+function isNoRefreshToken(err: unknown): boolean {
+  return err instanceof Error && err.message === NO_REFRESH_TOKEN
+}
+
 async function performTokenRefresh(): Promise<string> {
   if (isLoggingOut) throw new Error('Đang đăng xuất')
   if (isRefreshing) {
@@ -222,7 +231,7 @@ async function performTokenRefresh(): Promise<string> {
   isRefreshing = true
   try {
     const currentRefreshToken = getRefreshToken()
-    if (!currentRefreshToken) throw new Error('No refresh token')
+    if (!currentRefreshToken) throw new Error(NO_REFRESH_TOKEN)
     const data = await refreshTokens(currentRefreshToken)
     // Đăng xuất / đổi tổ chức trong lúc chờ: không ghi token mới (ghi lại là hồi sinh phiên vừa đăng xuất).
     if (isLoggingOut) throw new Error('Đang đăng xuất')
@@ -316,7 +325,7 @@ apiClient.interceptors.request.use(
         token = await freshAccessToken(url)
       } catch (refreshError) {
         if (isLoggingOut) return abortedConfig(config)
-        logFrontendError(refreshError, { component: 'api-client', context: 'token-refresh-proactive', originalUrl: url })
+        if (!isNoRefreshToken(refreshError)) logFrontendError(refreshError, { component: 'api-client', context: 'token-refresh-proactive', originalUrl: url })
         const status = axios.isAxiosError(refreshError) ? refreshError.response?.status : undefined
         // Máy chủ từ chối refresh token ⇒ phiên hết thật: đăng xuất như nhánh 401, không gửi request này.
         if (status === 401 || status === 403) {
@@ -376,7 +385,7 @@ apiClient.interceptors.response.use(
     try {
       const currentRefreshToken = getRefreshToken()
       if (!currentRefreshToken) {
-        throw new Error('No refresh token')
+        throw new Error(NO_REFRESH_TOKEN)
       }
       const data = await refreshTokens(currentRefreshToken)
       if (isLoggingOut) {
@@ -408,11 +417,13 @@ apiClient.interceptors.response.use(
       originalRequest.headers.set('Authorization', `Bearer ${newAccessToken}`)
       return apiClient(originalRequest)
     } catch (refreshError) {
-      logFrontendError(refreshError, {
-        component: 'api-client',
-        context: 'token-refresh',
-        originalUrl: originalRequest.url,
-      })
+      if (!isNoRefreshToken(refreshError)) {
+        logFrontendError(refreshError, {
+          component: 'api-client',
+          context: 'token-refresh',
+          originalUrl: originalRequest.url,
+        })
+      }
       processQueue(refreshError, null)
       forceLogout()
       return Promise.reject(refreshError)

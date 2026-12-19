@@ -27,6 +27,8 @@ export function PlatformLogin({ onDone }: { onDone: (email: string) => void }) {
       if (!live) return
       setPasswordOn(m.password)
       if (m.password) setMode("password")
+    }).catch(() => {
+      /* không đọc được phương thức: giữ mặc định (mã qua email) */
     })
     return () => {
       live = false

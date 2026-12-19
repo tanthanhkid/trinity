@@ -284,7 +284,7 @@ export async function blobErrorMessage(err: unknown): Promise<string> {
       const text = typeof data.text === "function" ? await data.text() : await new Promise<string>((resolve, reject) => {
         const r = new FileReader()
         r.onload = () => resolve(String(r.result))
-        r.onerror = () => reject(r.error)
+        r.onerror = () => reject(r.error ?? new Error("Không đọc được tệp"))
         r.readAsText(data)
       })
       const j = JSON.parse(text) as { message?: unknown }

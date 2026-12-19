@@ -21,7 +21,7 @@ function flush() {
   ).finally(() => {
     flushing = false
     if (QUEUE.length > 0) setTimeout(flush, 100)
-  })
+  }).catch(() => {})
 }
 
 // Chống spam: cùng một message chỉ gửi 1 lần / 60 giây, và tối đa 10 lượt mỗi trang (mỗi lần nạp module).

@@ -63,7 +63,7 @@ function StoreForm({ data }: { data: PosSettings }) {
       onError: (e) => toast.error(posErrorMessage(e, "Không lưu được")),
     }),
   )
-  const catsDirty = JSON.stringify([...catIds].sort()) !== JSON.stringify([...data.menu_category_ids].sort())
+  const catsDirty = JSON.stringify([...catIds].sort((a, b) => a - b)) !== JSON.stringify([...data.menu_category_ids].sort((a, b) => a - b))
 
   const saveButton = (
     <Button type="submit" className="min-h-11 gap-1.5" disabled={save.isPending || (!isDirty && !catsDirty)}><Save aria-hidden /> Lưu cấu hình</Button>

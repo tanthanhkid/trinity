@@ -11,7 +11,7 @@ const sd = require.resolve('send', { paths: [ss] })
 const mm = require.resolve('mime', { paths: [sd] })
 const mime = require(mm)
 const version = require(path.join(path.dirname(mm), 'package.json')).version
-const exts = Object.keys(mime.types).sort()
+const exts = Object.keys(mime.types).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
 const out = []
 out.push(`// @generated bởi scripts/gen-mime.cjs từ mime ${version} (gói send ${require(path.join(path.dirname(sd), 'package.json')).version} dùng). Không sửa tay.`)
 out.push('')

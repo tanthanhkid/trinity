@@ -22,7 +22,7 @@ export function pathOnly(url: string | null | undefined): string {
   if (!url) return ''
   let path = stripQuery(url)
   try {
-    path = new URL(url, 'http://local.invalid').pathname
+    path = new URL(url, 'https://local.invalid').pathname
   } catch {
     /* giữ nguyên */
   }

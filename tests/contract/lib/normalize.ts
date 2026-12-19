@@ -10,6 +10,9 @@
  */
 const DAY_MS = 86_400_000
 const VN_OFFSET_MS = 7 * 3_600_000
+
+/** Thứ tự theo code unit (như `sort()` mặc định với chuỗi) — giữ output từng byte như cũ. */
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 const ISO_DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 const JWT = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/
@@ -78,7 +81,7 @@ export class Normalizer {
     if (typeof v === 'string') return this.str(key, v)
     if (typeof v === 'object') {
       const out: Record<string, unknown> = {}
-      for (const k of Object.keys(v as object).sort()) out[k] = this.walk(k, (v as Record<string, unknown>)[k])
+      for (const k of Object.keys(v as object).sort(byCodeUnit)) out[k] = this.walk(k, (v as Record<string, unknown>)[k])
       return out
     }
     return v

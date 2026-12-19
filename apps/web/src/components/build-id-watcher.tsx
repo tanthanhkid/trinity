@@ -60,7 +60,7 @@ export function BuildIdWatcher() {
       }
     }
 
-    check()
+    check().catch(() => {})
     const intervalId = setInterval(check, POLL_INTERVAL_MS)
     return () => {
       cancelled = true

@@ -212,6 +212,7 @@ function Lightbox({
       )}
 
       <div
+        role="presentation"
         className="max-h-[90vh] max-w-[90vw]"
         onClick={(e) => e.stopPropagation()}
       >

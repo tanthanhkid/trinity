@@ -14,6 +14,7 @@ import { fbSectionFor, visibleTabs } from "@/components/fb/fb-sections"
 import { MARKETING_GROUPS, MARKETING_HOME, MK, activeItem, visibleItems, type MarketingGroup } from "./marketing-nav"
 import { ModuleIcon } from "@/components/ui/module-icon"
 import { MobileActionBar } from "@/components/app-shell/mobile-action-bar"
+import { trimEndChars } from "@/lib/text-scan"
 
 /** Cột trái desktop: «Tổng quan» + 4 nhóm (Nội dung · Tự động · Chiến dịch · Hiệu quả), mỗi mục một link (Back chạy đúng). */
 function SubNav({ items, current, home }: { items: ReturnType<typeof visibleItems>; current?: string; home: boolean }) {
@@ -89,7 +90,7 @@ export function MarketingShell({ children }: { children: ReactNode }) {
   const { can } = usePermissions()
   const section = fbSectionFor(pathname)
   if (section) {
-    const path = (pathname ?? "").replace(/\/+$/, "")
+    const path = trimEndChars(pathname ?? "", "/")
     const canPost = features.social_posting !== false
     return (
       <div className="mx-auto w-full max-w-[1440px]" data-fb-section={section.key}>
@@ -127,7 +128,7 @@ function LegacyMarketingShell({ children }: { children: ReactNode }) {
   const { features } = useOrgFeatures()
   const items = visibleItems(features)
   const cur = activeItem(pathname)
-  const path = (pathname ?? "").replace(/\/+$/, "")
+  const path = trimEndChars(pathname ?? "", "/")
   const home = path === MARKETING_HOME
   const group = MARKETING_GROUPS.find((g) => g.key === cur?.group)
   const canPost = features.social_posting !== false

@@ -74,7 +74,7 @@ export function TableCellEditor({ field, record, canEdit, onSave }: { field: Cus
     if (e.key === "Tab" && !["link", "long_text"].includes(field.type)) void commit(draft)
   }
   return (
-    <div ref={box} className="min-w-48" data-testid="table-cell-editing" onKeyDown={onKeyDown}>
+    <div ref={box} role="presentation" className="min-w-48" data-testid="table-cell-editing" onKeyDown={onKeyDown}>
       {field.type === "select" ? (
         <select className={NATIVE_CLASS} value={typeof draft === "string" ? draft : ""} aria-label={field.label}
           onChange={(e) => void commit(e.target.value || null)}>

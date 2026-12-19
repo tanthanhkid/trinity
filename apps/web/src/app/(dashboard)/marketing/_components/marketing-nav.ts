@@ -1,4 +1,5 @@
 import type { OrgFeatureKey } from "@trinity/rbac"
+import { trimEndChars } from "@/lib/text-scan"
 
 /** Bốn nhóm của trung tâm Marketing (thiết kế «Phương án B»). */
 export type MarketingGroup = "noi-dung" | "tu-dong" | "chien-dich" | "hieu-qua"
@@ -57,7 +58,7 @@ export const MARKETING_FEATURES: readonly OrgFeatureKey[] = ["social_posting", "
 
 /** Mục đang mở theo đường dẫn (bỏ `/` cuối của bản xuất tĩnh). */
 export function activeItem(pathname: string | null | undefined): MarketingItem | undefined {
-  const p = (pathname ?? "").replace(/\/+$/, "")
+  const p = trimEndChars(pathname ?? "", "/")
   return MARKETING_ITEMS.find((i) => i.href === p || i.also?.includes(p))
 }
 

@@ -27,7 +27,7 @@ function parseInfo(lines: string[]): { title: string; version: string; descripti
     if (trimmed === "paths:" || trimmed === "components:" || trimmed === "servers:") { inInfo = false; continue }
     if (inInfo) {
       if (indent <= inInfoIndent && trimmed) { inInfo = false; continue }
-      const m = trimmed.match(/^(title|version|description):\s*(.+)$/)
+      const m = trimmed.match(/^(title|version|description):\s*(\S.*)$/)
       if (m) {
         const val = m[2].replace(/^['"]|['"]$/g, "")
         if (m[1] === "title") title = val
@@ -45,7 +45,7 @@ function extractMethodDetails(lines: string[], startIdx: number): { summary: str
   for (let j = startIdx + 1; j < Math.min(startIdx + 15, lines.length); j++) {
     const next = lines[j]
     const nextTrimmed = next.trim()
-    const summaryM = nextTrimmed.match(/^summary:\s*(.+)$/)
+    const summaryM = nextTrimmed.match(/^summary:\s*(\S.*)$/)
     if (summaryM) { summary = summaryM[1].replace(/^['"]|['"]$/g, ""); break }
     if (next.match(/^    (get|post|put|delete|patch|options|head):/)) break
     if (next.match(/^  \//)) break

@@ -32,7 +32,7 @@ export function slugifyProjectCode(name: string): string {
     .replace(/đ/gi, 'd')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
+    .replace(/^_|_$/g, '') // bước trên đã gộp "_" liền nhau
     .slice(0, 100)
 }
 
@@ -99,6 +99,7 @@ function QuickCreateBody({ onClose, onCreated }: Omit<Props, 'open'>) {
       </DialogHeader>
       {/* Không dùng <form> lồng trong <form> của popup sản phẩm — Enter tự xử lý bằng onKeyDown. */}
       <div
+        role="presentation"
         className="space-y-3"
         onKeyDown={(e) => {
           if (e.key === 'Enter') {

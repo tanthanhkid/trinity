@@ -221,7 +221,15 @@ export const ContactCard = memo(function ContactCard({
   const sub = contactSubline(c)
   return (
     <div
+      role="button"
+      tabIndex={0}
       onClick={() => onNavigate(c.id)}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault()
+          onNavigate(c.id)
+        }
+      }}
       data-selected={selected || undefined}
       className="cursor-pointer space-y-2 border-b border-[var(--border)] px-4 py-3 text-sm last:border-b-0 active:bg-[var(--muted)] data-[selected]:bg-[var(--color-app-primary-soft)]"
     >

@@ -18,7 +18,7 @@ export function insertSnippet(content: string, snippet: string): string {
   if (!text) return content
   if (content.trimEnd().endsWith(text)) return content
   if (!content.trim()) return text
-  return `${content.replace(/\s+$/, "")}\n${text}`
+  return `${content.trimEnd()}\n${text}`
 }
 
 /** Bài mới bắt đầu trống: điền sẵn chữ ký mặc định ở cuối ("\n\n" + chữ ký), người dùng gõ phía trên. */

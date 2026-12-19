@@ -6,7 +6,7 @@
  * Mặc định chọn sẵn sale ĐANG phụ trách; đổi sang sale khác rồi bấm "Chuyển".
  * Quyền: `contacts.transfer` (RBAC quyền + phạm vi, thay so tên vai trò) — BE tự kiểm phạm vi.
  */
-import { useMemo, useState } from "react"
+import { useId, useMemo, useState } from "react"
 import { ArrowRightLeft } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -56,6 +56,7 @@ export function ReassignContactSaleButton({
   const [open, setOpen] = useState(false)
   const [target, setTarget] = useState<number | null>(assignedTo)
   const [note, setNote] = useState("")
+  const noteId = useId()
   const transfer = useTransferContact(contactId)
   const { data: sales = [], isLoading } = useAssignableContactSales({ enabled: open })
 
@@ -126,10 +127,10 @@ export function ReassignContactSaleButton({
               </p>
             </div>
             <div>
-              <label className="mb-1 block text-sm font-medium text-muted-foreground">
+              <label htmlFor={noteId} className="mb-1 block text-sm font-medium text-muted-foreground">
                 Lý do (không bắt buộc)
               </label>
-              <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
+              <Input id={noteId} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
             </div>
           </div>
           <DialogFooter>

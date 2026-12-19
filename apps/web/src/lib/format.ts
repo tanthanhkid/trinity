@@ -301,7 +301,7 @@ function formatEmployeeIdFallback(
   id: number | string | null | undefined,
 ): string | null {
   if (id === null || id === undefined || id === '') return null
-  const idNum = typeof id === 'number' ? id : parseInt(id, 10)
+  const idNum = typeof id === 'number' ? id : Number.parseInt(id, 10)
   if (!Number.isFinite(idNum) || idNum <= 0) return null
   return `NV #${idNum}`
 }

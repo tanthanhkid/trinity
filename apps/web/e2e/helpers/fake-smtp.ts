@@ -107,7 +107,7 @@ export function decodedText(raw: string): string {
       const bytes: number[] = []
       for (let i = 0; i < soft.length; i++) {
         if (soft[i] === '=' && /^[0-9A-F]{2}$/i.test(soft.slice(i + 1, i + 3))) {
-          bytes.push(parseInt(soft.slice(i + 1, i + 3), 16))
+          bytes.push(Number.parseInt(soft.slice(i + 1, i + 3), 16))
           i += 2
         } else bytes.push(...Buffer.from(soft[i], 'utf8'))
       }

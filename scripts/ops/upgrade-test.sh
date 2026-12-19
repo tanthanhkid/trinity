@@ -34,7 +34,7 @@ PROXY_PORT="${UPGRADE_PROXY_PORT:-18080}"
 WAIT_SECS="${UPGRADE_WAIT_SECS:-420}"
 
 usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --new-ref) NEW_REF="${2:?}"; shift 2 ;;
     --old-ref) OLD_REF="${2:?}"; shift 2 ;;
@@ -46,7 +46,7 @@ while [ $# -gt 0 ]; do
     *) echo "tham số lạ: $1" >&2; usage ;;
   esac
 done
-[ -n "$NEW_REF" ] || { echo "thiếu --new-ref" >&2; usage; }
+[[ -n "$NEW_REF" ]] || { echo "thiếu --new-ref" >&2; usage; }
 case "$MODE" in auto|node|rust) ;; *) echo "--mode phải là auto|node|rust" >&2; exit 2 ;; esac
 case "$API_PORT" in ''|*[!0-9]*) echo "--api-port phải là số" >&2; exit 2 ;; esac
 
@@ -54,12 +54,12 @@ for bin in docker git curl jq openssl node npm; do
   command -v "$bin" >/dev/null 2>&1 || { echo "thiếu lệnh: $bin" >&2; exit 2; }
 done
 docker compose version >/dev/null 2>&1 || { echo "thiếu docker compose" >&2; exit 2; }
-[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 18 ] || { echo "cần node >= 18" >&2; exit 2; }
+[[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 18 ]] || { echo "cần node >= 18" >&2; exit 2; }
 
 cd "$REPO_ROOT"
-if [ -z "$OLD_REF" ]; then
+if [[ -z "$OLD_REF" ]]; then
   OLD_REF="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
-  [ -n "$OLD_REF" ] || { echo "không có tag v* (checkout cần fetch-depth: 0 và tags)" >&2; exit 2; }
+  [[ -n "$OLD_REF" ]] || { echo "không có tag v* (checkout cần fetch-depth: 0 và tags)" >&2; exit 2; }
 fi
 git rev-parse --verify --quiet "$OLD_REF^{commit}" >/dev/null || { echo "không thấy --old-ref $OLD_REF" >&2; exit 2; }
 # Nhánh ưu tiên bản trên origin (checkout CI chỉ có nhánh được dispatch ở dạng cục bộ).
@@ -85,12 +85,12 @@ check() { local msg="$1"; shift; if "$@"; then pass "$msg"; else fail "$msg"; fi
 cleanup() {
   local rc=$?
   set +e
-  if [ "$KEEP" = 1 ]; then
+  if [[ "$KEEP" = 1 ]]; then
     echo "INFO  giữ lại: project=$PROJECT, thư mục=$WORK (dọn: docker compose -p $PROJECT down -v; docker rm -f $CADDY)"
     return
   fi
   # Chỉ dọn đúng thứ script này tạo (project và container mang hậu tố ngẫu nhiên của lần chạy).
-  if [ -d "$NEW_DIR" ] && [ -f "$NEW_DIR/docker-compose.yml" ]; then
+  if [[ -d "$NEW_DIR" ]] && [[ -f "$NEW_DIR/docker-compose.yml" ]]; then
     (cd "$NEW_DIR" && docker compose -p "$PROJECT" down -v --remove-orphans >/dev/null 2>&1)
   fi
   (cd "$OLD_DIR" && docker compose -p "$PROJECT" down -v --remove-orphans >/dev/null 2>&1)
@@ -103,7 +103,7 @@ trap cleanup EXIT
 dc_old() { (cd "$OLD_DIR" && docker compose -p "$PROJECT" "$@"); }
 dc_new() {
   local files=(-f docker-compose.yml)
-  [ -n "$TUNNEL_FILE" ] && files+=(-f "$TUNNEL_FILE")
+  [[ -n "$TUNNEL_FILE" ]] && files+=(-f "$TUNNEL_FILE")
   (cd "$NEW_DIR" && docker compose -p "$PROJECT" "${files[@]}" "$@")
 }
 
@@ -113,12 +113,12 @@ dc_new() {
 echo "== Bản cũ: $OLD_REF · bản mới: $NEW_REF ($(git rev-parse --short "$NEW_REF")) · API_PORT=$API_PORT · project $PROJECT"
 git archive "$OLD_REF" | tar -x -C "$OLD_DIR"
 git archive "$NEW_REF" | tar -x -C "$NEW_DIR"
-[ -f "$OLD_DIR/docker-compose.yml" ] && [ -f "$NEW_DIR/docker-compose.yml" ] || { echo "thiếu docker-compose.yml" >&2; exit 2; }
-if [ -n "$TUNNEL_FILE" ] && [ ! -f "$NEW_DIR/$TUNNEL_FILE" ]; then
+[[ -f "$OLD_DIR/docker-compose.yml" ]] && [[ -f "$NEW_DIR/docker-compose.yml" ]] || { echo "thiếu docker-compose.yml" >&2; exit 2; }
+if [[ -n "$TUNNEL_FILE" ]] && [[ ! -f "$NEW_DIR/$TUNNEL_FILE" ]]; then
   echo "bản mới không có tệp ghép tunnel: $TUNNEL_FILE" >&2; exit 2
 fi
 
-if [ "$MODE" = auto ]; then
+if [[ "$MODE" = auto ]]; then
   services="$(cd "$NEW_DIR" && docker compose -p "$PROJECT" config --services 2>/dev/null || true)"
   if echo "$services" | grep -qx 'trinity' && ! echo "$services" | grep -qx 'api'; then MODE=rust; else MODE=node; fi
 fi
@@ -128,7 +128,7 @@ echo "== Chế độ nâng cấp: $MODE${TUNNEL_FILE:+ (tệp ghép tunnel: $TUN
 # 2. .env kiểu cũ + reverse proxy kiểu cũ
 # ---------------------------------------------------------------------------------------------------------------
 ENV_FILE="$OLD_DIR/.env"
-if [ -f "$OLD_DIR/.env.example" ]; then cp "$OLD_DIR/.env.example" "$ENV_FILE"; else : > "$ENV_FILE"; fi
+if [[ -f "$OLD_DIR/.env.example" ]]; then cp "$OLD_DIR/.env.example" "$ENV_FILE"; else : > "$ENV_FILE"; fi
 setenv() { # KEY VALUE — thay dòng KEY= (kể cả dòng đang comment) hoặc thêm cuối tệp
   local key="$1" val="$2" tmp="$ENV_FILE.tmp"
   if grep -Eq "^#? ?${key}=" "$ENV_FILE"; then
@@ -189,7 +189,7 @@ http() { # METHOD URL [curl args…] → in mã HTTP, thân ở $BODY
 }
 wait_health() { # URL
   for _ in $(seq $((WAIT_SECS / 5))); do
-    [ "$(http GET "$1" || true)" = 200 ] && return 0
+    [[ "$(http GET "$1" || true)" = 200 ]] && return 0
     sleep 5
   done
   return 1
@@ -198,21 +198,21 @@ login() { # → đặt TOKEN, REFRESH
   local code
   code="$(http POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
     -d "$(jq -n --arg e "$ADMIN_EMAIL" --arg p "$ADMIN_PASS" '{email:$e,password:$p}')")"
-  [ "$code" = 200 ] || [ "$code" = 201 ] || return 1
+  [[ "$code" = 200 ]] || [[ "$code" = 201 ]] || return 1
   TOKEN="$(jq -r '(.data? // .) | .access_token // empty' "$BODY")"
   REFRESH="$(jq -r '(.data? // .) | .refresh_token // empty' "$BODY")"
-  [ -n "$TOKEN" ]
+  [[ -n "$TOKEN" ]]
 }
 sha_of() { sha256sum "$1" | cut -d' ' -f1; }
 upload_png() { # TÊN-TỆP → đặt IMAGE_URL
   local code
   code="$(http POST "$BASE/api/v1/products/upload-image" -H "Authorization: Bearer $TOKEN" -F "file=@$1;type=image/png")"
-  [ "$code" = 201 ] || [ "$code" = 200 ] || { echo "  upload-image trả $code" >&2; return 1; }
+  [[ "$code" = 201 ]] || [[ "$code" = 200 ]] || { echo "  upload-image trả $code" >&2; return 1; }
   IMAGE_URL="$(jq -r '(.data? // .) | .image_url // empty' "$BODY")"
-  [ -n "$IMAGE_URL" ]
+  [[ -n "$IMAGE_URL" ]]
 }
 same_file() { # URL SHA
-  curl -sS --max-time 30 -o "$WORK/dl.bin" "$BASE$1" && [ "$(sha_of "$WORK/dl.bin")" = "$2" ]
+  curl -sS --max-time 30 -o "$WORK/dl.bin" "$BASE$1" && [[ "$(sha_of "$WORK/dl.bin")" = "$2" ]]
 }
 # PNG 1×1 hợp lệ + vài byte ngẫu nhiên ở cuối (hầu hết bộ đọc bỏ qua) để mỗi tệp có SHA riêng.
 make_png() { # TÊN-TỆP
@@ -231,9 +231,9 @@ dc_old up -d --build
 wait_health "$BASE/api/v1/health" || { dc_old logs --tail 80 >&2; echo "bản cũ không lên sau ${WAIT_SECS}s" >&2; exit 2; }
 login || { echo "không đăng nhập được trên bản cũ" >&2; exit 2; }
 OLD_TOKEN="$TOKEN"; OLD_REFRESH="$REFRESH"
-[ "$(http GET "$BASE/api/v1/auth/me" -H "Authorization: Bearer $OLD_TOKEN")" = 200 ] || { echo "/auth/me trên bản cũ không trả 200" >&2; exit 2; }
+[[ "$(http GET "$BASE/api/v1/auth/me" -H "Authorization: Bearer $OLD_TOKEN")" = 200 ]] || { echo "/auth/me trên bản cũ không trả 200" >&2; exit 2; }
 USER_ID="$(jq -r '(.data? // .) | .id // .user.id // empty' "$BODY")"
-[ -n "$USER_ID" ] || { echo "không đọc được id người dùng từ /auth/me" >&2; exit 2; }
+[[ -n "$USER_ID" ]] || { echo "không đọc được id người dùng từ /auth/me" >&2; exit 2; }
 
 make_png "$WORK/old.png"
 OLD_SHA="$(sha_of "$WORK/old.png")"
@@ -241,8 +241,8 @@ upload_png "$WORK/old.png" || { echo "không tải được ảnh trên bản c�
 OLD_IMAGE_URL="$IMAGE_URL"
 same_file "$OLD_IMAGE_URL" "$OLD_SHA" || { echo "ảnh vừa tải lên bản cũ không đọc lại được" >&2; exit 2; }
 OLD_MARKER="x14-cu-$SUFFIX"
-[ "$(http POST "$BASE/api/v1/notifications/send" -H 'Content-Type: application/json' -H "Authorization: Bearer $OLD_TOKEN" \
-  -d "$(jq -n --argjson u "$USER_ID" --arg m "$OLD_MARKER" '{user_id:$u,channel:"in_app",title:$m,body:$m}')")" = 201 ] \
+[[ "$(http POST "$BASE/api/v1/notifications/send" -H 'Content-Type: application/json' -H "Authorization: Bearer $OLD_TOKEN" \
+  -d "$(jq -n --argjson u "$USER_ID" --arg m "$OLD_MARKER" '{user_id:$u,channel:"in_app",title:$m,body:$m}')")" = 201 ]] \
   || info "bản cũ không nhận POST /notifications/send (201); ca dữ liệu thông báo cũ sẽ bỏ qua"
 echo "== Dữ liệu cũ: user $USER_ID, ảnh $OLD_IMAGE_URL, thông báo $OLD_MARKER"
 
@@ -251,7 +251,7 @@ echo "== Dữ liệu cũ: user $USER_ID, ảnh $OLD_IMAGE_URL, thông báo $OLD_
 # ---------------------------------------------------------------------------------------------------------------
 echo "== Nâng cấp lên $NEW_REF (giữ .env và volume, không down bản cũ — như người dùng làm theo docs)"
 cp "$ENV_FILE" "$NEW_DIR/.env"
-if [ -n "$TUNNEL_FILE" ]; then
+if [[ -n "$TUNNEL_FILE" ]]; then
   # Người dùng tunnel theo tài liệu nâng cấp: đặt TRUSTED_PROXY=cloudflare-tunnel trong .env trước khi lên bản mới.
   ENV_FILE="$NEW_DIR/.env"
   setenv TRUSTED_PROXY cloudflare-tunnel
@@ -272,12 +272,12 @@ echo "== Bản mới đã lên, bắt đầu kiểm"
 old_session_ok() {
   local code
   code="$(http GET "$BASE/api/v1/auth/me" -H "Authorization: Bearer $OLD_TOKEN")"
-  [ "$code" = 200 ] && return 0
+  [[ "$code" = 200 ]] && return 0
   info "access token cũ trả $code; thử refresh token cũ"
-  [ -n "$OLD_REFRESH" ] || return 1
+  [[ -n "$OLD_REFRESH" ]] || return 1
   code="$(http POST "$BASE/api/v1/auth/refresh" -H 'Content-Type: application/json' \
     -d "$(jq -n --arg r "$OLD_REFRESH" '{refresh_token:$r}')")"
-  [ "$code" = 200 ] || [ "$code" = 201 ]
+  [[ "$code" = 200 ]] || [[ "$code" = 201 ]]
 }
 check "đăng nhập bằng phiên cũ (access token hoặc refresh token trước nâng cấp)" old_session_ok
 check "đăng nhập lại bằng mật khẩu cũ" login
@@ -295,7 +295,7 @@ check "volume uploads ghi được bằng uid 1000" volume_writable uploads
 check "volume storage ghi được bằng uid 1000" volume_writable storage
 
 # 5.3 Dữ liệu cũ còn
-if [ "$(http GET "$BASE/api/v1/notifications?limit=100" -H "Authorization: Bearer $TOKEN")" = 200 ]; then
+if [[ "$(http GET "$BASE/api/v1/notifications?limit=100" -H "Authorization: Bearer $TOKEN")" = 200 ]]; then
   check "thông báo tạo trước nâng cấp còn trong DB" grep -q "$OLD_MARKER" "$BODY"
 else
   fail "GET /notifications không trả 200 sau nâng cấp"
@@ -306,10 +306,10 @@ check "client nhận notification:new trong 1 giây qua luật /notif-ws cũ (AP
   node "$TOOLS/ws-check.mjs" "$BASE" "$TOKEN" "$USER_ID" "x14-moi-$SUFFIX"
 
 # 5.5 Cổng, .env cũ, cờ cũ (chỉ có nghĩa với bản Rust)
-if [ "$MODE" = rust ]; then
+if [[ "$MODE" = rust ]]; then
   check "bản mới nghe cổng 3000 dù .env cũ có PORT=4000 (qua cổng web đã công bố $WEB_PORT)" \
     test "$(http GET "http://127.0.0.1:$WEB_PORT/api/v1/health")" = 200
-  if [ -z "$TUNNEL_FILE" ]; then
+  if [[ -z "$TUNNEL_FILE" ]]; then
     check "cổng tương thích $API_PORT trả /api/v1/health" \
       test "$(http GET "http://127.0.0.1:$API_PORT/api/v1/health")" = 200
   fi
@@ -334,17 +334,17 @@ forged_code="$(http POST "http://127.0.0.1:$API_PORT/api/v1/auth/login" -H 'Cont
 case "$forged_code" in
   200|201)
     forged_rows="$(pg_scalar "SELECT count(*) FROM audit_logs WHERE ip_address = '$FORGED_IP'" || true)"
-    if [ -z "$forged_rows" ]; then info "không đọc được audit_logs (psql); bỏ qua kiểm IP giả"
+    if [[ -z "$forged_rows" ]]; then info "không đọc được audit_logs (psql); bỏ qua kiểm IP giả"
     else check "cổng $API_PORT không tin header IP giả (audit_logs không có $FORGED_IP)" test "$forged_rows" = 0; fi ;;
   000)
-    if [ -n "$TUNNEL_FILE" ]; then pass "cổng $API_PORT đóng với kết nối ngoài (chấp nhận được với tệp ghép tunnel)"
+    if [[ -n "$TUNNEL_FILE" ]]; then pass "cổng $API_PORT đóng với kết nối ngoài (chấp nhận được với tệp ghép tunnel)"
     else fail "cổng $API_PORT không nhận kết nối"; fi ;;
   *) info "cổng $API_PORT trả $forged_code cho đăng nhập kèm header giả (không phải 200/201): coi là không tin header" ;;
 esac
-if [ -n "$TUNNEL_FILE" ]; then
+if [[ -n "$TUNNEL_FILE" ]]; then
   check "tệp ghép tunnel: bản mới lên đủ (trang chính qua $BASE trả health 200)" test "$(http GET "$BASE/api/v1/health")" = 200
 fi
 
 echo
-if [ "$FAILS" -eq 0 ]; then echo "== ĐẠT: mọi kiểm nâng cấp $OLD_REF -> $NEW_REF ($MODE) đều đạt"; else echo "== HỎNG: $FAILS kiểm không đạt"; fi
-[ "$FAILS" -eq 0 ]
+if [[ "$FAILS" -eq 0 ]]; then echo "== ĐẠT: mọi kiểm nâng cấp $OLD_REF -> $NEW_REF ($MODE) đều đạt"; else echo "== HỎNG: $FAILS kiểm không đạt"; fi
+[[ "$FAILS" -eq 0 ]]

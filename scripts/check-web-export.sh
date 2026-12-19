@@ -5,8 +5,8 @@ set -euo pipefail
 
 dir="${1:-apps/web/out}"
 
-[ -d "$dir" ] || { echo "không thấy $dir: chạy 'pnpm --filter ./apps/web build:export' trước" >&2; exit 1; }
-[ -f "$dir/index.html" ] || { echo "$dir thiếu index.html" >&2; exit 1; }
+[[ -d "$dir" ]] || { echo "không thấy $dir: chạy 'pnpm --filter ./apps/web build:export' trước" >&2; exit 1; }
+[[ -f "$dir/index.html" ]] || { echo "$dir thiếu index.html" >&2; exit 1; }
 ls "$dir"/_next/static >/dev/null 2>&1 || { echo "$dir thiếu _next/static" >&2; exit 1; }
 
 files=$(find "$dir" -type f | wc -l | tr -d ' ')

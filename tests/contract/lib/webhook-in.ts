@@ -70,8 +70,8 @@ export const fbBatch = (...entries: Array<{ id: string; messaging?: unknown[]; c
 })
 
 /** Tin nhắn của khách tới Page. */
-export const fbMessage = (page: string, psid: string, mid: string, message: Record<string, unknown> = { text: 'Xin chào' }): unknown =>
-  fbBatch({ id: page, messaging: [{ sender: { id: psid }, recipient: { id: page }, timestamp: Date.now(), message: { mid, ...message } }] })
+export const fbMessage = (page: string, psid: string, mid: string, message?: Record<string, unknown>): unknown =>
+  fbBatch({ id: page, messaging: [{ sender: { id: psid }, recipient: { id: page }, timestamp: Date.now(), message: { mid, ...(message ?? { text: 'Xin chào' }) } }] })
 
 /** Echo: tin do chính Page gửi đi (người gửi là Page). */
 export const fbEcho = (page: string, psid: string, mid: string, text: string): unknown =>

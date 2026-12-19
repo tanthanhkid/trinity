@@ -22,7 +22,7 @@ root="$(cd "$here/../.." && pwd)"
 
 with_model="${E2E_WITH_MODEL:-0}"; runs=1; keep=0; port="${E2E_PORT:-4300}"
 bin="${TRINITY_BIN:-${CARGO_TARGET_DIR:-$HOME/.cache/trinity/target}/release/trinity}"
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --with-model) with_model=1 ;;
     --runs) runs="${2:?thiếu số lần}"; shift ;;
@@ -38,18 +38,18 @@ case "$runs" in ''|*[!0-9]*|0) echo "--runs phải là số nguyên dương" >&2
 
 : "${DATABASE_URL:?cần DATABASE_URL trỏ vào DB thử (Postgres trống)}"
 db_name="${DATABASE_URL##*/}"; db_name="${db_name%%\?*}"
-if [ "${E2E_ALLOW_ANY_DB:-0}" != 1 ]; then
+if [[ "${E2E_ALLOW_ANY_DB:-0}" != 1 ]]; then
   case "$db_name" in
     *test*|*e2e*|*demo*) ;;
     *) echo "DB '$db_name' không có chữ test/e2e/demo: từ chối (đặt E2E_ALLOW_ANY_DB=1 nếu chắc đây là DB thử)" >&2; exit 2 ;;
   esac
 fi
 
-[ -x "$bin" ] || { echo "không thấy binary chạy được: $bin (build: cd server && scripts/cargo-q build -p trinity-bin --release)" >&2; exit 1; }
+[[ -x "$bin" ]] || { echo "không thấy binary chạy được: $bin (build: cd server && scripts/cargo-q build -p trinity-bin --release)" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || { echo "thiếu node" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || { echo "thiếu curl" >&2; exit 1; }
-[ -d "$root/node_modules/@modelcontextprotocol" ] || { echo "thiếu SDK MCP: pnpm install ở thư mục gốc repo" >&2; exit 1; }
-if [ "$with_model" = 1 ]; then command -v claude >/dev/null 2>&1 || { echo "--with-model cần lệnh claude" >&2; exit 1; }; fi
+[[ -d "$root/node_modules/@modelcontextprotocol" ]] || { echo "thiếu SDK MCP: pnpm install ở thư mục gốc repo" >&2; exit 1; }
+if [[ "$with_model" = 1 ]]; then command -v claude >/dev/null 2>&1 || { echo "--with-model cần lệnh claude" >&2; exit 1; }; fi
 
 # Cổng phải trống: chỉ bật server của mình, không kill tiến trình lạ.
 if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$port/api/v1/health"; then
@@ -62,11 +62,11 @@ cred="$work/credentials.env"
 srv_pid=""
 cleanup() {
   rc=$?
-  if [ -n "$srv_pid" ] && kill -0 "$srv_pid" 2>/dev/null; then
+  if [[ -n "$srv_pid" ]] && kill -0 "$srv_pid" 2>/dev/null; then
     kill "$srv_pid" 2>/dev/null || true
     for _ in $(seq 20); do kill -0 "$srv_pid" 2>/dev/null || break; sleep 0.5; done
   fi
-  if [ "$keep" = 1 ] || [ $rc -ne 0 ]; then echo "giữ lại $work (credentials có mật khẩu thử, log trong logs/)" >&2
+  if [[ "$keep" = 1 ]] || [[ $rc -ne 0 ]]; then echo "giữ lại $work (credentials có mật khẩu thử, log trong logs/)" >&2
   else rm -rf "$work"; fi
   exit $rc
 }
@@ -113,7 +113,7 @@ for _ in $(seq 60); do
   if curl -fs -o /dev/null --max-time 2 "$MCP_BASE/api/v1/health"; then ok=1; break; fi
   sleep 1
 done
-[ "$ok" = 1 ] || { echo "serve không lên sau 60 giây:" >&2; tail -n 30 "$logs/serve.log" >&2; exit 1; }
+[[ "$ok" = 1 ]] || { echo "serve không lên sau 60 giây:" >&2; tail -n 30 "$logs/serve.log" >&2; exit 1; }
 
 node "$here/setup-fixture.mjs" "$cred"
 
@@ -133,7 +133,7 @@ run smoke-mcp env EXPECT_TOTAL="$(python3 -I -c 'import json,sys;d=json.load(ope
 # Cuối cùng vì quét 110 tool chạm trần 60 lời gọi/phút của admin (có chờ).
 run tools-sweep node "$here/tools-sweep.mjs" "$cred"
 
-if [ "$with_model" != 1 ]; then
+if [[ "$with_model" != 1 ]]; then
   step "SKIP  claude-code-roles.mjs (bộ nhiệm vụ bằng model)"
   echo "SKIP  chưa chạy: cần \`claude\` đăng nhập (khoá/quota AI) — bật lại bằng --with-model hoặc E2E_WITH_MODEL=1 (X04, #262)"
 else
@@ -146,7 +146,7 @@ else
   schema_rej=$(grep -rEil -- '-32602|invalid arguments|input validation error|invalid_type|"code":"invalid' "$logs"/model-*/ 2>/dev/null | wc -l | tr -d ' ')
   hits=$(grep -rEic -- '-32602|invalid arguments|input validation error' "$logs"/model-*/ 2>/dev/null | awk -F: '{s+=$NF} END{print s+0}')
   echo "tệp log có dấu hiệu schema bị từ chối: $schema_rej; số dòng khớp: $hits"
-  if [ "$hits" -gt 0 ]; then
+  if [[ "$hits" -gt 0 ]]; then
     echo "FAIL  có lời gọi tool bị từ chối vì schema" >&2
     grep -rEn -- '-32602|invalid arguments|input validation error' "$logs"/model-*/ | head -20 >&2 || true
     fail=1
@@ -160,5 +160,5 @@ else
 fi
 
 step "Kết quả"
-if [ "$fail" = 0 ]; then echo "PASS  e2e MCP trên binary Rust"; else echo "FAIL  xem log trong $logs (giữ lại)" >&2; fi
+if [[ "$fail" = 0 ]]; then echo "PASS  e2e MCP trên binary Rust"; else echo "FAIL  xem log trong $logs (giữ lại)" >&2; fi
 exit "$fail"

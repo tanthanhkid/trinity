@@ -31,7 +31,7 @@ const OPEN_KEYS = ["hoi_thoai", "tt"] as const
 export function conversationIdFromUrl(hoiThoai: string | null, tt: string | null, kenh: string | null = null): number | null {
   if (kenh === "zalo") return null
   const m = /^(?:facebook-)?(\d{1,10})$/.exec(hoiThoai ?? "") ?? /^fb-conv:(\d{1,10})$/.exec(tt ?? "")
-  const n = m ? Number(m[1]) : NaN
+  const n = m ? Number(m[1]) : Number.NaN
   return Number.isInteger(n) && n >= 1 ? n : null
 }
 

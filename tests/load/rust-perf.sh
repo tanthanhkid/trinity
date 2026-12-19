@@ -22,7 +22,7 @@ case "$PROFILE" in
   *) echo "PROFILE phải là 2gb hoặc 1gb" >&2; exit 2 ;;
 esac
 case "$PORT" in 3000|3100|4000|4100) echo "cổng $PORT bị cấm" >&2; exit 2 ;; esac
-PIDS=(); cleanup() { for p in "${PIDS[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null || true; done; }; trap cleanup EXIT
+PIDS=(); cleanup() { for p in "${PIDS[@]:-}"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null || true; done; }; trap cleanup EXIT
 log() { echo "$@" | tee -a "$OUT"; }
 : > "$OUT"
 DB=$(psql "$DATABASE_URL" -Atc "select current_database()")
@@ -58,8 +58,8 @@ load_case() { # $1=nhãn $2...=lệnh
   local peak=0 pc=0 hwm
   ( "$@" ) | tee -a "$OUT" & local lp=$!
   while kill -0 $lp 2>/dev/null; do
-    c=$(pgconn); [ "$c" -gt "$pc" ] && pc=$c
-    s=$(status "$PID" VmRSS); [ "$s" -gt "$peak" ] && peak=$s; sleep 1
+    c=$(pgconn); [[ "$c" -gt "$pc" ]] && pc=$c
+    s=$(status "$PID" VmRSS); [[ "$s" -gt "$peak" ]] && peak=$s; sleep 1
   done; wait $lp || true
   hwm=$(status "$PID" VmHWM)
   log "  RSS đỉnh (poll)=$((peak/1024)) MB  VmHWM=$((hwm/1024)) MB  Postgres conn đỉnh=$pc  swap=$(swap_used) MB"

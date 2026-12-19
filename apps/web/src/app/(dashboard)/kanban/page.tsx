@@ -36,7 +36,7 @@ type ViewMode = "board" | "list"
 
 /** `/kanban?card=<id>` (deep link từ Tổng quan) mở thẳng card đó. */
 function parseCardParam(raw: string | null): number | null {
-  const id = raw ? Number(raw) : NaN
+  const id = raw ? Number(raw) : Number.NaN
   return Number.isInteger(id) && id > 0 ? id : null
 }
 

@@ -12,8 +12,8 @@ set -euo pipefail
 : "${DATABASE_URL:?Thiếu DATABASE_URL}"
 KEEP="${KEEP_NETWORKS:-facebook,zalo}"
 ONLY=""
-[ "${1:-}" = "--company" ] && ONLY="${2:?--company cần id}"
-case "$ONLY" in ''|*[!0-9]*) [ -n "$ONLY" ] && { echo "id công ty phải là số" >&2; exit 2; } ;; esac
+[[ "${1:-}" = "--company" ]] && ONLY="${2:?--company cần id}"
+case "$ONLY" in ''|*[!0-9]*) [[ -n "$ONLY" ]] && { echo "id công ty phải là số" >&2; exit 2; } ;; esac
 
 export PGOPTIONS="-c default_transaction_read_only=on"
 q() { psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 "$@"; }
@@ -21,13 +21,13 @@ command -v psql >/dev/null || { echo "Cần psql" >&2; exit 2; }
 
 q -Atc "select 1" >/dev/null || { echo "Không nối được DB" >&2; exit 2; }
 HAS_PLATFORM=$(q -Atc "select to_regclass('platform.companies') is not null")
-if [ "$HAS_PLATFORM" = t ]; then
+if [[ "$HAS_PLATFORM" = t ]]; then
   COMPANIES=$(q -AtF '|' -c "select id, schema_name from platform.companies ${ONLY:+where id = $ONLY} order by id")
 else
-  [ -z "$ONLY" ] || [ "$ONLY" = 1 ] || { echo "Bản một công ty: chỉ có công ty 1" >&2; exit 2; }
+  [[ -z "$ONLY" ]] || [[ "$ONLY" = 1 ]] || { echo "Bản một công ty: chỉ có công ty 1" >&2; exit 2; }
   COMPANIES="1|public"
 fi
-[ -n "$COMPANIES" ] || { echo "Không có công ty nào khớp" >&2; exit 2; }
+[[ -n "$COMPANIES" ]] || { echo "Không có công ty nào khớp" >&2; exit 2; }
 
 ARCHIVE="google_connections google_sheet_syncs google_sheet_sync_runs extensions extension_versions extension_runs connector_accounts connector_events connector_records payment_intents"
 KEEP_SQL=$(printf "'%s'," ${KEEP//,/ }); KEEP_SQL="${KEEP_SQL%,}"
@@ -65,12 +65,12 @@ while IFS='|' read -r CID SCH; do
   if has store_orders; then
     add "select '8. store_orders theo trạng thái', status, count(*)::text from $S.store_orders group by status"
   fi
-  if [ "$HAS_PLATFORM" = t ]; then
+  if [[ "$HAS_PLATFORM" = t ]]; then
     add "select '9. platform.company_routes theo loại' sec, kind item, count(*)::text n from platform.company_routes where company_id=$CID group by kind"
   fi
 
   echo; echo "=== Công ty $CID (schema $SCH) ==="
-  if [ ${#U[@]} -eq 0 ]; then echo "(schema chưa có bảng nào cần kiểm kê)"; continue; fi
+  if [[ ${#U[@]} -eq 0 ]]; then echo "(schema chưa có bảng nào cần kiểm kê)"; continue; fi
   SQL=$(printf '%s\nunion all\n' "${U[@]}"); SQL="select sec as \"nhóm\", item as \"mục\", n as \"số\" from (${SQL%union all*}) x(sec,item,n) order by 1,2"
   q -c "$SQL"
 done <<< "$COMPANIES"

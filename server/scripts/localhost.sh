@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."   # thư mục server/
 
 # Nạp cấu hình tuỳ chọn.
-if [ -f scripts/localhost.env ]; then
+if [[ -f scripts/localhost.env ]]; then
   set -a; . scripts/localhost.env; set +a
 fi
 
@@ -49,5 +49,5 @@ cat <<MSG
 ==================================================================
 MSG
 
-if [ "${1:-}" = "--no-serve" ]; then exit 0; fi
+if [[ "${1:-}" = "--no-serve" ]]; then exit 0; fi
 exec cargo run -p trinity-bin -- serve

@@ -12,7 +12,7 @@ import {
   setRefreshToken,
   clearTokens,
 } from './token-storage'
-import { logFrontendError } from './fe-logger'
+import { logFrontendError, NO_REFRESH_TOKEN } from './fe-logger'
 import { decodeJwtExpMs, decodeJwtIatMs } from './jwt-exp'
 import { isNoOrgAllowedPath } from './landing'
 import type { AuthMe, Company, OrgSummary, Role, User } from '../types/auth'
@@ -222,7 +222,7 @@ async function performTokenRefresh(): Promise<string> {
   isRefreshing = true
   try {
     const currentRefreshToken = getRefreshToken()
-    if (!currentRefreshToken) throw new Error('No refresh token')
+    if (!currentRefreshToken) throw new Error(NO_REFRESH_TOKEN)
     const data = await refreshTokens(currentRefreshToken)
     // Đăng xuất / đổi tổ chức trong lúc chờ: không ghi token mới (ghi lại là hồi sinh phiên vừa đăng xuất).
     if (isLoggingOut) throw new Error('Đang đăng xuất')
@@ -376,7 +376,7 @@ apiClient.interceptors.response.use(
     try {
       const currentRefreshToken = getRefreshToken()
       if (!currentRefreshToken) {
-        throw new Error('No refresh token')
+        throw new Error(NO_REFRESH_TOKEN)
       }
       const data = await refreshTokens(currentRefreshToken)
       if (isLoggingOut) {

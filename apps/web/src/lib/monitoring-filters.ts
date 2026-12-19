@@ -22,7 +22,7 @@ export function pathOnly(url: string | null | undefined): string {
   if (!url) return ''
   let path = stripQuery(url)
   try {
-    path = new URL(url, 'http://local.invalid').pathname
+    path = new URL(url, 'https://local.invalid').pathname
   } catch {
     /* giữ nguyên */
   }
@@ -87,6 +87,12 @@ export function scrubBreadcrumb<T extends { category?: string; message?: string;
     out.data = data
   }
   return out
+}
+
+/** Sự kiện Sentry chỉ mang một lỗi có message nằm trong `messages` (kết cục bình thường, không phải lỗi trang) ⇒ bỏ. */
+export function isIgnoredSentryEvent(event: SentryLikeEvent, messages: readonly string[]): boolean {
+  const values = event.exception?.values ?? []
+  return values.length > 0 && values.every((v) => typeof v.value === 'string' && messages.includes(v.value))
 }
 
 /** Dùng cho `beforeSend` / `beforeSendTransaction` của Sentry. */

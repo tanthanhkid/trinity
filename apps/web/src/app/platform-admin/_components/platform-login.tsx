@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { platformAdminApi, PlatformAdminError } from "@/lib/platform-admin-api"
+import { logFrontendError } from "@/lib/fe-logger"
 
 /**
  * Hai cách đăng nhập: (1) email quản trị ⇒ mã 8 số nhận qua email (email nào cũng nhận cùng một thông báo); (2) email + mật khẩu,
@@ -27,6 +28,10 @@ export function PlatformLogin({ onDone }: { onDone: (email: string) => void }) {
       if (!live) return
       setPasswordOn(m.password)
       if (m.password) setMode("password")
+    }).catch((e: unknown) => {
+      // Không đọc được phương thức: vẫn hiện form mã qua email (mặc định), và báo lỗi để biết máy chủ trục trặc.
+      if (live) setPasswordOn(false)
+      logFrontendError(e, { component: 'platform-login', context: 'methods' })
     })
     return () => {
       live = false

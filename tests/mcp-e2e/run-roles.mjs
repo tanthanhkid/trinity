@@ -10,6 +10,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assert, harness, loadConfig } from './lib.mjs';
 
+/** Thứ tự theo code unit (như `sort()` mặc định với chuỗi). */
+const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const cfg = loadConfig(process.argv[2] || process.env.MCP_CREDENTIALS || (console.error('Cần đường dẫn file credentials (đối số 1 hoặc biến MCP_CREDENTIALS)'), process.exit(2)));
 const { step, http, call, approveDraft, actor, oauthToken, connect, summary } = harness(cfg.BASE);
@@ -174,8 +177,8 @@ async function main() {
   });
   await step('TRƯỞNG NHÓM: thấy của mình + sale cấp dưới, KHÔNG thấy của sale nhóm khác', async () => {
     const l = await call(lead.mcp, 'list_records', { object: 'benh_nhan', search: TAG });
-    const got = ids(l).sort();
-    assert(JSON.stringify(got) === JSON.stringify([rec.sale, rec.lead].sort()), `thấy ${got}, mong ${rec.sale},${rec.lead}`);
+    const got = ids(l).sort(byCodeUnit);
+    assert(JSON.stringify(got) === JSON.stringify([rec.sale, rec.lead].sort(byCodeUnit)), `thấy ${got}, mong ${rec.sale},${rec.lead}`);
     const ok = await call(lead.mcp, 'get_record', { object: 'benh_nhan', id: rec.sale });
     const no = await call(lead.mcp, 'get_record', { object: 'benh_nhan', id: rec.sale2 });
     assert(!ok.isError && no.isError && /Không tìm thấy/.test(no.text), `${ok.text.slice(0, 100)} | ${no.text}`);
@@ -285,7 +288,7 @@ async function main() {
     const l2 = await call(sale2.mcp, 'list_records', { object: 'tasks', search: TAG });
     assert(!ids(l2).includes(r.result.card_id), 'sale2 thấy việc của sale');
   });
-  for (const a of [admin, lead, sale, sale2, low]) await a.mcp.close();
+  for (const a of [admin, lead, sale, sale2, low]) if (a) await a.mcp.close();
 }
 
 try {

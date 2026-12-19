@@ -53,7 +53,7 @@ export const CASES = [
       try {
         const t = await text(h.page)
         // Không được nói dối là "0 khách" / "Không có khách hàng" khi thật ra là không tải được.
-        const ok = /Không kết nối được máy chủ/.test(t) && (await visible(h.page.getByRole("button", { name: "Thử lại" }))) && !/Chưa có khách hàng nào|Không có khách hàng|0 khách/.test(t)
+        const ok = /Không kết nối được máy chủ/.test(t) && (await visible(h.page.getByRole("button", { name: "Thử lại" }))) && !/Chưa có khách hàng nào|Không có khách hàng|\b0 khách\b/.test(t)
         return { ok, actual: t.replace(/\s+/g, " ").slice(0, 160) }
       } finally { await h.close() }
     },

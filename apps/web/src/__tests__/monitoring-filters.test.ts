@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pathOnly, originOnly, scrubText, scrubPostHogEvent, scrubSentryEvent, scrubBreadcrumb, stripQuery } from '@/lib/monitoring-filters'
+import { pathOnly, originOnly, scrubText, scrubPostHogEvent, scrubSentryEvent, scrubBreadcrumb, stripQuery, isIgnoredSentryEvent } from '@/lib/monitoring-filters'
 
 describe('pathOnly', () => {
   it('bỏ query/hash, thay số và uuid bằng :id', () => {
@@ -73,5 +73,17 @@ describe('scrubSentryEvent', () => {
   })
   it('scrubBreadcrumb trả null cho console', () => {
     expect(scrubBreadcrumb({ category: 'console' })).toBeNull()
+  })
+})
+
+describe('isIgnoredSentryEvent', () => {
+  const NOISE = ['No refresh token']
+  it('bỏ sự kiện chỉ mang lỗi «No refresh token» (Sentry TRINITY-WEB-H)', () => {
+    expect(isIgnoredSentryEvent({ exception: { values: [{ value: 'No refresh token' }] } }, NOISE)).toBe(true)
+  })
+  it('giữ lỗi khác, sự kiện không có exception, hoặc lẫn lỗi khác', () => {
+    expect(isIgnoredSentryEvent({ exception: { values: [{ value: 'Boom' }] } }, NOISE)).toBe(false)
+    expect(isIgnoredSentryEvent({ message: 'No refresh token' }, NOISE)).toBe(false)
+    expect(isIgnoredSentryEvent({ exception: { values: [{ value: 'No refresh token' }, { value: 'Boom' }] } }, NOISE)).toBe(false)
   })
 })

@@ -18,7 +18,7 @@ function countUp(el: Element, from = 0) {
   if (!node || node.nodeType !== Node.TEXT_NODE || el.childNodes.length !== 1) return
   const text = (node.nodeValue || "").trim()
   if (!NUM_RE.test(text)) return
-  const to = parseInt(text.replace(/[.,]/g, ""), 10)
+  const to = Number.parseInt(text.replace(/[.,]/g, ""), 10)
   if (!(to > from) || to > 1e9 || counting.has(el)) return
   counting.add(el)
   const sep = text.includes(".") ? "." : text.includes(",") ? "," : ""
@@ -164,8 +164,8 @@ export function installAppMotion(): () => void {
       } else if (m.type === "characterData") {
         const el = m.target.parentElement
         if (el && !counting.has(el) && el.matches(COUNT_SEL) && m.oldValue && NUM_RE.test(m.oldValue.trim())) {
-          const old = parseInt(m.oldValue.replace(/[.,]/g, ""), 10)
-          const now = parseInt((m.target.nodeValue || "").replace(/[.,]/g, ""), 10)
+          const old = Number.parseInt(m.oldValue.replace(/[.,]/g, ""), 10)
+          const now = Number.parseInt((m.target.nodeValue || "").replace(/[.,]/g, ""), 10)
           // Chỉ khi React đổi số (không phải chính bước đếm của mình): đếm tiếp từ số cũ.
           if (now > old && now - old > 1) countUp(el, old)
         }

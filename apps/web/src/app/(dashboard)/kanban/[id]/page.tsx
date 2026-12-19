@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 export default function KanbanCardRoute() {
   const route = useRouteParams<"id">("/kanban/:id")
-  const id = route ? Number(route.id) : NaN
+  const id = route ? Number(route.id) : Number.NaN
   return (
     <PermissionGate permission="kanban.view">
       {route === null ? (

@@ -4,11 +4,13 @@
 import { BASE_URL, launch, mockApi, setOffline, signIn } from "./harness.mjs"
 import { handle } from "./fixtures.mjs"
 
+const DEFAULT_VIEWPORT = Object.freeze({ width: 1280, height: 800 })
+
 const json = (status, body) => () => ({ status, json: body })
 
 /** Mở trang với kịch bản API riêng; `scenario` là object sống — sửa giữa chừng để "chữa" lỗi (vd trước khi bấm Thử lại). */
-async function open(path, scenario = {}, viewport = { width: 1280, height: 800 }) {
-  const h = await launch({ viewport })
+async function open(path, scenario = {}, viewport = DEFAULT_VIEWPORT) {
+  const h = await launch({ viewport: { ...viewport } })
   try {
     await signIn(h.context)
     const api = await mockApi(h.cdp, (req) => handle(req, scenario))

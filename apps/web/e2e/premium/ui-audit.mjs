@@ -56,7 +56,7 @@ const focusSnapshot = () => {
   const el = document.activeElement
   if (!el || el === document.body) return null
   const st = getComputedStyle(el)
-  const ring = (st.outlineStyle !== "none" && parseFloat(st.outlineWidth) > 0) || (st.boxShadow && st.boxShadow !== "none")
+  const ring = (st.outlineStyle !== "none" && Number.parseFloat(st.outlineWidth) > 0) || (st.boxShadow && st.boxShadow !== "none")
   const label = (el.getAttribute("aria-label") || el.textContent || el.tagName).trim().replace(/\s+/g, " ").slice(0, 40)
   return { label, ring: Boolean(ring) }
 }

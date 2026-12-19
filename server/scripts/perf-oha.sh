@@ -5,7 +5,7 @@
 # Cần: bash, oha, curl, python3. PID: PID của `trinity serve` cùng máy; RSS lấy mẫu mỗi giây bằng `ps -o rss=`.
 # Token chỉ nằm trong biến shell và tiêu đề gửi đi, KHÔNG in ra. Bị giới hạn đăng nhập thì chờ rồi chạy lại.
 set -euo pipefail
-[ $# -ge 3 ] || { echo "dùng: $0 BASE_URL EMAIL PASS [PID]" >&2; exit 2; }
+[[ $# -ge 3 ]] || { echo "dùng: $0 BASE_URL EMAIL PASS [PID]" >&2; exit 2; }
 BASE="${1%/}"; EMAIL="$2"; PASS="$3"; PID="${4:-}"
 LEVELS="${LEVELS:-50 200 400}"; DURATION="${DURATION:-30s}"; WARMUP="${WARMUP:-3s}"; PATH_URL="${PATH_URL:-/api/v1/contacts}"
 command -v oha >/dev/null || { echo "thiếu oha (brew install oha)" >&2; exit 2; }
@@ -23,7 +23,7 @@ sys.exit(1)') || { echo "đăng nhập lỗi (không lấy được token)" >&2;
 rss_peak() { # $1=tệp mẫu → in MB đỉnh
   sort -n "$1" | tail -1 | awk '{printf "%.0f", $1/1024}'
 }
-[ -n "$PID" ] && echo "RSS nghỉ: $(( $(ps -o rss= -p "$PID" | tr -d ' ') / 1024 )) MB (PID $PID)"
+[[ -n "$PID" ]] && echo "RSS nghỉ: $(( $(ps -o rss= -p "$PID" | tr -d ' ') / 1024 )) MB (PID $PID)"
 echo "máy: $(uname -sm), đo $DURATION/mức, $PATH_URL"
 printf '%-6s %9s %9s %9s %9s %9s %9s\n' conc rps p50_ms p95_ms p99_ms loi RSS_dinh_MB
 
@@ -31,13 +31,13 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 for c in $LEVELS; do
   oha -z "$WARMUP" -c "$c" --no-tui -H "Authorization: Bearer $TOKEN" "$BASE$PATH_URL" >/dev/null 2>&1 || true
   : > "$tmp/rss"
-  if [ -n "$PID" ]; then
+  if [[ -n "$PID" ]]; then
     ( while kill -0 $$ 2>/dev/null; do ps -o rss= -p "$PID" 2>/dev/null | tr -d ' ' >> "$tmp/rss" || true; sleep 1; done ) &
     sampler=$!
   fi
   oha -z "$DURATION" -c "$c" --no-tui --output-format json -H "Authorization: Bearer $TOKEN" "$BASE$PATH_URL" > "$tmp/out.json" 2>/dev/null || true
-  [ -n "${sampler:-}" ] && { kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; unset sampler; }
-  rss="-"; [ -n "$PID" ] && [ -s "$tmp/rss" ] && rss=$(rss_peak "$tmp/rss")
+  [[ -n "${sampler:-}" ]] && { kill "$sampler" 2>/dev/null || true; wait "$sampler" 2>/dev/null || true; unset sampler; }
+  rss="-"; [[ -n "$PID" ]] && [[ -s "$tmp/rss" ]] && rss=$(rss_peak "$tmp/rss")
   python3 - "$tmp/out.json" "$c" "$rss" <<'PY'
 import json,sys
 f,c,rss=sys.argv[1:4]

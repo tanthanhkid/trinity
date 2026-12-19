@@ -26,7 +26,7 @@ function shouldSkipReload(): boolean {
   try {
     const at = sessionStorage.getItem(RELOAD_GUARD_KEY)
     if (!at) return false
-    return Date.now() - parseInt(at, 10) < RELOAD_GUARD_MS
+    return Date.now() - Number.parseInt(at, 10) < RELOAD_GUARD_MS
   } catch {
     return false
   }

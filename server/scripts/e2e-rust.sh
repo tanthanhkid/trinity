@@ -20,7 +20,7 @@ RUN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/trinity-e2e.XXXXXX")"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/trinity/target}"
 export PATH="$HOME/.cargo/bin:$PATH"
 
-projects=("$@"); [ ${#projects[@]} -gt 0 ] || projects=(smoke rbac-ui rbac-api static-web)
+projects=("$@"); [[ ${#projects[@]} -gt 0 ]] || projects=(smoke rbac-ui rbac-api static-web)
 
 cleanup() {
   psql "$PG_URL" -qc "DROP DATABASE IF EXISTS \"$DB_NAME\" WITH (FORCE)" >/dev/null 2>&1 || true
@@ -29,14 +29,14 @@ cleanup() {
 trap cleanup EXIT
 
 # 1. Web tĩnh.
-if [ -n "${E2E_REBUILD_WEB:-}" ] || [ ! -f "$WEB_DIR/out/index.html" ]; then
+if [[ -n "${E2E_REBUILD_WEB:-}" ]] || [[ ! -f "$WEB_DIR/out/index.html" ]]; then
   echo "== dựng web tĩnh"
   (cd "$ROOT" && pnpm --filter @trinity/rbac --filter @trinity/utils --filter @trinity/storage --filter @trinity/logger build)
   (cd "$WEB_DIR" && pnpm build:export)
 fi
 
 # 2. Binary (chép ra chỗ riêng để build khác không đè khi đang chạy).
-if [ -z "${E2E_RUST_BIN:-}" ]; then
+if [[ -z "${E2E_RUST_BIN:-}" ]]; then
   echo "== dựng binary"
   (cd "$SERVER_DIR" && scripts/cargo-q build -p trinity-bin)
   cp "$CARGO_TARGET_DIR/debug/trinity" "$RUN_DIR/trinity"

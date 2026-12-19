@@ -22,6 +22,7 @@ import {
 } from './types'
 import { htmlToPlain } from './plain-text'
 import { safeBlobUrl } from './safe-blob-url'
+import { trimEndWsNbsp } from '@/lib/text-scan'
 
 export const MAX_IMAGES = 10
 export const MAX_VIDEOS = 5
@@ -171,7 +172,7 @@ export function PostComposer() {
       fd.append('category', category)
       // Chỉ có media → gửi content rỗng (BE cho phép).
       // Bỏ &nbsp;/khoảng trắng thừa ở cuối do editor sinh.
-      fd.append('content', contentEmpty ? '' : content.replace(/(?:&nbsp;|\s)+$/gi, ''))
+      fd.append('content', contentEmpty ? '' : trimEndWsNbsp(content))
       // Nén từng ảnh trước khi upload
       let requestBytes = totalVideoBytes
       for (let i = 0; i < images.length; i++) {

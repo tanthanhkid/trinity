@@ -6,7 +6,7 @@
  * trái = nội dung (mô tả/nhãn/người phụ trách/checklist/đính kèm), cột phải
  * = lịch sử + bình luận.
  */
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { MentionEditor } from "@/components/refs/mention-editor"
 import { toast } from "sonner"
@@ -66,6 +66,7 @@ interface KanbanCardDialogProps {
 
 export function KanbanCardDialog({ cardId, onClose, onDeleted }: KanbanCardDialogProps) {
   const { user } = useAuth()
+  const fid = useId()
   const { can, isAdmin } = usePermissions()
   const { data: card, isLoading, isError } = useKanbanCard(cardId)
   // Callback qua ref — KHÔNG đưa `onClose` vào deps của effect.
@@ -190,7 +191,7 @@ export function KanbanCardDialog({ cardId, onClose, onDeleted }: KanbanCardDialo
                 {/* Hàng nhãn/người phụ trách/hạn/ưu tiên — mirror badge dưới tiêu đề của Trello */}
                 <div className="grid gap-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">Nhãn</label>
+                    <p className="mb-1 block text-xs font-medium text-muted-foreground">Nhãn</p>
                     <KanbanLabelPicker
                       boardId={card.board_id}
                       labelDefs={labelDefs}
@@ -221,7 +222,7 @@ export function KanbanCardDialog({ cardId, onClose, onDeleted }: KanbanCardDialo
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">Người phụ trách</label>
+                    <p className="mb-1 block text-xs font-medium text-muted-foreground">Người phụ trách</p>
                     <KanbanMultiUserPicker
                       value={card.assignee_ids}
                       onChange={(assignee_ids) => patch({ assignee_ids })}
@@ -231,9 +232,10 @@ export function KanbanCardDialog({ cardId, onClose, onDeleted }: KanbanCardDialo
 
                 <div className="grid gap-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">Hạn xử lý</label>
+                    <label htmlFor={`${fid}-due`} className="mb-1 block text-xs font-medium text-muted-foreground">Hạn xử lý</label>
                     <div className="flex items-center gap-2">
                       <VnDateTimeInput
+                        id={`${fid}-due`}
                         ariaLabel="Hạn xử lý"
                         value={isoToVnLocal(card.due_at)}
                         onChange={(next) =>
@@ -261,7 +263,7 @@ export function KanbanCardDialog({ cardId, onClose, onDeleted }: KanbanCardDialo
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-muted-foreground">Mức ưu tiên</label>
+                    <p className="mb-1 block text-xs font-medium text-muted-foreground">Mức ưu tiên</p>
                     <div className="flex flex-wrap gap-1.5">
                       {KANBAN_PRIORITIES.map((p) => (
                         <button
@@ -282,7 +284,7 @@ export function KanbanCardDialog({ cardId, onClose, onDeleted }: KanbanCardDialo
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-muted-foreground">Khách hàng</label>
+                  <p className="mb-1 block text-xs font-medium text-muted-foreground">Khách hàng</p>
                   {canLinkContact ? (
                     <KanbanContactPicker
                       value={card.contact_id}
@@ -304,7 +306,7 @@ export function KanbanCardDialog({ cardId, onClose, onDeleted }: KanbanCardDialo
 
                 <div>
                   <div className="mb-1 flex items-center justify-between">
-                    <label className="text-xs font-medium text-muted-foreground">Mô tả</label>
+                    <span className="text-xs font-medium text-muted-foreground">Mô tả</span>
                     <Button
                       type="button"
                       variant="ghost"

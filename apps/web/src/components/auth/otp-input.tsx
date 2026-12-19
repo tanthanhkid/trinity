@@ -30,7 +30,7 @@ export function OtpInput({
   const digits = Array.from({ length }, (_, i) => (/\d/.test(value[i] ?? "") ? value[i] : ""))
 
   function emit(next: string[]) {
-    const v = next.map((d) => d || " ").join("").replace(/\s+$/, "")
+    const v = next.map((d) => d || " ").join("").trimEnd()
     onChange(v)
     if (isCompleteCode(v, length)) onComplete?.(v)
   }

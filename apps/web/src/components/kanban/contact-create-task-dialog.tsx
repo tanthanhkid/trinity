@@ -7,7 +7,7 @@
  * endpoint mới. Bảng/Cột chọn bằng `InlineSelect` dùng chung (dropdown inline,
  * không portal); Hạn xử lý dùng `VnDateTimeInput` (dd/mm/yyyy HH:mm).
  */
-import { useEffect, useMemo } from "react"
+import { useEffect, useId, useMemo } from "react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
@@ -72,6 +72,7 @@ export function ContactCreateTaskDialog({ open, onClose, contactId, contactName 
   const { register, handleSubmit, watch, setValue, reset, formState: { errors } } =
     useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: EMPTY })
   const createCard = useCreateKanbanCard()
+  const fid = useId()
   const { data: boards = [] } = useKanbanBoards()
   const activeBoards = useMemo(() => boards.filter((b) => b.is_active), [boards])
   const boardId = watch("board_id")
@@ -132,8 +133,9 @@ export function ContactCreateTaskDialog({ open, onClose, contactId, contactName 
             <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className={LABEL_CLASS}>Bảng</label>
+                  <label htmlFor={`${fid}-board`} className={LABEL_CLASS}>Bảng</label>
                   <InlineSelect<number>
+                    id={`${fid}-board`}
                     options={activeBoards.map((b) => ({ value: b.id, label: b.name }))}
                     value={boardId > 0 ? boardId : null}
                     onChange={(v) => {
@@ -145,8 +147,9 @@ export function ContactCreateTaskDialog({ open, onClose, contactId, contactName 
                   />
                 </div>
                 <div>
-                  <label className={LABEL_CLASS}>Cột</label>
+                  <label htmlFor={`${fid}-col`} className={LABEL_CLASS}>Cột</label>
                   <InlineSelect<number>
+                    id={`${fid}-col`}
                     options={columns.map((c) => ({ value: c.id, label: c.name }))}
                     value={watch("column_id") > 0 ? watch("column_id") : null}
                     onChange={(v) => setValue("column_id", v ?? 0, { shouldValidate: true })}
@@ -157,22 +160,22 @@ export function ContactCreateTaskDialog({ open, onClose, contactId, contactName 
                 </div>
               </div>
               <div>
-                <label className={LABEL_CLASS}>Tiêu đề</label>
-                <Input autoFocus placeholder="VD: Liên hệ lại khách hàng" {...register("title")} />
+                <label htmlFor={`${fid}-title`} className={LABEL_CLASS}>Tiêu đề</label>
+                <Input id={`${fid}-title`} autoFocus placeholder="VD: Liên hệ lại khách hàng" {...register("title")} />
                 {errors.title && <p className="mt-1 text-xs text-destructive">{errors.title.message}</p>}
               </div>
               <div>
-                <label className={LABEL_CLASS}>Mô tả</label>
-                <Textarea rows={3} {...register("description")} />
+                <label htmlFor={`${fid}-desc`} className={LABEL_CLASS}>Mô tả</label>
+                <Textarea id={`${fid}-desc`} rows={3} {...register("description")} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className={LABEL_CLASS}>Hạn xử lý</label>
-                  <VnDateTimeInput value={watch("due_date")} onChange={(v) => setValue("due_date", v)} ariaLabel="Hạn xử lý" />
+                  <label htmlFor={`${fid}-due`} className={LABEL_CLASS}>Hạn xử lý</label>
+                  <VnDateTimeInput id={`${fid}-due`} value={watch("due_date")} onChange={(v) => setValue("due_date", v)} ariaLabel="Hạn xử lý" />
                 </div>
                 <div>
-                  <label className={LABEL_CLASS}>Người phụ trách</label>
-                  <KanbanUserPicker value={watch("assignee_id")} onChange={(id) => setValue("assignee_id", id)} />
+                  <label htmlFor={`${fid}-assignee`} className={LABEL_CLASS}>Người phụ trách</label>
+                  <KanbanUserPicker id={`${fid}-assignee`} value={watch("assignee_id")} onChange={(id) => setValue("assignee_id", id)} />
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5">

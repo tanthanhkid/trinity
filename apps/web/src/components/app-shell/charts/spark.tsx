@@ -1,6 +1,7 @@
 import { useId } from "react"
 import { cn } from "@/lib/utils"
 import { formatDate } from '@/lib/format'
+import { groupThousands } from '@/lib/text-scan'
 
 /* =============================================================================
  * Đường xu hướng 14 ngày trong thẻ chỉ số (cao 56px), dữ liệu từ endpoint
@@ -39,7 +40,7 @@ const PAD_TOP = 6 // chừa chỗ cho nét vẽ ở đỉnh, không bị cắt n
  * phục vụ `aria-label` nên tự nhóm là đủ và tất định.
  */
 function groupVn(v: number): string {
-  return String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")
+  return groupThousands(String(Math.round(v)), ".")
 }
 
 /** Đường gấp khúc làm mượt bằng Catmull-Rom → Bézier, giống nét của bản mẫu. */

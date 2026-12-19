@@ -15,6 +15,8 @@ interface KanbanUserPickerProps {
   onChange: (userId: number | null) => void
   disabled?: boolean
   placeholder?: string
+  /** id gắn vào ô nhập — để `<label htmlFor>` trỏ tới. */
+  id?: string
 }
 
 export function KanbanUserPicker({
@@ -22,6 +24,7 @@ export function KanbanUserPicker({
   onChange,
   disabled = false,
   placeholder = "Chọn người phụ trách…",
+  id,
 }: KanbanUserPickerProps) {
   const { data: roster = [], isLoading } = useKanbanUserRoster()
   const [search, setSearch] = useState("")
@@ -43,6 +46,7 @@ export function KanbanUserPicker({
   return (
     <div className="relative w-full">
       <Input
+        id={id}
         placeholder={isLoading ? "Đang tải…" : placeholder}
         value={displayValue}
         disabled={disabled || isLoading}

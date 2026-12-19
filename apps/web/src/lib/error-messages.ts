@@ -1,4 +1,5 @@
 import axios from "axios"
+import { trimEndPunct } from "@/lib/text-scan"
 
 /* =============================================================================
  * Bảng thông điệp lỗi dùng chung (xem docs/TRANG-THAI.md mục "Chữ lỗi").
@@ -88,11 +89,10 @@ export function serverSentence(err: unknown): string | null {
 
 /** Bỏ đuôi "vui lòng thử lại" của câu màn hình truyền vào — phần gợi ý đã có trong bảng, tránh nói hai lần. */
 const stripRetryTail = (s: string) =>
-  s
-    .replace(/[,.;:\s—-]*(vui lòng\s+|bạn\s+)?thử(\s+bấm)?\s+lại(\s+sau(\s+(ít|vài)\s+(giây|phút))?)?[.!…]*\s*$/i, "")
-    // Bỏ dấu câu cuối để ghép ": <nguyên nhân>" không thành ".:" (Codex P2 ở #52).
-    .replace(/[\s.,;:!…—-]+$/u, "")
-    .trim()
+  // Bỏ dấu câu cuối để ghép ": <nguyên nhân>" không thành ".:" (Codex P2 ở #52).
+  trimEndPunct(
+    s.replace(/[,.;:\s—-]*(vui lòng\s+|bạn\s+)?thử(\s+bấm)?\s+lại(\s+sau(\s+(ít|vài)\s+(giây|phút))?)?[.!…]*\s*$/i, ""),
+  ).trim()
 
 /**
  * Câu lỗi cho người dùng: "<việc không làm được>: <chuyện gì>. <cách sửa>".

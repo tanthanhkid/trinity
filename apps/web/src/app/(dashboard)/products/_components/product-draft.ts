@@ -4,6 +4,7 @@
  * `code` và `project_id` không có trong payload sửa (BE khoá) nên không nằm trong bản nháp.
  */
 import type { Product, UpdateProductPayload } from "@/types/product"
+import { groupThousands } from "@/lib/text-scan"
 
 export const DESCRIPTION_MAX = 2000
 export const PRICE_MAX = 1_000_000_000_000
@@ -139,7 +140,7 @@ export function hasErrors(e: DraftErrors): boolean {
 
 /** "1250000" → "1.250.000". */
 export function groupDigits(d: string): string {
-  return d.replace(/\B(?=(\d{3})+(?!\d))/g, ".")
+  return groupThousands(d, ".")
 }
 
 export function digitsOnly(v: string): string {

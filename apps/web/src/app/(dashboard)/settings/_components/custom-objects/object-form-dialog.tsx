@@ -17,7 +17,7 @@ import type { CustomObjectDef } from "@/types/custom-objects"
 
 /** Bỏ dấu tiếng Việt → slug a-z0-9_ (khoá URL của tính năng). */
 export function slugifyObjectKey(label: string): string {
-  const base = label.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "")
+  const base = label.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/đ/gi, "d").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")
   return (/^[a-z]/.test(base) ? base : `x_${base}`).slice(0, 48)
 }
 

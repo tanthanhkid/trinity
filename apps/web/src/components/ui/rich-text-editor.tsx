@@ -182,6 +182,7 @@ export function RichTextEditor({
       )}
     >
       <div
+        role="presentation"
         className="flex flex-wrap items-center gap-1 border-b bg-muted/40 px-2 py-1.5 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[scrollbar-width:none] max-sm:[&::-webkit-scrollbar]:hidden"
         onMouseDown={preventBlur}
       >

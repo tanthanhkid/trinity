@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { toast } from "sonner"
 import {
   Dialog,
@@ -30,6 +30,7 @@ export function KanbanColumnFormDialog({
   column,
 }: KanbanColumnFormDialogProps) {
   const isEdit = column != null
+  const fid = useId()
   const create = useCreateKanbanColumn(boardId)
   const update = useUpdateKanbanColumn(boardId)
   const [name, setName] = useState("")
@@ -77,18 +78,19 @@ export function KanbanColumnFormDialog({
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Tên cột</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-name`}>Tên cột</label>
+            <Input id={`${fid}-name`} value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Màu (hex, tuỳ chọn)</label>
-            <Input value={color} onChange={(e) => setColor(e.target.value)} placeholder="#198754" />
+            <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-color`}>Màu (hex, tuỳ chọn)</label>
+            <Input id={`${fid}-color`} value={color} onChange={(e) => setColor(e.target.value)} placeholder="#198754" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+            <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-wip`}>
               Giới hạn WIP (chỉ cảnh báo)
             </label>
             <Input
+              id={`${fid}-wip`}
               type="number"
               value={wipLimit}
               onChange={(e) => setWipLimit(e.target.value)}

@@ -123,6 +123,6 @@ export function slugifyValue(label: string): string {
     .replace(/đ/gi, 'd')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
+    .replace(/^_|_$/g, '') // bước trên đã gộp "_" liền nhau
     .slice(0, 64)
 }

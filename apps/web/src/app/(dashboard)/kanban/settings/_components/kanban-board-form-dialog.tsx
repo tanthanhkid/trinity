@@ -1,7 +1,7 @@
 "use client"
 
 /** Tạo/Sửa board (Admin/Owner). Mọi thành viên thấy mọi board của tổ chức — không còn chọn vai trò được thấy. */
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { toast } from "sonner"
 import {
   Dialog,
@@ -25,6 +25,7 @@ interface KanbanBoardFormDialogProps {
 
 export function KanbanBoardFormDialog({ open, onOpenChange, board }: KanbanBoardFormDialogProps) {
   const isEdit = board != null
+  const fid = useId()
   const create = useCreateKanbanBoard()
   const update = useUpdateKanbanBoard()
   const [name, setName] = useState("")
@@ -69,18 +70,18 @@ export function KanbanBoardFormDialog({ open, onOpenChange, board }: KanbanBoard
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Tên board</label>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-name`}>Tên board</label>
+            <Input id={`${fid}-name`} value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Mô tả</label>
-            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
+            <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-desc`}>Mô tả</label>
+            <Textarea id={`${fid}-desc`} value={description} onChange={(e) => setDescription(e.target.value)} rows={2} />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+            <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-prefix`}>
               Tiền tố mã card (vd "CV-")
             </label>
-            <Input value={cardPrefix} onChange={(e) => setCardPrefix(e.target.value)} />
+            <Input id={`${fid}-prefix`} value={cardPrefix} onChange={(e) => setCardPrefix(e.target.value)} />
           </div>
         </div>
         <DialogFooter>

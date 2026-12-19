@@ -89,6 +89,12 @@ export function scrubBreadcrumb<T extends { category?: string; message?: string;
   return out
 }
 
+/** Sự kiện Sentry chỉ mang một lỗi có message nằm trong `messages` (kết cục bình thường, không phải lỗi trang) ⇒ bỏ. */
+export function isIgnoredSentryEvent(event: SentryLikeEvent, messages: readonly string[]): boolean {
+  const values = event.exception?.values ?? []
+  return values.length > 0 && values.every((v) => typeof v.value === 'string' && messages.includes(v.value))
+}
+
 /** Dùng cho `beforeSend` / `beforeSendTransaction` của Sentry. */
 export function scrubSentryEvent<T extends SentryLikeEvent>(event: T): T {
   if (event.request) {

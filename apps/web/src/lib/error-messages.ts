@@ -87,12 +87,33 @@ export function serverSentence(err: unknown): string | null {
   return parts.length ? [...new Set(parts)].join("; ") : null
 }
 
+/** Đuôi "thử [bấm] lại [sau [ít|vài] giây|phút]" — neo ^…$ nên chỉ thử đúng một vị trí (không backtracking theo độ dài câu). */
+const RETRY_TAIL_RE = /^thử(?:\s+bấm)?\s+lại(?:\s+sau(?:\s+(?:ít|vài)\s+(?:giây|phút))?)?[.!…]*\s*$/i
+const RETRY_WORD_RE = /thử/gi
+const RETRY_PREFIXES = ["vui lòng", "bạn"]
+const TAIL_SEPARATOR = /[,.;:\s—-]/
+const WHITESPACE = /\s/
+
+/** Cắt đuôi "[vui lòng|bạn] thử lại…" (kèm dấu câu/khoảng trắng đứng trước); không có thì trả nguyên câu. */
+function cutRetryTail(s: string): string {
+  // Đuôi phải chạy tới hết câu ⇒ chỉ chữ "thử" cuối cùng có thể khớp.
+  const start = [...s.matchAll(RETRY_WORD_RE)].pop()?.index
+  if (start === undefined || !RETRY_TAIL_RE.test(s.slice(start))) return s
+  let end = start
+  let ws = end
+  while (ws > 0 && WHITESPACE.test(s[ws - 1])) ws--
+  if (ws < end) {
+    const prefix = RETRY_PREFIXES.find((p) => ws >= p.length && s.slice(ws - p.length, ws).toLowerCase() === p)
+    if (prefix) end = ws - prefix.length
+  }
+  while (end > 0 && TAIL_SEPARATOR.test(s[end - 1])) end--
+  return s.slice(0, end)
+}
+
 /** Bỏ đuôi "vui lòng thử lại" của câu màn hình truyền vào — phần gợi ý đã có trong bảng, tránh nói hai lần. */
 const stripRetryTail = (s: string) =>
   // Bỏ dấu câu cuối để ghép ": <nguyên nhân>" không thành ".:" (Codex P2 ở #52).
-  trimEndPunct(
-    s.replace(/[,.;:\s—-]*(vui lòng\s+|bạn\s+)?thử(\s+bấm)?\s+lại(\s+sau(\s+(ít|vài)\s+(giây|phút))?)?[.!…]*\s*$/i, ""),
-  ).trim()
+  trimEndPunct(cutRetryTail(s)).trim()
 
 /**
  * Câu lỗi cho người dùng: "<việc không làm được>: <chuyện gì>. <cách sửa>".

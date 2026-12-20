@@ -129,7 +129,7 @@ export function MentionEditor({ id, value, onChange, invalid, placeholder, rows 
   return (
     <div className="relative">
       <div
-        ref={ref} id={id} role="textbox" tabIndex={disabled ? undefined : 0} aria-multiline="true" aria-invalid={invalid || undefined} aria-autocomplete="list"
+        ref={ref} id={id} role="textbox" tabIndex={0} aria-disabled={disabled || undefined} aria-multiline="true" aria-invalid={invalid || undefined} aria-autocomplete="list"
         aria-controls={q ? listId : undefined} aria-activedescendant={q && items.length ? `${listId}-${active}` : undefined}
         aria-placeholder={placeholder} contentEditable={!disabled} suppressContentEditableWarning data-testid="mention-editor"
         className={cn("w-full whitespace-pre-wrap break-words rounded-lg border border-input bg-transparent px-3 py-2 text-base outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive md:text-sm", disabled && "cursor-not-allowed opacity-50")}

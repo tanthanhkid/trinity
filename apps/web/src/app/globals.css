@@ -501,6 +501,20 @@
   .border-brand { border-color: var(--brand-green-700); }
 }
 
+/* Thẻ bấm được (ShellListCard, thẻ Khách hàng): một <button> phủ kín thẻ (`CardOpenButton`) nhận chuột/chạm/bàn phím;
+   phần chữ của thẻ để chuột xuyên qua tới nút đó, còn control con (link, nút, ô chọn…) vẫn bấm riêng được. */
+@layer utilities {
+  /* isolation: nút phủ (z-index âm) nằm dưới nội dung nhưng trên nền thẻ ⇒ control con nhận chạm trước nút phủ. */
+  .click-card {
+    position: relative;
+    isolation: isolate;
+    pointer-events: none;
+  }
+  .click-card :is(a, button, input, label, select, textarea, summary, [role="button"], [role="checkbox"], [tabindex]) {
+    pointer-events: auto;
+  }
+}
+
 /* «Ánh xanh» — utility gradient + chữ. Tên bắt đầu `ax-` (KHÔNG `bg-…`) để `tailwind-merge`
    không coi là màu nền rồi gộp mất khi đứng cạnh `bg-card`/`bg-ax-surface`. Dùng được với
    biến thể: `hover:ax-grad-primary-hover`, `max-lg:ax-page`… */

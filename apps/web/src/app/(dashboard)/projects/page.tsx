@@ -277,7 +277,7 @@ function ProjectMobileCard({
 }) {
   const router = useRouter()
   return (
-    <ShellListCard onClick={() => router.push(`/projects/${p.id}`)}>
+    <ShellListCard onClick={() => router.push(`/projects/${p.id}`)} openLabel={`Mở dự án ${p.name}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-medium">{p.name}</p>

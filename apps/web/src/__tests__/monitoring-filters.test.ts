@@ -23,6 +23,21 @@ describe('scrubText / stripQuery', () => {
     expect(scrubText('lỗi a.b@x.vn và 0901 234 567, mã 500')).toBe('lỗi [email] và [phone], mã 500')
     expect(stripQuery('/a/b?c=d#e')).toBe('/a/b')
   })
+
+  it('email: nhiều email, email dính nhau, "@" không có phần tên', () => {
+    expect(scrubText('gửi a@b.vn, c_d+1@x.co.uk')).toBe('gửi [email], [email]')
+    expect(scrubText('a@b.com_x@y.z')).toBe('[email][email]')
+    expect(scrubText('@b.com@c.d')).toBe('@[email]')
+    expect(scrubText('x @b.com và a@b.c@d.e')).toBe('x @b.com và [email]@d.e')
+  })
+
+  it('chuỗi dài không có email vẫn chạy nhanh (không backtracking)', () => {
+    const long = 'a'.repeat(200_000)
+    const t0 = performance.now()
+    expect(scrubText(long)).toBe(long)
+    expect(scrubText(`${long}@`)).toBe(`${long}@`)
+    expect(performance.now() - t0).toBeLessThan(1000)
+  })
 })
 
 describe('scrubPostHogEvent', () => {

@@ -7,6 +7,7 @@ import { formatDate, formatPhone } from "@/lib/format"
 import { EmployeeCell } from "@/components/employee-cell"
 import { ShellCheckbox as Checkbox } from "@/components/app-shell/checkbox"
 import { ShellAvatar } from "@/components/app-shell/avatar"
+import { CardOpenButton } from "@/components/app-shell/list-card"
 import { LEAD_LABEL_TEXT } from "@/components/lead-score-badge"
 import { resolveV2StageBadgeStyle } from "@/lib/contact-stage-badge"
 import { cn } from "@/lib/utils"
@@ -168,7 +169,8 @@ export const ContactRow = memo(function ContactRow({
         <div className="flex min-w-0 max-w-[300px] items-center gap-2.5">
           <ShellAvatar name={c.full_name} size="md" className="text-sm" />
           <div className="min-w-0">
-            <div className="truncate font-medium text-foreground" title={c.full_name || undefined}>{c.full_name || "—"}</div>
+            {/* Nút không tự xử lý bấm: Enter/Space/bấm nổi lên `onClick` của dòng ⇒ dòng mở được bằng bàn phím. */}
+            <button type="button" className="block max-w-full truncate text-left font-medium text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]" title={c.full_name || undefined}>{c.full_name || "—"}</button>
             {sub && <div className="truncate text-sm text-muted-foreground" title={sub}>{sub}</div>}
           </div>
         </div>
@@ -221,16 +223,13 @@ export const ContactCard = memo(function ContactCard({
   const sub = contactSubline(c)
   return (
     <div
-      onClick={() => onNavigate(c.id)}
       data-selected={selected || undefined}
-      className="cursor-pointer space-y-2 border-b border-[var(--border)] px-4 py-3 text-sm last:border-b-0 active:bg-[var(--muted)] data-[selected]:bg-[var(--color-app-primary-soft)]"
+      className="click-card space-y-2 border-b border-[var(--border)] px-4 py-3 text-sm last:border-b-0 active:bg-[var(--muted)] data-[selected]:bg-[var(--color-app-primary-soft)]"
     >
+      <CardOpenButton label={`Mở khách hàng ${c.full_name || formatPhone(c.phone)}`} onClick={() => onNavigate(c.id)} />
       <div className="flex items-center gap-2.5">
         {showSelection && (
-          <label
-            className="-my-2 -ml-3 flex min-h-11 min-w-11 cursor-pointer items-center justify-center"
-            onClick={(e) => e.stopPropagation()}
-          >
+          <label className="-my-2 -ml-3 flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
             <Checkbox
               checked={selected}
               onCheckedChange={(v) => onToggleSelected(c.id, v === true)}

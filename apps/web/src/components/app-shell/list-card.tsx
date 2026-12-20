@@ -4,6 +4,8 @@ import { cn } from "@/lib/utils"
 /**
  * Nút trong suốt phủ kín thẻ bấm được (thẻ cha phải có class `click-card`): thẻ mở bằng chuột, chạm,
  * Tab + Enter/Space như một nút thật, mà link/nút/ô chọn con vẫn bấm riêng được (không lồng control vào nút).
+ * Nút nằm DƯỚI nội dung (z-index âm trong thẻ `isolation: isolate`): chữ để chuột xuyên qua xuống nút, control con
+ * vẽ trên nút nên nhận chạm trước.
  */
 export function CardOpenButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
@@ -11,7 +13,7 @@ export function CardOpenButton({ label, onClick }: { label: string; onClick: () 
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="absolute inset-0 !m-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+      className="absolute inset-0 -z-10 !m-0 cursor-pointer rounded-[inherit] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     />
   )
 }

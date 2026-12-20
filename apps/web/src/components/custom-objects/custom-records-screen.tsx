@@ -229,7 +229,7 @@ export function CustomRecordsScreen({ def, view }: { def: CustomObjectDef; view?
                 <Card><ShellEmptyState module={`custom_${def.key}`} icon={Icon} title={q || filterCount ? "Không có kết quả" : `Chưa có ${def.label.toLowerCase()} nào`} /></Card>
               )}
               {rows.map((r) => (
-                <ShellListCard key={r.id} onClick={() => router.push(`/x/${def.key}/${r.id}`)}>
+                <ShellListCard key={r.id} onClick={() => router.push(`/x/${def.key}/${r.id}`)} openLabel={`Mở ${r.title}`}>
                   <p className="flex items-center gap-2 text-base font-semibold"><RecordCode code={r.code} />{r.title}</p>
                   {listFields.filter((f) => !f.is_title).slice(0, 4).map((f) => (
                     <ShellListCardRow key={f.key} label={f.label} value={<CustomFieldValue field={f} record={r} />} />

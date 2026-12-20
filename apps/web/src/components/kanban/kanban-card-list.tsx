@@ -226,7 +226,7 @@ function CardMobileItem({
   const column = lookups.column(card.board_id, card.column_id)
   const priority = kanbanPriorityLabel(card.priority)
   return (
-    <ShellListCard onClick={() => onOpenCard(card.id)}>
+    <ShellListCard onClick={() => onOpenCard(card.id)} openLabel={`Mở thẻ ${card.title}`}>
       <p className="font-medium">{card.title}</p>
       {showBoardColumn && (
         <ShellListCardRow

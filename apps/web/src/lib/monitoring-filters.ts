@@ -2,13 +2,33 @@
  * Hàm lọc thuần cho Sentry/PostHog phía trình duyệt: không phụ thuộc SDK, không chạm DOM.
  * Mục tiêu: không có email, số điện thoại, query string hay mã số bản ghi nào rời khỏi trình duyệt.
  */
-const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
+
+/** "@tên-miền" — bắt đầu bằng ký tự cố định nên quét tuyến tính; phần trước "@" lùi tay ở `scrubEmails`. */
+const EMAIL_DOMAIN_RE = /@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g
+const EMAIL_LOCAL_CHAR = /[A-Za-z0-9._%+-]/
 const PHONE_RE = /\+?\d[\d\s().-]{6,}\d/g
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/**
+ * Thay mọi email bằng `[email]` — cùng kết quả với regex `[A-Za-z0-9._%+-]+@<tên-miền>` quét từ trái,
+ * nhưng không backtracking: tìm "@tên-miền" rồi lùi qua phần tên (không lùi vào đoạn đã thay).
+ */
+function scrubEmails(text: string): string {
+  let out = ''
+  let last = 0
+  for (const m of text.matchAll(EMAIL_DOMAIN_RE)) {
+    const at = m.index
+    let start = at
+    while (start > last && EMAIL_LOCAL_CHAR.test(text[start - 1])) start--
+    if (start === at) continue
+    out += text.slice(last, start) + '[email]'
+    last = at + m[0].length
+  }
+  return out + text.slice(last)
+}
+
 export function scrubText(text: string): string {
-  return text
-    .replace(EMAIL_RE, '[email]')
+  return scrubEmails(text)
     .replace(PHONE_RE, (m) => (m.replace(/\D/g, '').length >= 8 ? '[phone]' : m))
 }
 

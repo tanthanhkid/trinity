@@ -503,10 +503,12 @@
 
 /* Thẻ bấm được (ShellListCard, thẻ Khách hàng): một <button> phủ kín thẻ (`CardOpenButton`) nhận chuột/chạm/bàn phím;
    phần chữ của thẻ để chuột xuyên qua tới nút đó, còn control con (link, nút, ô chọn…) vẫn bấm riêng được. */
-@utility click-card {
-  position: relative;
-  pointer-events: none;
-  & :is(a, button, input, label, select, textarea, summary, [role="button"], [role="checkbox"], [tabindex]) {
+@layer utilities {
+  .click-card {
+    position: relative;
+    pointer-events: none;
+  }
+  .click-card :is(a, button, input, label, select, textarea, summary, [role="button"], [role="checkbox"], [tabindex]) {
     pointer-events: auto;
   }
 }

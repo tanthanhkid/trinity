@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pathOnly, originOnly, scrubText, scrubPostHogEvent, scrubSentryEvent, scrubBreadcrumb, stripQuery } from '@/lib/monitoring-filters'
+import { pathOnly, originOnly, scrubText, scrubPostHogEvent, scrubSentryEvent, scrubBreadcrumb, stripQuery, isIgnoredSentryEvent } from '@/lib/monitoring-filters'
 
 describe('pathOnly', () => {
   it('bỏ query/hash, thay số và uuid bằng :id', () => {
@@ -22,6 +22,21 @@ describe('scrubText / stripQuery', () => {
   it('che email và số điện thoại, giữ số ngắn', () => {
     expect(scrubText('lỗi a.b@x.vn và 0901 234 567, mã 500')).toBe('lỗi [email] và [phone], mã 500')
     expect(stripQuery('/a/b?c=d#e')).toBe('/a/b')
+  })
+
+  it('email: nhiều email, email dính nhau, "@" không có phần tên', () => {
+    expect(scrubText('gửi a@b.vn, c_d+1@x.co.uk')).toBe('gửi [email], [email]')
+    expect(scrubText('a@b.com_x@y.z')).toBe('[email][email]')
+    expect(scrubText('@b.com@c.d')).toBe('@[email]')
+    expect(scrubText('x @b.com và a@b.c@d.e')).toBe('x @b.com và [email]@d.e')
+  })
+
+  it('chuỗi dài không có email vẫn chạy nhanh (không backtracking)', () => {
+    const long = 'a'.repeat(200_000)
+    const t0 = performance.now()
+    expect(scrubText(long)).toBe(long)
+    expect(scrubText(`${long}@`)).toBe(`${long}@`)
+    expect(performance.now() - t0).toBeLessThan(1000)
   })
 })
 
@@ -73,5 +88,17 @@ describe('scrubSentryEvent', () => {
   })
   it('scrubBreadcrumb trả null cho console', () => {
     expect(scrubBreadcrumb({ category: 'console' })).toBeNull()
+  })
+})
+
+describe('isIgnoredSentryEvent', () => {
+  const NOISE = ['No refresh token']
+  it('bỏ sự kiện chỉ mang lỗi «No refresh token» (Sentry TRINITY-WEB-H)', () => {
+    expect(isIgnoredSentryEvent({ exception: { values: [{ value: 'No refresh token' }] } }, NOISE)).toBe(true)
+  })
+  it('giữ lỗi khác, sự kiện không có exception, hoặc lẫn lỗi khác', () => {
+    expect(isIgnoredSentryEvent({ exception: { values: [{ value: 'Boom' }] } }, NOISE)).toBe(false)
+    expect(isIgnoredSentryEvent({ message: 'No refresh token' }, NOISE)).toBe(false)
+    expect(isIgnoredSentryEvent({ exception: { values: [{ value: 'No refresh token' }, { value: 'Boom' }] } }, NOISE)).toBe(false)
   })
 })

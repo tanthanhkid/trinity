@@ -178,7 +178,7 @@ export function groupPostingChannels(list: HomeChannel[]): HomeChannel[] {
   }
   for (const [network, items] of groups) {
     if (items.length === 1) { out.push(items[0]); continue }
-    const worst = items.reduce((a, b) => (STATE_RANK[b.state] > STATE_RANK[a.state] ? b : a))
+    const worst = items.reduce((a, b) => (STATE_RANK[b.state] > STATE_RANK[a.state] ? b : a), items[0])
     const bad = items.filter((c) => c.state === 'attention').length
     const label = POST_NETWORK_LABELS[network] ?? `kênh ${network}`
     out.push({

@@ -33,12 +33,13 @@ import { SocialPostsList } from "./social/social-posts-list"
 import { SocialRecurrenceList } from "./social/social-recurrence"
 import { SocialSnippetsDialog } from "./social/social-snippets"
 import { SocialStats } from "./social/social-stats"
+import { trimEndChars } from "@/lib/text-scan"
 
 const num = (v: string | null) => Number(v) || undefined
 
 /** Hàng viên «Lịch · Bài đã đăng · Kênh đăng bài» của mục Lịch & bài đăng (mỗi viên một URL). */
 function ContentTabs() {
-  const path = (usePathname() ?? "").replace(/\/+$/, "")
+  const path = trimEndChars(usePathname() ?? "", "/")
   const tabs = [[MK.calendar, "Lịch"], [MK.posts, "Bài đã đăng"], [MK.channels, "Kênh đăng bài"]] as const
   const ref = useActiveTabInView<HTMLElement>()
   return (
@@ -249,7 +250,7 @@ function previousAppPath(): string | null {
     const prev = i > 0 ? nav?.entries?.()[i - 1]?.url : null
     if (!prev) return null
     const u = new URL(prev)
-    return u.origin === window.location.origin ? u.pathname.replace(/\/+$/, "") : null
+    return u.origin === window.location.origin ? trimEndChars(u.pathname, "/") : null
   } catch {
     return null
   }

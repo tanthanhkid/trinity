@@ -343,12 +343,22 @@
             "maxLength": 2000,
             "type": "object"
           },
+          "private_reply_media": {
+            "description": "key tệp ảnh/video trong thư viện media; null = bỏ. Có cả private_reply thì ảnh/video gửi khi khách nhắn lại",
+            "maxLength": 200,
+            "type": "string"
+          },
           "public_replies": {
             "description": "Chọn ngẫu nhiên một câu; {ten} = tên người bình luận",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "public_reply_media": {
+            "description": "key ẢNH trong thư viện media gửi kèm trả lời công khai (bình luận không nhận video); null = bỏ",
+            "maxLength": 200,
+            "type": "string"
           }
         },
         "type": "object"

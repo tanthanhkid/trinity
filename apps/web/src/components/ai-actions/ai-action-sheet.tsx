@@ -17,7 +17,7 @@ import { AiStatusPill } from "./ai-status-pill"
 export const AI_ACTION_PARAM = "ai_action"
 
 export function parseAiActionId(v: string | null | undefined): number | null {
-  const n = v && /^\d{1,10}$/.test(v) ? Number(v) : NaN
+  const n = v && /^\d{1,10}$/.test(v) ? Number(v) : Number.NaN
   return Number.isInteger(n) && n >= 1 && n <= 2_147_483_647 ? n : null
 }
 

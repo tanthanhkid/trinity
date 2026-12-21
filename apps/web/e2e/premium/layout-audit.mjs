@@ -114,9 +114,9 @@ export const measureLayout = () => {
     if (t.length < 6) continue
     const r = el.getBoundingClientRect()
     const cs = getComputedStyle(el)
-    const lh = parseFloat(cs.lineHeight) || 20
+    const lh = Number.parseFloat(cs.lineHeight) || 20
     // Chiều cao phần chữ (trừ padding/viền), không thì ô bảng/nút có padding bị đếm thành nhiều dòng.
-    const inner = r.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth)
+    const inner = r.height - Number.parseFloat(cs.paddingTop) - Number.parseFloat(cs.paddingBottom) - Number.parseFloat(cs.borderTopWidth) - Number.parseFloat(cs.borderBottomWidth)
     const lines = Math.round(inner / lh)
     if (lines >= 3 && r.width < 70 && lines >= t.split(/\s+/).length * 0.8) out.push(`chữ rớt từng chữ: ${desc(el)} rộng ${Math.round(r.width)}px, ${lines} dòng`)
   }

@@ -8,7 +8,7 @@
 set -euo pipefail
 
 BASE="${1:-${BASE_URL:-}}"; EMAIL="${2:-${SMOKE_EMAIL:-}}"; PASS="${3:-${SMOKE_PASSWORD:-}}"
-[ -n "$BASE" ] && [ -n "$EMAIL" ] && [ -n "$PASS" ] || { echo "Dùng: $0 BASE_URL EMAIL MAT_KHAU" >&2; exit 2; }
+[[ -n "$BASE" ]] && [[ -n "$EMAIL" ]] && [[ -n "$PASS" ]] || { echo "Dùng: $0 BASE_URL EMAIL MAT_KHAU" >&2; exit 2; }
 BASE="${BASE%/}"
 EXPECT_SOCIAL="${EXPECT_SOCIAL:-25}"
 REDIRECT="http://127.0.0.1:8976/callback"
@@ -21,7 +21,7 @@ ok() { echo "OK   [$1] $2"; }
 req() {
   local m="$1" u="$2" b="$3"; shift 3
   local args=(-sS -m 60 -o "$T/out" -w '%{http_code}' -X "$m" "$u")
-  [ "$b" != "-" ] && args+=(--data-binary "@$b")
+  [[ "$b" != "-" ]] && args+=(--data-binary "@$b")
   local h; for h in "$@"; do args+=(-H "$h"); done
   curl "${args[@]}"
 }
@@ -30,17 +30,17 @@ py() { python3 -I -c "$1" "${@:2}"; }
 # 1. login ------------------------------------------------------------------
 py 'import json,sys;json.dump({"email":sys.argv[1],"password":sys.argv[2]},open(sys.argv[3],"w"))' "$EMAIL" "$PASS" "$T/login.json"
 code=$(req POST "$BASE/api/v1/auth/login" "$T/login.json" 'Content-Type: application/json')
-[ "$code" = 200 ] || fail login "HTTP $code"
+[[ "$code" = 200 ]] || fail login "HTTP $code"
 JWT=$(py 'import json;print(json.load(open("'"$T"'/out")).get("access_token",""))')
-[ -n "$JWT" ] || fail login "không có access_token"
+[[ -n "$JWT" ]] || fail login "không có access_token"
 ok login "HTTP 200, jwt dài ${#JWT}"
 
 # 2. đăng ký client (DCR, public client + PKCE) ------------------------------
 py 'import json,sys;json.dump({"client_name":"smoke-mcp","redirect_uris":[sys.argv[1]],"grant_types":["authorization_code","refresh_token"],"token_endpoint_auth_method":"none"},open(sys.argv[2],"w"))' "$REDIRECT" "$T/reg.json"
 code=$(req POST "$BASE/api/v1/oauth/register" "$T/reg.json" 'Content-Type: application/json')
-[ "$code" = 201 ] || fail register "HTTP $code (MCP/OAuth chưa bật? cần INTEGRATIONS_MCP_ENABLED + INTEGRATIONS_PUBLIC_BASE_URL)"
+[[ "$code" = 201 ]] || fail register "HTTP $code (MCP/OAuth chưa bật? cần INTEGRATIONS_MCP_ENABLED + INTEGRATIONS_PUBLIC_BASE_URL)"
 CID=$(py 'import json;print(json.load(open("'"$T"'/out")).get("client_id",""))')
-[ -n "$CID" ] || fail register "không có client_id"
+[[ -n "$CID" ]] || fail register "không có client_id"
 ok register "client_id dài ${#CID}"
 
 # 3. PKCE + authorize/context + authorize/decision ---------------------------
@@ -51,29 +51,29 @@ py 'import json,sys
 p={"client_id":sys.argv[1],"redirect_uri":sys.argv[2],"response_type":"code","code_challenge":sys.argv[3],"code_challenge_method":"S256","scope":"crm.read crm.write","state":sys.argv[4],"resource":sys.argv[5]+"/api/v1/mcp"}
 json.dump({"params":p},open(sys.argv[6],"w"))' "$CID" "$REDIRECT" "$CHAL" "$STATE" "$BASE" "$T/ctx.json"
 code=$(req POST "$BASE/api/v1/oauth/authorize/context" "$T/ctx.json" 'Content-Type: application/json' "Authorization: Bearer $JWT")
-[ "$code" = 200 ] || fail authorize-context "HTTP $code"
+[[ "$code" = 200 ]] || fail authorize-context "HTTP $code"
 CONSENT=$(py 'import json;d=json.load(open("'"$T"'/out"));print(d.get("consent_token","") if d.get("ok") else "")')
-[ -n "$CONSENT" ] || fail authorize-context "ok=false hoặc thiếu consent_token"
+[[ -n "$CONSENT" ]] || fail authorize-context "ok=false hoặc thiếu consent_token"
 ok authorize-context "consent_token dài ${#CONSENT}"
 
 py 'import json,sys
 d=json.load(open(sys.argv[1]));d["approve"]=True;d["consent_token"]=sys.argv[2];json.dump(d,open(sys.argv[3],"w"))' "$T/ctx.json" "$CONSENT" "$T/dec.json"
 code=$(req POST "$BASE/api/v1/oauth/authorize/decision" "$T/dec.json" 'Content-Type: application/json' "Authorization: Bearer $JWT")
-[ "$code" = 200 ] || fail authorize-decision "HTTP $code"
+[[ "$code" = 200 ]] || fail authorize-decision "HTTP $code"
 CODE=$(py 'import json,sys,urllib.parse as u
 r=json.load(open("'"$T"'/out")).get("redirect_to","")
 q=u.parse_qs(u.urlparse(r).query)
 if q.get("state",[""])[0]!=sys.argv[1]: print("")
 else: print(q.get("code",[""])[0])' "$STATE")
-[ -n "$CODE" ] || fail authorize-decision "redirect_to không có code hoặc state sai"
+[[ -n "$CODE" ]] || fail authorize-decision "redirect_to không có code hoặc state sai"
 ok authorize-decision "code dài ${#CODE}, state khớp"
 
 # 4. đổi code lấy access token -------------------------------------------------
 py 'import json,sys;json.dump({"grant_type":"authorization_code","code":sys.argv[1],"code_verifier":sys.argv[2],"redirect_uri":sys.argv[3],"client_id":sys.argv[4],"resource":sys.argv[5]+"/api/v1/mcp"},open(sys.argv[6],"w"))' "$CODE" "$VERIFIER" "$REDIRECT" "$CID" "$BASE" "$T/tok.json"
 code=$(req POST "$BASE/api/v1/oauth/token" "$T/tok.json" 'Content-Type: application/json')
-[ "$code" = 200 ] || fail token "HTTP $code"
+[[ "$code" = 200 ]] || fail token "HTTP $code"
 AT=$(py 'import json;print(json.load(open("'"$T"'/out")).get("access_token",""))')
-[ -n "$AT" ] || fail token "không có access_token"
+[[ -n "$AT" ]] || fail token "không có access_token"
 ok token "access token dài ${#AT}"
 
 # 5. MCP -------------------------------------------------------------------------
@@ -88,7 +88,7 @@ print(json.dumps(json.loads(t)))' "$T/out"; }
 
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke-mcp","version":"1"}}}' > "$T/m1.json"
 code=$(req POST "$MCP" "$T/m1.json" "$H1" "$H2" "$H3")
-[ "$code" = 200 ] || fail initialize "HTTP $code"
+[[ "$code" = 200 ]] || fail initialize "HTTP $code"
 rpc_json | py 'import sys,json;d=json.load(sys.stdin);r=d.get("result") or sys.exit("không có result");print("OK   [initialize] "+r["serverInfo"]["name"]+" "+r["serverInfo"]["version"]+" proto "+r["protocolVersion"])' || fail initialize "phản hồi sai"
 
 echo '{"jsonrpc":"2.0","method":"notifications/initialized"}' > "$T/m2.json"
@@ -96,7 +96,7 @@ req POST "$MCP" "$T/m2.json" "$H1" "$H2" "$H3" >/dev/null || true
 
 echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' > "$T/m3.json"
 code=$(req POST "$MCP" "$T/m3.json" "$H1" "$H2" "$H3")
-[ "$code" = 200 ] || fail tools/list "HTTP $code"
+[[ "$code" = 200 ]] || fail tools/list "HTTP $code"
 rpc_json | EXPECT_SOCIAL="$EXPECT_SOCIAL" EXPECT_TOTAL="${EXPECT_TOTAL:-}" py 'import sys,json,os,re
 d=json.load(sys.stdin);tools=[t["name"] for t in (d.get("result") or {}).get("tools",[])]
 if not tools: sys.exit("FAIL [tools/list] không có tool")
@@ -108,7 +108,7 @@ print("OK   [tools/list] tổng %d tool, nhóm đăng bài %d"%(len(tools),len(s
 
 echo '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_social_post_stats","arguments":{}}}' > "$T/m4.json"
 code=$(req POST "$MCP" "$T/m4.json" "$H1" "$H2" "$H3")
-[ "$code" = 200 ] || fail get_social_post_stats "HTTP $code"
+[[ "$code" = 200 ]] || fail get_social_post_stats "HTTP $code"
 rpc_json | py 'import sys,json;d=json.load(sys.stdin)
 if d.get("error"): sys.exit("FAIL [get_social_post_stats] JSON-RPC error: "+json.dumps(d["error"])[:300])
 r=d.get("result") or {}

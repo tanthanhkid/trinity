@@ -1,5 +1,6 @@
 import type { OrgFeatureKey, Permission } from "@trinity/rbac"
 import type { PageTab } from "@/components/fb/page-tabs"
+import { trimEndChars } from "@/lib/text-scan"
 
 /**
  * Các màn gộp dưới một mục menu (thiết kế 12/2026) — tiêu đề trang + «tab trang». Route cũ `/marketing/**` giữ nguyên
@@ -61,7 +62,7 @@ function under(path: string, route: string) {
 
 /** Màn gộp chứa đường dẫn này (bỏ `/` cuối của bản xuất tĩnh). */
 export function fbSectionFor(pathname: string | null | undefined): FbSection | undefined {
-  const p = (pathname ?? "").replace(/\/+$/, "")
+  const p = trimEndChars(pathname ?? "", "/")
   return FB_SECTIONS.find((s) => s.routes.some((r) => under(p, r)) || s.tabs.some((t) => under(p, t.href)))
 }
 

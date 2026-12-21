@@ -74,7 +74,7 @@ export function reportIdFromName(name: string, taken: Set<string>): string {
       .replace(/đ/gi, "d")
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
-      .replace(/^_+|_+$/g, "")
+      .replace(/^_|_$/g, "") // sau bước trên không còn "__" ⇒ một "_" là đủ
       .replace(/^[^a-z]+/, "")
       .slice(0, 40) || "bao_cao"
   let id = base

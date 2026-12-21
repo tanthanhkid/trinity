@@ -277,7 +277,7 @@ function ProjectMobileCard({
 }) {
   const router = useRouter()
   return (
-    <ShellListCard onClick={() => router.push(`/projects/${p.id}`)}>
+    <ShellListCard onClick={() => router.push(`/projects/${p.id}`)} openLabel={`Mở dự án ${p.name}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="font-medium">{p.name}</p>
@@ -306,7 +306,7 @@ function ProjectMobileCard({
       )}
       <ShellListCardRow label="Ngày tạo" value={formatDate(p.created_at)} />
       {(canEdit || canDelete) && (
-        <div className="flex items-center justify-end gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
+        <div role="presentation" className="flex items-center justify-end gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
           {canEdit && (
             <Button variant="outline" onClick={onEdit}>
               <Pencil className="mr-1.5 h-4 w-4" /> Sửa

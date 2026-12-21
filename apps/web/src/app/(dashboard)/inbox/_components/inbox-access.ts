@@ -46,6 +46,6 @@ export function pickInboxView(kenh: string | null, hoiThoai: string | null, chan
 export function zaloThreadFromUrl(kenh: string | null, hoiThoai: string | null, tt: string | null): number | null {
   const m = /^zalo-(\d{1,10})$/.exec(hoiThoai ?? "") ?? /^zalo-thread:(\d{1,10})$/.exec(tt ?? "") ??
     (kenh === null || kenh === "zalo" ? /^(\d{1,10})$/.exec(hoiThoai ?? "") : null)
-  const n = m ? Number(m[1]) : NaN
+  const n = m ? Number(m[1]) : Number.NaN
   return Number.isInteger(n) && n >= 1 ? n : null
 }

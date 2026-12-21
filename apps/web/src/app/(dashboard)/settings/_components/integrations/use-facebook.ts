@@ -233,6 +233,10 @@ export interface CommentRule {
   exclude_keywords: string[]
   public_replies: string[]
   private_reply: string | null
+  /** Ảnh kèm trả lời công khai (bình luận Facebook không nhận video). */
+  public_reply_media?: CommentRuleMedia | null
+  /** Ảnh/video nhắn riêng. Có cả chữ ⇒ chữ đi trước, tệp gửi khi khách nhắn lại (Facebook chỉ cho một tin nhắn riêng). */
+  private_reply_media?: CommentRuleMedia | null
   hide_if_phone: boolean
   once_per_user: boolean
   mode: CommentRuleMode
@@ -240,13 +244,34 @@ export interface CommentRule {
   position: number
 }
 
-export type CommentRuleInput = Omit<CommentRule, "id" | "position"> & { position?: number }
+/** Một tệp của thư viện media gắn vào luật. */
+export interface CommentRuleMedia {
+  key: string
+  type: "image" | "video"
+  content_type: string
+  name: string
+}
+
+/** Thân gửi lên: tệp kèm là `key` của thư viện media (null = bỏ). */
+export type CommentRuleInput = Omit<CommentRule, "id" | "position" | "public_reply_media" | "private_reply_media"> & {
+  position?: number
+  public_reply_media?: string | null
+  private_reply_media?: string | null
+}
 
 export type CommentStatus = "received" | "done" | "test" | "skipped" | "failed" | "replied"
 
 export interface CommentActions {
-  public_reply?: { text: string; id?: string; error?: string }
-  private_reply?: { text: string; message_id?: string; error?: string }
+  public_reply?: { text: string; id?: string; error?: string; media?: CommentRuleMedia; media_error?: string | null }
+  private_reply?: {
+    text: string
+    message_id?: string
+    error?: string
+    media?: CommentRuleMedia
+    /** Tệp gửi sau chữ: chờ khách nhắn lại / đã gửi / lỗi. */
+    media_status?: "pending" | "sending" | "sent" | "failed" | "cancelled"
+    media_error?: string | null
+  }
   hide?: { done?: boolean; error?: string }
   phone_saved?: boolean
   /** Nhân viên trả lời tay từ Trinity. */

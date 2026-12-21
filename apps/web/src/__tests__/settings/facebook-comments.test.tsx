@@ -323,3 +323,93 @@ describe("FacebookComments", () => {
     })
   })
 })
+
+describe("Luật kèm ảnh/video (#749) và «Trả lời khi» (#746)", () => {
+  beforeEach(() => {
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() })
+  })
+  function mockUpload(item: { key: string; type: "image" | "video"; content_type: string }) {
+    mockPost.mockImplementation(async (url: string, body: unknown) => {
+      if (url === "/social/media/upload-token") throw Object.assign(new Error("400"), { isAxiosError: true, response: { status: 400, data: { message: "Tệp hợp lệ, upload trực tiếp" } } })
+      if (url === "/social/media") return { data: { ...item, size: 10 } }
+      if (url === "/facebook/comment-rules") return { data: { ...RULE, id: 8, ...(body as object), public_reply_media: null, private_reply_media: null } }
+      throw new Error(url)
+    })
+  }
+
+  it("nhắn riêng kèm video tải từ máy: gửi key thư viện, báo rõ chữ đi trước, video gửi khi khách nhắn lại", async () => {
+    setup()
+    await openNew()
+    mockUpload({ key: "social/clip.mp4", type: "video", content_type: "video/mp4" })
+    fireEvent.change(screen.getByLabelText(/Tên luật/), { target: { value: "Menu" } })
+    const file = new File(["x"], "clip.mp4", { type: "video/mp4" })
+    fireEvent.change(screen.getByLabelText("Kèm ảnh hoặc video từ máy"), { target: { files: [file] } })
+    expect((await screen.findAllByText(/Video: clip.mp4/)).length).toBeGreaterThan(0)
+    expect(screen.getByTestId("private-media-hint").textContent).toMatch(/gửi chữ trước.*khi khách nhắn lại/)
+    expect(screen.getByTestId("comment-preview").textContent).toContain("[Video: clip.mp4]")
+    fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/facebook/comment-rules", expect.objectContaining({ private_reply_media: "social/clip.mp4", public_reply_media: null, keywords: [] })))
+  })
+
+  it("trả lời công khai chỉ nhận ảnh: chọn video bị chặn ngay, không tải lên", async () => {
+    setup()
+    await openNew()
+    mockUpload({ key: "social/a.png", type: "image", content_type: "image/png" })
+    fireEvent.change(screen.getByLabelText("Kèm ảnh từ máy"), { target: { files: [new File(["x"], "v.mp4", { type: "video/mp4" })] } })
+    expect((await screen.findByRole("alert")).textContent).toMatch(/không cho gửi video trong bình luận/)
+    expect(mockPost).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText("Kèm ảnh từ máy"), { target: { files: [new File(["x"], "menu.png", { type: "image/png" })] } })
+    expect((await screen.findAllByText(/Ảnh: menu.png/)).length).toBeGreaterThan(0)
+  })
+
+  it("video nhắn riêng quá 25 MB bị chặn ngay, không tải lên", async () => {
+    setup()
+    await openNew()
+    mockUpload({ key: "social/lon.mp4", type: "video", content_type: "video/mp4" })
+    const big = new File(["x"], "lon.mp4", { type: "video/mp4" })
+    Object.defineProperty(big, "size", { value: 30 * 1024 * 1024 })
+    fireEvent.change(screen.getByLabelText("Kèm ảnh hoặc video từ máy"), { target: { files: [big] } })
+    expect((await screen.findByRole("alert")).textContent).toMatch(/tối đa 25 MB/)
+    expect(mockPost).not.toHaveBeenCalled()
+  })
+
+  it("luật có từ khoá hiện «Bình luận có từ khoá»; chọn «Mọi bình luận» thì lưu không từ khoá", async () => {
+    setup()
+    await screen.findByTestId("rule-editor")
+    expect(screen.getByRole("radio", { name: "Bình luận có từ khoá" }).getAttribute("aria-checked")).toBe("true")
+    expect(screen.getByLabelText(/Bình luận có một trong các từ/)).toBeTruthy()
+    fireEvent.click(screen.getByRole("radio", { name: "Mọi bình luận" }))
+    expect(screen.getByTestId("match-all-hint")).toBeTruthy()
+    mockPatch.mockResolvedValue({ data: { ...RULE, keywords: [] } })
+    fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledWith("/facebook/comment-rules/3", expect.objectContaining({ keywords: [] })))
+  })
+
+  it("«Bình luận có từ khoá» mà để trống ⇒ báo, không lưu", async () => {
+    setup()
+    await screen.findByTestId("rule-editor")
+    fireEvent.change(screen.getByLabelText(/Bình luận có một trong các từ/), { target: { value: " " } })
+    fireEvent.click(screen.getByRole("button", { name: "Lưu luật" }))
+    expect((await screen.findByTestId("rule-form-error")).textContent).toMatch(/ít nhất một từ khoá/)
+    expect(mockPatch).not.toHaveBeenCalled()
+  })
+
+  it("bình luận: ảnh kèm trả lời và video chờ khách nhắn lại hiện rõ", async () => {
+    const withMedia = {
+      ...COMMENT,
+      actions: {
+        public_reply: { text: "Menu nè", id: "r1", media: { key: "k1", type: "image", content_type: "image/png", name: "menu.png" } },
+        private_reply: { text: "Chào Lan", message_id: "m1", media: { key: "k2", type: "video", content_type: "video/mp4", name: "clip.mp4" }, media_status: "pending" },
+      },
+    }
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === "/facebook/comment-rules") return { data: { data: [RULE] } }
+      if (url === "/facebook/comments") return { data: { data: [withMedia] } }
+      throw new Error(url)
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><FacebookComments page={PAGE} pages={[PAGE]} enabled /></QueryClientProvider>)
+    expect(await screen.findByText(/Đã trả lời công khai: “Menu nè” kèm ảnh «menu.png»/)).toBeTruthy()
+    expect(screen.getByText(/Chờ khách nhắn lại để gửi video «clip.mp4»/)).toBeTruthy()
+  })
+})

@@ -51,7 +51,7 @@ export function writeServiceWorker(outDir) {
     pages.push(p)
     for (const a of assetsOfHtml(readFileSync(f, 'utf8'))) pre.add(a)
   }
-  const precache = [...pre].sort()
+  const precache = [...pre].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
   const id = buildIdOf(outDir, precache)
   const tpl = readFileSync(join(here, 'sw-template.js'), 'utf8')
   const js = tpl

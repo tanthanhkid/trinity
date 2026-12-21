@@ -440,6 +440,69 @@ async fn hinh_dang_gui_tin_binh_luan_va_hoi_thoai() {
         Some("U")
     );
     c.hide_comment("PT", "C1").await.unwrap();
+    // Ảnh/video kèm luật (issue #749): ảnh dưới bình luận qua `attachment_url`, tệp nhắn riêng/gửi sau qua `attachment.payload.url`.
+    Mock::given(method("POST"))
+        .and(path("/v25.0/C2/comments"))
+        .and(body_json(
+            json!({ "message": "xem ảnh", "attachment_url": "https://x/a.png" }),
+        ))
+        .respond_with(ok(json!({ "id": "C2_1" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v25.0/C3/comments"))
+        .and(body_json(json!({ "attachment_url": "https://x/a.png" })))
+        .respond_with(ok(json!({ "id": "C3_1" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v25.0/P1/messages"))
+        .and(body_json(json!({
+            "recipient": { "comment_id": "C4" },
+            "message": { "attachment": { "type": "video", "payload": { "url": "https://x/v.mp4", "is_reusable": false } } },
+        })))
+        .respond_with(ok(json!({ "message_id": "m5", "recipient_id": "U" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v25.0/me/messages"))
+        .and(body_json(json!({
+            "recipient": { "id": "U" }, "messaging_type": "RESPONSE",
+            "message": { "attachment": { "type": "image", "payload": { "url": "https://x/a.png", "is_reusable": false } } },
+        })))
+        .respond_with(ok(json!({ "message_id": "m6", "recipient_id": "U" })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(
+        c.reply_to_comment_with_image("PT", "C2", "xem ảnh", "https://x/a.png")
+            .await
+            .unwrap(),
+        "C2_1"
+    );
+    assert_eq!(
+        c.reply_to_comment_with_image("PT", "C3", "", "https://x/a.png")
+            .await
+            .unwrap(),
+        "C3_1"
+    );
+    assert_eq!(
+        c.private_reply_attachment("PT", "P1", "C4", "video", "https://x/v.mp4")
+            .await
+            .unwrap()
+            .message_id,
+        "m5"
+    );
+    assert_eq!(
+        c.send_attachment("PT", "U", "image", "https://x/a.png")
+            .await
+            .unwrap()
+            .message_id,
+        "m6"
+    );
     // Mọi lời gọi gửi ra mang `send = true` (tính vào ngưỡng); lời gọi đọc thì không.
     assert!(seen.lock().unwrap().iter().all(|o| o.send));
 

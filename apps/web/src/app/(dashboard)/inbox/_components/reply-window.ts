@@ -85,7 +85,7 @@ export function replyWindowNote(c: ReplyWindowSource, now: number): ReplyWindowN
  * `last_inbound_at` (không có trạng thái máy chủ) ⇒ tính thẳng theo mốc 24 giờ.
  */
 export function listSignal(c: { last_inbound_at?: string | null }, now: number): string | null {
-  const at = c.last_inbound_at ? Date.parse(c.last_inbound_at) : NaN
+  const at = c.last_inbound_at ? Date.parse(c.last_inbound_at) : Number.NaN
   if (Number.isNaN(at)) return null
   const left = at + MESSAGING_WINDOW_MS - now
   if (left <= 0 || left >= SOON_MS) return null

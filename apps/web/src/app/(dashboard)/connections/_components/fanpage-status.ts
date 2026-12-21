@@ -16,7 +16,7 @@ const DAY_MS = 86_400_000
 /** Số ngày (làm tròn lên) tới mốc hết hạn gần nhất của token / quyền truy cập dữ liệu; null = không có mốc hoặc đã qua. */
 export function daysToExpiry(p: FacebookPageView, now: number): number | null {
   const marks = [p.token_expires_at, p.data_access_expires_at]
-    .map((x) => (x ? Date.parse(x) : NaN))
+    .map((x) => (x ? Date.parse(x) : Number.NaN))
     .filter((t) => Number.isFinite(t) && t > now)
   if (marks.length === 0) return null
   return Math.max(1, Math.ceil((Math.min(...marks) - now) / DAY_MS))

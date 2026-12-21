@@ -30,7 +30,7 @@ export function useRefSuggest(query: string, enabled: boolean, limit = 8) {
 
 /** Mã → bản ghi (một lần gọi cho cả danh sách). Map khoá = mã chuẩn đã gửi. */
 export function useResolvedCodes(codes: string[]) {
-  const key = [...new Set(codes)].sort().slice(0, 50)
+  const key = [...new Set(codes)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, 50)
   return useQuery<Map<string, RefView>>({
     queryKey: [...ROOT, "resolve", key.join(",")],
     queryFn: async () => {

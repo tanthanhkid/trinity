@@ -77,4 +77,15 @@ describe("ghép câu không lặp dấu câu / lặp lời khuyên (Codex P2 #52
     )
     expect(describeError(err({}, 500), "x.")).not.toContain(".:")
   })
+
+  it("cắt đuôi 'vui lòng thử lại' các biến thể, giữ câu không có đuôi đó", () => {
+    const tail = `: máy chủ đang gặp sự cố. ${ERROR_MESSAGES.server.hint}`
+    expect(describeError(err({}, 500), "Không lưu được. Vui lòng thử lại!")).toBe(`Không lưu được${tail}`)
+    expect(describeError(err({}, 500), "Không gửi được — thử lại sau vài phút")).toBe(`Không gửi được${tail}`)
+    expect(describeError(err({}, 500), "Đã thử lại hai lần, chưa được")).toBe(`Đã thử lại hai lần, chưa được${tail}`)
+    const long = `x${" ".repeat(100_000)}y`
+    const t0 = performance.now()
+    expect(describeError(err({}, 500), long)).toBe(`${long}${tail}`)
+    expect(performance.now() - t0).toBeLessThan(1000)
+  })
 })

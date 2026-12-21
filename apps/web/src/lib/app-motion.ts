@@ -3,6 +3,8 @@
  * Không đổi dữ liệu hay sự kiện của component — chỉ đọc DOM, đặt biến CSS, thêm phần tử trang trí aria-hidden.
  * Trả về hàm gỡ để component React (components/app-motion.tsx) dọn khi rời nhóm (dashboard).
  */
+import { groupThousands } from "@/lib/text-scan"
+
 const COUNT_SEL = '.ax-amount, [data-slot="hero-card-tile"] > b'
 const CARD_SEL = '.shadow-ax-card, .ax-card'
 const NUM_RE = /^\d{1,3}(?:[.,]\d{3})*$|^\d+$/
@@ -18,11 +20,11 @@ function countUp(el: Element, from = 0) {
   if (!node || node.nodeType !== Node.TEXT_NODE || el.childNodes.length !== 1) return
   const text = (node.nodeValue || "").trim()
   if (!NUM_RE.test(text)) return
-  const to = parseInt(text.replace(/[.,]/g, ""), 10)
+  const to = Number.parseInt(text.replace(/[.,]/g, ""), 10)
   if (!(to > from) || to > 1e9 || counting.has(el)) return
   counting.add(el)
   const sep = text.includes(".") ? "." : text.includes(",") ? "," : ""
-  const fmt = (n: number) => (sep ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, sep) : String(n))
+  const fmt = (n: number) => (sep ? groupThousands(String(n), sep) : String(n))
   const dur = Math.min(900, 420 + Math.log10(to + 1) * 160)
   const t0 = performance.now()
   let last = fmt(from)
@@ -164,8 +166,8 @@ export function installAppMotion(): () => void {
       } else if (m.type === "characterData") {
         const el = m.target.parentElement
         if (el && !counting.has(el) && el.matches(COUNT_SEL) && m.oldValue && NUM_RE.test(m.oldValue.trim())) {
-          const old = parseInt(m.oldValue.replace(/[.,]/g, ""), 10)
-          const now = parseInt((m.target.nodeValue || "").replace(/[.,]/g, ""), 10)
+          const old = Number.parseInt(m.oldValue.replace(/[.,]/g, ""), 10)
+          const now = Number.parseInt((m.target.nodeValue || "").replace(/[.,]/g, ""), 10)
           // Chỉ khi React đổi số (không phải chính bước đếm của mình): đếm tiếp từ số cũ.
           if (now > old && now - old > 1) countUp(el, old)
         }

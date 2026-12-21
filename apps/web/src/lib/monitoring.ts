@@ -2,7 +2,8 @@ import apiClient from './api-client'
 import { fromBootstrap } from './bootstrap'
 import { getAccessToken } from './token-storage'
 import { isNoOrgToken } from './jwt-exp'
-import { scrubBreadcrumb, scrubPostHogEvent, scrubSentryEvent } from './monitoring-filters'
+import { NO_REFRESH_TOKEN } from './fe-logger'
+import { isIgnoredSentryEvent, scrubBreadcrumb, scrubPostHogEvent, scrubSentryEvent } from './monitoring-filters'
 
 /**
  * Giám sát phía trình duyệt (Sentry + PostHog). TẮT mặc định: máy chủ trả `null` thì không làm gì và
@@ -44,7 +45,8 @@ async function startSentry(cfg: NonNullable<TelemetryConfig['sentry']>): Promise
     tracesSampleRate: cfg.traces_sample_rate,
     integrations: [S.browserTracingIntegration()],
     tracePropagationTargets: [/^\/api\/v1/],
-    beforeSend: (event) => scrubSentryEvent(event as never) as typeof event,
+    // «No refresh token» = phiên hết bình thường (Sentry TRINITY-WEB-H); GlobalHandlers mặc định vẫn bắt unhandledrejection ⇒ lọc cả ở đây.
+    beforeSend: (event) => (isIgnoredSentryEvent(event as never, [NO_REFRESH_TOKEN]) ? null : (scrubSentryEvent(event as never) as typeof event)),
     beforeSendTransaction: (event) => scrubSentryEvent(event as never) as typeof event,
     beforeBreadcrumb: (b) => scrubBreadcrumb(b as never) as typeof b | null,
   })

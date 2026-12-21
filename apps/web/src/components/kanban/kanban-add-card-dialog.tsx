@@ -5,7 +5,7 @@
  * (mặc định cột đầu tiên chưa "Hoàn thành") + nhập tiêu đề. Tái dùng
  * `useCreateKanbanCard` như ô thêm nhanh trong từng cột.
  */
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import {
@@ -30,6 +30,7 @@ interface KanbanAddCardDialogProps {
 export function KanbanAddCardDialog({ boardId, open, onOpenChange }: KanbanAddCardDialogProps) {
   const { data: board } = useKanbanBoardDetail(open ? boardId : null)
   const createCard = useCreateKanbanCard()
+  const fid = useId()
   const [title, setTitle] = useState("")
   const [columnId, setColumnId] = useState<number | null>(null)
   const columns = board?.columns ?? []
@@ -70,8 +71,9 @@ export function KanbanAddCardDialog({ boardId, open, onOpenChange }: KanbanAddCa
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Tiêu đề</label>
+            <label htmlFor={`${fid}-title`} className="mb-1 block text-xs font-medium text-muted-foreground">Tiêu đề</label>
             <Input
+              id={`${fid}-title`}
               autoFocus
               value={title}
               placeholder="Tiêu đề card…"
@@ -80,8 +82,9 @@ export function KanbanAddCardDialog({ boardId, open, onOpenChange }: KanbanAddCa
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Cột</label>
+            <label htmlFor={`${fid}-col`} className="mb-1 block text-xs font-medium text-muted-foreground">Cột</label>
             <InlineSelect<number>
+              id={`${fid}-col`}
               ariaLabel="Chọn cột"
               options={columns.map((c) => ({ value: c.id, label: c.name }))}
               value={effectiveColumnId}

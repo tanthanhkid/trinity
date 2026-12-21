@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { toast } from "sonner"
 import { Plus, X } from "lucide-react"
 import {
@@ -57,6 +57,7 @@ export function KanbanFieldDefFormDialog({
   fieldDef,
 }: KanbanFieldDefFormDialogProps) {
   const isEdit = fieldDef != null
+  const fid = useId()
   const create = useCreateKanbanFieldDef(boardId)
   const update = useUpdateKanbanFieldDef(boardId)
   const [key, setKey] = useState("")
@@ -141,20 +142,21 @@ export function KanbanFieldDefFormDialog({
         <div className="flex flex-col gap-3">
           {!isEdit && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">
+              <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-key`}>
                 Khoá kỹ thuật (KHÔNG đổi được sau khi tạo)
               </label>
-              <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="muc_do_uu_tien" />
+              <Input id={`${fid}-key`} value={key} onChange={(e) => setKey(e.target.value)} placeholder="muc_do_uu_tien" />
             </div>
           )}
           <div>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Nhãn hiển thị</label>
-            <Input value={label} onChange={(e) => setLabel(e.target.value)} />
+            <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-label`}>Nhãn hiển thị</label>
+            <Input id={`${fid}-label`} value={label} onChange={(e) => setLabel(e.target.value)} />
           </div>
           {!isEdit && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Kiểu dữ liệu</label>
+              <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor={`${fid}-type`}>Kiểu dữ liệu</label>
               <InlineSelect<string>
+                id={`${fid}-type`}
                 options={KANBAN_FIELD_TYPES.map((t) => ({ value: t, label: TYPE_LABELS[t] ?? t }))}
                 value={type}
                 onChange={(v) => v != null && setType(v)}
@@ -164,7 +166,7 @@ export function KanbanFieldDefFormDialog({
           )}
           {OPTION_TYPES.has(type) && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">Danh sách lựa chọn</label>
+              <p className="mb-1 block text-xs font-medium text-muted-foreground">Danh sách lựa chọn</p>
               <div className="flex flex-col gap-1.5">
                 {options.map((opt, i) => (
                   <div key={i} className="flex items-center gap-1.5">

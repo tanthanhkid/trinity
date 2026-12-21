@@ -14,13 +14,13 @@ reported=0
 sample() {
   local v
   v=$(awk '/^VmHWM:/ {print $2}' "/proc/$child/status" 2>/dev/null || true)
-  if [ -n "$v" ]; then last="$v"; fi
+  if [[ -n "$v" ]]; then last="$v"; fi
 }
 
 report() {
-  if [ "$reported" -eq 1 ]; then return; fi
+  if [[ "$reported" -eq 1 ]]; then return; fi
   reported=1
-  if [ -n "$last" ]; then
+  if [[ -n "$last" ]]; then
     echo "$label $last" >>"$out"
     echo "[vmhwm] $label: VmHWM=${last} kB"
   else

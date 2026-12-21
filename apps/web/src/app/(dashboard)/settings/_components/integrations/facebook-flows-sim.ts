@@ -51,7 +51,8 @@ function pageLine(s: FlowStep, name: string): PhoneLine {
 export function runFrom(steps: readonly FlowStep[], startId: string | null, name = SAMPLE_NAME): { lines: PhoneLine[]; waiting: SimWaiting } {
   const lines: PhoneLine[] = []
   let cur = startId
-  for (let sent = 0, guard = 0; guard < 200; sent++, guard++) {
+  let sent = 0
+  for (let guard = 0; guard < 200; guard++) {
     const step = cur === null ? undefined : steps.find((s) => s.id === cur)
     if (!step) return { lines, waiting: { kind: "end", reason: "Hết kịch bản — nhân viên trả lời tiếp trong Hộp thư" } }
     if (sent >= MAX_SENDS_PER_PASS) return { lines, waiting: { kind: "end", reason: "Dừng: quá nhiều tin gửi liên tiếp" } }
@@ -72,6 +73,7 @@ export function runFrom(steps: readonly FlowStep[], startId: string | null, name
     }
     lines.push(pageLine(step, name))
     cur = nextAfter(steps, step)
+    sent++
   }
   return { lines, waiting: { kind: "end", reason: "Dừng: quá nhiều tin gửi liên tiếp" } }
 }

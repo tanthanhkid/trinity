@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
-import { AlertTriangle, ExternalLink, FlaskConical, Loader2, MessageCircle, Plus, RefreshCw, Search, Trash2, X } from "lucide-react"
+import { AlertTriangle, ExternalLink, Film, FlaskConical, ImageIcon, Loader2, MessageCircle, Paperclip, Plus, RefreshCw, Search, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -17,7 +17,7 @@ import { PhoneFrame, type PhoneLine } from "@/components/fb/phone-frame"
 import { Segmented } from "@/components/fb/segmented"
 import { useScreenAgent, type ScreenAgentDef } from "@/components/fb/screen-agent"
 import { CreateMenu, MauEmpty, MAU_ROUTE, PageLockNote, pageUsable } from "@/components/fb/mau/mau-ui"
-import { useSocialPosts } from "@/hooks/use-social"
+import { uploadSocialFile, useSocialPosts } from "@/hooks/use-social"
 import { cn } from "@/lib/utils"
 import { OptionSelect } from "./option-select"
 import { fillName } from "./facebook-flows-sim"
@@ -31,6 +31,7 @@ import {
   type CommentDryRun,
   type CommentRule,
   type CommentRuleInput,
+  type CommentRuleMedia,
   type CommentStatus,
   type FacebookCommentView,
   type FacebookPageView,
@@ -51,7 +52,7 @@ export const COMMENT_STATUS: Record<CommentStatus, { label: string; variant: "su
   replied: { label: "Nhân viên đã trả lời", variant: "success" },
 }
 
-const EMPTY: CommentRuleInput = {
+const EMPTY: Omit<CommentRuleInput, "public_reply_media" | "private_reply_media"> = {
   name: "",
   page_id: null,
   post_id: null,
@@ -65,12 +66,37 @@ const EMPTY: CommentRuleInput = {
   is_active: true,
 }
 
+const mediaWord = (m: Pick<CommentRuleMedia, "type">) => (m.type === "video" ? "video" : "ảnh")
+/** «chữ» + ảnh «tên»; chỉ có tệp ⇒ chỉ nêu tệp. */
+function quoteWithMedia(text: string, m?: CommentRuleMedia): string {
+  const file = m ? `${mediaWord(m)} «${m.name}»` : ""
+  if (!text) return file || "“”"
+  return file ? `“${text}” kèm ${file}` : `“${text}”`
+}
+
 /** Tóm tắt việc Trinity đã làm / sẽ làm cho một bình luận. */
 function ActionLines({ a, planned }: { a: CommentActions; planned?: boolean }) {
   const verb = planned ? "Sẽ" : "Đã"
   const rows: Array<{ k: string; text: string; error?: string }> = []
-  if (a.public_reply) rows.push({ k: "pub", text: `${verb} trả lời công khai: “${a.public_reply.text}”`, error: a.public_reply.error })
-  if (a.private_reply) rows.push({ k: "pri", text: `${verb} nhắn riêng qua Messenger: “${a.private_reply.text}”`, error: a.private_reply.error })
+  if (a.public_reply) {
+    const pub = a.public_reply
+    rows.push({ k: "pub", text: `${verb} trả lời công khai: ${quoteWithMedia(pub.text, pub.media_error ? undefined : pub.media)}`, error: pub.error })
+    if (pub.media_error && pub.media) rows.push({ k: "pubm", text: `Chưa kèm được ${mediaWord(pub.media)} «${pub.media.name}»`, error: pub.media_error })
+  }
+  if (a.private_reply) {
+    const pr = a.private_reply
+    const waits = !!pr.media && !!pr.text
+    rows.push({ k: "pri", text: `${verb} nhắn riêng qua Messenger: ${quoteWithMedia(pr.text, waits ? undefined : pr.media)}`, error: pr.error })
+    if (waits && pr.media) {
+      const what = `${mediaWord(pr.media)} «${pr.media.name}»`
+      if (planned) rows.push({ k: "prim", text: `Sẽ gửi ${what} khi khách nhắn lại (Facebook chỉ cho một tin nhắn riêng)` })
+      else if (pr.media_status === "sent") rows.push({ k: "prim", text: `Đã gửi ${what} sau khi khách nhắn lại` })
+      else if (pr.media_status === "failed") rows.push({ k: "prim", text: `Chưa gửi được ${what}`, error: pr.media_error ?? "Facebook từ chối" })
+      else if (pr.media_status === "cancelled") rows.push({ k: "prim", text: `Không gửi ${what}: ${pr.media_error ?? "luật đã đổi"}` })
+      else if (pr.media_status === "sending") rows.push({ k: "prim", text: `Đang gửi ${what}` })
+      else if (pr.message_id) rows.push({ k: "prim", text: `Chờ khách nhắn lại để gửi ${what}` })
+    }
+  }
   if (a.hide) rows.push({ k: "hide", text: `${verb} ẩn bình luận vì có số điện thoại`, error: a.hide.error })
   if (a.phone_saved) rows.push({ k: "phone", text: "Đã lưu số điện thoại vào khách hàng" })
   a.manual?.forEach((m, i) => rows.push({ k: `man${i}`, text: `Nhân viên ${m.mode === "private" ? "nhắn riêng" : "trả lời công khai"}: “${m.text}”` }))
@@ -158,20 +184,77 @@ function PagePostFinder({ page, hint, selectedId, onPick }: { page: FacebookPage
 }
 
 /** «Khách sẽ thấy»: dưới bài viết (bình luận + trả lời công khai) và tin nhắn riêng — đổi theo chữ đang gõ. */
-function CommentPreview({ pageName, sample, publicReply, privateReply, hide }: { pageName: string; sample: string; publicReply: string; privateReply: string; hide: boolean }) {
+function CommentPreview({ pageName, sample, publicReply, privateReply, hide, publicMedia = null, privateMedia = null }: { pageName: string; sample: string; publicReply: string; privateReply: string; hide: boolean; publicMedia?: CommentRuleMedia | null; privateMedia?: CommentRuleMedia | null }) {
+  const fileLine = (m: CommentRuleMedia, id: string) => ({ kind: "page" as const, id, text: `[${m.type === "video" ? "Video" : "Ảnh"}: ${m.name}]` })
   const under: PhoneLine[] = [
     { kind: "note", id: "post", text: "Bài viết của Fanpage" },
     { kind: "user", id: "cmt", text: sample },
-    ...(publicReply ? [{ kind: "page" as const, id: "pub", text: fillName(publicReply) }] : [{ kind: "note" as const, id: "nopub", text: "Không trả lời công khai" }]),
+    ...(publicReply ? [{ kind: "page" as const, id: "pub", text: fillName(publicReply) }] : []),
+    ...(publicMedia ? [fileLine(publicMedia, "pubm")] : []),
+    ...(!publicReply && !publicMedia ? [{ kind: "note" as const, id: "nopub", text: "Không trả lời công khai" }] : []),
     ...(hide ? [{ kind: "note" as const, id: "hide", text: "Bình luận có số điện thoại sẽ bị ẩn, số lưu vào khách hàng" }] : []),
   ]
-  const dm: PhoneLine[] = privateReply
-    ? [{ kind: "note", id: "src", text: `Bạn đã bình luận «${sample}»` }, { kind: "page", id: "pri", text: fillName(privateReply) }]
+  const dm: PhoneLine[] = privateReply || privateMedia
+    ? [
+        { kind: "note", id: "src", text: `Bạn đã bình luận «${sample}»` },
+        ...(privateReply ? [{ kind: "page" as const, id: "pri", text: fillName(privateReply) }] : []),
+        ...(privateReply && privateMedia ? [{ kind: "user" as const, id: "rep", text: "(khách nhắn lại)" }] : []),
+        ...(privateMedia ? [fileLine(privateMedia, "prim")] : []),
+      ]
     : [{ kind: "note", id: "none", text: "Không nhắn riêng" }]
   return (
     <div className="grid gap-4 md:grid-cols-2" data-testid="comment-preview">
       <PhoneFrame pageName={pageName} title="Dưới bài viết — ai cũng thấy" lines={under} />
       <PhoneFrame pageName={pageName} title="Tin nhắn riêng — chỉ người bình luận thấy" lines={dm} footer="Mỗi bình luận chỉ nhắn riêng được 1 tin" />
+    </div>
+  )
+}
+
+const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif"
+const VIDEO_ACCEPT = "video/mp4,video/quicktime,video/webm"
+/** Messenger chỉ nhận tệp đính kèm tới khoảng 25 MB (máy chủ cũng chặn). */
+const MESSENGER_MAX_BYTES = 25 * 1024 * 1024
+
+/** Chọn MỘT ảnh/video từ máy: tải vào thư viện media rồi gắn `key` vào luật. `allowVideo = false` ⇒ chỉ ảnh. */
+export function MediaPicker({ label, value, onChange, allowVideo }: { label: string; value: CommentRuleMedia | null; onChange: (m: CommentRuleMedia | null) => void; allowVideo: boolean }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [progress, setProgress] = useState<number | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  async function pick(f: File) {
+    setError(null)
+    const isVideo = f.type.startsWith("video/")
+    if (!f.type.startsWith("image/") && !isVideo) return setError("Chỉ nhận ảnh (JPG, PNG, WebP, GIF) hoặc video (MP4, MOV, WebM).")
+    if (isVideo && !allowVideo) return setError("Facebook không cho gửi video trong bình luận. Gửi video bằng tin nhắn riêng.")
+    if (allowVideo && f.size > MESSENGER_MAX_BYTES) return setError("Tệp quá lớn cho tin nhắn Messenger (tối đa 25 MB). Chọn video ngắn hơn hoặc nén lại.")
+    setProgress(0)
+    try {
+      const item = await uploadSocialFile(f, setProgress)
+      onChange({ key: item.key, type: item.type, content_type: item.content_type, name: f.name.slice(0, 200) })
+    } catch (e) {
+      setError(apiErrorMessage(e, "Không tải được tệp lên"))
+    } finally {
+      setProgress(null)
+      if (input.current) input.current.value = ""
+    }
+  }
+  return (
+    <div className="space-y-2" data-testid="media-picker">
+      <input ref={input} type="file" hidden accept={allowVideo ? `${IMAGE_ACCEPT},${VIDEO_ACCEPT}` : IMAGE_ACCEPT} aria-label={label}
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f) }} />
+      {value ? (
+        <div className="flex items-center gap-3 rounded-md border border-ax-line p-2">
+          {value.type === "video" ? <Film className="size-6 shrink-0 text-ax-ink-2" aria-hidden /> : <ImageIcon className="size-6 shrink-0 text-ax-ink-2" aria-hidden />}
+          <span className="min-w-0 flex-1 truncate text-sm">{value.type === "video" ? "Video" : "Ảnh"}: {value.name}</span>
+          <Button type="button" size="sm" variant="ghost" onClick={() => input.current?.click()} disabled={progress !== null} className="max-sm:h-11">Đổi</Button>
+          <Button type="button" size="icon" variant="ghost" className="size-9 shrink-0 max-sm:size-11" onClick={() => onChange(null)} disabled={progress !== null} aria-label={`Bỏ ${value.type === "video" ? "video" : "ảnh"}`}><X className="size-4" /></Button>
+        </div>
+      ) : (
+        <Button type="button" size="sm" variant="outline" onClick={() => input.current?.click()} disabled={progress !== null} className="max-sm:h-11">
+          {progress !== null ? <Loader2 className="size-4 animate-spin" /> : <Paperclip className="size-4" />}
+          {progress !== null ? `Đang tải lên ${progress}%` : label}
+        </Button>
+      )}
+      {error && <p role="alert" className="text-xs text-ax-danger">{error}</p>}
     </div>
   )
 }
@@ -185,16 +268,20 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-interface RuleForm { name: string; scope: "all" | "one"; post: string; keywords: string; exclude: string; replies: string[]; privateReply: string; hide: boolean; once: boolean; live: boolean }
-function formOf(r: CommentRuleInput): RuleForm {
+interface RuleForm { name: string; scope: "all" | "one"; post: string; match: "all" | "kw"; keywords: string; exclude: string; replies: string[]; publicMedia: CommentRuleMedia | null; privateReply: string; privateMedia: CommentRuleMedia | null; hide: boolean; once: boolean; live: boolean }
+type RuleSource = Omit<CommentRuleInput, "public_reply_media" | "private_reply_media"> & Pick<CommentRule, "public_reply_media" | "private_reply_media">
+function formOf(r: RuleSource): RuleForm {
   return {
     name: r.name,
     scope: r.post_id ? "one" : "all",
     post: r.post_id ? `https://www.facebook.com/${r.post_id}` : "",
+    match: r.keywords.length ? "kw" : "all",
     keywords: r.keywords.join(", "),
     exclude: r.exclude_keywords.join(", "),
     replies: r.public_replies.length ? r.public_replies : [""],
+    publicMedia: r.public_reply_media ?? null,
     privateReply: r.private_reply ?? "",
+    privateMedia: r.private_reply_media ?? null,
     hide: r.hide_if_phone,
     once: r.once_per_user,
     live: r.mode === "live",
@@ -202,6 +289,7 @@ function formOf(r: CommentRuleInput): RuleForm {
 }
 
 const POST_SCOPES = [{ value: "all", label: "Mọi bài" }, { value: "one", label: "Một bài" }] as const
+const MATCH_MODES = [{ value: "all", label: "Mọi bình luận" }, { value: "kw", label: "Bình luận có từ khoá" }] as const
 
 /**
  * Ngăn sửa luật (thiết kế 12/2026): luật thuộc Fanpage đang chọn ở thanh bên — không còn ô chọn Fanpage. Luật cũ
@@ -213,17 +301,21 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
   const [name, setName] = useState(init.name)
   const [scope, setScope] = useState<"all" | "one">(init.scope)
   const [post, setPost] = useState(init.post)
+  const [match, setMatch] = useState<"all" | "kw">(init.match)
   const [keywords, setKeywords] = useState(init.keywords)
   const [exclude, setExclude] = useState(init.exclude)
   const [replies, setReplies] = useState<string[]>(init.replies)
+  const [publicMedia, setPublicMedia] = useState<CommentRuleMedia | null>(init.publicMedia)
   const [privateReply, setPrivateReply] = useState(init.privateReply)
+  const [privateMedia, setPrivateMedia] = useState<CommentRuleMedia | null>(init.privateMedia)
   const [hide, setHide] = useState(init.hide)
   const [once, setOnce] = useState(init.once)
   const [live, setLive] = useState(init.live)
-  const form: RuleForm = { name, scope, post, keywords, exclude, replies, privateReply, hide, once, live }
+  const form: RuleForm = { name, scope, post, match, keywords, exclude, replies, publicMedia, privateReply, privateMedia, hide, once, live }
   const resetFrom = (f: RuleForm) => {
-    setName(f.name); setScope(f.scope); setPost(f.post); setKeywords(f.keywords); setExclude(f.exclude)
-    setReplies(f.replies); setPrivateReply(f.privateReply); setHide(f.hide); setOnce(f.once); setLive(f.live)
+    setName(f.name); setScope(f.scope); setPost(f.post); setMatch(f.match); setKeywords(f.keywords); setExclude(f.exclude)
+    setReplies(f.replies); setPublicMedia(f.publicMedia); setPrivateReply(f.privateReply); setPrivateMedia(f.privateMedia)
+    setHide(f.hide); setOnce(f.once); setLive(f.live)
   }
   // Bản trên máy chủ đổi (trợ lý AI sửa, người khác sửa, vừa lưu): ngăn đang sạch ⇒ nạp bản mới; đang sửa dở ⇒ báo, không ghi đè.
   const base = useRef(init)
@@ -250,7 +342,8 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
     .slice(0, 10)
   const searchPage = rulePage && rulePage.is_active ? rulePage : null
   const searchHint = rulePage ? "Fanpage này đang tắt hoặc đã ngắt kết nối nên chưa tìm bài được. Bật lại Fanpage hoặc dán link bài." : "Fanpage của luật này không còn kết nối với Trinity nên không tìm được bài. Kết nối lại Fanpage, hoặc dán link bài."
-  const sample = splitWords(keywords)[0] ? `${splitWords(keywords)[0]} shop ơi` : "Cho mình hỏi với"
+  const firstWord = match === "kw" ? splitWords(keywords)[0] : undefined
+  const sample = firstWord ? `${firstWord} shop ơi` : "Cho mình hỏi với"
 
   function save() {
     setError(null)
@@ -268,17 +361,20 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
       name: name.trim(),
       page_id: effectivePage,
       post_id: postRaw || null,
-      keywords: splitWords(keywords),
+      keywords: match === "kw" ? splitWords(keywords) : [],
       exclude_keywords: splitWords(exclude),
       public_replies: replies.map((x) => x.trim()).filter(Boolean),
       private_reply: privateReply.trim() || null,
+      public_reply_media: publicMedia?.key ?? null,
+      private_reply_media: privateMedia?.key ?? null,
       hide_if_phone: hide,
       once_per_user: once,
       mode: live ? "live" : "test",
       is_active: rule?.is_active ?? true,
     }
     if (!body.name) return fail("Đặt tên cho luật")
-    if (!body.public_replies.length && !body.private_reply && !body.hide_if_phone) return fail("Luật cần ít nhất một việc: trả lời công khai, nhắn riêng hoặc ẩn bình luận có số điện thoại.")
+    if (match === "kw" && !body.keywords.length) return fail("Nhập ít nhất một từ khoá, hoặc chọn «Mọi bình luận».")
+    if (!body.public_replies.length && !body.private_reply && !body.public_reply_media && !body.private_reply_media && !body.hide_if_phone) return fail("Luật cần ít nhất một việc: trả lời công khai, nhắn riêng hoặc ẩn bình luận có số điện thoại.")
     const done = {
       onSuccess: (r: CommentRule) => { base.current = formOf(r); resetFrom(base.current); setStale(false); toast.success(rule ? "Đã lưu luật — áp dụng cho bình luận mới từ bây giờ" : "Đã tạo luật ở chế độ chạy thử"); onDone(r.id) },
       onError: (e: unknown) => fail(apiErrorMessage(e, "Không lưu được luật")),
@@ -329,12 +425,17 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
         )}
       </Section>
 
-      <Section title="Từ khoá">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="cr-kw">Bình luận có một trong các từ (cách nhau dấu phẩy)</Label>
-          <Input id="cr-kw" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="giá, inbox, tư vấn" className="max-sm:h-11" />
-          <p className="text-xs text-ax-ink-2">Không phân biệt hoa thường, có dấu hay không. Bỏ trống = mọi bình luận.</p>
-        </div>
+      <Section title="Trả lời khi">
+        <Segmented label="Trả lời khi" value={match} options={MATCH_MODES} onChange={(v) => { setMatch(v); setError(null) }} />
+        {match === "all" ? (
+          <p className="text-xs text-ax-ink-2" data-testid="match-all-hint">Ai bình luận gì cũng được trả lời (trừ bình luận có từ bị bỏ qua bên dưới).</p>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="cr-kw">Bình luận có một trong các từ (cách nhau dấu phẩy)</Label>
+            <Input id="cr-kw" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="giá, inbox, tư vấn" className="max-sm:h-11" />
+            <p className="text-xs text-ax-ink-2">Không phân biệt hoa thường, có dấu hay không. Bình luận không có từ nào trong danh sách thì luật KHÔNG trả lời.</p>
+          </div>
+        )}
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="cr-ex">Bỏ qua nếu có</Label>
           <Input id="cr-ex" value={exclude} onChange={(e) => setExclude(e.target.value)} placeholder="lừa đảo, spam" className="max-sm:h-11" />
@@ -354,6 +455,8 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
           ))}
         </ul>
         <Button type="button" size="sm" variant="outline" disabled={replies.length >= 10} onClick={() => setReplies((all) => [...all, ""])} className="max-sm:h-11"><Plus className="size-4" />Thêm câu</Button>
+        <MediaPicker label="Kèm ảnh từ máy" value={publicMedia} onChange={setPublicMedia} allowVideo={false} />
+        <p className="text-xs text-ax-ink-2">Một ảnh JPG, PNG, WebP hoặc GIF đi kèm câu trả lời. Facebook không cho gửi video trong bình luận — gửi video bằng tin nhắn riêng.</p>
       </Section>
 
       <Section title="Nhắn riêng vào Messenger">
@@ -362,10 +465,16 @@ function RuleEditor({ rule, page, pages, onDone, onClose, onRemoved }: { rule: C
           <Textarea id="cr-pri" rows={4} value={privateReply} maxLength={2000} onChange={(e) => setPrivateReply(e.target.value)} />
           <p className="text-xs text-ax-ink-2">Viết <code>{"{ten}"}</code> để chèn tên khách. Facebook chỉ cho nhắn riêng một tin cho mỗi bình luận, trong 7 ngày; khách trả lời thì tin về Hộp thư.</p>
         </div>
+        <MediaPicker label="Kèm ảnh hoặc video từ máy" value={privateMedia} onChange={setPrivateMedia} allowVideo />
+        <p className="text-xs text-ax-ink-2" data-testid="private-media-hint">
+          {privateMedia && privateReply.trim()
+            ? "Có cả chữ và tệp: Facebook chỉ cho nhắn riêng MỘT tin, nên Trinity gửi chữ trước; ảnh/video gửi tự động ngay khi khách nhắn lại (trong 7 ngày). Khách không nhắn lại thì không nhận được tệp — muốn chắc khách thấy tệp, bỏ trống phần chữ."
+            : "Bỏ trống phần chữ và chỉ chọn ảnh/video thì tệp chính là tin nhắn riêng, gửi ngay."}
+        </p>
       </Section>
 
       <Section title="Khách sẽ thấy">
-        <CommentPreview pageName={rulePage?.name ?? page.name} sample={sample} publicReply={replies.find((x) => x.trim()) ?? ""} privateReply={privateReply.trim()} hide={hide} />
+        <CommentPreview pageName={rulePage?.name ?? page.name} sample={sample} publicReply={replies.find((x) => x.trim()) ?? ""} privateReply={privateReply.trim()} hide={hide} publicMedia={publicMedia} privateMedia={privateMedia} />
       </Section>
 
       <Section title="Bảo vệ">

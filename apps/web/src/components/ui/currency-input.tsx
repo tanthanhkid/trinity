@@ -14,6 +14,7 @@
  */
 import { useLayoutEffect, useRef, type ComponentProps } from "react"
 import { Input } from "@/components/ui/input"
+import { groupThousands } from "@/lib/text-scan"
 
 /** 15 chữ số < `Number.MAX_SAFE_INTEGER` (9,007e15) — `Number(raw)` không mất chính xác. */
 export const CURRENCY_MAX_DIGITS = 15
@@ -26,7 +27,7 @@ export function toCurrencyDigits(text: string): string {
 
 /** "1500000" → "1.500.000"; "" → "". Tự cài dấu chấm, KHÔNG phụ thuộc ICU của môi trường. */
 export function formatCurrencyDigits(digits: string): string {
-  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".")
+  return groupThousands(digits, ".")
 }
 
 /** Vị trí trong chuỗi ĐÃ định dạng ứng với `digitCount` chữ số đầu tiên. */

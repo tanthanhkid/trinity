@@ -96,6 +96,7 @@ export function InlineSelect<T extends string | number>({
   return (
     <div
       ref={rootRef}
+      role="presentation"
       className={cn("relative w-full", className)}
       onKeyDown={(e) => {
         if (e.key === "Escape" && open) {

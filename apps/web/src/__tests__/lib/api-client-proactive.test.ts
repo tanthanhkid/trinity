@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 // Bắt hàm interceptor request mà api-client đăng ký với axios.create(), rồi gọi thẳng nó.
 type Interceptor = (c: { url?: string; headers: { set: (k: string, v: string) => void }; data?: unknown }) => Promise<unknown>
@@ -45,6 +45,12 @@ beforeEach(async () => {
   postMock.mockReset()
   store.access = null
   store.refresh = null
+})
+
+// api-client nạp query-client bằng `void import(...)` khi đăng xuất/chuyển tổ chức. Chờ nạp xong ở đây, nếu không test cuối
+// kết thúc trước và vitest báo EnvironmentTeardownError (job đỏ dù mọi test đạt).
+afterEach(async () => {
+  await import("@/lib/query-client")
 })
 
 describe("request interceptor — làm mới token TRƯỚC khi gửi", () => {

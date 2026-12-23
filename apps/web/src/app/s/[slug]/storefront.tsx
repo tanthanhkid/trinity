@@ -1,8 +1,14 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import dynamic from "next/dynamic"
 import { Check, Copy, Loader2, MapPin, Minus, Phone, Plus, ShoppingBag, X } from "lucide-react"
-import QRCode from "react-qr-code"
+
+/** Chỉ cần sau khi đặt đơn chuyển khoản. Không tải được mã (mất mạng) thì vẫn giữ trang có nội dung chuyển khoản. */
+const QRCode = dynamic(
+  () => import("react-qr-code").then((m) => m.default).catch(() => () => <p className="py-10 text-sm text-neutral-700">Không tải được mã QR. Bạn chuyển khoản theo thông tin bên dưới.</p>),
+  { ssr: false, loading: () => <div className="aspect-square w-full animate-pulse rounded-lg bg-neutral-100" /> },
+)
 
 /** Trang bán hàng công khai — fetch thẳng (không phiên đăng nhập, không tự chuyển về /login). */
 interface Product { id: number; name: string; price: number; image_url: string | null; description: string | null }

@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useState } from "react"
+import dynamic from "next/dynamic"
 import { useInfiniteQuery } from "@tanstack/react-query"
 import { FilterX, Link2, Search } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
@@ -11,14 +12,19 @@ import { InboxFrame, InboxListToolbar, inboxTimeLabel, useMinuteNow } from "@/co
 import { useCurrentFanpage } from "@/hooks/use-current-fanpage"
 import { isChannelOff } from "@/lib/channel-off"
 import { cn } from "@/lib/utils"
+import { Skeleton } from "@/components/ui/skeleton"
 import { facebookInboxKey, fetchFacebookInbox, type FacebookInboxFilter, type Interaction } from "@/lib/inbox-queries"
 import { useFacebookMessages, type FacebookConversation } from "@/app/(dashboard)/settings/_components/integrations/use-facebook"
 import { FacebookCustomerSide, FacebookThread } from "@/app/(dashboard)/settings/_components/integrations/facebook-inbox"
-import { CommentCustomerSide, CommentThread } from "./comment-thread"
 import { listSignal } from "./reply-window"
 import {
   IbxEmpty, IbxGroupHead, IbxIdle, IbxListSkeleton, IbxRow, IbxSideIdle, IbxTypeTabs, groupByDay, inboxPulse, waitInfo,
 } from "./ibx-parts"
+
+/** Chuỗi bình luận chỉ tải khi mở một bình luận. */
+const LoadingPane = () => <Skeleton className="m-4 h-64 rounded-[var(--radius)]" />
+const CommentThread = dynamic(() => import("./comment-thread").then((m) => ({ default: m.CommentThread })), { loading: LoadingPane })
+const CommentCustomerSide = dynamic(() => import("./comment-thread").then((m) => ({ default: m.CommentCustomerSide })), { loading: LoadingPane })
 
 export type FbInboxType = FacebookInboxFilter["type"]
 

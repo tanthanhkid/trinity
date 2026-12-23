@@ -4,7 +4,7 @@
   "routes": {
     "/contacts/[id]": 540,
     "/connections": 355,
-    "/products": 365,
+    "/products": 367,
     "/pos": 510,
     "/contacts/new": 500,
     "/kanban": 490,

@@ -8,7 +8,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { usePermissions } from "@/lib/rbac"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { useAiAgentEnabled } from "@/hooks/use-ai-agent"
-import { SettingsIntegrations } from "@/app/(dashboard)/settings/_components/settings-integrations"
 import { INTEGRATION_SECTIONS } from "@/app/(dashboard)/settings/_components/integrations/integrations-meta"
 import { connectionsView } from "./_components/fanpage-status"
 import { ModuleIcon } from "@/components/ui/module-icon"
@@ -16,6 +15,7 @@ import { ModuleIcon } from "@/components/ui/module-icon"
 const Loading = () => <Skeleton className="h-64 w-full rounded-2xl" />
 const FacebookPages = dynamic(() => import("./_components/facebook-pages").then((m) => ({ default: m.FacebookPages })), { loading: Loading })
 const FacebookPanel = dynamic(() => import("@/app/(dashboard)/settings/_components/integrations/facebook-panel").then((m) => ({ default: m.FacebookPanel })), { loading: Loading })
+const SettingsIntegrations = dynamic(() => import("@/app/(dashboard)/settings/_components/settings-integrations").then((m) => ({ default: m.SettingsIntegrations })), { loading: Loading })
 
 /** Mục nào người dùng thấy được (quyền + công tắc tính năng) — cùng luật với cột trái «Cài đặt nâng cao». */
 function useVisibleSections() {

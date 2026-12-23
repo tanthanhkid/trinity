@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect } from "react"
+import dynamic from "next/dynamic"
 import { Inbox } from "lucide-react"
 import { HoverLink as Link } from "@/components/app-shell/hover-link"
 import { EmptyState } from "@/components/ui/empty-state"
@@ -8,13 +9,18 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/hooks/use-auth"
 import { useOrgFeatures } from "@/hooks/use-org-features"
 import { usePermissions } from "@/lib/rbac"
-import { ZaloOaInbox } from "@/app/(dashboard)/settings/_components/integrations/zalo-oa/zalo-oa-inbox"
 import type { InboxListControl } from "@/components/inbox/inbox-ui"
 import { FacebookHopThu, type FbInboxControl, type FbInboxType } from "./facebook-hop-thu"
 import { inboxChannels, pickInboxView, zaloThreadFromUrl } from "./inbox-access"
 import { useInboxUrl, useUrlText } from "./use-inbox-url"
 import { ModuleIcon } from "@/components/ui/module-icon"
 import "@/styles/inbox-ui.css"
+
+/** Hộp thư Zalo OA chỉ mở bằng `?kenh=zalo` hoặc khi tổ chức chỉ có Zalo ⇒ tải khi cần. */
+const ZaloOaInbox = dynamic(
+  () => import("@/app/(dashboard)/settings/_components/integrations/zalo-oa/zalo-oa-inbox").then((m) => ({ default: m.ZaloOaInbox })),
+  { loading: () => <Skeleton className="h-96 rounded-[var(--radius)]" /> },
+)
 
 /** Khung 3 cột chiếm gần hết chiều cao màn hình (trừ topbar + tiêu đề). */
 const FRAME = "h-[calc(100dvh-11.25rem)] max-h-none min-h-[480px] lg:h-[calc(100dvh-10.75rem)]" // +1.25rem: pt-5 của <main> (#29)

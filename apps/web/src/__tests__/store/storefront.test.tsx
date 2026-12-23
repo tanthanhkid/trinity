@@ -47,7 +47,7 @@ describe("<Storefront>", () => {
     expect(JSON.parse(post[1].body)).toMatchObject({ name: "An", phone: "0912345678", payment_method: "bank_transfer", items: [{ product_id: 10, quantity: 2 }, { product_id: 11, quantity: 1 }] })
     // QR vẽ tại trình duyệt từ chuỗi VietQR (không tải ảnh từ dịch vụ ngoài).
     const qr = screen.getByRole("img", { name: /Mã QR chuyển 65.000đ/ })
-    expect(qr.querySelector("svg")).toBeTruthy()
+    await waitFor(() => expect(qr.querySelector("svg")).toBeTruthy())
     expect(document.querySelector('img[src*="sepay"]')).toBeNull()
     expect(screen.getByText("DH-ABCDEF", { selector: "span.font-mono" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Sao chép nội dung chuyển khoản" })).toBeTruthy()
